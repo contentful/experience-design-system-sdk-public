@@ -2,7 +2,10 @@ import { type SourceFile } from 'ts-morph';
 import type { ComponentExtractionResult, ExtractorProgress } from '../../types/component.js';
 import { extractTsxComponents } from '../shared/helpers/tsx-shared.js';
 import { resolveReactAllowedComponents } from './helpers/extract-react-allowed-components.js';
-import { synthesizeReactStructuralSlots } from './helpers/synthesize-react-structural-slots.js';
+import {
+  applyReactStructuralSlotEvidence,
+  synthesizeReactStructuralSlots,
+} from './helpers/synthesize-react-structural-slots.js';
 import { resolveReactPropForwarding } from './helpers/resolve-react-prop-forwarding.js';
 import { extractFromReactSourceFile } from './helpers/extract-from-react-source-file.js';
 import type { ExtractorOptions } from '../../types/options.js';
@@ -57,6 +60,7 @@ export async function extractReactComponents(
     activity: 'Resolving structural slots and property forwarding…',
   });
   resolveReactAllowedComponents(components);
+  applyReactStructuralSlotEvidence(components);
   resolveReactPropForwarding(components);
   onProgress?.({
     filesProcessed: filePaths.length,

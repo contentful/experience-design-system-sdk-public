@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { extractReactComponents as adapterReact } from '../../../src/steps/extraction/src/framework-adapters/react/extract-react-components.js';
 import { Project, SyntaxKind } from 'ts-morph';
-import { synthesizeReactStructuralSlots } from '../../../src/steps/extraction/src/framework-adapters/react/helpers/synthesize-react-structural-slots.js';
+import {
+  applyReactStructuralSlotEvidence,
+  synthesizeReactStructuralSlots,
+} from '../../../src/steps/extraction/src/framework-adapters/react/helpers/synthesize-react-structural-slots.js';
 import { resolvePropsType } from '../../../src/steps/extraction/src/framework-adapters/react/helpers/resolve-react-props-type.js';
 import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 
@@ -19,8 +22,8 @@ function fixture(source: string) {
   return { root, path };
 }
 
-it.each(['string', 'boolean', '() => string', '{ value: string }', 'never'])(
-  'retains the declared children domain like a renamed equivalent input: %s',
+it.each(['string', 'boolean', '() => string', '{ value: string }'])(
+  'turns a declared children input of any domain into the default slot: %s',
   async (domain) => {
     const { path } = fixture(`
       export function Example(props: { children: ${domain}; unusual: ${domain} }) {
@@ -29,18 +32,34 @@ it.each(['string', 'boolean', '() => string', '{ value: string }', 'never'])(
     `);
     for (const extract of [extractReactComponents, adapterReact]) {
       const component = (await extract([path])).components[0]!;
-      expect(component.props.map((prop) => prop.name)).toEqual(['children', 'unusual']);
-      expect(component.props[0]?.type).toBe(component.props[1]?.type);
-      expect(component.slots).toEqual([]);
-      for (const name of ['children', 'unusual']) {
+      expect(component.props.map((prop) => prop.name)).toEqual(['unusual']);
+      expect(component.slots).toEqual([{ name: 'children', isDefault: true }]);
+      for (const [name, kind] of [
+        ['children', 'slot'],
+        ['unusual', 'prop'],
+      ]) {
         expect(component.sourceCandidates?.find((candidate) => candidate.name === name)).toMatchObject({
           declaredRequired: true,
-          projection: { kind: 'prop' },
+          projection: { kind },
         });
       }
     }
   },
 );
+
+it('retains a never-typed children input like a renamed equivalent input', async () => {
+  const { path } = fixture(`
+    export function Example(props: { children: never; unusual: never }) {
+      return <div />;
+    }
+  `);
+  for (const extract of [extractReactComponents, adapterReact]) {
+    const component = (await extract([path])).components[0]!;
+    expect(component.props.map((prop) => prop.name)).toEqual(['children', 'unusual']);
+    expect(component.props[0]?.type).toBe(component.props[1]?.type);
+    expect(component.slots).toEqual([]);
+  }
+});
 
 it.each([
   'const { children } = props; return <div />;',
@@ -48,16 +67,20 @@ it.each([
   'const unused = <div>{props.children}</div>; return <div />;',
   'return <div title={props.children} />;',
   'return <div>{props.children}</div>;',
-])('preserves children as an input without asserting composition from a read: %s', async (body) => {
+])('keeps a declared children input as the default slot whatever the body reads: %s', async (body) => {
   const { path } = fixture(`export function Example(props: { children: string }) { ${body} }`);
   const component = (await extractReactComponents([path])).components[0]!;
-  expect(component.props.map((prop) => prop.name)).toEqual(['children']);
-  expect(component.slots).toEqual([]);
+  expect(component.props).toEqual([]);
+  expect(component.slots).toEqual([{ name: 'children', isDefault: true }]);
 });
 
-it.each(['FC', 'FunctionComponent', 'UnfamiliarCallable'])(
-  'uses the resolved callable parameter rather than inferring children from %s spelling',
-  async (typeName) => {
+it.each([
+  ['FC', [{ name: 'children', isDefault: true }]],
+  ['FunctionComponent', [{ name: 'children', isDefault: true }]],
+  ['UnfamiliarCallable', []],
+])(
+  'uses the resolved callable parameter and guesses children only from %s function component typing',
+  async (typeName, slots) => {
     const { path } = fixture(`
       type ${typeName}<Ignored, Actual> = (props: Actual) => unknown;
       export const Example: ${typeName}<{ fabricated: number }, { label: string }> =
@@ -65,7 +88,7 @@ it.each(['FC', 'FunctionComponent', 'UnfamiliarCallable'])(
     `);
     const component = (await extractReactComponents([path])).components[0]!;
     expect(component.props.map((prop) => prop.name)).toEqual(['label']);
-    expect(component.slots).toEqual([]);
+    expect(component.slots).toEqual(slots);
     expect(component.sourceCandidates?.map((candidate) => candidate.name)).toEqual(['label']);
   },
 );
@@ -78,19 +101,13 @@ it.each(['ExpandProps', 'PropsWithChildren', 'UnfamiliarWrapper'])(
       export function Example(props: ${wrapper}<{ fabricated: string }>) { return <div>{props.count}</div>; }
     `);
     const component = (await extractReactComponents([path])).components[0]!;
-    expect(component.props.map((prop) => prop.name)).toEqual(['children', 'count']);
-    expect(component.props).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: 'count', type: 'number', required: true }),
-        expect.objectContaining({ name: 'children', type: 'boolean', required: false }),
-      ]),
-    );
-    expect(component.slots).toEqual([]);
+    expect(component.props).toEqual([expect.objectContaining({ name: 'count', type: 'number', required: true })]);
+    expect(component.slots).toEqual([{ name: 'children', isDefault: true }]);
     expect(component.sourceCandidates?.map((candidate) => candidate.name)).toEqual(['children', 'count']);
   },
 );
 
-it('keeps fixed rendered children and sibling predicates out of unrelated explicit slot restrictions', () => {
+it('adds structural references only to slots without declared allowed components', () => {
   const project = new Project({ useInMemoryFileSystem: true });
   const file = project.createSourceFile(
     'Example.tsx',
@@ -117,8 +134,9 @@ it('keeps fixed rendered children and sibling predicates out of unrelated explic
     _funcNode: file.getFunctionOrThrow('Example'),
   };
   synthesizeReactStructuralSlots([item, sibling, owner], project);
+  applyReactStructuralSlotEvidence([item, sibling, owner]);
   expect(owner.slots).toEqual([
-    { name: 'children', isDefault: true },
+    { name: 'children', isDefault: true, structuralAllowedComponents: ['Item', 'Sibling'] },
     { name: 'aside', isDefault: false, allowedComponents: ['Sibling'] },
   ]);
 });
@@ -131,9 +149,9 @@ it.each(['PropsWithChildren', 'ArbitraryWrapper'])(
       export function Example(props: ${wrapper}<{ label: string }>) { return <div>{props.label}{props.children}</div>; }
     `);
     const component = (await extractReactComponents([path])).components[0]!;
-    expect(component.props.map((prop) => prop.name)).toEqual(['children', 'label']);
-    expect(component.props[1]).toMatchObject({ type: 'string', required: true });
-    expect(component.slots).toEqual([]);
+    expect(component.props.map((prop) => prop.name)).toEqual(['label']);
+    expect(component.props[0]).toMatchObject({ type: 'string', required: true });
+    expect(component.slots).toEqual([{ name: 'children', isDefault: true }]);
     expect(component.sourceCandidates?.map((candidate) => candidate.name)).toEqual(['children', 'label']);
   },
 );
@@ -204,9 +222,9 @@ it('extracts actual compiler-contextual forwardRef inputs through both entry poi
   `);
   for (const extract of [extractReactComponents, adapterReact]) {
     const component = (await extract([path])).components[0]!;
-    expect(component.props.map((prop) => prop.name)).toEqual(['children', 'label']);
+    expect(component.props.map((prop) => prop.name)).toEqual(['label']);
     expect(component.sourceCandidates?.map((candidate) => candidate.name)).toEqual(['children', 'label']);
-    expect(component.props[1]).toMatchObject({ type: 'string', required: true });
-    expect(component.slots).toEqual([]);
+    expect(component.props[0]).toMatchObject({ type: 'string', required: true });
+    expect(component.slots).toEqual([{ name: 'children', isDefault: true }]);
   }
 });
