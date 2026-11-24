@@ -1,99 +1,60 @@
 import { describe, expect, it } from 'vitest';
 import { applyCompositionEdges } from '../../src/helpers/edges/apply-mapping.js';
 import type { CompositionEdge } from '../../src/helpers/edges/interchange-schema.js';
+import type { RawComponentDefinition } from '../../../extraction/src/types/component.js';
 
-function makeComponent(
-  name: string,
-  slots: Array<{ name: string; isDefault?: boolean; allowedComponents?: string[] }> = [],
-) {
-  return {
-    name,
-    source: `${name}.tsx`,
-    framework: 'react' as const,
-    props: [],
-    slots: slots.map((s) => ({ isDefault: false, ...s })),
-    extractionConfidence: 4,
-    needsReview: false,
-    validationIssues: [],
-    reviewReasons: [],
-    score: 0,
-  };
+function component(name: string, slots: RawComponentDefinition['slots'] = []): RawComponentDefinition {
+  return { name, source: `${name}.tsx`, framework: 'react', props: [], slots };
 }
+const provenances = ['typed-slot', 'structural', 'manifest', 'doc', 'adapter:react', 'agent'] as const;
 
 describe('applyCompositionEdges', () => {
-  it('returns cloned components unchanged when no edges are provided', () => {
-    const components = [makeComponent('Button')];
-    const { components: result, warnings } = applyCompositionEdges(components, []);
-    expect(warnings).toHaveLength(0);
-    expect(result[0]!.name).toBe('Button');
-    expect(result[0]).not.toBe(components[0]);
-  });
-
-  it('adds child to named slot allowedComponents', () => {
-    const components = [makeComponent('Layout', [{ name: 'content', allowedComponents: [] }]), makeComponent('Button')];
-    const edges: CompositionEdge[] = [{ parent: 'Layout', child: 'Button', slot: 'content', provenance: 'agent' }];
-    const { components: result, warnings } = applyCompositionEdges(components, edges);
-    expect(warnings).toHaveLength(0);
-    expect(result[0]!.slots[0]!.allowedComponents).toContain('Button');
-  });
-
-  it('creates a default children slot when edge has no slot and none exists', () => {
-    const components = [makeComponent('Layout'), makeComponent('Button')];
-    const edges: CompositionEdge[] = [{ parent: 'Layout', child: 'Button', provenance: 'agent' }];
-    const { components: result } = applyCompositionEdges(components, edges);
-    const defaultSlot = result[0]!.slots.find((s) => s.isDefault);
-    expect(defaultSlot).toBeDefined();
-    expect(defaultSlot!.name).toBe('children');
-    expect(defaultSlot!.allowedComponents).toContain('Button');
-  });
-
-  it('uses existing default slot when edge has no slot', () => {
+  it.each(provenances)('preserves explicit restrictions without promoting a %s claim', (provenance) => {
     const components = [
-      makeComponent('Layout', [{ name: 'main', isDefault: true, allowedComponents: ['Card'] }]),
-      makeComponent('Button'),
+      component('Layout', [{ name: 'content', isDefault: true, allowedComponents: ['Card'] }]),
+      component('Button'),
+      component('Card'),
     ];
-    const edges: CompositionEdge[] = [{ parent: 'Layout', child: 'Button', provenance: 'agent' }];
-    const { components: result } = applyCompositionEdges(components, edges);
-    const defaultSlot = result[0]!.slots.find((s) => s.isDefault);
-    expect(defaultSlot!.allowedComponents).toEqual(expect.arrayContaining(['Card', 'Button']));
+    const edge: CompositionEdge = { parent: 'Layout', child: 'Button', slot: 'content', provenance };
+    const result = applyCompositionEdges(components, [edge]);
+    expect(result.components).toEqual(components);
+    expect(result.components[0]).not.toBe(components[0]);
+    expect(result.claims).toEqual([{ edge, target: { state: 'matched-slot', slot: 'content' } }]);
   });
 
-  it('warns and drops edge for unknown parent', () => {
-    const components = [makeComponent('Button')];
-    const edges: CompositionEdge[] = [{ parent: 'Ghost', child: 'Button', provenance: 'agent' }];
-    const { warnings } = applyCompositionEdges(components, edges);
-    expect(warnings[0]).toContain('unknown parent "Ghost"');
+  it.each(provenances)('does not manufacture a missing named or default slot from %s', (provenance) => {
+    const components = [component('Layout'), component('Button')];
+    const edges: CompositionEdge[] = [
+      { parent: 'Layout', child: 'Button', slot: 'sidebar', provenance },
+      { parent: 'Layout', child: 'Button', provenance },
+    ];
+    const result = applyCompositionEdges(components, edges);
+    expect(result.components).toEqual(components);
+    expect(result.claims).toEqual([
+      { edge: edges[0], target: { state: 'missing-slot', slot: 'sidebar' } },
+      { edge: edges[1], target: { state: 'unscoped' } },
+    ]);
+    expect(result.warnings.join(' ')).toContain('slot "sidebar" not found');
   });
 
-  it('warns and drops edge for unknown child', () => {
-    const components = [makeComponent('Layout')];
-    const edges: CompositionEdge[] = [{ parent: 'Layout', child: 'Ghost', provenance: 'agent' }];
-    const { warnings } = applyCompositionEdges(components, edges);
-    expect(warnings[0]).toContain('unknown child "Ghost"');
+  it('keeps unscoped observations separate even when an explicit default slot exists', () => {
+    const components = [component('Layout', [{ name: 'main', isDefault: true }]), component('Button')];
+    const edge: CompositionEdge = { parent: 'Layout', child: 'Button', provenance: 'structural' };
+    const result = applyCompositionEdges(components, [edge]);
+    expect(result.components).toEqual(components);
+    expect(result.claims).toEqual([{ edge, target: { state: 'unscoped' } }]);
   });
 
-  it('warns and drops agent-provenance edge targeting a non-existent slot', () => {
-    const components = [makeComponent('Layout', [{ name: 'header' }]), makeComponent('Button')];
-    const edges: CompositionEdge[] = [{ parent: 'Layout', child: 'Button', slot: 'nonexistent', provenance: 'agent' }];
-    const { warnings } = applyCompositionEdges(components, edges);
-    expect(warnings[0]).toContain('slot "nonexistent" not found');
-  });
-
-  it('synthesizes a new slot for typed-slot-provenance edge with non-existent slot name', () => {
-    const components = [makeComponent('Layout'), makeComponent('Button')];
-    const edges: CompositionEdge[] = [{ parent: 'Layout', child: 'Button', slot: 'sidebar', provenance: 'typed-slot' }];
-    const { components: result, warnings } = applyCompositionEdges(components, edges);
-    expect(warnings).toHaveLength(0);
-    const synthesized = result[0]!.slots.find((s) => s.name === 'sidebar');
-    expect(synthesized).toBeDefined();
-    expect(synthesized!.allowedComponents).toContain('Button');
-  });
-
-  it('does not mutate the original input array', () => {
-    const original = makeComponent('Layout', [{ name: 'content', allowedComponents: [] }]);
-    const components = [original, makeComponent('Button')];
-    const edges: CompositionEdge[] = [{ parent: 'Layout', child: 'Button', slot: 'content', provenance: 'agent' }];
-    applyCompositionEdges(components, edges);
-    expect(original.slots[0]!.allowedComponents).toHaveLength(0);
+  it('retains unresolved identities rather than silently dropping their source claims', () => {
+    const edges: CompositionEdge[] = [
+      { parent: 'Ghost', child: 'Button', provenance: 'doc' },
+      { parent: 'Layout', child: 'Ghost', provenance: 'manifest' },
+    ];
+    const result = applyCompositionEdges([component('Layout'), component('Button')], edges);
+    expect(result.claims).toEqual([
+      { edge: edges[0], target: { state: 'unknown-parent' } },
+      { edge: edges[1], target: { state: 'unknown-child' } },
+    ]);
+    expect(result.warnings).toHaveLength(2);
   });
 });

@@ -1,19 +1,9 @@
-import type { CompositionEdge, EdgeProvenance } from './interchange-schema.js';
-
-function rank(p: EdgeProvenance): number {
-  if (p === 'typed-slot') return 1;
-  if (p === 'structural') return 2;
-  if (p === 'manifest') return 3;
-  if (p === 'doc') return 4;
-  if (p.startsWith('adapter:')) return 5;
-  return 6; // agent
-}
+import type { CompositionEdge } from './interchange-schema.js';
 
 export type EdgeConflict = {
   parent: string;
   child: string;
-  winner: EdgeProvenance;
-  loser: EdgeProvenance;
+  claims: CompositionEdge[];
 };
 
 export type MergeResult = {
@@ -22,33 +12,28 @@ export type MergeResult = {
 };
 
 export function mergeEdges(all: CompositionEdge[]): MergeResult {
-  const byKey = new Map<string, CompositionEdge>();
-  const conflicts: EdgeConflict[] = [];
-
+  const edges: CompositionEdge[] = [];
+  const seen = new Set<string>();
+  const byPair = new Map<string, CompositionEdge[]>();
   for (const edge of all) {
-    const key = `${edge.parent}::${edge.child}`;
-    const existing = byKey.get(key);
-    if (!existing) {
-      byKey.set(key, edge);
-      continue;
-    }
-
-    const sameSlot = (existing.slot ?? '') === (edge.slot ?? '');
-    if (sameSlot) {
-      if (rank(edge.provenance) < rank(existing.provenance)) byKey.set(key, edge);
-      continue;
-    }
-
-    const winnerEdge = rank(edge.provenance) < rank(existing.provenance) ? edge : existing;
-    const loserEdge = winnerEdge === edge ? existing : edge;
-    byKey.set(key, winnerEdge);
-    conflicts.push({
-      parent: edge.parent,
-      child: edge.child,
-      winner: winnerEdge.provenance,
-      loser: loserEdge.provenance,
-    });
+    const identity = JSON.stringify([
+      edge.parent,
+      edge.child,
+      edge.slot ?? null,
+      edge.provenance,
+      edge.confidence ?? null,
+      edge.source ?? null,
+    ]);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    edges.push(edge);
+    const pair = JSON.stringify([edge.parent, edge.child]);
+    const claims = byPair.get(pair) ?? [];
+    claims.push(edge);
+    byPair.set(pair, claims);
   }
-
-  return { edges: [...byKey.values()], conflicts };
+  const conflicts = [...byPair.values()]
+    .filter((claims) => new Set(claims.map((edge) => edge.slot ?? null)).size > 1)
+    .map((claims) => ({ parent: claims[0]!.parent, child: claims[0]!.child, claims }));
+  return { edges, conflicts };
 }

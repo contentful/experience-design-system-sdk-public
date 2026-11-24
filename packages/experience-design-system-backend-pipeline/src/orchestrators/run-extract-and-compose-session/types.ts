@@ -1,6 +1,7 @@
 import type { RawComponentDefinition } from '../../steps/extraction/src/types/component.js';
 import type { EdgeConflict } from '../../steps/composition/src/helpers/edges/merge-edges.js';
 import type { AgentDebugEvent } from '../../agents/types/agent-run.js';
+import type { ResolveCompositionServiceResult } from '../../steps/composition/src/types/contract.js';
 
 /**
  * Structured progress events emitted during extraction and composition.
@@ -19,19 +20,14 @@ export interface RunExtractAndComposeSessionRequest {
   outDir: string;
   /** Source files (absolute paths) to extract from. Caller walks + filters (via `collectFiles`). */
   filePaths: string[];
-  /** Coding agent used for composition mapping resolution (claude|codex|opencode|cursor). */
-  agent: string;
-  /** Optional explicit model for the agent. Not used by composition today but accepted for future use. */
+  agent?: string;
   agentModel?: string;
   /** `--prompt stage=value` overrides, repeatable, as passed through from CLI/TUI. */
   promptOverrides: string[];
-  /** When true: skip the composition cache and re-run the composition agent. */
   noCache: boolean;
   /** How aggressively to retry extraction for unresolved Svelte Props types. Defaults to 'auto'. */
   resolveUnreachable?: 'auto' | 'always' | 'never';
-  /** When true: force the composition agent to run even where deterministic sources answered. */
   compositionRefresh?: boolean;
-  /** When true: enable Bedrock env for the composition agent (gated on agentSupportsBedrock). */
   bedrock?: boolean;
   /** Fires when a structured progress event occurs. */
   onProgress?: (event: ExtractAndComposeProgress) => void;
@@ -43,7 +39,10 @@ export interface RunExtractAndComposeSessionRequest {
   onExclusion?: (exclusion: Record<string, unknown>) => void;
 }
 
-export interface RunExtractAndComposeSessionResponse {
+export interface RunExtractAndComposeSessionResponse extends Pick<
+  ResolveCompositionServiceResult,
+  'sourceCallSiteEvidence' | 'sourceCallSiteRejections' | 'sourceCallSiteCoverage'
+> {
   /** Pipeline session id. Downstream commands (select, generate, apply) read the session by this id. */
   sessionId: string;
   /** Which path composition resolution took. Carried into the handoff to v1's scope gate. */
@@ -54,7 +53,7 @@ export interface RunExtractAndComposeSessionResponse {
   warnings: string[];
   /** Composition edge conflicts, if any. */
   conflicts: EdgeConflict[];
-  /** Composition warnings (dropped candidates, agent exit non-zero, etc.). */
+  /** Deterministic composition warnings and edge conflicts. */
   compositionWarnings: string[];
   /** Count of source files scanned (equal to `request.filePaths.length`). */
   scannedFileCount: number;

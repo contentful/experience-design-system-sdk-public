@@ -1,14 +1,15 @@
 # Step 2 — Composition
 
-Resolves parent-child relationships between extracted components and wires children into each parent's slots.
+Retains parent-child source claims independently of declared slots and accepted slot restrictions.
 
 ## What it does
 
-1. Filters the full file set to composition candidates (by name pattern and content markers), caps the result to the prompt token budget.
-2. Collects deterministic edges from manifests and AGENTS.md files colocated with components (ranked above agent output).
-3. If any parent still has unresolved children (or `forceAgent` is set), invokes the AI agent with the capped candidate files and parses `map_edge` tool calls.
-4. Merges agent edges with deterministic edges (manifest and typed-slot evidence wins on conflict).
-5. Applies merged edges to the component list, synthesizing slots when a high-trust edge targets a missing slot name.
+1. Retains the complete supplied source file set for deterministic evidence collection.
+2. Collects declared-slot, structural, manifest and documentation claims with their supplied source references.
+3. Collects compiler-resolved source call-site observations, rejections and caller coverage independently of edges.
+4. Deduplicates identical complete claims, keeps different targets and provenance, and records whether each target matches an existing slot. It never ranks labels, creates slots or changes declared restrictions.
+
+Composition never invokes an AI agent, builds an agent prompt, or reads or writes composition-agent cache entries.
 
 ## Input
 
@@ -18,28 +19,28 @@ Resolves parent-child relationships between extracted components and wires child
 |---------------------------------------|-------------------------------------------|---------------------------------------|
 | `components`                          | `RawComponentDefinition[]`                | From Step 1                           |
 | `allFiles`                            | `Array<{ path, content }>`                | Full project file set                 |
-| `agent`                               | `AgentName?`                              | Defaults to `claude`                  |
-| `forceAgent`                          | `boolean?`                                | Always runs the agent and skips the cache lookup |
-| `promptOverride`                      | `string?`                                 | Replaces the default agent prompt     |
 | `onProgress` / `onWarning`            | callbacks                                 | Phase strings and human-readable text |
-| `onCacheLookup` / `onCacheStore`      | callbacks                                 | See **Cache** below                   |
+
+Legacy `agent`, `forceAgent`, `promptOverride`, `onCacheLookup` and `onCacheStore` inputs remain accepted as deprecated, ignored options; none can enable agent execution or cached agent output.
 
 ## Output
 
-`ComposeComponentsResponse` — `{ components: RawComponentDefinition[], warnings: string[] }`. Returned components carry populated `slots[].allowedComponents`.
+`ComposeComponentsResponse` includes `components`, `warnings`, `sourceComposition`, `sourceCallSiteEvidence`, `sourceCallSiteRejections` and optional `sourceCallSiteCoverage`. Returned components preserve supplied slots and `slots[].allowedComponents`; `sourceComposition` holds advisory claims and target alternatives.
+
+## Source call-site observations
+
+`collectSourceCallSiteEvidence(files, components)` projects the compiler reference index that extraction records in `componentFacts` (React components today). Supplied bytes must match indexed source hashes; components without an index keep unknown caller coverage, so Svelte, Vue and other template callers are reported as unknown rather than absent. References inside nested functions and callbacks stay visible and are labeled `lexical-reference`; they do not prove execution or constrain a slot allowlist. The module's standalone collector is a diagnostic utility and is not used by the pipeline.
+
+`resolveMapping` keeps copies of source observations and rejections, plus caller coverage, separately from deterministic edges. Observations never create slot restrictions. The extraction/session orchestrator returns them and saves them as JSON strings in the completed step outputs (`compositionEvidence`, `compositionRejections` and `compositionCallerCoverage`), including explicit empty arrays.
 
 ## Cache
 
-- **Key:** SHA-256 of the sorted `path+content` hashes of the capped candidate files, plus the agent name
-- **Value:** the agent's raw stdout (JSONL of `map_edge` tool calls)
-- **Lookup:** before invoking the agent; skipped when `forceAgent` is true
-- **Store:** after a successful agent run (`exitCode === 0`)
-
+None. Composition is deterministic and has no agent cache.
 
 ## External calls
 
-AI agent via `runAgent` from this package's `src/agents/` (`agents/services/run-agent.ts`). Timeout: 120 s. Prompt is sent over stdin. No HTTP calls.
+None. Neither the endpoint nor the extraction/session orchestrator starts an agent subprocess.
 
 ## DSI contribution
 
-Enables accurate downstream generation: without composed slots the generated CDF would list every component as a terminal node. Edge-rank conflicts (`winner` vs `loser` provenance) are reported through `onWarning`. The extraction session returns the warnings as `compositionWarnings`; the TUI does not currently record them in analytics.
+Preserves source relationships for downstream review, while declared slot restrictions from extraction govern generation. Target alternatives surface as warnings through `onWarning`; every competing claim stays in `sourceComposition`, with no winner or loser. The extraction session returns the warnings as `compositionWarnings`; the TUI does not currently record them in analytics.
