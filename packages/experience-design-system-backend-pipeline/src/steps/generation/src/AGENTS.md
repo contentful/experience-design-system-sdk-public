@@ -37,7 +37,7 @@ Timeouts and non-zero exit codes become per-component `CdfGenerationFailure` ent
 
 ## Cache
 
-- **Key:** `(inputHash, promptHash)`: SHA-256 of `JSON.stringify(component)` and SHA-256 of the built prompt
+- **Key:** `(inputHash, promptHash)`: SHA-256 of the component JSON inlined in the prompt (`toPromptComponent`: no source candidates, component facts or prop provenance) and SHA-256 of the built prompt
 - **Value:** the `CDFComponentEntry`, JSON-serialized
 - **Lookup:** per component, before agent invocation
 - **Store:** per component, after a successful agent run and tool-call parsing

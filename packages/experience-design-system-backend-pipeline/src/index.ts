@@ -205,6 +205,7 @@ export { agentSupportsBedrock } from './agents/helpers/bedrock/agent-supports-be
 export { checkAgentAuth } from './agents/services/check-agent-auth.js';
 export type { AgentAuthStatus } from './agents/types/agent-run.js';
 export { buildPrompt } from './agents/prompts/build-prompt.js';
+export { toPromptComponent } from './agents/prompts/helpers/to-prompt-component.js';
 export { resolveSkillPath } from './agents/prompts/resolve-skill-path.js';
 export { createLocalCliAgentInvoker } from './agents/invoker/create-local-cli-agent-invoker.js';
 export { parseSelectToolCalls } from './agents/parsers/parse-select-tool-calls.js';

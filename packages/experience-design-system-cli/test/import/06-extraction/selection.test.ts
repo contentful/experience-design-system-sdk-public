@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  extractComponents,
   getOrCreateSession,
   loadRawComponents,
   openPipelineDb,
@@ -107,6 +108,31 @@ describe('runSelection', () => {
       Card: { status: 'accepted', reason: null },
       Hero: { status: 'rejected', reason: 'internal layout helper' },
     });
+  });
+
+  it('builds the same prompt whether or not the saved components carry source facts', async () => {
+    const path = join(dir, 'Card.tsx');
+    await writeFile(path, 'export function Card({ title }: { title: string }) { return <h2>{title}</h2>; }');
+    const [extracted] = (await extractComponents({ filePaths: [path], projectRoot: dir })).components;
+    const { componentFacts: _facts, sourceCandidates: _candidates, ...plain } = extracted!;
+    const promptFor = async (saved: typeof extracted): Promise<string | undefined> => {
+      const db = openPipelineDb();
+      try {
+        sessionId = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+        storeRawComponents(db, sessionId, [saved!]);
+        expect(loadRawComponents(db, sessionId)[0]?.componentFacts !== undefined).toBe(saved === extracted);
+      } finally {
+        db.close();
+      }
+      await runSelection(options({ noCache: true }));
+      return agent.invocations.at(-1)?.prompt;
+    };
+
+    const withFacts = await promptFor(extracted);
+    const withoutFacts = await promptFor(plain);
+
+    expect(withFacts).toContain('Card');
+    expect(withFacts).toBe(withoutFacts);
   });
 
   it('puts every component in the prompt', async () => {
