@@ -2,6 +2,7 @@ import type { RawComponentDefinition } from '../../../../extraction/src/types/co
 import type { CompositionClaim, CompositionEdge } from './interchange-schema.js';
 import { mergeEdges, type EdgeConflict } from './merge-edges.js';
 import { applyCompositionEdges } from './apply-mapping.js';
+import { promoteStructuralClaims } from './promote-structural-claims.js';
 import type { SourceCallSiteEvidence, SourceCallSiteRejection } from './source-call-site-evidence.js';
 import type { SharedSourceCallerCoverage } from '@contentful/experience-design-system-types';
 
@@ -67,7 +68,7 @@ export async function resolveMapping(input: {
   ];
 
   return {
-    components: applied.components,
+    components: promoteStructuralClaims(applied.components, applied.claims),
     edges: merged.edges,
     conflicts: merged.conflicts,
     sourceComposition: { claims: applied.claims, conflicts: merged.conflicts },

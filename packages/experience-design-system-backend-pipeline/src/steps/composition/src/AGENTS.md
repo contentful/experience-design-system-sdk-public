@@ -7,7 +7,8 @@ Retains parent-child source claims independently of declared slots and accepted 
 1. Retains the complete supplied source file set for deterministic evidence collection.
 2. Collects declared-slot, structural, manifest and documentation claims with their supplied source references.
 3. Collects compiler-resolved source call-site observations, rejections and caller coverage independently of edges.
-4. Deduplicates identical complete claims, keeps different targets and provenance, and records whether each target matches an existing slot. It never ranks labels, creates slots or changes declared restrictions.
+4. Deduplicates identical complete claims, keeps different targets and provenance, and records whether each target matches an existing slot. It never ranks labels, creates slots or removes declared restrictions.
+5. Adds the children of structural claims that match an existing slot to that slot's `allowedComponents` (`promote-structural-claims.ts`). Manifest, documentation and caller claims stay advisory.
 
 Composition never invokes an AI agent, builds an agent prompt, or reads or writes composition-agent cache entries.
 
@@ -25,7 +26,7 @@ Legacy `agent`, `forceAgent`, `promptOverride`, `onCacheLookup` and `onCacheStor
 
 ## Output
 
-`ComposeComponentsResponse` includes `components`, `warnings`, `sourceComposition`, `sourceCallSiteEvidence`, `sourceCallSiteRejections` and optional `sourceCallSiteCoverage`. Returned components preserve supplied slots and `slots[].allowedComponents`; `sourceComposition` holds advisory claims and target alternatives.
+`ComposeComponentsResponse` includes `components`, `warnings`, `sourceComposition`, `sourceCallSiteEvidence`, `sourceCallSiteRejections` and optional `sourceCallSiteCoverage`. Returned components preserve supplied slots and `slots[].allowedComponents`, widened only by matched structural claims; `sourceComposition` holds advisory claims and target alternatives.
 
 ## Source call-site observations
 
