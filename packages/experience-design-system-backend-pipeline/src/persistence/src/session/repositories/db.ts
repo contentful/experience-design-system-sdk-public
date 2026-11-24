@@ -27,6 +27,9 @@ import { getOrCreateSessionForCommand, type SessionResolution } from '../service
 import { getRawTokenNamePaths, type RawTokenNamePathSource } from './tokens/read.js';
 import { type RawPropTokenPathSource } from './tokens/write.js';
 import { initializeCapturedSourceStore } from './source-evidence-store/schema.js';
+import { jsonValueIssue } from '@contentful/experience-design-system-types';
+import type { ComponentFactsRead } from './component-facts-validation.js';
+import { readSavedComponentFacts } from './saved-component-facts.js';
 
 export { hashComponentShape as computeComponentInputHash } from '../helpers/components/hash-component-shape.js';
 export { hashTokenContent as computeTokenInputHash } from '../helpers/tokens/hash-token-content.js';
@@ -99,6 +102,17 @@ CREATE TABLE IF NOT EXISTS raw_components (
   source_path            TEXT,
   reject_reason          TEXT,
   PRIMARY KEY (session_id, component_id)
+);
+
+CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
+  session_id          TEXT NOT NULL,
+  component_id        TEXT NOT NULL,
+  fact_schema_version INTEGER,
+  candidates_json     TEXT,
+  alternate_sources_json TEXT,
+  component_facts_json TEXT,
+  PRIMARY KEY (session_id, component_id),
+  FOREIGN KEY (session_id, component_id) REFERENCES raw_components(session_id, component_id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS raw_props (
@@ -952,6 +966,9 @@ export function storeRawComponents(
     `INSERT INTO raw_components (session_id, component_id, name, source, framework, extracted_at, extraction_confidence, review_reasons, needs_review, source_path)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
+  const insertComponentFacts = db.prepare(
+    `INSERT INTO raw_component_source_evidence (session_id, component_id, component_facts_json) VALUES (?, ?, ?)`,
+  );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
        (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line)
@@ -1048,6 +1065,14 @@ export function storeRawComponents(
         comp.needsReview ? 1 : 0,
         comp.sourcePath ?? null,
       );
+
+      if (comp.componentFacts !== undefined) {
+        insertComponentFacts.run(
+          sessionId,
+          componentId,
+          jsonValueIssue(comp.componentFacts) ? 'null' : JSON.stringify(comp.componentFacts),
+        );
+      }
 
       for (let i = 0; i < comp.props.length; i++) {
         const prop = comp.props[i]!;
@@ -1261,13 +1286,25 @@ export function loadRawComponents(
     allowed_component: string;
   }>;
 
+  const componentFactsByComponent = new Map<string, ComponentFactsRead>(
+    (
+      db
+        .prepare('SELECT component_id, component_facts_json FROM raw_component_source_evidence WHERE session_id = ?')
+        .all(sessionId) as Array<{
+        component_id: string;
+        component_facts_json: string | null;
+      }>
+    ).map((row) => [row.component_id, readSavedComponentFacts(row.component_facts_json)]),
+  );
+
   const propsByComponent = indexRowsByKey(props, (p) => p.component_id);
   const allowedValuesByProp = indexRowsByKey(allowedValues, (av) => `${av.component_id}::${av.prop_name}`);
   const slotsByComponent = indexRowsByKey(slots, (s) => s.component_id);
   const allowedComponentsBySlot = indexRowsByKey(allowedComponents, (ac) => `${ac.component_id}::${ac.slot_name}`);
 
-  return components.map(
-    (c): RawComponentWithId => ({
+  return components.map((c): RawComponentWithId => {
+    const savedFacts = componentFactsByComponent.get(c.component_id);
+    return {
       component_id: c.component_id,
       name: c.name,
       source: c.source,
@@ -1276,6 +1313,8 @@ export function loadRawComponents(
       reviewReasons: parseReviewReasons(c.review_reasons),
       needsReview: Boolean(c.needs_review),
       sourcePath: c.source_path ?? undefined,
+      ...(savedFacts ? { componentEvidenceReadStatus: savedFacts.status } : {}),
+      ...(savedFacts?.status === 'available' ? { componentFacts: savedFacts.facts! } : {}),
       props: (propsByComponent.get(c.component_id) ?? []).map((p): RawPropDefinition => {
         const av = allowedValuesByProp.get(`${c.component_id}::${p.name}`);
         const prop: RawPropDefinition = {
@@ -1302,8 +1341,8 @@ export function loadRawComponents(
         if (ac && ac.length > 0) slot.allowedComponents = ac.map((v) => v.allowed_component);
         return slot;
       }),
-    }),
-  );
+    };
+  });
 }
 
 // Maximum source excerpt size used when building persisted agent context.
@@ -2428,7 +2467,16 @@ export function storeCache(
   humanEdited: boolean,
   promptHash: string = '',
 ): void {
-  storeCaches(db, [{ inputHash, entityType, entityId, sourceSessionId, humanEdited, promptHash }]);
+  storeCaches(db, [
+    {
+      inputHash,
+      entityType,
+      entityId,
+      sourceSessionId,
+      humanEdited,
+      promptHash,
+    },
+  ]);
 }
 
 export function storeCaches(
