@@ -2972,68 +2972,6 @@ export async function getCliCacheVersion(): Promise<string> {
   }
 }
 
-export interface ExtractCacheEntry {
-  filePath: string;
-  fileHash: string;
-  cliVersion: string;
-  createdAt: string;
-  updatedAt: string;
-  components: RawComponentDefinition[];
-}
-
-export function storeExtractCache(
-  db: DatabaseSync,
-  filePath: string,
-  fileHash: string,
-  cliVersion: string,
-  components: RawComponentDefinition[],
-): void {
-  const now = new Date().toISOString();
-  const componentsJson = JSON.stringify(components);
-  db.prepare(
-    `INSERT INTO extract_cache (file_path, file_hash, cli_version, created_at, updated_at, components_json)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(file_hash, cli_version) DO UPDATE SET
-       file_path = excluded.file_path,
-       updated_at = excluded.updated_at,
-       components_json = excluded.components_json`,
-  ).run(filePath, fileHash, cliVersion, now, now, componentsJson);
-}
-
-export function lookupExtractCache(db: DatabaseSync, fileHash: string, cliVersion: string): ExtractCacheEntry | null {
-  const row = db
-    .prepare(
-      `SELECT file_path, file_hash, cli_version, created_at, updated_at, components_json
-       FROM extract_cache
-       WHERE file_hash = ? AND cli_version = ?`,
-    )
-    .get(fileHash, cliVersion) as
-    | {
-        file_path: string;
-        file_hash: string;
-        cli_version: string;
-        created_at: string;
-        updated_at: string;
-        components_json: string;
-      }
-    | undefined;
-  if (!row) return null;
-  let components: RawComponentDefinition[] = [];
-  try {
-    components = JSON.parse(row.components_json) as RawComponentDefinition[];
-  } catch {
-    return null;
-  }
-  return {
-    filePath: row.file_path,
-    fileHash: row.file_hash,
-    cliVersion: row.cli_version,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    components,
-  };
-}
-
 /**
  * Content-addressed cache for the composition resolver's raw agent output
  * (authored parser source or emitted-edge JSONL). Keyed by a hash of the

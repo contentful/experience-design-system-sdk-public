@@ -134,7 +134,7 @@ Main tables in `pipeline.db`:
 - `raw_token_groups`, `raw_tokens`: the session's DTCG input tokens.
 - `raw_prop_token_paths`, `raw_token_name_paths`: token-mapping sidecars. The first holds the ordered paths behind `$token.allowed` (source `agent` or `review`; review wins). The second maps an extracted source reference to a canonical DTCG path.
 - `scanned_files`, `slot_cycles`: files seen by extraction, and detected slot cycles with a suggested break edge.
-- `extract_cache`, `composition_cache`, `select_cache`, `generation_cache`: content-hash caches, also keyed by CLI version (and by prompt hash for selection and generation). Unchanged inputs skip agent calls; a new CLI version or prompt invalidates them.
+- `composition_cache`, `select_cache`, `generation_cache`: content-hash caches, also keyed by CLI version (and by prompt hash for selection and generation). Unchanged inputs skip agent calls; a new CLI version or prompt invalidates them.
 
 ## Data Formats
 
@@ -226,7 +226,7 @@ sequenceDiagram
 
     CLI->>BP: runExtractAndComposeSession
     BP->>BP: extraction: walk source files, run framework adapters
-    BP->>DB: sessions, steps, raw_components, raw_props, raw_slots, extract_cache
+    BP->>DB: sessions, steps, raw_components, raw_props, raw_slots
     BP->>Agent: composition edges (cached)
     BP->>DB: slot edges, slot_cycles, composition_cache
 

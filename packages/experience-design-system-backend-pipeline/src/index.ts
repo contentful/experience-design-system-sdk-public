@@ -321,8 +321,6 @@ export {
   lookupCacheByEntity,
   storeCache,
   storeCaches,
-  storeExtractCache,
-  lookupExtractCache,
   storeCompositionCache,
   lookupCompositionCache,
   storeSelectCache,
@@ -341,13 +339,7 @@ export {
   loadDTCGTokens,
   loadRawTokenNamePathRows,
 } from './persistence/src/index.js';
-export type {
-  CacheEntityType,
-  CacheEntry,
-  SelectDecision,
-  SelectCacheEntry,
-  ExtractCacheEntry,
-} from './persistence/src/index.js';
+export type { CacheEntityType, CacheEntry, SelectDecision, SelectCacheEntry } from './persistence/src/index.js';
 export {
   storeSlotCycles,
   loadSlotCycles,

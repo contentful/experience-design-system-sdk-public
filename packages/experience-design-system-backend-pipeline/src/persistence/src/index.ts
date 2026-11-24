@@ -144,8 +144,6 @@ export {
   lookupCacheByEntity,
   storeCache,
   storeCaches,
-  storeExtractCache,
-  lookupExtractCache,
   storeCompositionCache,
   lookupCompositionCache,
   storeSelectCache,
@@ -158,13 +156,7 @@ export {
   computeComponentInputHash,
   computeTokenInputHash,
 } from './session/repositories/db.js';
-export type {
-  CacheEntityType,
-  CacheEntry,
-  SelectDecision,
-  SelectCacheEntry,
-  ExtractCacheEntry,
-} from './session/repositories/db.js';
+export type { CacheEntityType, CacheEntry, SelectDecision, SelectCacheEntry } from './session/repositories/db.js';
 
 // --- Hashers + cache versioning ---
 export { hashContent, hashFile, hashPromptForSkill } from './session/helpers/cache-keys.js';

@@ -13,8 +13,7 @@ import {
   updateStep,
 } from '../../persistence/src/session/repositories/db.js';
 import { emitPreClassificationExclusions } from './helpers/emit-pre-classification-exclusions.js';
-import { extractComponentsWithCache } from './helpers/extract-components-with-cache.js';
-import { persistExtractCache } from './helpers/persist-extract-cache.js';
+import { extractSessionComponents } from './helpers/extract-session-components.js';
 import { persistSlotCycles } from './helpers/persist-slot-cycles.js';
 import { resolveComposition } from './helpers/resolve-composition.js';
 import { resolveCompositionPrompt } from './helpers/resolve-composition-prompt.js';
@@ -46,8 +45,6 @@ export type {
  *   - steps row (via `createStep` / `updateStep`)
  *   - raw_components (two writes: before composition, then after with
  *     `preserveStatus: true`)
- *   - extract_cache rows (one per source file, when the extract-cache miss
- *     path was taken)
  *   - composition_cache row (one, keyed on agent + prompt files)
  *   - slot_cycles rows
  *   - scanned_files rows
@@ -84,15 +81,11 @@ export async function runExtractAndComposeSession(
     // Fail-fast on bad prompt-override syntax before any DB writes or agent calls.
     const compositionPrompt = await resolveCompositionPrompt(promptOverrides);
 
-    const { extraction, cacheHits } = await extractComponentsWithCache({
-      db,
+    const extraction = await extractSessionComponents({
       sourceFiles,
       projectPath,
-      cacheVersion,
-      noCache,
       resolveUnreachable,
       onProgress,
-      onDebugEvent,
     });
 
     await mkdir(outDir, { recursive: true });
@@ -109,10 +102,6 @@ export async function runExtractAndComposeSession(
     if (!isPipelineAnalyticsChild()) await emitSessionStarted('import');
 
     const stepId = createStep(db, sessionId, 'analyze extract', { project: projectPath });
-
-    if (cacheHits === 0 && !noCache) {
-      await persistExtractCache(db, sourceFiles, extraction.components, cacheVersion);
-    }
 
     emitPreClassificationExclusions(extraction, onExclusion);
 
