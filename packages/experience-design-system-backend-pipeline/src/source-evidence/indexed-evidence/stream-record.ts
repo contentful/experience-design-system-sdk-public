@@ -5,7 +5,7 @@ import { fstatSync, readSync } from 'node:fs';
 import type { EvidenceRecordLocation, EvidenceValue } from './types.js';
 
 const EVIDENCE_BUFFER_BYTES = 64 * 1024;
-interface EvidenceEntry {
+export interface EvidenceEntry {
   key: string;
   value: EvidenceValue;
 }

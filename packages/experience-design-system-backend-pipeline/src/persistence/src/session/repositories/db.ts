@@ -12,6 +12,7 @@ import type {
   RawPropDefinition,
   RawSlotDefinition,
 } from '../../../../steps/extraction/src/types/component.js';
+import type { SourceCapture } from '../../../../steps/extraction/source-evidence/types.js';
 import type { CDFComponentEntry } from '../../../../steps/shared/index.js';
 import type { ToolCall, ComponentSourceRef } from '../../../../agents/index.js';
 import type { ComponentTypeSummary } from '../../../../steps/shared/index.js';
@@ -934,18 +935,20 @@ export function updateStep(
   status: 'complete' | 'failed',
   outputs: Record<string, string>,
   error?: string,
+  options?: { withinTransaction?: boolean },
 ): void {
   const now = new Date().toISOString();
-  db.exec('BEGIN');
+  const ownsTransaction = !options?.withinTransaction;
+  if (ownsTransaction) db.exec('BEGIN');
   try {
     const stepSessionId = getSessionIdForStep(db, stepId);
     updateStepStatus(db, stepId, status, outputs, error ?? null, now);
     if (stepSessionId) {
       updateSessionTimestamp(db, stepSessionId, now);
     }
-    db.exec('COMMIT');
+    if (ownsTransaction) db.exec('COMMIT');
   } catch (e) {
-    db.exec('ROLLBACK');
+    if (ownsTransaction) db.exec('ROLLBACK');
     throw e;
   }
 }
@@ -2561,6 +2564,28 @@ export function storeSlotCycles(
     db.exec('ROLLBACK');
     throw e;
   }
+}
+
+export interface SessionSourceEnvelope {
+  schemaVersion: 1;
+  envelopeId: string;
+  digest: string;
+  sessionId: string;
+  extractionStepId: number;
+  revision: 'source-evidence-v1';
+  candidateDigests?: Record<string, string>;
+  readiness: 'ready';
+  extractionByteBinding: SourceCapture['extractionByteBinding'];
+  capture: SourceCapture;
+  observations: NonNullable<import('@contentful/experience-design-system-types').SharedSource['observations']>;
+}
+
+export interface SourceEvidenceHandle {
+  envelopeId: string;
+  digest: string;
+  extractionStepId: number;
+  coverage: SourceCapture['coverage'];
+  readiness: 'ready';
 }
 
 export interface StoredSlotCycle extends SlotCycle {
