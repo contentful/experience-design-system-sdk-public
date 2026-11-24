@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { buildPrompt, createLocalCliAgentInvoker, parseToolCalls, type ToolCall } from '../../../../agents/index.js';
+import { toPromptComponent } from '../../../../agents/prompts/helpers/to-prompt-component.js';
 import type { RawComponentDefinition } from '../../../extraction/src/types/component.js';
 import type { CDFComponentEntry, CDFPropertyDefinition, CDFSlotDefinition } from '../../../shared/index.js';
 import type {
@@ -69,12 +70,13 @@ async function generateOne(
 
   onProgress?.(component.name, index, total);
 
-  const inputHash = hashString(JSON.stringify(component));
+  const rawComponentsInline = JSON.stringify(toPromptComponent(component));
+  const inputHash = hashString(rawComponentsInline);
 
   const prompt = await buildPrompt({
     skill: 'components',
     mode: 'autonomous',
-    rawComponentsInline: JSON.stringify(component),
+    rawComponentsInline,
     outDir: '',
     componentName: component.name,
     skillPathOverride,

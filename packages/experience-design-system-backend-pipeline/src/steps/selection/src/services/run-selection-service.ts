@@ -1,4 +1,5 @@
 import { buildPrompt, createLocalCliAgentInvoker, parseSelectToolCalls } from '../../../../agents/index.js';
+import { toPromptComponent } from '../../../../agents/prompts/helpers/to-prompt-component.js';
 import type { RunSelectionServiceOptions, SelectionServiceResult, ComponentSelection } from '../types/contract.js';
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.EDS_AGENT_TIMEOUT_MS ?? 5 * 60 * 1000);
@@ -13,7 +14,7 @@ export async function runSelectionService(options: RunSelectionServiceOptions): 
   const prompt = await buildPrompt({
     skill: 'select',
     mode: 'autonomous',
-    rawComponentsInline: JSON.stringify(components, null, 2),
+    rawComponentsInline: JSON.stringify(components.map(toPromptComponent), null, 2),
     outDir: process.cwd(),
     ...(options.promptPath ? { skillPathOverride: options.promptPath } : {}),
     ...(options.promptText !== undefined ? { skillContentOverride: options.promptText } : {}),
