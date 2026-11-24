@@ -1,0 +1,212 @@
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { extractReactComponents as adapterReact } from '../../../src/steps/extraction/src/framework-adapters/react/extract-react-components.js';
+import { Project, SyntaxKind } from 'ts-morph';
+import { synthesizeReactStructuralSlots } from '../../../src/steps/extraction/src/framework-adapters/react/helpers/synthesize-react-structural-slots.js';
+import { resolvePropsType } from '../../../src/steps/extraction/src/framework-adapters/react/helpers/resolve-react-props-type.js';
+import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
+
+const roots: string[] = [];
+afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
+
+function fixture(source: string) {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'react-input-contract-')));
+  roots.push(root);
+  const path = join(root, 'Example.tsx');
+  writeFileSync(path, source);
+  return { root, path };
+}
+
+it.each(['string', 'boolean', '() => string', '{ value: string }', 'never'])(
+  'retains the declared children domain like a renamed equivalent input: %s',
+  async (domain) => {
+    const { path } = fixture(`
+      export function Example(props: { children: ${domain}; unusual: ${domain} }) {
+        return <div />;
+      }
+    `);
+    for (const extract of [extractReactComponents, adapterReact]) {
+      const component = (await extract([path])).components[0]!;
+      expect(component.props.map((prop) => prop.name)).toEqual(['children', 'unusual']);
+      expect(component.props[0]?.type).toBe(component.props[1]?.type);
+      expect(component.slots).toEqual([]);
+      for (const name of ['children', 'unusual']) {
+        expect(component.sourceCandidates?.find((candidate) => candidate.name === name)).toMatchObject({
+          declaredRequired: true,
+          projection: { kind: 'prop' },
+        });
+      }
+    }
+  },
+);
+
+it.each([
+  'const { children } = props; return <div />;',
+  'const unused = props.children; return <div />;',
+  'const unused = <div>{props.children}</div>; return <div />;',
+  'return <div title={props.children} />;',
+  'return <div>{props.children}</div>;',
+])('preserves children as an input without asserting composition from a read: %s', async (body) => {
+  const { path } = fixture(`export function Example(props: { children: string }) { ${body} }`);
+  const component = (await extractReactComponents([path])).components[0]!;
+  expect(component.props.map((prop) => prop.name)).toEqual(['children']);
+  expect(component.slots).toEqual([]);
+});
+
+it.each(['FC', 'FunctionComponent', 'UnfamiliarCallable'])(
+  'uses the resolved callable parameter rather than inferring children from %s spelling',
+  async (typeName) => {
+    const { path } = fixture(`
+      type ${typeName}<Ignored, Actual> = (props: Actual) => unknown;
+      export const Example: ${typeName}<{ fabricated: number }, { label: string }> =
+        (props) => <div>{props.label}</div>;
+    `);
+    const component = (await extractReactComponents([path])).components[0]!;
+    expect(component.props.map((prop) => prop.name)).toEqual(['label']);
+    expect(component.slots).toEqual([]);
+    expect(component.sourceCandidates?.map((candidate) => candidate.name)).toEqual(['label']);
+  },
+);
+
+it.each(['ExpandProps', 'PropsWithChildren', 'UnfamiliarWrapper'])(
+  'preserves instantiated compiler declarations instead of substituting the argument to %s',
+  async (wrapper) => {
+    const { path } = fixture(`
+      type ${wrapper}<Ignored> = { count: number; children?: boolean };
+      export function Example(props: ${wrapper}<{ fabricated: string }>) { return <div>{props.count}</div>; }
+    `);
+    const component = (await extractReactComponents([path])).components[0]!;
+    expect(component.props.map((prop) => prop.name)).toEqual(['children', 'count']);
+    expect(component.props).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'count', type: 'number', required: true }),
+        expect.objectContaining({ name: 'children', type: 'boolean', required: false }),
+      ]),
+    );
+    expect(component.slots).toEqual([]);
+    expect(component.sourceCandidates?.map((candidate) => candidate.name)).toEqual(['children', 'count']);
+  },
+);
+
+it('keeps fixed rendered children and sibling predicates out of unrelated explicit slot restrictions', () => {
+  const project = new Project({ useInMemoryFileSystem: true });
+  const file = project.createSourceFile(
+    'Example.tsx',
+    `
+    interface ItemProps { value: string }
+    export function Item() { return <span />; }
+    export function Sibling() { return <aside />; }
+    function unrelated(child: any): child is { props: ItemProps } { return child.type === Sibling; }
+    export function Example() { return <div><Item /></div>; }
+  `,
+  );
+  const source = file.getFilePath();
+  const item = { name: 'Item', source, framework: 'react' as const, props: [], slots: [], _propsTypeName: 'ItemProps' };
+  const sibling = { name: 'Sibling', source, framework: 'react' as const, props: [], slots: [] };
+  const owner = {
+    name: 'Example',
+    source,
+    framework: 'react' as const,
+    props: [],
+    slots: [
+      { name: 'children', isDefault: true },
+      { name: 'aside', isDefault: false, allowedComponents: ['Sibling'] },
+    ],
+    _funcNode: file.getFunctionOrThrow('Example'),
+  };
+  synthesizeReactStructuralSlots([item, sibling, owner], project);
+  expect(owner.slots).toEqual([
+    { name: 'children', isDefault: true },
+    { name: 'aside', isDefault: false, allowedComponents: ['Sibling'] },
+  ]);
+});
+
+it.each(['PropsWithChildren', 'ArbitraryWrapper'])(
+  'retains all compiler-instantiated members of a genuine generic child contract: %s',
+  async (wrapper) => {
+    const { path } = fixture(`
+      type ${wrapper}<P> = P & { children?: string };
+      export function Example(props: ${wrapper}<{ label: string }>) { return <div>{props.label}{props.children}</div>; }
+    `);
+    const component = (await extractReactComponents([path])).components[0]!;
+    expect(component.props.map((prop) => prop.name)).toEqual(['children', 'label']);
+    expect(component.props[1]).toMatchObject({ type: 'string', required: true });
+    expect(component.slots).toEqual([]);
+    expect(component.sourceCandidates?.map((candidate) => candidate.name)).toEqual(['children', 'label']);
+  },
+);
+
+it.each(['any', 'unknown'])('preserves an unresolved callback domain regardless of helper spelling: %s', (domain) => {
+  for (const helper of ['forwardRef', 'acceptCallable']) {
+    const project = new Project({ useInMemoryFileSystem: true });
+    const file = project.createSourceFile(
+      'Example.tsx',
+      `
+      function ${helper}<Ignored, Domain>(fn: (input: ${domain}) => unknown) { return fn; }
+      export const Example = ${helper}<unknown, { fabricated: string }>((input) => <div />);
+    `,
+    );
+    const parameter = file.getFirstDescendantByKindOrThrow(SyntaxKind.ArrowFunction).getParameters()[0]!;
+    expect(parameter.getType().getText()).toBe(domain);
+    const resolved = resolvePropsType(parameter);
+    expect(resolved.type.getText()).toBe(domain);
+    expect(resolved.type.getProperties()).toEqual([]);
+    expect(resolved.typeNode).toBe(parameter);
+  }
+});
+
+it.each(['forwardRef', 'acceptCallable'])(
+  'retains the actual compiler-contextual generic callback contract for %s',
+  (helper) => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    const file = project.createSourceFile(
+      'Example.tsx',
+      `
+      function ${helper}<Domain, Ignored>(fn: (input: Domain) => unknown) { return fn; }
+      export const Example = ${helper}<{ label: string; children?: boolean }, { fabricated: number }>(
+        (input) => <div>{input.label}</div>,
+      );
+    `,
+    );
+    const parameter = file.getFirstDescendantByKindOrThrow(SyntaxKind.ArrowFunction).getParameters()[0]!;
+    const resolved = resolvePropsType(parameter);
+    expect(resolved.type.getProperties().map((property) => property.getName())).toEqual(['label', 'children']);
+    expect(resolved.type.getProperty('label')?.getTypeAtLocation(parameter).getText()).toBe('string');
+    expect(resolved.typeNode).toBe(parameter);
+  },
+);
+
+it('retains observed bindings without inventing an unused forwardRef generic domain', async () => {
+  const { path } = fixture(`
+    function forwardRef<Ignored, Domain>(fn: (input: any) => unknown) { return fn; }
+    export const Example = forwardRef<unknown, { fabricated: string }>(
+      ({ observed = 'initial' }) => <div>{observed}</div>,
+    );
+  `);
+  for (const extract of [extractReactComponents, adapterReact]) {
+    const component = (await extract([path])).components[0]!;
+    expect(component.props.map((prop) => prop.name)).toEqual(['observed']);
+    expect(component.props[0]).toMatchObject({ required: false, defaultValue: 'initial' });
+    expect(component.sourceCandidates?.map((candidate) => candidate.name)).toEqual(['observed']);
+    expect(component.sourceCandidates?.[0]?.facts?.sourceDefault?.expression).toBe("'initial'");
+    expect(component.slots).toEqual([]);
+  }
+});
+
+it('extracts actual compiler-contextual forwardRef inputs through both entry points', async () => {
+  const { path } = fixture(`
+    function forwardRef<Domain, Ignored>(fn: (input: Domain) => unknown) { return fn; }
+    export const Example = forwardRef<{ label: string; children?: boolean }, { fabricated: number }>(
+      (input) => <div>{input.label}</div>,
+    );
+  `);
+  for (const extract of [extractReactComponents, adapterReact]) {
+    const component = (await extract([path])).components[0]!;
+    expect(component.props.map((prop) => prop.name)).toEqual(['children', 'label']);
+    expect(component.sourceCandidates?.map((candidate) => candidate.name)).toEqual(['children', 'label']);
+    expect(component.props[1]).toMatchObject({ type: 'string', required: true });
+    expect(component.slots).toEqual([]);
+  }
+});

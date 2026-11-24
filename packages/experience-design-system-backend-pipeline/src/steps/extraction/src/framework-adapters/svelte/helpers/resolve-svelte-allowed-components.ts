@@ -1,5 +1,5 @@
 import type { RawComponentDefinition, RawSlotDefinition } from '../../../types/component.js';
-import { extractAllowedComponentsFromTypeText } from '../../react/slot-allowed-components.js';
+import { extractAllowedComponentsFromTypeText } from '../../../helpers/evidence/collect-allowed-component-names.js';
 import { buildComponentLookupMaps } from '../../shared/helpers/build-component-lookup-maps.js';
 
 export type RawSlotDefinitionInternal = RawSlotDefinition & {
