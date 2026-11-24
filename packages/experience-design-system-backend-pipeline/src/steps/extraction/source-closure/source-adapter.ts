@@ -17,6 +17,7 @@ import {
   type SourceClosureNode,
   type SourceObservationFact,
 } from './source-evidence.js';
+import { compareCodeUnits } from './compare.js';
 
 type LocalSource = {
   source: SourceClosureNode;
@@ -109,7 +110,7 @@ export function collectSourceClosure(
     }
     local.source.observationIds.sort();
     local.source.ends = [...new Map(local.source.ends.map((end) => [JSON.stringify(end), end])).values()].sort((a, b) =>
-      JSON.stringify(a).localeCompare(JSON.stringify(b)),
+      compareCodeUnits(JSON.stringify(a), JSON.stringify(b)),
     );
   }
   const reads: SourceClosureEvidence['reads'] = [];
@@ -149,7 +150,7 @@ export function collectSourceClosure(
     nodes,
     groups,
     summaries: [],
-    reads: reads.sort((a, b) => a.nodeId.localeCompare(b.nodeId)),
+    reads: reads.sort((a, b) => compareCodeUnits(a.nodeId, b.nodeId)),
     omissions: collection.omissions.map((item) => ({ ...item })),
     maxIterations,
   };
@@ -191,7 +192,7 @@ export function collectSourceClosure(
               facts.set(id, mergeFact(facts.get(id), next));
             }
           }
-          return Object.fromEntries([...facts].sort(([a], [b]) => a.localeCompare(b)));
+          return Object.fromEntries([...facts].sort(([a], [b]) => compareCodeUnits(a, b)));
         },
       },
       options,

@@ -4,6 +4,7 @@ import type { SourceObservationContext, SourceSymbolEvidence } from '../types/co
 import type { SourceClosureFact } from '../../source-closure/source-evidence.js';
 import { sourceClosureIdentity } from '../../source-closure/source-evidence.js';
 import { deriveClosureFact } from '../../source-closure/evidence.js';
+import { compareCodeUnits } from '../../source-closure/compare.js';
 
 const channels = [
   'renderables',
@@ -164,7 +165,7 @@ export function projectClosureFacts(facts: ComponentFacts): ClosureFactProjectio
         ? -1
         : right.nodeId === closure.rootId
           ? 1
-          : left.nodeId.localeCompare(right.nodeId),
+          : compareCodeUnits(left.nodeId, right.nodeId),
   );
   projection.summaries = summaries.map((summary) => ({
     nodeId: summary.nodeId,

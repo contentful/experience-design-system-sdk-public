@@ -2,6 +2,7 @@ import ts from 'typescript';
 import type { SourceCallerValue, SourceCompilerReference, SourceReferenceIndex } from '../types/source-references.js';
 import { isWithinSourceBoundary, SourceObservationReader } from './source-observation-reader.js';
 import { scanReferenceMutations } from './reference-mutation-scan.js';
+import { compareCodeUnits } from '../../source-closure/compare.js';
 
 type Conditions = SourceCompilerReference['conditions'];
 type Target = SourceCompilerReference['targets'][number];
@@ -74,7 +75,7 @@ export function collectSourceReferences(
         (!reader.collection.repositoryRoot ||
           isWithinSourceBoundary(reader.collection.repositoryRoot, reader.location(file).canonicalPath!)),
     )
-    .sort((a, b) => a.fileName.localeCompare(b.fileName));
+    .sort((a, b) => compareCodeUnits(a.fileName, b.fileName));
   const admittedFiles = files.slice(0, index.limits.maxFiles);
   const nodesPerFile = Math.min(
     reader.collection.limits.maxNodes,
@@ -556,9 +557,9 @@ export function collectSourceReferences(
   }
   index.references.sort(
     (a, b) =>
-      a.location.canonicalPath!.localeCompare(b.location.canonicalPath!) ||
+      compareCodeUnits(a.location.canonicalPath!, b.location.canonicalPath!) ||
       a.location.startOffset! - b.location.startOffset! ||
-      a.kind.localeCompare(b.kind),
+      compareCodeUnits(a.kind, b.kind),
   );
   index.used.references = index.references.length;
   for (const [name, symbol] of declared) {
@@ -623,9 +624,9 @@ export function collectSourceReferences(
       }
     }
     summary.reasons = [...new Set([...summary.reasons, 'incoming-caller-coverage-open'])].sort();
-    summary.components.sort((a, b) => a.declarationId.localeCompare(b.declarationId));
+    summary.components.sort((a, b) => compareCodeUnits(a.declarationId, b.declarationId));
     index.summaries.push(summary);
   }
-  index.summaries.sort((a, b) => a.inputName.localeCompare(b.inputName));
+  index.summaries.sort((a, b) => compareCodeUnits(a.inputName, b.inputName));
   return index;
 }

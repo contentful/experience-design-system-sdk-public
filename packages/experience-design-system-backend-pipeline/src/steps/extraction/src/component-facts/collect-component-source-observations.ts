@@ -15,6 +15,7 @@ import { resolve } from 'node:path';
 import { collectInputOutput } from './collect-input-output.js';
 import { collectSourceReferences } from './collect-source-references.js';
 import { sourceLimit } from '../../source-evidence/plain-validation.js';
+import { compareCodeUnits } from '../../source-closure/compare.js';
 
 export const DEFAULT_COMPONENT_OBSERVATION_LIMITS: Readonly<ComponentObservationLimits> = Object.freeze({
   maxNodes: 4096,
@@ -515,15 +516,15 @@ export function collectComponentSourceObservations(
   }));
   collection.observations.sort(
     (a, b) =>
-      (a.location.canonicalPath ?? '').localeCompare(b.location.canonicalPath ?? '') ||
+      compareCodeUnits(a.location.canonicalPath ?? '', b.location.canonicalPath ?? '') ||
       (a.location.startOffset ?? 0) - (b.location.startOffset ?? 0) ||
-      a.kind.localeCompare(b.kind),
+      compareCodeUnits(a.kind, b.kind),
   );
   collection.omissions.sort(
     (a, b) =>
-      (a.location?.canonicalPath ?? '').localeCompare(b.location?.canonicalPath ?? '') ||
+      compareCodeUnits(a.location?.canonicalPath ?? '', b.location?.canonicalPath ?? '') ||
       (a.location?.startOffset ?? 0) - (b.location?.startOffset ?? 0) ||
-      a.reason.localeCompare(b.reason),
+      compareCodeUnits(a.reason, b.reason),
   );
   collection.fieldSemantics = profileImportSync('compiler.observations.field-semantics', () =>
     collectFieldSemantics(node, reader, options.signal),

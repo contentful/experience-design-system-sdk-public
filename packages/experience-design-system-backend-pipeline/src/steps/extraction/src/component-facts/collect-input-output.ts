@@ -10,6 +10,7 @@ import {
 import { SourceObservationReader, isWithinSourceBoundary, sourceRealPath } from './source-observation-reader.js';
 import { SourceValueBindings } from './source-value-bindings.js';
 import { readIntrinsicChildGrammar } from './intrinsic-child-grammar.js';
+import { compareCodeUnits } from '../../source-closure/compare.js';
 
 type Callable = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration;
 const callable = (node: ts.Node): node is Callable =>
@@ -155,7 +156,7 @@ export function collectInputOutput(
     }
     bind(rootParameter, { ...join([...fields.values()]), fields }, initial);
   }
-  evidence.inputs.sort((a, b) => a.name.localeCompare(b.name));
+  evidence.inputs.sort((a, b) => compareCodeUnits(a.name, b.name));
   function admit(site: ts.Node, context: Context): boolean {
     evidence.used.maxDepth = Math.max(evidence.used.maxDepth, context.depth);
     if (signal?.aborted) {
