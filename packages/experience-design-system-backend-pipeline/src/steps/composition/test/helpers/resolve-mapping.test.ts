@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { resolveMapping } from '../../src/helpers/edges/resolve-mapping.js';
 import type { RawComponentDefinition } from '../../../extraction/src/types/component.js';
 
-it('retains declarations in both slots and structural contradictions without narrowing an open slot', async () => {
+it('retains declarations in both slots and structural contradictions, promoting only the structural claim', async () => {
   const components: RawComponentDefinition[] = [
     {
       name: 'Layout',
@@ -20,7 +20,12 @@ it('retains declarations in both slots and structural contradictions without nar
   ];
   const extraEdges = [{ parent: 'Layout', child: 'Card', slot: 'header', provenance: 'manifest' as const }];
   const result = await resolveMapping({ components, extraEdges });
-  expect(result.components).toEqual(components);
+  expect(result.components[0]!.slots).toEqual([
+    components[0]!.slots[0],
+    components[0]!.slots[1],
+    { ...components[0]!.slots[2], allowedComponents: ['Card'] },
+  ]);
+  expect(result.components.slice(1)).toEqual(components.slice(1));
   expect(result.sourceComposition.claims).toHaveLength(4);
   expect(result.sourceComposition.claims.filter((claim) => claim.edge.child === 'Button')).toHaveLength(2);
   expect(result.sourceComposition.conflicts).toHaveLength(2);
