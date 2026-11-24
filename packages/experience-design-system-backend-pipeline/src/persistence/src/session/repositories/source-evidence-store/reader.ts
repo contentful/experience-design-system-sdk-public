@@ -1,0 +1,663 @@
+import { observeGenerationMemoryBound } from '../../../../../memory/generation-memory-mode.js';
+import { readSourceValidationReceipt, writeSourceValidationReceipt } from './validation-receipt.js';
+import { BoundedResidentCache } from '../../../../../memory/bounded-resident-cache.js';
+import type { DatabaseSync } from 'node:sqlite';
+import { dirname, join, resolve } from 'node:path';
+import type { SourceEvidenceHandle } from '../db.js';
+import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
+import type { SourceFactLocation } from '../../../../../steps/extraction/src/candidates/types.js';
+import { canonicalSourceFactPath } from '../../../../../steps/extraction/src/candidates/bind-source-candidates.js';
+import { ExactSourceCodec, recordId } from './exact-codec.js';
+import {
+  requiredField,
+  SourceCatalog,
+  catalogKey,
+  catalogString,
+  type CapturedInputInventoryProof,
+} from './catalog.js';
+import type { CapturedFileHandle, CapturedPage, CapturedSourceDescriptor, CapturedSourceHandle } from './types.js';
+import { SOURCE_PAGE_BYTES } from './types.js';
+import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
+
+export function capturedStorageDirectory(db: DatabaseSync, configured?: string): string {
+  if (configured) return resolve(configured);
+  const row = db
+    .prepare('PRAGMA database_list')
+    .all()
+    .find((entry) => entry.name === 'main');
+  if (!row || typeof row.file !== 'string' || !row.file) throw new Error('Explicit source storage directory required');
+  return join(dirname(row.file), 'captured-source-records');
+}
+export function capturedStorePath(db: DatabaseSync, storeId: string, configured?: string): string {
+  if (!/^[a-f0-9-]{36}$/.test(storeId)) throw new Error('Invalid captured source store identity');
+  return join(capturedStorageDirectory(db, configured), storeId);
+}
+function limits(offset: number, limit: number): void {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+    throw new Error('Invalid captured source page bounds');
+}
+export type CapturedSourceTextPage = CapturedPage<{
+  rangeOrdinal: number;
+  startLine: number;
+  endLine: number;
+  codeUnitOffset: number | null;
+  text: string;
+}>;
+
+export class CapturedSourceReader {
+  readonly handle: Readonly<CapturedSourceHandle>;
+  readonly codec: ExactSourceCodec;
+  readonly capture: EvidenceValue;
+  readonly observations: EvidenceValue;
+  private readonly catalog: SourceCatalog;
+  private readonly physicalProof: string;
+  private closed = false;
+  private readonly catalogStatements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+  private sourceCheckStatement?: ReturnType<DatabaseSync['prepare']>;
+  private snapshotDepth = 0;
+  private readonly signal?: AbortSignal;
+  private readonly locationBindings = new BoundedResidentCache<Pick<SourceFactLocation, 'fileId' | 'binding'>>({
+    maxBytes: 512 * 1024,
+    maxEntries: 4096,
+    idleMs: 60000,
+  });
+  constructor(
+    private readonly db: DatabaseSync,
+    descriptor: CapturedSourceDescriptor,
+    options: { storageDirectory?: string; signal?: AbortSignal; persistValidation?: boolean } = {},
+  ) {
+    this.signal = options.signal;
+    this.handle = Object.freeze({ ...descriptor.handle });
+    this.codec = new ExactSourceCodec(
+      capturedStorePath(db, this.handle.storeId, options.storageDirectory),
+      options.signal,
+    );
+    try {
+      const physicalProof = this.codec.physicalIdentity();
+      const receipt = readSourceValidationReceipt(db, descriptor);
+      if (receipt && receipt.physicalIdentity !== physicalProof)
+        throw new Error('Changed captured source physical identity');
+      const root = { ref: this.handle.rootRecordId };
+      this.codec.validateManifest(this.handle.rootRecordId);
+      if (!receipt && this.codec.digest(root) !== this.handle.digest)
+        throw new Error('Changed logical source envelope');
+      for (const [key, expected] of Object.entries({
+        schemaVersion: 1,
+        envelopeId: this.handle.envelopeId,
+        sessionId: this.handle.sessionId,
+        extractionStepId: this.handle.extractionStepId,
+        revision: 'source-evidence-v1',
+        readiness: 'ready',
+      })) {
+        const value = requiredField(this.codec, root, key);
+        if (this.codec.materialize(value) !== expected) throw new Error('Invalid logical source envelope identity');
+      }
+      this.capture = requiredField(this.codec, root, 'capture');
+      this.observations = requiredField(this.codec, root, 'observations');
+      const coverage = this.codec.materialize(requiredField(this.codec, this.capture, 'coverage'));
+      if (
+        coverage !== this.handle.coverage ||
+        !['partial', 'unavailable', 'complete-within-declared-bound'].includes(String(coverage))
+      )
+        throw new Error('Invalid source coverage');
+      const directory = capturedStorePath(db, this.handle.storeId, options.storageDirectory);
+      const catalog = this.codec.withStableCache(
+        () =>
+          new SourceCatalog(
+            this.codec,
+            this.capture,
+            this.observations,
+            root,
+            receipt ? { directory, identity: receipt.catalogIdentity } : undefined,
+          ),
+      );
+      if (!receipt && options.persistValidation) {
+        try {
+          if (this.codec.physicalIdentity() !== physicalProof)
+            throw new Error('Changed captured source physical identity');
+          const identity = catalog.seal(directory);
+          writeSourceValidationReceipt(db, descriptor, { physicalIdentity: physicalProof, catalogIdentity: identity });
+          this.catalog = new SourceCatalog(this.codec, this.capture, this.observations, root, { directory, identity });
+        } finally {
+          catalog.close();
+        }
+      } else this.catalog = catalog;
+      if (this.codec.physicalIdentity() !== physicalProof) {
+        this.catalog.close();
+        throw new Error('Changed captured source physical identity');
+      }
+      if (receipt) countPreparation('verificationReuses');
+      this.physicalProof = physicalProof;
+    } catch (error) {
+      this.codec.close();
+      throw error;
+    }
+  }
+  assertCurrent(): void {
+    countPreparation('authorityChecks');
+    if (this.closed) throw new Error('Captured source reader is closed');
+    this.signal?.throwIfAborted();
+    if (this.snapshotDepth > 0) return;
+    countPreparation('sourceBoundaryChecks');
+    const statement = (this.sourceCheckStatement ??= this.db.prepare(
+      `SELECT e.digest,r.descriptor_json,r.current,s.status,s.command,s.session_id
+      FROM session_source_envelopes e JOIN session_captured_source_roots r ON r.envelope_id=e.envelope_id
+      JOIN steps s ON s.id=e.step_id WHERE e.envelope_id=? AND e.session_id=? AND e.step_id=?`,
+    ));
+    const row = statement.get(this.handle.envelopeId, this.handle.sessionId, this.handle.extractionStepId);
+    if (
+      !row ||
+      row.digest !== this.handle.digest ||
+      row.current !== 1 ||
+      row.status !== 'complete' ||
+      row.command !== 'analyze extract' ||
+      row.session_id !== this.handle.sessionId
+    )
+      throw new Error('Stale captured source authority');
+    const descriptor = JSON.parse(String(row.descriptor_json)) as CapturedSourceDescriptor;
+    if (JSON.stringify(descriptor.handle) !== JSON.stringify(this.handle))
+      throw new Error('Stale captured source authority');
+    this.catalog.assertUnchanged();
+    if (this.codec.physicalIdentity() !== this.physicalProof)
+      throw new Error('Changed captured source physical identity');
+  }
+  withStableSnapshot<T>(read: () => T): T {
+    this.assertCurrent();
+    this.snapshotDepth++;
+    let complete = false;
+    try {
+      const result = this.codec.withStableCache(read);
+      complete = true;
+      return result;
+    } finally {
+      this.snapshotDepth--;
+      if (complete) this.assertCurrent();
+    }
+  }
+  private currentResult<T>(value: T): T {
+    this.assertCurrent();
+    return value;
+  }
+  private catalogStatement(sql: string): ReturnType<DatabaseSync['prepare']> {
+    const existing = this.catalogStatements.get(sql);
+    if (existing) return existing;
+    if (this.catalogStatements.size >= 24) throw new Error('Captured source statement capability exceeded');
+    const statement = this.catalog.db.prepare(sql);
+    this.catalogStatements.set(sql, statement);
+    return statement;
+  }
+  inputInventoryProof(): CapturedInputInventoryProof {
+    this.assertCurrent();
+    return this.currentResult(this.catalog.inputInventoryProof());
+  }
+  assertComplete(): void {
+    this.assertCurrent();
+  }
+  private pageFilesWhere(
+    where: string,
+    bindings: Array<string | number>,
+    offset: number,
+    limit: number,
+  ): CapturedPage<CapturedFileHandle> {
+    this.assertCurrent();
+    limits(offset, limit);
+    const total = Number(this.catalogStatement(`SELECT count(*) AS n FROM files f ${where}`).get(...bindings)!.n);
+    const entries: CapturedFileHandle[] = [];
+    let bytes = 0;
+    for (const row of this.catalogStatement(
+      `SELECT f.* FROM files f ${where} ORDER BY f.ordinal LIMIT ? OFFSET ?`,
+    ).iterate(...bindings, limit, offset)) {
+      const file = this.catalog.file(row);
+      const size = Buffer.byteLength(JSON.stringify(file));
+      if (
+        size > SOURCE_PAGE_BYTES - 4096 &&
+        !observeGenerationMemoryBound({
+          bound: 'transport-bytes',
+          scope: 'result',
+          operation: 'captured-source-page',
+          observedBytes: size,
+          limitBytes: SOURCE_PAGE_BYTES - 4096,
+        })
+      )
+        throw new Error('Captured file metadata exceeds page budget');
+      if (bytes + size > SOURCE_PAGE_BYTES - 4096 && entries.length > 0) break;
+      entries.push(file);
+      bytes += size;
+    }
+    return this.currentResult({
+      entries,
+      offset,
+      total,
+      nextOffset: offset + entries.length < total ? offset + entries.length : null,
+    });
+  }
+  pageFiles(offset = 0, limit = 20): CapturedPage<CapturedFileHandle> {
+    return this.pageFilesWhere('', [], offset, limit);
+  }
+  readOwner(componentId: string, offset = 0, limit = 20): CapturedPage<CapturedFileHandle> {
+    return this.pageFilesWhere(
+      'WHERE EXISTS(SELECT 1 FROM owner_refs o WHERE o.file_ordinal=f.ordinal AND o.owner=?)',
+      [catalogKey(componentId)],
+      offset,
+      limit,
+    );
+  }
+  selectedFiles(componentIds?: readonly string[], offset = 0, limit = 20): CapturedPage<CapturedFileHandle> {
+    this.assertCurrent();
+    this.catalog.selectOwners(componentIds);
+    return this.pageFilesWhere('WHERE EXISTS(SELECT 1 FROM selected s WHERE s.file_id=f.file_id)', [], offset, limit);
+  }
+  fileById(fileId: string): CapturedFileHandle | undefined {
+    this.assertCurrent();
+    const row = this.catalogStatement('SELECT * FROM files WHERE file_id=? ORDER BY ordinal LIMIT 1').get(
+      catalogKey(fileId),
+    );
+    return this.currentResult(row ? this.catalog.file(row) : undefined);
+  }
+  firstFileByPath(path: string): CapturedFileHandle | undefined {
+    this.assertCurrent();
+    const row = this.catalogStatement('SELECT * FROM files WHERE canonical_path=? ORDER BY ordinal LIMIT 1').get(
+      catalogKey(canonicalSourceFactPath(path)),
+    );
+    return this.currentResult(row ? this.catalog.file(row) : undefined);
+  }
+  firstFileByExactAlias(
+    path: string,
+    field: 'canonicalPath' | 'displayPath' = 'canonicalPath',
+  ): CapturedFileHandle | undefined {
+    this.assertCurrent();
+    const column = field === 'canonicalPath' ? 'canonical_path' : 'display_path';
+    const row = this.catalogStatement(`SELECT * FROM files WHERE ${column}=? ORDER BY ordinal LIMIT 1`).get(
+      catalogKey(path),
+    );
+    return this.currentResult(row ? this.catalog.file(row) : undefined);
+  }
+  ownerFile(componentId: string, sourcePath?: string): CapturedFileHandle | undefined {
+    this.assertCurrent();
+    for (const roles of [['definition'], ['binding', 'supplied-source']]) {
+      const row = this.catalogStatement(
+        `SELECT f.* FROM files f JOIN owners o ON o.file_ordinal=f.ordinal
+        WHERE o.owner=? AND o.role IN (${roles.map(() => '?').join(',')}) ORDER BY f.ordinal LIMIT 1`,
+      ).get(catalogKey(componentId), ...roles.map(catalogKey));
+      if (row) return this.currentResult(this.catalog.file(row));
+    }
+    if (sourcePath === undefined) return this.currentResult(undefined);
+    const row = this.catalogStatement(
+      'SELECT * FROM files WHERE canonical_path=? OR display_path=? ORDER BY ordinal LIMIT 1',
+    ).get(catalogKey(sourcePath), catalogKey(sourcePath));
+    return this.currentResult(row ? this.catalog.file(row) : undefined);
+  }
+  candidateDigest(componentId: string): string | undefined {
+    this.assertCurrent();
+    const candidates = this.codec.field({ ref: this.handle.rootRecordId }, 'candidateDigests');
+    if (candidates === undefined) return this.currentResult(undefined);
+    const digest = this.codec.field(candidates, componentId);
+    if (digest === undefined) return this.currentResult(undefined);
+    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid owner candidate digest');
+    return this.currentResult(digest);
+  }
+  outgoing(
+    fileId: string,
+    offset = 0,
+    limit = 20,
+  ): CapturedPage<{ ordinal: number; recordId: string; targetFileId: string | null }> {
+    this.assertCurrent();
+    limits(offset, limit);
+    const total = Number(
+      this.catalogStatement('SELECT count(*) AS n FROM edges WHERE from_id=?').get(catalogKey(fileId))!.n,
+    );
+    const entries: Array<{ ordinal: number; recordId: string; targetFileId: string | null }> = [];
+    let bytes = 0;
+    for (const row of this.catalogStatement(
+      'SELECT * FROM edges WHERE from_id=? ORDER BY ordinal LIMIT ? OFFSET ?',
+    ).iterate(catalogKey(fileId), limit, offset)) {
+      const entry = {
+        ordinal: Number(row.ordinal),
+        recordId: String(row.record_id),
+        targetFileId: row.target_id === null ? null : catalogString(row.target_id),
+      };
+      const size = Buffer.byteLength(JSON.stringify(entry));
+      if (
+        size > SOURCE_PAGE_BYTES - 4096 &&
+        !observeGenerationMemoryBound({
+          bound: 'transport-bytes',
+          scope: 'result',
+          operation: 'captured-source-page',
+          observedBytes: size,
+          limitBytes: SOURCE_PAGE_BYTES - 4096,
+        })
+      )
+        throw new Error('Captured edge metadata exceeds page budget');
+      if (bytes + size > SOURCE_PAGE_BYTES - 4096 && entries.length > 0) break;
+      entries.push(entry);
+      bytes += size;
+    }
+    return this.currentResult({
+      entries,
+      offset,
+      total,
+      nextOffset: offset + entries.length < total ? offset + entries.length : null,
+    });
+  }
+  compilerContext(contextId: string): EvidenceValue | undefined {
+    this.assertCurrent();
+    const row = this.catalogStatement('SELECT record_id FROM contexts WHERE context_id=? ORDER BY ordinal LIMIT 1').get(
+      catalogKey(contextId),
+    );
+    return this.currentResult(row ? { ref: String(row.record_id) } : undefined);
+  }
+  referenceLocations(offset = 0, limit = 20): CapturedPage<SourceFactLocation> {
+    this.assertCurrent();
+    limits(offset, limit);
+    const total = Number(this.catalogStatement('SELECT count(*) AS n FROM reference_locations').get()!.n);
+    const entries: SourceFactLocation[] = [];
+    let bytes = 0;
+    for (const row of this.catalogStatement(
+      'SELECT payload_json FROM reference_locations ORDER BY ordinal LIMIT ? OFFSET ?',
+    ).iterate(limit, offset)) {
+      const size = Buffer.byteLength(String(row.payload_json));
+      if (
+        size > SOURCE_PAGE_BYTES - 4096 &&
+        !observeGenerationMemoryBound({
+          bound: 'transport-bytes',
+          scope: 'result',
+          operation: 'captured-source-page',
+          observedBytes: size,
+          limitBytes: SOURCE_PAGE_BYTES - 4096,
+        })
+      )
+        throw new Error('Captured reference location exceeds page budget');
+      if (bytes + size > SOURCE_PAGE_BYTES - 4096 && entries.length > 0) break;
+      entries.push(JSON.parse(String(row.payload_json)) as SourceFactLocation);
+      bytes += size;
+    }
+    return this.currentResult({
+      entries,
+      offset,
+      total,
+      nextOffset: offset + entries.length < total ? offset + entries.length : null,
+    });
+  }
+  section(value: EvidenceValue, offset = 0, limit = 20) {
+    this.assertCurrent();
+    limits(offset, limit);
+    this.catalog.assertRecord(value);
+    const descriptor = this.codec.descriptor(value);
+    const entries: Array<{ key: string; value: EvidenceValue }> = [];
+    let total = 0,
+      bytes = 0,
+      full = false;
+    for (const entry of this.codec.entries(value)) {
+      const ordinal = total++;
+      if (ordinal < offset || entries.length >= limit || full) continue;
+      const size = Buffer.byteLength(JSON.stringify(entry));
+      if (
+        size > SOURCE_PAGE_BYTES - 4096 &&
+        !observeGenerationMemoryBound({
+          bound: 'transport-bytes',
+          scope: 'result',
+          operation: 'captured-source-page',
+          observedBytes: size,
+          limitBytes: SOURCE_PAGE_BYTES - 4096,
+        })
+      )
+        throw new Error('Captured source entry exceeds page budget');
+      if (bytes + size > SOURCE_PAGE_BYTES - 4096 && entries.length > 0) {
+        full = true;
+        continue;
+      }
+      entries.push(entry);
+      bytes += size;
+    }
+    return this.currentResult({
+      recordId: recordId(value),
+      kind: descriptor.kind,
+      entries,
+      total,
+      offset,
+      nextOffset: offset + entries.length < total ? offset + entries.length : null,
+      complete: offset === 0 && entries.length === total,
+    });
+  }
+  describeRecord(id: string) {
+    this.assertCurrent();
+    const value = { ref: id };
+    this.catalog.assertRecord(value);
+    return this.currentResult({ ...this.codec.descriptor(value), recordId: id });
+  }
+  readBoundedRecord(value: EvidenceValue, maximumBytes?: number): unknown {
+    this.assertCurrent();
+    this.catalog.assertRecord(value);
+    return this.currentResult(this.codec.materialize(value, maximumBytes));
+  }
+  readObservationPage(section: string, offset = 0, limit = 20) {
+    this.assertCurrent();
+    return this.section(requiredField(this.codec, this.observations, section), offset, limit);
+  }
+  private fileRoot(file: CapturedFileHandle): EvidenceValue {
+    const row = this.catalogStatement('SELECT * FROM files WHERE ordinal=?').get(file.ordinal);
+    if (!row || JSON.stringify(this.catalog.file(row)) !== JSON.stringify(file))
+      throw new Error('Unadmitted captured file handle');
+    return { ref: file.recordId };
+  }
+  private *textChunks(text: EvidenceValue): Generator<string> {
+    if (typeof text === 'string') {
+      yield text;
+      return;
+    }
+    if (this.codec.descriptor(text).kind !== 'text') throw new Error('Invalid captured text record');
+    for (const entry of this.codec.entries(text)) yield String(entry.value);
+  }
+  private *ranges(file: CapturedFileHandle) {
+    const captured = requiredField(this.codec, this.fileRoot(file), 'captured');
+    if (file.kind === 'full')
+      yield { ordinal: 0, startLine: 1, endLine: null, text: requiredField(this.codec, captured, 'text') };
+    else if (file.kind === 'excerpts')
+      for (const entry of this.codec.entries(requiredField(this.codec, captured, 'ranges')))
+        yield {
+          ordinal: Number(entry.key),
+          startLine: Number(this.codec.materialize(requiredField(this.codec, entry.value, 'startLine'))),
+          endLine: Number(this.codec.materialize(requiredField(this.codec, entry.value, 'endLine'))),
+          text: requiredField(this.codec, entry.value, 'text'),
+        };
+  }
+  readFileChunks(file: CapturedFileHandle, offset = 0, limit = 20): CapturedSourceTextPage {
+    this.assertCurrent();
+    limits(offset, limit);
+    const entries: CapturedSourceTextPage['entries'] = [];
+    let total = 0,
+      bytes = 0,
+      full = false;
+    let scannedUnits = 0;
+    for (const range of this.ranges(file)) {
+      let units = 0,
+        line = range.startLine;
+      for (const original of this.textChunks(range.text)) {
+        scannedUnits += original.length;
+        for (let start = 0; start < original.length || start === 0; start += 8192) {
+          const text = original.slice(start, start + 8192),
+            startLine = line;
+          for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) line++;
+          const entry = {
+            rangeOrdinal: range.ordinal,
+            startLine,
+            endLine: line,
+            codeUnitOffset: file.kind === 'full' ? units : null,
+            text,
+          };
+          const ordinal = total++,
+            size = Buffer.byteLength(JSON.stringify(entry));
+          if (ordinal >= offset && entries.length < limit && !full) {
+            if (bytes + size > SOURCE_PAGE_BYTES - 4096) full = true;
+            else {
+              entries.push(entry);
+              bytes += size;
+            }
+          }
+          units += text.length;
+          if (original.length === 0) break;
+        }
+      }
+    }
+    this.codec.access?.fileScan(file.fileId, file.displayPath, scannedUnits);
+    return this.currentResult({
+      entries,
+      offset,
+      total,
+      nextOffset: offset + entries.length < total ? offset + entries.length : null,
+    });
+  }
+  fullFileBounds(file: CapturedFileHandle): { full: boolean; lines: number; codeUnits: number } {
+    this.assertCurrent();
+    this.fileRoot(file);
+    if (file.kind !== 'full') return this.currentResult({ full: false, lines: 0, codeUnits: 0 });
+    const bounds = this.catalog.fullFileBounds(file.recordId);
+    if (bounds) return this.currentResult({ full: true, ...bounds });
+    let codeUnits = 0;
+    let lines = 1;
+    for (const range of this.ranges(file))
+      for (const text of this.textChunks(range.text)) {
+        codeUnits += text.length;
+        for (let offset = text.indexOf('\n'); offset !== -1; offset = text.indexOf('\n', offset + 1)) lines++;
+      }
+    this.codec.access?.fileScan(file.fileId, file.displayPath, codeUnits);
+    return this.currentResult({ full: true, lines, codeUnits });
+  }
+  private lineAtOffset(file: CapturedFileHandle, offset: number): number | undefined {
+    const saved = this.catalog.lineAtOffset(file.recordId, offset);
+    if (saved !== undefined) return saved;
+    let units = 0;
+    let line = 1;
+    for (const range of this.ranges(file))
+      for (const text of this.textChunks(range.text)) {
+        const boundary = Math.min(text.length, offset - units);
+        for (let index = 0; index < boundary; index++) if (text.charCodeAt(index) === 10) line++;
+        units += text.length;
+        if (offset <= units) return line;
+      }
+    return offset === units ? line : undefined;
+  }
+  bindLocation(location: SourceFactLocation): SourceFactLocation {
+    this.assertCurrent();
+    const file = location.canonicalPath ? this.firstFileByPath(location.canonicalPath) : undefined;
+    const key = JSON.stringify([
+      file?.ordinal ?? null,
+      location.canonicalPath,
+      location.textHash,
+      location.startOffset,
+      location.endOffset,
+      location.startLine,
+      location.endLine,
+    ]);
+    const saved = this.locationBindings.get(key);
+    if (file) this.codec.access?.fileBinding(file.fileId, file.displayPath, saved !== undefined);
+    if (saved) return this.currentResult({ ...location, ...saved });
+    let binding: SourceFactLocation['binding'] = 'unavailable';
+    if (file?.kind === 'full' && file.textHash && location.textHash) {
+      if (file.textHash !== location.textHash) binding = 'changed';
+      else {
+        const start = location.startOffset,
+          end = location.endOffset;
+        if (
+          start != null &&
+          end != null &&
+          Number.isSafeInteger(start) &&
+          Number.isSafeInteger(end) &&
+          start >= 0 &&
+          end >= start
+        ) {
+          const bounds = this.fullFileBounds(file);
+          if (
+            end <= bounds.codeUnits &&
+            this.lineAtOffset(file, start) === location.startLine &&
+            this.lineAtOffset(file, end) === location.endLine
+          )
+            binding = 'verified';
+        }
+      }
+    }
+    const proof = { fileId: file?.fileId ?? null, binding };
+    this.locationBindings.set(key, proof, key.length * 2 + (proof.fileId?.length ?? 0) * 2 + 256);
+    return this.currentResult({ ...location, ...proof });
+  }
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.locationBindings.clear();
+    this.catalogStatements.clear();
+    this.sourceCheckStatement = undefined;
+    try {
+      this.catalog.close();
+    } finally {
+      this.codec.close();
+    }
+  }
+  drain(): Promise<void> {
+    this.close();
+    return Promise.resolve();
+  }
+}
+
+export function openCapturedSource(
+  db: DatabaseSync,
+  sessionId: string,
+  expected?: Pick<SourceEvidenceHandle, 'envelopeId' | 'digest' | 'extractionStepId'>,
+  options: { storageDirectory?: string; signal?: AbortSignal; persistValidation?: boolean } = {},
+): { readiness: 'ready'; authority: CapturedSourceReader } | { readiness: 'unavailable'; reason: string } {
+  let authority: CapturedSourceReader | undefined;
+  try {
+    const step = expected
+      ? db
+          .prepare(`SELECT id,status FROM steps WHERE id=? AND session_id=? AND command='analyze extract'`)
+          .get(expected.extractionStepId, sessionId)
+      : db
+          .prepare(
+            `SELECT id,status FROM steps WHERE session_id=?
+      AND command='analyze extract' ORDER BY id DESC LIMIT 1`,
+          )
+          .get(sessionId);
+    if (!step || step.status !== 'complete')
+      return { readiness: 'unavailable', reason: 'completed-extraction-step-unavailable' };
+    const row = db
+      .prepare(
+        `SELECT envelope_id,session_id,step_id,digest FROM session_source_envelopes
+      WHERE session_id=? AND step_id=?`,
+      )
+      .get(sessionId, step.id);
+    if (!row) return { readiness: 'unavailable', reason: 'saved-source-envelope-unavailable' };
+    if (expected && (row.envelope_id !== expected.envelopeId || row.digest !== expected.digest))
+      return { readiness: 'unavailable', reason: 'completed-step-source-identity-mismatch' };
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_captured_source_roots'").get())
+      return { readiness: 'unavailable', reason: 'legacy-source-envelope-requires-admitted-expansion' };
+    const root = db
+      .prepare('SELECT descriptor_json,current FROM session_captured_source_roots WHERE envelope_id=?')
+      .get(row.envelope_id);
+    if (!root) return { readiness: 'unavailable', reason: 'legacy-source-envelope-requires-admitted-expansion' };
+    if (root.current !== 1) return { readiness: 'unavailable', reason: 'completed-step-source-identity-mismatch' };
+    const descriptor = JSON.parse(String(root.descriptor_json)) as CapturedSourceDescriptor;
+    if (descriptor.format !== 'captured-source-records')
+      return { readiness: 'unavailable', reason: 'saved-source-envelope-corrupt' };
+    if (
+      descriptor.version !== 1 ||
+      !descriptor.handle ||
+      descriptor.handle.storageVersion !== 1 ||
+      descriptor.handle.envelopeId !== row.envelope_id ||
+      descriptor.handle.digest !== row.digest ||
+      descriptor.handle.sessionId !== sessionId ||
+      descriptor.handle.extractionStepId !== step.id
+    )
+      return { readiness: 'unavailable', reason: 'saved-source-envelope-corrupt' };
+    countPreparation('sourceOpens');
+    authority = preparationOperation('source-open', () => new CapturedSourceReader(db, descriptor, options));
+    countPreparation('sourceOpenCompletions');
+    authority.assertCurrent();
+    return { readiness: 'ready', authority };
+  } catch (error) {
+    authority?.close();
+    options.signal?.throwIfAborted();
+    return {
+      readiness: 'unavailable',
+      reason: error instanceof Error ? error.message : 'saved-source-envelope-corrupt',
+    };
+  }
+}

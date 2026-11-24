@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import type { EvidenceRecordLocation } from './types.js';
 
-const RECORD_INDEX_FILE = 'record-index.sqlite';
+export const RECORD_INDEX_FILE = 'record-index.sqlite';
 
 export class EvidenceRecordIndex {
   private readonly db: DatabaseSync;

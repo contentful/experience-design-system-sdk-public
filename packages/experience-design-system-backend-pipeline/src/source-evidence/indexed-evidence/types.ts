@@ -9,3 +9,12 @@ export interface EvidenceRecordLocation {
   kind: EvidenceRecord['kind'];
   count: number;
 }
+export interface EvidenceEncodedPage {
+  recordId: string;
+  kind: EvidenceRecord['kind'];
+  total: number;
+  offset: number;
+  nextOffset: number | null;
+  complete: boolean;
+  entries: Array<{ key: string; value: EvidenceValue }>;
+}
