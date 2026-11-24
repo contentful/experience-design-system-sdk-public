@@ -1,6 +1,6 @@
 import type { ComponentExtractor } from '../../../types/component-extractor.js';
 import { extractAstroComponents } from '../../../framework-adapters/astro/extractor.js';
-import { extractReactComponents } from '../../../framework-adapters/react/extract-react-components.js';
+import { extractReactComponents } from '../../../framework-adapters/react/extractor.js';
 import { extractStencilComponents } from '../../../framework-adapters/stencil/extractor.js';
 import { extractSvelteComponents } from '../../../framework-adapters/svelte/extractor.js';
 import { extractVueTsxComponents } from '../../../framework-adapters/vue-tsx/extractor.js';

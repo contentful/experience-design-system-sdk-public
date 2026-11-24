@@ -1,10 +1,17 @@
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Project } from 'ts-morph';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { assembleComponentFacts } from '../../../../../src/steps/extraction/src/component-facts/assemble-component-facts.js';
 import { collectComponentSourceObservations } from '../../../../../src/steps/extraction/src/component-facts/collect-component-source-observations.js';
 import { bindSourceCandidatesToCapture } from '../../../../../src/steps/extraction/src/candidates/bind-source-candidates.js';
 import { COMPONENT_FACT_SCHEMA_VERSION } from '../../../../../src/steps/extraction/src/types/component-facts.js';
 import type { RawComponentDefinition } from '../../../../../src/steps/extraction/src/types/component.js';
+import { extractReactComponents } from '../../../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
+
+const directories: string[] = [];
+afterEach(() => directories.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true })));
 
 describe('component facts carrier', () => {
   it('exposes a neutral optional field-local assembly seam', () => {
@@ -34,6 +41,59 @@ describe('component facts carrier', () => {
     expect(result?.members).toHaveLength(1);
     expect(result?.nonStatic).toBeUndefined();
     expect(result?.schemaVersion).toBe(COMPONENT_FACT_SCHEMA_VERSION);
+  });
+
+  it('injects observations through both parameterful and parameterless public producers without changing ordinary fields', async () => {
+    const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'component-facts-')));
+    directories.push(directory);
+    const path = join(directory, 'Panel.tsx');
+    writeFileSync(
+      path,
+      `type Props = { label: 'short' | 'long'; count?: number };\nexport function Panel({ label = 'short', count = 0 }: Props) { return <div>{label}{count}</div>; }\nexport function Empty() { return <div/>; }`,
+    );
+    const baseline = await extractReactComponents([path]);
+    const calls: string[] = [];
+    const supplied = await extractReactComponents([path], undefined, {
+      componentFactCollectors: {
+        nonStatic: (context) => {
+          calls.push(context.name);
+          return [
+            {
+              kind: 'external-call',
+              name: 'readValue',
+              certainty: 'ambiguous',
+              location: context.declaration,
+              declaredIn: 'example.ts',
+              packageName: 'example-package',
+            },
+          ];
+        },
+      },
+    });
+    expect(calls.sort()).toEqual(['Empty', 'Panel']);
+    expect(
+      baseline.components.every((component) => component.componentFacts?.sourceObservations?.observations.length),
+    ).toBe(true);
+    for (const component of supplied.components) {
+      const { componentFacts, ...ordinary } = component;
+      const { componentFacts: _baselineFacts, ...baselineOrdinary } = baseline.components.find(
+        (candidate) => candidate.name === component.name,
+      )!;
+      expect(ordinary).toEqual(baselineOrdinary);
+      expect(componentFacts?.nonStatic?.[0]?.location).toMatchObject({
+        canonicalPath: path,
+        textHash: expect.any(String),
+        startOffset: expect.any(Number),
+        endOffset: expect.any(Number),
+        binding: 'unverified',
+      });
+    }
+    const panel = supplied.components.find((component) => component.name === 'Panel')!;
+    expect(panel.sourceCandidates?.find((candidate) => candidate.name === 'label')).toMatchObject({
+      declaredRequired: true,
+      sourceDefault: "'short'",
+      facts: { domain: { openness: 'closed' } },
+    });
   });
 
   it('binds every component location without mutating input or upgrading missing and changed source', () => {

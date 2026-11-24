@@ -1,11 +1,12 @@
-import {
-  IDENTIFIER,
-  REACT_ELEMENT_GENERIC,
-  SVELTE_SNIPPET_TUPLE,
-  type AllowedComponentsContext,
-} from '../shared/allowed-components-context.js';
+export interface AllowedComponentsContext {
+  propsToComponent: ReadonlyMap<string, string>;
+  componentNames: ReadonlySet<string>;
+}
 
-export type { AllowedComponentsContext };
+const REACT_ELEMENT_GENERIC = /(?:React\.)?ReactElement\s*<\s*([A-Za-z_$][\w$.]*)(?![\w$.])/g;
+
+const SVELTE_SNIPPET_TUPLE = /Snippet\s*<\s*\[([^\]]*)\]\s*>/g;
+const IDENTIFIER = /[A-Za-z_$][\w$.]*/g;
 
 export function extractAllowedComponentsFromTypeText(typeText: string, ctx: AllowedComponentsContext): string[] {
   const found = new Set<string>();
