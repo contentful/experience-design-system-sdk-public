@@ -47,7 +47,7 @@ it.each(['string', 'boolean', '() => string', '{ value: string }'])(
   },
 );
 
-it('retains a never-typed children input like a renamed equivalent input', async () => {
+it('drops a never-typed children input without guessing a slot', async () => {
   const { path } = fixture(`
     export function Example(props: { children: never; unusual: never }) {
       return <div />;
@@ -55,8 +55,7 @@ it('retains a never-typed children input like a renamed equivalent input', async
   `);
   for (const extract of [extractReactComponents, adapterReact]) {
     const component = (await extract([path])).components[0]!;
-    expect(component.props.map((prop) => prop.name)).toEqual(['children', 'unusual']);
-    expect(component.props[0]?.type).toBe(component.props[1]?.type);
+    expect(component.props.map((prop) => prop.name)).toEqual(['unusual']);
     expect(component.slots).toEqual([]);
   }
 });
