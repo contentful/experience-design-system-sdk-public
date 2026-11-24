@@ -59,17 +59,11 @@ process.stdin.on('end', () => {
 });
 
 function pickSkill(prompt) {
-  if (prompt.includes('"tool":"map_edge"')) return composeComponents;
   if (prompt.includes('select_component') && prompt.includes('reject_component')) return selectComponents;
   if (prompt.includes('map_token_prop')) return mapTokens;
   if (prompt.includes('classify_prop') && prompt.includes('classify_slot')) return generateComponents;
   if (prompt.includes('set_token') && prompt.includes('set_group')) return generateTokens;
   return undefined;
-}
-
-// Composition: only edges the files state outright may be emitted, and these components state none, so there are none.
-function composeComponents() {
-  note('compose');
 }
 
 // Selection: the components arrive as a JSON array in the prompt; every one of them renders visible UI, so all are kept.

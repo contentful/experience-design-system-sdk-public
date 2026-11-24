@@ -4,7 +4,7 @@ import type { CompositionEdge } from './interchange-schema.js';
 
 type ComponentRef = { name: string; sourcePath?: string };
 
-export function kebabToPascal(name: string): string {
+function kebabToPascal(name: string): string {
   return name
     .split('-')
     .filter(Boolean)
@@ -12,9 +12,8 @@ export function kebabToPascal(name: string): string {
     .join('');
 }
 
-export function collectManifestEdges(files: CandidateFile[], componentNames: ReadonlySet<string>): CompositionEdge[] {
+function collectManifestEdges(files: Iterable<CandidateFile>, componentNames: ReadonlySet<string>): CompositionEdge[] {
   const edges: CompositionEdge[] = [];
-  const seen = new Set<string>();
 
   for (const file of files) {
     if (!file.path.endsWith('manifest.json')) continue;
@@ -44,7 +43,7 @@ export function collectManifestEdges(files: CandidateFile[], componentNames: Rea
         : undefined;
     if (typeof propDefs !== 'object' || propDefs === null) continue;
 
-    for (const def of Object.values(propDefs as Record<string, unknown>)) {
+    for (const [slot, def] of Object.entries(propDefs as Record<string, unknown>)) {
       if (typeof def !== 'object' || def === null) continue;
       const defObj = def as Record<string, unknown>;
       if (defObj.type !== 'SLOT') continue;
@@ -55,10 +54,17 @@ export function collectManifestEdges(files: CandidateFile[], componentNames: Rea
         if (typeof rawChildName !== 'string') continue;
         const child = kebabToPascal(rawChildName);
         if (!componentNames.has(child) || child === parent) continue;
-        const key = `${parent}::${child}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        edges.push({ parent, child, provenance: 'manifest' });
+        edges.push({
+          parent,
+          child,
+          slot,
+          provenance: 'manifest',
+          source: {
+            path: file.path,
+            reference: `variantsMeta.componentPropertyDefinitions.${slot}`,
+            text: JSON.stringify(def),
+          },
+        });
       }
     }
   }
@@ -68,13 +74,12 @@ export function collectManifestEdges(files: CandidateFile[], componentNames: Rea
 const DOC_COMPOSITION_KEYWORDS = ['slot', 'child', 'children', 'compose', 'nested', 'contains', 'wraps'];
 const BOLD_BACKTICK = /\*\*`([^`]+)`\*\*/g;
 
-export function collectAgentsDocEdges(
-  files: CandidateFile[],
+function collectAgentsDocEdges(
+  files: Iterable<CandidateFile>,
   components: ComponentRef[],
   componentNames: ReadonlySet<string>,
 ): CompositionEdge[] {
   const edges: CompositionEdge[] = [];
-  const seen = new Set<string>();
 
   for (const file of files) {
     if (!file.path.endsWith('AGENTS.md')) continue;
@@ -82,17 +87,19 @@ export function collectAgentsDocEdges(
     const parent = components.find((c) => c.sourcePath && dirname(c.sourcePath) === docDir)?.name;
     if (!parent || !componentNames.has(parent)) continue;
 
-    for (const line of file.content.split('\n')) {
+    for (const [index, line] of file.content.split('\n').entries()) {
       const lower = line.toLowerCase();
       if (!DOC_COMPOSITION_KEYWORDS.some((kw) => lower.includes(kw))) continue;
       for (const match of line.matchAll(BOLD_BACKTICK)) {
         const raw = match[1];
         const candidate = componentNames.has(raw) ? raw : kebabToPascal(raw);
         if (!componentNames.has(candidate) || candidate === parent) continue;
-        const key = `${parent}::${candidate}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        edges.push({ parent, child: candidate, provenance: 'doc' });
+        edges.push({
+          parent,
+          child: candidate,
+          provenance: 'doc',
+          source: { path: file.path, startLine: index + 1, endLine: index + 1, text: line },
+        });
       }
     }
   }
@@ -104,5 +111,16 @@ export function collectManifestDocEdges(
   components: ComponentRef[],
   componentNames: ReadonlySet<string>,
 ): CompositionEdge[] {
-  return [...collectManifestEdges(files, componentNames), ...collectAgentsDocEdges(files, components, componentNames)];
+  return collectManifestDocEdgesFromFiles(() => files, components, componentNames);
+}
+
+export function collectManifestDocEdgesFromFiles(
+  files: () => Iterable<CandidateFile>,
+  components: ComponentRef[],
+  componentNames: ReadonlySet<string>,
+): CompositionEdge[] {
+  return [
+    ...collectManifestEdges(files(), componentNames),
+    ...collectAgentsDocEdges(files(), components, componentNames),
+  ];
 }

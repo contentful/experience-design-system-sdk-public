@@ -2,10 +2,8 @@ import { mkdir } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { evaluateExtractionQuality } from '../../steps/extraction/src/helpers/quality/evaluate-extraction-quality.js';
 import { preClassifyComponent } from '../../steps/extraction/src/helpers/pre-classify.js';
-import { resolveCompositionSources } from '../../steps/composition/src/helpers/edges/resolve-composition-sources.js';
 import {
   createStep,
-  getCliCacheVersion,
   getOrCreateSession,
   openPipelineDb,
   storeRawComponents,
@@ -16,7 +14,7 @@ import { emitPreClassificationExclusions } from './helpers/emit-pre-classificati
 import { extractSessionComponents } from './helpers/extract-session-components.js';
 import { persistSlotCycles } from './helpers/persist-slot-cycles.js';
 import { resolveComposition } from './helpers/resolve-composition.js';
-import { resolveCompositionPrompt } from './helpers/resolve-composition-prompt.js';
+import { parsePromptOverrides } from '../../agents/helpers/prompt-overrides/parse-prompt-overrides.js';
 import { retryDatabaseWrite } from './helpers/retry-database-write.js';
 import { withoutComponentFacts } from './helpers/without-component-facts.js';
 import {
@@ -45,7 +43,6 @@ export type {
  *   - steps row (via `createStep` / `updateStep`)
  *   - raw_components (two writes: before composition, then after with
  *     `preserveStatus: true`)
- *   - composition_cache row (one, keyed on agent + prompt files)
  *   - slot_cycles rows
  *   - scanned_files rows
  *
@@ -62,24 +59,17 @@ export async function runExtractAndComposeSession(
     projectPath,
     outDir,
     filePaths: sourceFiles,
-    agent,
     promptOverrides,
-    noCache,
     resolveUnreachable = 'auto',
-    compositionRefresh = false,
-    bedrock = false,
     onProgress,
     onSessionCreated,
-    onDebugEvent,
     onExclusion,
   } = request;
 
   const db = openPipelineDb();
   try {
-    const cacheVersion = await getCliCacheVersion();
-
-    // Fail-fast on bad prompt-override syntax before any DB writes or agent calls.
-    const compositionPrompt = await resolveCompositionPrompt(promptOverrides);
+    const { errors } = parsePromptOverrides(promptOverrides);
+    if (errors.length > 0) throw new Error(`Prompt override error(s): ${errors.join('; ')}`);
 
     const extraction = await extractSessionComponents({
       sourceFiles,
@@ -109,24 +99,12 @@ export async function runExtractAndComposeSession(
     const { components: initialValidatedComponents, warnings: filterWarnings } =
       await evaluateExtractionQuality(classifiedComponents);
 
-    // First raw-components write — before composition so downstream stages can
-    // start working while the (potentially agent-backed) mapper continues.
     storeRawComponents(db, sessionId, withoutComponentFacts(initialValidatedComponents));
 
-    const sources = resolveCompositionSources({ noCache, compositionRefresh });
     const composition = await resolveComposition({
-      db,
       components: initialValidatedComponents,
       sourceFiles,
-      cacheVersion,
-      noCache,
-      compositionRefresh,
-      forceAgent: sources.forceAgent,
-      compositionPrompt,
-      agent,
-      bedrock,
       onProgress,
-      onDebugEvent,
     });
 
     // Final writes — raw components (preserving selection decisions), slot
@@ -140,7 +118,16 @@ export async function runExtractAndComposeSession(
       sessionId,
       sourceFiles.map((f) => relative(projectPath, f)),
     );
-    await retryDatabaseWrite(() => updateStep(db, stepId, 'complete', { sessionId }));
+    await retryDatabaseWrite(() =>
+      updateStep(db, stepId, 'complete', {
+        sessionId,
+        compositionEvidence: JSON.stringify(composition.sourceCallSiteEvidence),
+        compositionRejections: JSON.stringify(composition.sourceCallSiteRejections),
+        ...(composition.sourceCallSiteCoverage
+          ? { compositionCallerCoverage: JSON.stringify(composition.sourceCallSiteCoverage) }
+          : {}),
+      }),
+    );
 
     enrichCommandResult({ extracted_component_count: composition.components.length });
 
@@ -152,6 +139,9 @@ export async function runExtractAndComposeSession(
       conflicts: composition.conflicts,
       compositionWarnings: composition.warnings,
       scannedFileCount: sourceFiles.length,
+      sourceCallSiteEvidence: composition.sourceCallSiteEvidence,
+      sourceCallSiteRejections: composition.sourceCallSiteRejections,
+      sourceCallSiteCoverage: composition.sourceCallSiteCoverage,
     };
   } finally {
     db.close();
