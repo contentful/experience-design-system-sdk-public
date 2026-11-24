@@ -17,7 +17,29 @@ function fixture(source: string): string {
   return path;
 }
 
-it.each(['renderHeader', 'renderItem', 'paint', 'build'])(
+it.each([
+  ['renderHeader', 'header'],
+  ['renderItem', 'item'],
+])('turns a render prop into a slot and keeps its source candidate: %s', async (name, slotName) => {
+  const path = fixture(`
+    type Element = { size: number };
+    type ReactElement<T> = { value: T };
+    export function Example(props: { ${name}: (value: number) => Element; additional: () => ReactElement<string>; label: string }) {
+      return <div>{props.label}</div>;
+    }
+  `);
+  for (const extract of [publicReact, extractReactComponents]) {
+    const component = (await extract([path])).components[0]!;
+    expect(component.props.map((prop) => prop.name)).toEqual(['label']);
+    expect(component.slots).toEqual([
+      { name: slotName, isDefault: false },
+      { name: 'additional', isDefault: false },
+    ]);
+    expect(component.sourceCandidates?.find((candidate) => candidate.name === name)?.projection.kind).toBe('excluded');
+  }
+});
+
+it.each(['paint', 'build'])(
   'retains callable inputs and guesses a slot only from a ReactElement generic: %s',
   async (name) => {
     const path = fixture(`
@@ -46,7 +68,7 @@ it('retains invoked callable inputs beside their source output evidence', async 
   `);
   const component = (await publicReact([path])).components[0]!;
   expect(component.props).toEqual([]);
-  expect(component.slots).toEqual([{ name: 'renderBody', isDefault: false }]);
+  expect(component.slots).toEqual([{ name: 'body', isDefault: false }]);
   expect(
     component.componentFacts?.sourceObservations?.inputOutput?.witnesses.some(
       (witness) => witness.inputName === 'renderBody',
@@ -55,17 +77,17 @@ it('retains invoked callable inputs beside their source output evidence', async 
 });
 
 it.each([
-  '(() => ReactElement<string>) | string',
-  '(() => ReactElement<string>) | undefined',
-  '(() => ReactElement<string>) | null',
-])('guesses a slot from a callable alternative with a ReactElement generic: %s', async (type) => {
+  ['(() => ReactElement<string>) | string', 'renderValue'],
+  ['(() => ReactElement<string>) | undefined', 'value'],
+  ['(() => ReactElement<string>) | null', 'value'],
+])('guesses a slot from a callable alternative with a ReactElement generic: %s', async (type, slotName) => {
   const path = fixture(`
     type ReactElement<T> = { value: T };
     export function Example(props: { renderValue: ${type} }) { return <div/>; }
   `);
   const component = (await publicReact([path])).components[0]!;
   expect(component.props).toEqual([]);
-  expect(component.slots).toEqual([{ name: 'renderValue', isDefault: false }]);
+  expect(component.slots).toEqual([{ name: slotName, isDefault: false }]);
 });
 
 it('shares source binding observations beside useful declared props without changing authoring projection', async () => {

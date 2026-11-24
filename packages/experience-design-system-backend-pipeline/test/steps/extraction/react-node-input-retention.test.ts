@@ -69,3 +69,59 @@ it('keeps resolved nested fields and defaults as evidence when a renderable spel
     ]),
   );
 });
+
+it('turns render props into slots named after the rendered part and keeps other function props', async () => {
+  const { path } = fixture(`
+    import type { ReactNode } from 'react';
+    export interface PanelProps {
+      title: string;
+      header?: string;
+      renderHeader: () => ReactNode;
+      renderFooter?: () => ReactNode;
+      onSelect: (id: string) => void;
+    }
+    export function Panel({ title, renderHeader, renderFooter, onSelect }: PanelProps) {
+      return <section onClick={() => onSelect(title)}>{renderHeader()}{renderFooter?.()}</section>;
+    }
+  `);
+  for (const extract of [extractReactComponents, adapterReact]) {
+    const component = (await extract([path])).components[0]!;
+    expect(component.props.map((prop) => prop.name)).toEqual(['onSelect', 'title']);
+    expect(component.slots).toEqual([
+      { name: 'footer', isDefault: false },
+      { name: 'header', isDefault: false },
+    ]);
+  }
+});
+
+it('matches the earlier children slots for never-typed and forwardRef-wrapped children', async () => {
+  const { path } = fixture(`
+    import { forwardRef, type ReactNode } from 'react';
+    type ExpandProps<T> = T & { className?: string };
+    export function Divider({ label }: { label: string; children?: never }) {
+      return <hr aria-label={label} />;
+    }
+    export interface RuleProps { label: string; children?: never }
+    export function Rule({ label }: RuleProps) {
+      return <hr aria-label={label} />;
+    }
+    export interface CardProps { heading: string; children?: ReactNode }
+    export const Card = forwardRef<HTMLDivElement, ExpandProps<CardProps>>(function Card({ heading, children }, ref) {
+      return <div ref={ref}><h2>{heading}</h2>{children}</div>;
+    });
+    export const Tag = forwardRef<HTMLSpanElement, ExpandProps<{ text: string }>>(function Tag({ text }, ref) {
+      return <span ref={ref}>{text}</span>;
+    });
+  `);
+  const components = (await extractReactComponents([path])).components;
+  const slotsByName = Object.fromEntries(components.map((component) => [component.name, component.slots]));
+  expect(slotsByName).toEqual({
+    Card: [{ name: 'children', isDefault: true }],
+    Divider: [],
+    Rule: [{ name: 'children', isDefault: true }],
+    Tag: [],
+  });
+  for (const component of components) {
+    expect(component.props.some((prop) => prop.name === 'children')).toBe(false);
+  }
+});

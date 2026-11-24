@@ -24,7 +24,7 @@ import {
   extractDestructuredBindingFallbackProps,
 } from './extract-react-binding-defaults.js';
 import { inferPrimitiveDomPropsFromImplementation, hasImplementationChildrenHint } from './collect-react-impl-hints.js';
-import { declaresWrappedChildren, guessReactSlots } from './guess-react-slots.js';
+import { collectRenderPropSlots, declaresWrappedChildren, guessReactSlots } from './guess-react-slots.js';
 import { extractPropTypes } from './extract-react-prop-types.js';
 import { mergeSourceCandidates } from '../../../candidates/source-candidates.js';
 import { collectReactSourceObservations } from './collect-react-source-observations.js';
@@ -165,6 +165,7 @@ export function extractReactComponentFromExport(
       declaresWrappedChildren(params[0]) ||
       hasSyntheticDomChildren(resolvedPropsType.typeNode) ||
       hasImplementationChildrenHint(funcNode, params[0]),
+    collectRenderPropSlots(firstParamType),
   );
 
   const sourceCandidateResult = mergeSourceCandidates(
