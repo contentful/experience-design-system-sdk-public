@@ -6,12 +6,13 @@ import {
 } from '../../../component-facts/collect-component-source-observations.js';
 import { assembleComponentFacts } from '../../../component-facts/assemble-component-facts.js';
 import type { ComponentFactCollectors } from '../../../types/component-facts.js';
-import type { RawComponentDefinition, RawPropDefinition, RawSlotDefinition } from '../../../types/component.js';
+import type { RawComponentDefinition, RawPropDefinition } from '../../../types/component.js';
 import { collectPropDataflow, getComponentIdentity, type PropForwardingEdge } from './collect-prop-dataflow.js';
 import { resolveBestFunctionNode, type FunctionLike } from './resolve-component-function.js';
 import { extractPropsFromType } from './extract-react-props-from-type.js';
 import {
   getSyntheticDomAttributeProps,
+  hasSyntheticDomChildren,
   containsImportedOmitWrappedCustomProps,
   containsAnyPickType,
 } from './detect-dom-type-patterns.js';
@@ -22,7 +23,8 @@ import {
   extractSourceDefaultNodes,
   extractDestructuredBindingFallbackProps,
 } from './extract-react-binding-defaults.js';
-import { inferPrimitiveDomPropsFromImplementation } from './collect-react-impl-hints.js';
+import { inferPrimitiveDomPropsFromImplementation, hasImplementationChildrenHint } from './collect-react-impl-hints.js';
+import { declaresWrappedChildren, guessReactSlots } from './guess-react-slots.js';
 import { extractPropTypes } from './extract-react-prop-types.js';
 import { mergeSourceCandidates } from '../../../candidates/source-candidates.js';
 import { collectReactSourceObservations } from './collect-react-source-observations.js';
@@ -101,8 +103,8 @@ export function extractReactComponentFromExport(
   const firstParamType = resolvedPropsType.type;
   const firstParamTypeNode = resolvedPropsType.typeNode;
   const renderPropSlotNames = new Set<string>();
-  const { props } = resolvedPropsType.suppressProps
-    ? { props: [] }
+  const { props, hasChildren } = resolvedPropsType.suppressProps
+    ? { props: [], hasChildren: false }
     : profileImportSync(
         'compiler.react.extract-props',
         () => extractPropsFromType(firstParamType, renderPropSlotNames, firstParamTypeNode),
@@ -117,7 +119,6 @@ export function extractReactComponentFromExport(
     () => extractSourceDefaultExpressions(funcNode),
     { component: name },
   );
-  const slots: RawSlotDefinition[] = [];
   const syntheticDomProps = resolvedPropsType.suppressProps
     ? []
     : getSyntheticDomAttributeProps(resolvedPropsType.typeNode);
@@ -156,8 +157,14 @@ export function extractReactComponentFromExport(
     () => collectPropDataflow(funcNode, params[0], new Set(propsWithDefaults.map((p) => p.name))),
     { component: name },
   );
-  const annotatedProps = propsWithDefaults.map((prop) =>
-    propDataflow.intrinsicDomProps.has(prop.name) ? { ...prop, domAttribute: true } : prop,
+  const { props: annotatedProps, slots } = guessReactSlots(
+    propsWithDefaults.map((prop) =>
+      propDataflow.intrinsicDomProps.has(prop.name) ? { ...prop, domAttribute: true } : prop,
+    ),
+    hasChildren ||
+      declaresWrappedChildren(params[0]) ||
+      hasSyntheticDomChildren(resolvedPropsType.typeNode) ||
+      hasImplementationChildrenHint(funcNode, params[0]),
   );
 
   const sourceCandidateResult = mergeSourceCandidates(

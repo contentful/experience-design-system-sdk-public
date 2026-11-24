@@ -18,7 +18,7 @@ function fixture(source: string): string {
 }
 
 it.each(['renderHeader', 'renderItem', 'paint', 'build'])(
-  'retains callable inputs without spelling-based slot conversion: %s',
+  'retains callable inputs and guesses a slot only from a ReactElement generic: %s',
   async (name) => {
     const path = fixture(`
     type Element = { size: number };
@@ -29,8 +29,8 @@ it.each(['renderHeader', 'renderItem', 'paint', 'build'])(
   `);
     for (const extract of [publicReact, extractReactComponents]) {
       const component = (await extract([path])).components[0]!;
-      expect(component.props.map((prop) => prop.name)).toEqual(['additional', 'label', name].sort());
-      expect(component.slots).toEqual([]);
+      expect(component.props.map((prop) => prop.name)).toEqual(['label', name].sort());
+      expect(component.slots).toEqual([{ name: 'additional', isDefault: false }]);
       expect(component.props.find((prop) => prop.name === name)?.type).toContain('=>');
       expect(component.sourceCandidates?.find((candidate) => candidate.name === name)?.projection.kind).toBe('prop');
     }
@@ -45,8 +45,8 @@ it('retains invoked callable inputs beside their source output evidence', async 
     }
   `);
   const component = (await publicReact([path])).components[0]!;
-  expect(component.props.map((prop) => prop.name)).toEqual(['renderBody']);
-  expect(component.slots).toEqual([]);
+  expect(component.props).toEqual([]);
+  expect(component.slots).toEqual([{ name: 'renderBody', isDefault: false }]);
   expect(
     component.componentFacts?.sourceObservations?.inputOutput?.witnesses.some(
       (witness) => witness.inputName === 'renderBody',
@@ -58,14 +58,14 @@ it.each([
   '(() => ReactElement<string>) | string',
   '(() => ReactElement<string>) | undefined',
   '(() => ReactElement<string>) | null',
-])('retains callable alternatives without choosing a slot: %s', async (type) => {
+])('guesses a slot from a callable alternative with a ReactElement generic: %s', async (type) => {
   const path = fixture(`
     type ReactElement<T> = { value: T };
     export function Example(props: { renderValue: ${type} }) { return <div/>; }
   `);
   const component = (await publicReact([path])).components[0]!;
-  expect(component.props.map((prop) => prop.name)).toEqual(['renderValue']);
-  expect(component.slots).toEqual([]);
+  expect(component.props).toEqual([]);
+  expect(component.slots).toEqual([{ name: 'renderValue', isDefault: false }]);
 });
 
 it('shares source binding observations beside useful declared props without changing authoring projection', async () => {
