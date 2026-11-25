@@ -6,6 +6,7 @@ import {
   applyReactStructuralSlotEvidence,
   synthesizeReactStructuralSlots,
 } from './helpers/synthesize-react-structural-slots.js';
+import { buildComponentLookupMaps } from '../shared/helpers/build-component-lookup-maps.js';
 import { resolveReactPropForwarding } from './helpers/resolve-react-prop-forwarding.js';
 import { extractFromReactSourceFile } from './helpers/extract-from-react-source-file.js';
 import type { ExtractorOptions } from '../../types/options.js';
@@ -59,8 +60,9 @@ export async function extractReactComponents(
     componentsFound: components.length,
     activity: 'Resolving structural slots and property forwarding…',
   });
+  const componentLookup = buildComponentLookupMaps(components);
   resolveReactAllowedComponents(components);
-  applyReactStructuralSlotEvidence(components);
+  applyReactStructuralSlotEvidence(components, componentLookup);
   resolveReactPropForwarding(components);
   onProgress?.({
     filesProcessed: filePaths.length,

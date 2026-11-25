@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import {
 } from '../../../src/steps/extraction/src/framework-adapters/react/helpers/synthesize-react-structural-slots.js';
 import { resolvePropsType } from '../../../src/steps/extraction/src/framework-adapters/react/helpers/resolve-react-props-type.js';
 import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
+import { buildComponentLookupMaps } from '../../../src/steps/extraction/src/framework-adapters/shared/helpers/build-component-lookup-maps.js';
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -133,11 +134,62 @@ it('adds structural references only to slots without declared allowed components
     _funcNode: file.getFunctionOrThrow('Example'),
   };
   synthesizeReactStructuralSlots([item, sibling, owner], project);
-  applyReactStructuralSlotEvidence([item, sibling, owner]);
+  applyReactStructuralSlotEvidence([item, sibling, owner], buildComponentLookupMaps([item, sibling, owner]));
   expect(owner.slots).toEqual([
     { name: 'children', isDefault: true, structuralAllowedComponents: ['Item', 'Sibling'] },
     { name: 'aside', isDefault: false, allowedComponents: ['Sibling'] },
   ]);
+});
+
+it('adds a default children slot for a component that maps a prop to another component', () => {
+  const project = new Project({ useInMemoryFileSystem: true });
+  const file = project.createSourceFile(
+    'List.tsx',
+    `
+    export function Item(props: { label: string }) { return <li />; }
+    export function List({ items }: { items: string[] }) { return <ul>{items.map((i) => <Item label={i} />)}</ul>; }
+  `,
+  );
+  const source = file.getFilePath();
+  const item = { name: 'Item', source, framework: 'react' as const, props: [], slots: [] };
+  const list = {
+    name: 'List',
+    source,
+    framework: 'react' as const,
+    props: [{ name: 'items', type: 'string[]', required: true }],
+    slots: [],
+    _funcNode: file.getFunctionOrThrow('List'),
+  };
+  synthesizeReactStructuralSlots([item, list], project);
+  applyReactStructuralSlotEvidence([item, list], buildComponentLookupMaps([item, list]));
+  expect(list.slots).toEqual([{ name: 'children', isDefault: true, structuralAllowedComponents: ['Item'] }]);
+});
+
+it('keeps structural references to components that live under another tsconfig', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'react-structural-contexts-')));
+  roots.push(root);
+  const tsconfig = JSON.stringify({ compilerOptions: { jsx: 'react-jsx', strict: true }, include: ['*.tsx'] });
+  for (const dir of ['a', 'b']) {
+    mkdirSync(join(root, dir));
+    writeFileSync(join(root, dir, 'tsconfig.json'), tsconfig);
+  }
+  writeFileSync(
+    join(root, 'a', 'List.tsx'),
+    `
+    import type { ReactNode } from 'react';
+    import { Item } from '../b/Item';
+    export function List({ items }: { items: string[] }) { return <ul>{items.map((i) => <Item key={i} label={i} />)}</ul>; }
+    export function Card({ children }: { children?: ReactNode }) { return <div><Item label="x" />{children}</div>; }
+  `,
+  );
+  writeFileSync(
+    join(root, 'b', 'Item.tsx'),
+    `export function Item({ label }: { label: string }) { return <li>{label}</li>; }`,
+  );
+  const { components } = await extractReactComponents([join(root, 'a', 'List.tsx'), join(root, 'b', 'Item.tsx')]);
+  const slotsOf = (name: string) => components.find((component) => component.name === name)?.slots;
+  expect(slotsOf('List')).toEqual([{ name: 'children', isDefault: true, structuralAllowedComponents: ['Item'] }]);
+  expect(slotsOf('Card')).toEqual([{ name: 'children', isDefault: true, structuralAllowedComponents: ['Item'] }]);
 });
 
 it.each(['PropsWithChildren', 'ArbitraryWrapper'])(

@@ -6,18 +6,11 @@ import {
   type FunctionExpression,
   type SourceFile,
 } from 'ts-morph';
-import {
-  extractAllowedComponentsFromTypeText,
-  type AllowedComponentsContext,
-} from './collect-allowed-component-names.js';
 import { isIntrinsicJsxElement } from '../../framework-adapters/shared/helpers/tsx-node-utils.js';
 
 type FunctionLike = FunctionDeclaration | ArrowFunction | FunctionExpression;
 
-export function collectTypePredicateComponentReferences(
-  sourceFile: SourceFile,
-  ctx: AllowedComponentsContext,
-): string[] {
+export function collectTypePredicateTypeTexts(sourceFile: SourceFile): string[] {
   const found = new Set<string>();
   const candidates: FunctionLike[] = [
     ...sourceFile.getDescendantsOfKind(SyntaxKind.FunctionDeclaration),
@@ -30,18 +23,13 @@ export function collectTypePredicateComponentReferences(
     if (!returnTypeNode || !Node.isTypePredicate(returnTypeNode)) continue;
     const assertedTypeNode = returnTypeNode.getTypeNode();
     if (!assertedTypeNode) continue;
-    for (const name of extractAllowedComponentsFromTypeText(assertedTypeNode.getText(), ctx)) {
-      found.add(name);
-    }
+    found.add(assertedTypeNode.getText());
   }
 
   return [...found].sort();
 }
 
-export function collectRuntimeTypeCheckComponentReferences(
-  sourceFile: SourceFile,
-  componentNames: ReadonlySet<string>,
-): string[] {
+export function collectRuntimeTypeCheckComponentReferences(sourceFile: SourceFile): string[] {
   const found = new Set<string>();
   const localBindings = collectLocallyBoundNames(sourceFile);
 
@@ -57,7 +45,7 @@ export function collectRuntimeTypeCheckComponentReferences(
       if (!Node.isIdentifier(otherSide) && !Node.isPropertyAccessExpression(otherSide)) return undefined;
 
       const name = otherSide.getText().split('.').pop();
-      if (!name || !componentNames.has(name)) return undefined;
+      if (!name) return undefined;
 
       const baseIdentifier = Node.isPropertyAccessExpression(otherSide) ? otherSide.getExpression() : otherSide;
       if (!Node.isIdentifier(baseIdentifier) || !localBindings.has(baseIdentifier.getText())) return undefined;
@@ -91,11 +79,7 @@ function collectLocallyBoundNames(sourceFile: SourceFile): Set<string> {
   return names;
 }
 
-export function collectRenderedComponentReferences(
-  funcNode: FunctionLike,
-  componentNames: ReadonlySet<string>,
-  ownComponentName: string,
-): string[] {
+export function collectRenderedComponentReferences(funcNode: FunctionLike, ownComponentName: string): string[] {
   const found = new Set<string>();
   const jsxElements = [
     ...funcNode.getDescendantsOfKind(SyntaxKind.JsxSelfClosingElement),
@@ -106,7 +90,6 @@ export function collectRenderedComponentReferences(
     const tagName = jsxElement.getTagNameNode().getText();
     if (isIntrinsicJsxElement(tagName)) continue;
     if (tagName === ownComponentName) continue;
-    if (!componentNames.has(tagName)) continue;
     found.add(tagName);
   }
 
@@ -115,7 +98,6 @@ export function collectRenderedComponentReferences(
 
 export function collectArrayMapRenderComponentReferences(
   funcNode: FunctionLike,
-  componentNames: ReadonlySet<string>,
   ownComponentName: string,
   propTypesByName: ReadonlyMap<string, string>,
 ): string[] {
@@ -133,7 +115,6 @@ export function collectArrayMapRenderComponentReferences(
     const tagName = jsxElement.getTagNameNode().getText();
     if (isIntrinsicJsxElement(tagName)) continue;
     if (tagName === ownComponentName) continue;
-    if (!componentNames.has(tagName)) continue;
     bumpRenderCount(tagName);
   }
 
@@ -157,7 +138,6 @@ export function collectArrayMapRenderComponentReferences(
     const returnedJsxTag = getReturnedJsxTagName(callbackArg);
     if (!returnedJsxTag) continue;
     if (returnedJsxTag === ownComponentName) continue;
-    if (!componentNames.has(returnedJsxTag)) continue;
 
     const totalRenders = renderCountByComponent.get(returnedJsxTag) ?? 0;
     if (totalRenders !== 1) continue;
