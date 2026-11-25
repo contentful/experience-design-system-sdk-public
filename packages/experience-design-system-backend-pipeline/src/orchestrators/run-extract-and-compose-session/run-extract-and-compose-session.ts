@@ -19,6 +19,7 @@ import { persistSlotCycles } from './helpers/persist-slot-cycles.js';
 import { resolveComposition } from './helpers/resolve-composition.js';
 import { resolveCompositionPrompt } from './helpers/resolve-composition-prompt.js';
 import { retryDatabaseWrite } from './helpers/retry-database-write.js';
+import { withoutComponentFacts } from './helpers/without-component-facts.js';
 import {
   bindAnalyticsSessionId,
   emitSessionStarted,
@@ -121,7 +122,7 @@ export async function runExtractAndComposeSession(
 
     // First raw-components write — before composition so downstream stages can
     // start working while the (potentially agent-backed) mapper continues.
-    storeRawComponents(db, sessionId, initialValidatedComponents);
+    storeRawComponents(db, sessionId, withoutComponentFacts(initialValidatedComponents));
 
     const sources = resolveCompositionSources({ noCache, compositionRefresh });
     const composition = await resolveComposition({
@@ -141,7 +142,9 @@ export async function runExtractAndComposeSession(
 
     // Final writes — raw components (preserving selection decisions), slot
     // cycles, scanned files, step completion.
-    await retryDatabaseWrite(() => storeRawComponents(db, sessionId, composition.components, { preserveStatus: true }));
+    await retryDatabaseWrite(() =>
+      storeRawComponents(db, sessionId, withoutComponentFacts(composition.components), { preserveStatus: true }),
+    );
     await persistSlotCycles(db, sessionId, composition.components);
     storeScannedFiles(
       db,
