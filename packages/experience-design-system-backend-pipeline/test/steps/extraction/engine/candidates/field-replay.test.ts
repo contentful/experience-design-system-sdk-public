@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { fieldReplayIdentity } from '../../../../../src/steps/extraction/src/types/field-replay.js';
 import { readComponentFacts } from '../../../../../src/persistence/src/session/repositories/component-facts-validation.js';
+import { buildComponentEvidence } from '../../../../../src/agents/prompts/helpers/build-component-evidence.js';
 import { collectFieldReplay } from '../../../../../src/steps/extraction/src/component-facts/collect-field-replay.js';
 import ts from 'typescript';
 import { extractReactComponents } from '../../../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
@@ -637,6 +638,134 @@ it('rejects old interpreter versions without repairing historical evidence', asy
   Object.assign(replay, { schemaVersion: 8 });
   replay.identity = fieldReplayIdentity(replay);
   expect(readComponentFacts(component.componentFacts).status).toBe('unsupported');
+});
+
+it('exposes a component-specific retention preview with separate unestablished applicability', async () => {
+  const { component, semantics, replay } = await extract(
+    'const next = { ...props.data, alpha: "fixed" }; return next.alpha;',
+  );
+  const before = JSON.stringify(component);
+  const evidence = buildComponentEvidence([component], 'caller-provided');
+  const preview = evidence[0].fieldProjectionPreview!;
+  expect(preview).toMatchObject({
+    componentDeclarationId: semantics.componentDeclarationId,
+    replayIdentity: replay.identity,
+    replayStatus: 'unverified',
+    mode: 'retention-only',
+    uncoveredFields: 'retain',
+  });
+  const field = preview.fields.find(
+    (field: { inputName: string; path: { key: string }[] }) =>
+      field.inputName === 'data' && field.path[0]?.key === 'alpha',
+  )!;
+  expect(field).toMatchObject({
+    valueIndependence: { status: 'conditional', applicability: 'unestablished' },
+    omissionSafety: { status: 'conditional', applicability: 'unestablished' },
+    disposition: 'retained-uncertainty',
+  });
+  expect(field.valueIndependence.unestablishedPremises).toContain('declared-own-input-tree');
+  expect(field.omissionSafety.unestablishedPremises).toContain('entry-delivery-admits-omission');
+  expect(field.valueIndependence.unestablishedPremises).not.toContain('entry-delivery-admits-omission');
+  expect(JSON.stringify(component)).toBe(before);
+});
+
+it.each(['corrupt', 'unsupported', 'unknown-legacy'] as const)(
+  'withholds the projection preview when component evidence is %s',
+  async (status) => {
+    const { component } = await extract('return "fixed";');
+    const evidence = buildComponentEvidence([{ ...component, componentEvidenceReadStatus: status }], 'ready');
+    expect(evidence[0].fieldProjectionPreview).toBeUndefined();
+  },
+);
+
+it.each(['ready', 'unavailable'] as const)(
+  'withholds caller-provided projection hints when readiness is %s',
+  async (readiness) => {
+    const { component } = await extract('return "fixed";');
+    Object.assign(component, { fieldProjectionPreview: { mode: 'remove', fields: [] } });
+    const before = JSON.stringify(component);
+    const evidence = buildComponentEvidence([component], readiness);
+    expect(evidence[0].fieldProjectionPreview).toBeUndefined();
+    expect(JSON.stringify(component)).toBe(before);
+  },
+);
+
+it('does not promote serialized matched replay into established applicability', async () => {
+  const { component, replay } = await extract('return "fixed";');
+  replay.status = 'matched';
+  Object.assign(component, { fieldProjectionPreview: { mode: 'remove', fields: [] } });
+  const evidence = buildComponentEvidence([component], 'caller-provided');
+  const preview = evidence[0].fieldProjectionPreview!;
+  expect(preview.mode).toBe('retention-only');
+  expect(preview.uncoveredFields).toBe('retain');
+  expect(preview.fields.length).toBeGreaterThan(0);
+  expect(
+    preview.fields.every(
+      (field: { valueIndependence: { applicability: string }; omissionSafety: { applicability: string } }) =>
+        field.valueIndependence.applicability === 'unestablished' &&
+        field.omissionSafety.applicability === 'unestablished',
+    ),
+  ).toBe(true);
+});
+
+it('withholds the projection preview when paired replay is absent', async () => {
+  const { component, semantics } = await extract('return "fixed";');
+  delete semantics.relationalReplay;
+  const evidence = buildComponentEvidence([component], 'caller-provided');
+  expect(evidence[0].status).toBe('available');
+  expect(evidence[0].fieldProjectionPreview).toBeUndefined();
+});
+
+it.each(['__proto__', 'constructor', 'a.b', 'a/b', ''])(
+  'keeps exact field identity and source shapes in the projection preview for %s',
+  async (key) => {
+    const { component, replay } = await extract('return "fixed";', key);
+    const before = JSON.stringify(component);
+    const evidence = buildComponentEvidence([component], 'caller-provided');
+    const preview = evidence[0].fieldProjectionPreview!;
+    const field = preview.fields.find((field: { path: { key: string }[] }) => field.path[0]?.key === key)!;
+    expect(field.path).toEqual([{ kind: 'field', key }]);
+    expect(
+      preview.fields.map((field: { inputName: string; path: unknown }) => ({
+        inputName: field.inputName,
+        path: field.path,
+      })),
+    ).toEqual(replay.domain);
+    expect(JSON.stringify(component)).toBe(before);
+  },
+);
+
+it('keeps a shared source shape and sibling components independent of projection previews', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'shared-projection-'));
+  directories.push(root);
+  const path = join(root, 'Surfaces.tsx');
+  writeFileSync(
+    path,
+    `
+    type Shared = { alpha: string; beta: string };
+    export function First(props: { data: Shared }) { return "fixed"; }
+    export function Second(props: { data: Shared }) { return props.data.alpha; }
+  `,
+  );
+  const { components } = await extractReactComponents([path], undefined, { projectRoot: root });
+  expect(components).toHaveLength(2);
+  const before = JSON.stringify(components);
+  const evidence = buildComponentEvidence(components, 'caller-provided');
+  const first = evidence.find(
+    (entry: { componentName: string }) => entry.componentName === 'First',
+  )!.fieldProjectionPreview!;
+  const second = evidence.find(
+    (entry: { componentName: string }) => entry.componentName === 'Second',
+  )!.fieldProjectionPreview!;
+  expect(first.componentDeclarationId).not.toBe(second.componentDeclarationId);
+  expect(
+    first.fields.find((field: { path: { key: string }[] }) => field.path[0]?.key === 'alpha')!.valueIndependence.status,
+  ).toBe('conditional');
+  expect(
+    second.fields.find((field: { path: { key: string }[] }) => field.path[0]?.key === 'alpha')!.valueIndependence
+      .status,
+  ).toBe('unknown');
+  expect(JSON.stringify(components)).toBe(before);
 });
 
 it.each([
