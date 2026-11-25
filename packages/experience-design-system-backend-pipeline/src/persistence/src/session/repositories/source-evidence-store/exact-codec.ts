@@ -59,7 +59,7 @@ export class ExactSourceCodec {
   }
   readonly access?: SourceAccessProfile;
   constructor(
-    private readonly directory: string,
+    readonly directory: string,
     private readonly signal?: AbortSignal,
   ) {
     this.index = new EvidenceRecordIndex(directory, 'read');

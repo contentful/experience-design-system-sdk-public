@@ -16,9 +16,7 @@ afterEach(() => {
   for (const resource of resources.splice(0)) {
     try {
       resource.writer.abort();
-    } catch {
-      // Published fixtures are removed with their private test directory.
-    }
+    } catch {}
     resource.db.close();
     rmSync(resource.directory, { recursive: true, force: true });
   }
