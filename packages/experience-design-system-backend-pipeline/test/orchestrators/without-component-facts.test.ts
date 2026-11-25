@@ -29,9 +29,16 @@ const plain: RawComponentDefinition = {
 };
 
 describe('withoutComponentFacts', () => {
-  it('saves components without their facts and leaves the in-memory facts in place', () => {
+  it('saves components without their facts or candidates and leaves the in-memory evidence in place', () => {
     directory = mkdtempSync(join(tmpdir(), 'without-component-facts-'));
-    const withFacts: RawComponentDefinition = { ...plain, componentFacts: facts };
+    const candidates = [] as NonNullable<RawComponentDefinition['sourceCandidates']>;
+    const withFacts: RawComponentDefinition = {
+      ...plain,
+      componentFacts: facts,
+      factSchemaVersion: 4,
+      sourceCandidates: candidates,
+      sourceCandidateSources: [],
+    };
     const db = openPipelineDb(join(directory, 'pipeline.db'));
     try {
       const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
@@ -39,6 +46,9 @@ describe('withoutComponentFacts', () => {
       const saved = loadRawComponents(db, sessionId)[0]!;
       expect('componentFacts' in saved).toBe(false);
       expect(saved.componentEvidenceReadStatus).toBe('unknown-legacy');
+      expect(saved.sourceEvidenceReadStatus).toBe('unknown-legacy');
+      expect('sourceCandidates' in saved).toBe(false);
+      expect('factSchemaVersion' in saved).toBe(false);
       expect(saved.props).toEqual(plain.props);
       expect(
         db.prepare('SELECT COUNT(*) AS count FROM raw_component_source_evidence WHERE session_id = ?').get(sessionId),
@@ -47,6 +57,7 @@ describe('withoutComponentFacts', () => {
       db.close();
     }
     expect(withFacts.componentFacts).toBe(facts);
+    expect(withFacts.sourceCandidates).toBe(candidates);
   });
 
   it('passes components without facts through unchanged', () => {
