@@ -1,7 +1,5 @@
 import { profileImportSync } from '../../../../profiling/import-profile.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { countPreparation } from '../../../../profiling/preparation-counters.js';
 import type { RawComponentDefinition } from '../../../../steps/extraction/src/types/component.js';
 import type { SourceEvidenceHandle } from './db.js';
 import type { CapturedSourceHandle } from './source-evidence-store/types.js';
@@ -28,7 +26,7 @@ type ExpectedCompletedSource = Pick<SourceEvidenceHandle, 'envelopeId' | 'digest
 type ReadOptions = { storageDirectory?: string; signal?: AbortSignal };
 type ComponentFacts = NonNullable<RawComponentDefinition['componentFacts']>;
 
-export interface ManagedRawSourceRead {
+interface ManagedRawSourceRead {
   readonly handle: Readonly<CapturedSourceHandle>;
   assertCurrent(): void;
   candidateDigest(componentId: string): string | undefined;
@@ -79,11 +77,7 @@ function isNativePayload(db: DatabaseSync, sessionId: string, expected?: Expecte
   );
 }
 
-function createRead(
-  authority: CapturedSourceReader,
-  options: ReadOptions,
-  ownership: 'owned' | 'borrowed' = 'owned',
-): ManagedRawSourceRead {
+function createRead(authority: CapturedSourceReader, options: ReadOptions): ManagedRawSourceRead {
   let closed = false;
   let closure: CapturedClosureSource | undefined;
   let hashes: GenerationHashBindings | undefined;
@@ -198,39 +192,11 @@ function createRead(
         try {
           hashes?.close();
         } finally {
-          if (ownership === 'owned') authority.close();
+          authority.close();
         }
       }
     },
   });
-}
-
-const borrowedSource = new AsyncLocalStorage<{ db: DatabaseSync; source: ManagedRawSourceRead }>();
-
-export function withManagedRawSourceRead<T>(
-  db: DatabaseSync,
-  authority: CapturedSourceReader,
-  options: ReadOptions,
-  read: () => T,
-): T {
-  const current = borrowedSource.getStore();
-  if (current?.db === db && current.source.handle.envelopeId === authority.handle.envelopeId) return read();
-  const owned = createRead(authority, options, 'borrowed');
-  const borrowed: ManagedRawSourceRead = {
-    get handle() {
-      return owned.handle;
-    },
-    assertCurrent: owned.assertCurrent,
-    candidateDigest: owned.candidateDigest,
-    bindFacts: owned.bindFacts,
-    bindCandidates: owned.bindCandidates,
-    close() {},
-  };
-  try {
-    return borrowedSource.run({ db, source: borrowed }, read);
-  } finally {
-    owned.close();
-  }
 }
 
 export function openManagedRawSourceRead(
@@ -240,19 +206,6 @@ export function openManagedRawSourceRead(
   options: ReadOptions = {},
 ): ManagedRawSourceOpen {
   options.signal?.throwIfAborted();
-  const borrowed = borrowedSource.getStore();
-  if (
-    borrowed?.db === db &&
-    borrowed.source.handle.sessionId === sessionId &&
-    (!expected ||
-      (expected.envelopeId === borrowed.source.handle.envelopeId &&
-        expected.digest === borrowed.source.handle.digest &&
-        expected.extractionStepId === borrowed.source.handle.extractionStepId))
-  ) {
-    borrowed.source.assertCurrent();
-    countPreparation('sourceReuses');
-    return { kind: 'managed', source: borrowed.source };
-  }
   const opened = openCapturedSource(db, sessionId, expected, options);
   if (opened.readiness !== 'ready') {
     if (
