@@ -1,6 +1,27 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildArgs } from '../helpers/build-agent-args.js';
 import { resolveAgent } from '../helpers/resolution/resolve-agent.js';
+import { resolveAgentModel } from '../helpers/resolution/resolve-agent-model.js';
 import { resolveModel } from '../helpers/resolution/resolve-model.js';
+
+describe('Claude model selection', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('uses Sonnet when no model is configured', () => {
+    vi.stubEnv('EDS_AGENT_MODEL_CLAUDE', '');
+    expect(buildArgs('claude', 'Select components')).toEqual(['--print', '--model', 'sonnet', 'Select components']);
+  });
+
+  it('preserves explicitly configured models', () => {
+    vi.stubEnv('EDS_AGENT_MODEL_CLAUDE', 'opus');
+    expect(resolveAgentModel('claude', 'custom-model')).toBe('custom-model');
+  });
+
+  it('preserves the environment override', () => {
+    vi.stubEnv('EDS_AGENT_MODEL_CLAUDE', 'opus');
+    expect(resolveAgentModel('claude')).toBe('opus');
+  });
+});
 
 describe('resolveAgent', () => {
   it('prefers the flag value when provided', () => {

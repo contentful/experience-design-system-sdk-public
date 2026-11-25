@@ -11,15 +11,6 @@ import {
 
 // These run real throwaway scripts instead of mocking the process layer. What matters: the path the user typed is the
 // thing that gets run, the screen never tells a user a broken agent is ready, and a test leaves nothing behind.
-const CODEX_ANSWER = [
-  { type: 'thread.started', thread_id: '11111111-1111-4111-8111-111111111111' },
-  { type: 'turn.started' },
-  { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } },
-  { type: 'turn.completed' },
-]
-  .map((event) => `'${JSON.stringify(event)}'`)
-  .join(' ');
-
 describe('checking an agent', () => {
   let dir: string;
 
@@ -62,17 +53,26 @@ describe('checking an agent', () => {
   it('is ready only once the agent answers a real prompt, and runs the path that was typed', async () => {
     const path = await script(
       'codex',
-      `case "$1" in --version) echo "codex 9.9.9";; *) cat >/dev/null; printf '%s\\n' ${CODEX_ANSWER};; esac`,
+      `case "$1" in
+  --version) echo "codex 9.9.9";;
+  exec)
+    printf '%s\\n' '{"type":"thread.started","thread_id":"11111111-1111-4111-8111-111111111111"}' \
+      '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}' '{"type":"turn.completed"}';;
+  *) exit 2;;
+esac`,
     );
 
     const checks = await testAgent('codex', path, '');
 
-    expect(checks.at(-1)).toMatchObject({ step: 'prompt', ok: true });
+    expect(checks.at(-1), JSON.stringify(checks)).toMatchObject({ step: 'prompt', ok: true });
     expect(statusFromChecks('codex', checks, path)).toBe('ready');
   });
 
   it('reports a failing agent as a failed test, with its own message', async () => {
-    const path = await script('codex', 'case "$1" in --version) echo v;; *) echo "boom" >&2; exit 2;; esac');
+    const path = await script(
+      'codex',
+      'case "$1" in --version) echo v;; *) cat >/dev/null; echo "boom" >&2; exit 2;; esac',
+    );
 
     const checks = await testAgent('codex', path, '');
 

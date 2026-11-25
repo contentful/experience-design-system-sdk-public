@@ -5,7 +5,7 @@ import { withBedrockProviderPrefix } from '../bedrock/with-bedrock-provider-pref
 
 /**
  * Resolve the model for an agent. Explicit flag/creds value wins, then a
- * per-agent `EDS_AGENT_MODEL_<AGENT>` env override, otherwise the lightweight
+ * per-agent `EDS_AGENT_MODEL_<AGENT>` env override, otherwise the built-in
  * default. `bedrock` only affects the fallback default, and only for agents
  * whose model id changes shape under Bedrock (codex, opencode).
  */
