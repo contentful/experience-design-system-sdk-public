@@ -25,7 +25,7 @@ export interface RunExtractAndComposeSessionRequest {
   agentModel?: string;
   /** `--prompt stage=value` overrides, repeatable, as passed through from CLI/TUI. */
   promptOverrides: string[];
-  /** When true: skip extract/composition caches, re-run everything. */
+  /** When true: skip the composition cache and re-run the composition agent. */
   noCache: boolean;
   /** How aggressively to retry extraction for unresolved Svelte Props types. Defaults to 'auto'. */
   resolveUnreachable?: 'auto' | 'always' | 'never';
