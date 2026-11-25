@@ -20,7 +20,7 @@ export interface RawComponentReadOptions {
   signal?: AbortSignal;
 }
 
-export const RAW_COMPONENT_OWNER_BYTES = 100 * 1024 * 1024;
+const RAW_COMPONENT_OWNER_BYTES = 100 * 1024 * 1024;
 
 const DECODE_EXPANSION = 8;
 const ROW_OVERHEAD_BYTES = 256;
