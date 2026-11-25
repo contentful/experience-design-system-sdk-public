@@ -9,6 +9,7 @@ import { collectComponentSourceObservations } from '../../steps/extraction/src/c
 import type { SourceFactLocation } from '../../steps/extraction/src/candidates/types.js';
 import type { ComponentFacts } from '../../steps/extraction/src/types/component-facts.js';
 import type { RawComponentDefinition } from '../../steps/extraction/src/types/component.js';
+import { toPromptComponent } from '../../agents/prompts/helpers/to-prompt-component.js';
 import {
   getOrCreateSession,
   loadRawComponents,
@@ -20,6 +21,17 @@ let directory: string;
 afterEach(() => {
   if (directory) rmSync(directory, { recursive: true, force: true });
 });
+const candidate = {
+  name: 'label',
+  keyPath: ['label'],
+  evidenceKinds: ['declaration' as const],
+  type: "'short' | 'long'",
+  declaredRequired: true,
+  sourceDefault: "'short'",
+  facts: null,
+  observations: [],
+  projection: { kind: 'prop' as const, reason: null },
+};
 
 function fixture() {
   directory = mkdtempSync(join(tmpdir(), 'saved-component-facts-'));
@@ -164,7 +176,7 @@ function locations(value: unknown): SourceFactLocation[] {
 }
 
 describe('saved component facts', () => {
-  it('retains component-only evidence', () => {
+  it('retains component-only evidence without requiring a prop candidate schema', () => {
     const { component, facts, dbPath } = fixture();
     const db = openPipelineDb(dbPath);
     try {
@@ -175,13 +187,15 @@ describe('saved component facts', () => {
       const saved = loadRawComponents(db, sessionId)[0]!;
       expect(saved.componentEvidenceReadStatus).toBe('available');
       expect(saved.componentFacts).toEqual(facts);
+      expect(saved.sourceEvidenceReadStatus).toBe('unknown-legacy');
+      expect(saved.sourceCandidates).toBeUndefined();
       expect(saved.props).toEqual(component.props);
     } finally {
       db.close();
     }
   });
 
-  it('loads components without facts exactly as before and stores no evidence row for them', () => {
+  it('loads components without evidence as legacy, keeps their prompt data unchanged and stores no evidence row', () => {
     const { component, dbPath } = fixture();
     const db = openPipelineDb(dbPath);
     try {
@@ -191,8 +205,20 @@ describe('saved component facts', () => {
       const { componentFacts: _facts, ...plain } = component;
       storeRawComponents(db, sessionId, [plain]);
       const saved = loadRawComponents(db, sessionId)[0]!;
-      expect('componentFacts' in saved).toBe(false);
-      expect('componentEvidenceReadStatus' in saved).toBe(false);
+      expect(saved.componentEvidenceReadStatus).toBe('unknown-legacy');
+      expect(saved.sourceEvidenceReadStatus).toBe('unknown-legacy');
+      expect(toPromptComponent(saved)).toEqual({
+        component_id: saved.component_id,
+        name: plain.name,
+        source: plain.source,
+        framework: plain.framework,
+        extractionConfidence: null,
+        reviewReasons: [],
+        needsReview: false,
+        sourcePath: plain.sourcePath,
+        props: plain.props,
+        slots: [],
+      });
       expect(
         db.prepare('SELECT COUNT(*) AS count FROM raw_component_source_evidence WHERE session_id = ?').get(sessionId),
       ).toEqual({ count: 0 });
@@ -201,7 +227,7 @@ describe('saved component facts', () => {
     }
   });
 
-  it('treats nonplain or cyclic supplied component data as corrupt', () => {
+  it('treats nonplain or cyclic supplied component data as corrupt while conserving candidates', () => {
     const { component, dbPath } = fixture();
     const db = openPipelineDb(dbPath);
     try {
@@ -211,10 +237,13 @@ describe('saved component facts', () => {
       const cyclic: Record<string, unknown> = { schemaVersion: 1 };
       cyclic.compilerNode = cyclic;
       for (const payload of [cyclic, { schemaVersion: 1, compilerNode: new Date() }]) {
-        storeRawComponents(db, sessionId, [{ ...component, componentFacts: payload as never }]);
+        storeRawComponents(db, sessionId, [
+          { ...component, factSchemaVersion: 4, sourceCandidates: [candidate], componentFacts: payload as never },
+        ]);
         const saved = loadRawComponents(db, sessionId)[0]!;
         expect(saved.componentEvidenceReadStatus).toBe('corrupt');
         expect(saved.componentFacts).toBeUndefined();
+        expect(saved.sourceCandidates).toEqual([candidate]);
         expect(saved.props).toEqual(component.props);
       }
     } finally {
@@ -230,14 +259,14 @@ describe('saved component facts', () => {
     ['{"schemaVersion":99}', 'unsupported'],
     ['{"schemaVersion":1,"renderables":[{}]}', 'corrupt'],
     ['{"schemaVersion":1,"compilerNode":{}}', 'corrupt'],
-  ])('reads component payload %s as %s without facts', (payload, status) => {
+  ])('keeps valid candidates when component payload %s is %s', (payload, status) => {
     const { component, dbPath } = fixture();
     const db = openPipelineDb(dbPath);
     try {
       const { sessionId } = getOrCreateSession(db, 'new', undefined, {
         command: 'analyze extract',
       });
-      storeRawComponents(db, sessionId, [component]);
+      storeRawComponents(db, sessionId, [{ ...component, factSchemaVersion: 4, sourceCandidates: [candidate] }]);
       db.prepare('UPDATE raw_component_source_evidence SET component_facts_json = ? WHERE session_id = ?').run(
         payload,
         sessionId,
@@ -245,6 +274,8 @@ describe('saved component facts', () => {
       const saved = loadRawComponents(db, sessionId)[0]!;
       expect(saved.componentEvidenceReadStatus).toBe(status);
       expect(saved.componentFacts).toBeUndefined();
+      expect(saved.sourceEvidenceReadStatus).toBe('available');
+      expect(saved.sourceCandidates).toEqual([candidate]);
       expect(saved.props).toEqual(component.props);
     } finally {
       db.close();
@@ -270,7 +301,7 @@ describe('saved component facts', () => {
       expect(closure).toMatchObject({
         status: 'unavailable',
         binding: 'unavailable',
-        reason: 'saved-source-envelope-unavailable',
+        reason: 'completed-extraction-step-unavailable',
       });
       expect(closure.nodes.every((node) => node.location.binding === 'unavailable')).toBe(true);
       const observations = saved.componentFacts!.sourceObservations!;

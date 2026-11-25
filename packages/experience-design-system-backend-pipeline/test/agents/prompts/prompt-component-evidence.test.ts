@@ -22,6 +22,12 @@ vi.mock('../../../src/agents/index.js', async (importOriginal) => {
 import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { runSelectionService } from '../../../src/steps/selection/src/services/run-selection-service.js';
 import { runCdfGenerationService } from '../../../src/steps/generation/src/services/run-cdf-generation-service.js';
+import {
+  getOrCreateSession,
+  loadRawComponents,
+  openPipelineDb,
+  storeRawComponents,
+} from '../../../src/persistence/src/session/repositories/db.js';
 
 let root: string;
 let withEvidence: RawComponentDefinition;
@@ -41,6 +47,7 @@ beforeAll(async () => {
     componentFacts: _facts,
     sourceCandidates: _candidates,
     sourceCandidateSources: _sources,
+    factSchemaVersion: _version,
     ...plain
   } = withEvidence;
   withoutEvidence = plain;
@@ -73,6 +80,33 @@ describe('component evidence in prompts', () => {
     };
     await runCdfGenerationService({ components: [withEvidence], agent: 'claude', onCacheLookup });
     await runCdfGenerationService({ components: [withoutEvidence], agent: 'claude', onCacheLookup });
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toEqual(keys[1]);
+  });
+
+  it('builds the same generation prompt and cache key for reloaded components with or without saved evidence', async () => {
+    const db = openPipelineDb(join(root, 'pipeline.db'));
+    const reloaded: RawComponentDefinition[] = [];
+    try {
+      for (const component of [withEvidence, withoutEvidence]) {
+        const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+        storeRawComponents(db, sessionId, [component]);
+        reloaded.push(loadRawComponents(db, sessionId)[0]!);
+      }
+    } finally {
+      db.close();
+    }
+    expect(reloaded[0]!.sourceEvidenceReadStatus).toBe('available');
+    expect(reloaded[0]!.factSchemaVersion).toBeDefined();
+    expect(reloaded[1]!.sourceEvidenceReadStatus).toBe('unknown-legacy');
+    const keys: Array<[string, string]> = [];
+    const entry = { name: withEvidence.name } as never;
+    const onCacheLookup = (inputHash: string, promptHash: string) => {
+      keys.push([inputHash, promptHash]);
+      return entry;
+    };
+    for (const component of reloaded)
+      await runCdfGenerationService({ components: [component], agent: 'claude', onCacheLookup });
     expect(keys).toHaveLength(2);
     expect(keys[0]).toEqual(keys[1]);
   });

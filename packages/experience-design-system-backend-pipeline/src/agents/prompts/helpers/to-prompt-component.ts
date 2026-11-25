@@ -6,6 +6,8 @@ export function toPromptComponent<T extends RawComponentDefinition>({
   sourceCandidateSources: _sources,
   componentFacts: _facts,
   componentEvidenceReadStatus: _readStatus,
+  sourceEvidenceReadStatus: _sourceReadStatus,
+  factSchemaVersion: _factSchemaVersion,
   ...component
 }: T) {
   return { ...component, props: component.props.map(stripPropProvenance) };
