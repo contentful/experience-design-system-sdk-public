@@ -38,7 +38,7 @@ describe('withoutComponentFacts', () => {
       storeRawComponents(db, sessionId, withoutComponentFacts([withFacts]));
       const saved = loadRawComponents(db, sessionId)[0]!;
       expect('componentFacts' in saved).toBe(false);
-      expect('componentEvidenceReadStatus' in saved).toBe(false);
+      expect(saved.componentEvidenceReadStatus).toBe('unknown-legacy');
       expect(saved.props).toEqual(plain.props);
       expect(
         db.prepare('SELECT COUNT(*) AS count FROM raw_component_source_evidence WHERE session_id = ?').get(sessionId),

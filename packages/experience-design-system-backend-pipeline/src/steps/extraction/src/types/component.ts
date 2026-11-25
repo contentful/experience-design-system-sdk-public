@@ -78,6 +78,7 @@ export interface RawComponentDefinition {
   sourcePath?: string;
   sourceCandidates?: SourceCandidate[];
   sourceCandidateSources?: SourceCandidateSource[];
+  sourceEvidenceReadStatus?: 'available' | 'unknown-legacy' | 'corrupt' | 'unsupported';
   factSchemaVersion?: number;
 }
 

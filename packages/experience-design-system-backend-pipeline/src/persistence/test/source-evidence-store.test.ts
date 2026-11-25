@@ -22,6 +22,7 @@ import {
   getOrCreateSession,
   openPipelineDb,
   updateStep,
+  loadCompletedSourceEvidence,
   type SessionSourceEnvelope,
 } from '../src/session/repositories/db.js';
 import type { CapturedSourceFile, SourceCapture } from '../../steps/extraction/source-evidence/types.js';
@@ -412,12 +413,33 @@ describe('captured source record authority', () => {
       fixture.authority.close();
     }
   });
-  it('admits paged source when an identical whole-envelope parse exceeds the unit budget', () => {
+  it('admits paged source when an identical legacy whole-envelope parse exceeds the unit budget', () => {
     const original = file('one');
     original.captured = { kind: 'full', text: 'example\n'.repeat(15000) };
     original.textHash = hash(original.captured.text);
-    const fixture = publish(capture([original]));
-    expect(Buffer.byteLength(JSON.stringify(fixture.logical))).toBeGreaterThan(65536);
+    const fixture = publish(capture([original])),
+      legacy = setup();
+    const payload = { ...fixture.logical, sessionId: legacy.sessionId, extractionStepId: legacy.extractionStepId };
+    const digest = hash(JSON.stringify(payload));
+    legacy.db
+      .prepare(
+        `INSERT INTO session_source_envelopes(envelope_id,session_id,step_id,digest,payload_json,created_at)
+      VALUES(?,?,?,?,?,?)`,
+      )
+      .run(
+        payload.envelopeId,
+        legacy.sessionId,
+        legacy.extractionStepId,
+        digest,
+        JSON.stringify({ ...payload, digest }),
+        'now',
+      );
+    updateStep(legacy.db, legacy.extractionStepId, 'complete', {
+      sourceEnvelopeId: payload.envelopeId,
+      sourceEnvelopeDigest: digest,
+      sourceExtractionStepId: String(legacy.extractionStepId),
+    });
+    expect(loadCompletedSourceEvidence(legacy.db, legacy.sessionId).readiness).toBe('ready');
     const parse = JSON.parse;
     let oversized = 0;
     const guard = vi.spyOn(JSON, 'parse').mockImplementation((text, reviver) => {
@@ -428,6 +450,8 @@ describe('captured source record authority', () => {
       return parse(text, reviver);
     });
     try {
+      expect(loadCompletedSourceEvidence(legacy.db, legacy.sessionId).readiness).toBe('unavailable');
+      expect(oversized).toBe(1);
       const opened = openCapturedSource(fixture.db, fixture.sessionId);
       if (opened.readiness !== 'ready') throw new Error(opened.reason);
       try {
@@ -435,7 +459,7 @@ describe('captured source record authority', () => {
       } finally {
         opened.authority.close();
       }
-      expect(oversized).toBe(0);
+      expect(oversized).toBe(1);
     } finally {
       guard.mockRestore();
       fixture.authority.close();
