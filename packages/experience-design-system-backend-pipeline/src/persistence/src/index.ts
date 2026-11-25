@@ -65,7 +65,7 @@ export type {
 
 // --- Session (SessionHandle + openSession for cache callbacks) ---
 export { generateSessionId, openSession } from './session/index.js';
-export type { OpenSessionOptions, SelectionDecision, SessionHandle, WriteResult } from './types/contract.js';
+export type { OpenSessionOptions, SelectionDecision, SessionHandle } from './types/contract.js';
 
 // --- DB infra + schema + migrations ---
 export { openPipelineDb, getPipelineDbPath } from './session/repositories/db.js';
