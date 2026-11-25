@@ -35,7 +35,13 @@ export function writeSourceValidationReceipt(
   db: DatabaseSync,
   descriptor: CapturedSourceDescriptor,
   receipt: SourceValidationReceipt,
+  replace = false,
 ): void {
+  if (replace)
+    db.prepare('DELETE FROM session_source_validation_receipts WHERE store_id=? AND revision=?').run(
+      descriptor.handle.storeId,
+      SOURCE_VALIDATION_REVISION,
+    );
   db.prepare(
     `INSERT INTO session_source_validation_receipts
     (store_id,revision,session_id,step_id,descriptor_json,physical_identity,catalog_identity)

@@ -1,4 +1,4 @@
-import { writeSourceValidationReceipt } from './validation-receipt.js';
+import { writeSourceValidationReceipt, type SourceValidationReceipt } from './validation-receipt.js';
 import { profileImportSync } from '../../../../../profiling/import-profile.js';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,6 +56,7 @@ export class CapturedSourceWriter {
   private state: 'writing' | 'sealed' | 'published' | 'aborted' = 'writing';
   private resourcesClosed = false;
   private activeTextLease?: StagedTextLease;
+  private sealed?: { descriptor: string; receipt: SourceValidationReceipt };
   private readonly statements: {
     appendOrdinal: ReturnType<DatabaseSync['prepare']>;
     appendEntry: ReturnType<DatabaseSync['prepare']>;
@@ -309,10 +310,10 @@ export class CapturedSourceWriter {
       const sealed = new ExactSourceCodec(this.directory, this.input.signal);
       try {
         sealed.validateManifest(descriptor.handle.rootRecordId);
-        writeSourceValidationReceipt(this.db, descriptor, {
-          physicalIdentity: sealed.physicalIdentity(),
-          catalogIdentity: catalogProof,
-        });
+        this.sealed = {
+          descriptor: JSON.stringify(descriptor),
+          receipt: { physicalIdentity: sealed.physicalIdentity(), catalogIdentity: catalogProof },
+        };
       } finally {
         sealed.close();
       }
@@ -326,7 +327,8 @@ export class CapturedSourceWriter {
     descriptor: CapturedSourceDescriptor,
     complete: (handle: CapturedSourceHandle) => void,
   ): CapturedSourceHandle {
-    if (this.state !== 'sealed' || descriptor.handle.storeId !== this.storeId)
+    const sealed = this.sealed;
+    if (this.state !== 'sealed' || !sealed || JSON.stringify(descriptor) !== sealed.descriptor)
       throw new Error('Unsealed captured source publication');
     const authority = profileImportSync(
       'extraction.publish.authenticate-source',
@@ -334,6 +336,7 @@ export class CapturedSourceWriter {
         new CapturedSourceReader(this.db, descriptor, {
           storageDirectory: this.input.storageDirectory,
           signal: this.input.signal,
+          verified: sealed.receipt,
         }),
     );
     try {
@@ -353,6 +356,7 @@ export class CapturedSourceWriter {
         step.command !== 'analyze extract'
       )
         throw new Error('Extraction step changed before source publication');
+      writeSourceValidationReceipt(this.db, descriptor, sealed.receipt);
       this.db
         .prepare(
           `INSERT INTO session_source_envelopes(envelope_id,session_id,step_id,digest,payload_json,created_at)

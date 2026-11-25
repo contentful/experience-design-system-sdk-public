@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -27,6 +27,7 @@ import {
 import type { CapturedSourceFile, SourceCapture } from '../../steps/extraction/source-evidence/types.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const root = tmpdir();
 const directories: string[] = [];
 const databases: DatabaseSync[] = [];
 afterEach(() => {
@@ -34,7 +35,7 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 function setup() {
-  const directory = mkdtempSync(join(tmpdir(), 'source-record-store-'));
+  const directory = mkdtempSync(join(root, 'source-record-store-'));
   directories.push(directory);
   const db = openPipelineDb(join(directory, 'pipeline.sqlite'));
   databases.push(db);
@@ -167,6 +168,58 @@ describe('captured source record authority', () => {
       expect(openCapturedSource(fixture.db, fixture.sessionId).readiness).toBe('unavailable');
     } finally {
       fixture.authority.close();
+    }
+  });
+  it('builds catalogs inside the store directory instead of the system temporary directory', () => {
+    vi.stubEnv('TMPDIR', join(root, 'missing-temporary-directory'));
+    try {
+      const fixture = publish(capture([file('one')]));
+      fixture.authority.close();
+      fixture.db.prepare('DELETE FROM session_source_validation_receipts').run();
+      const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle, {
+        persistValidation: true,
+      });
+      expect(reopened.readiness).toBe('ready');
+      if (reopened.readiness === 'ready') reopened.authority.close();
+      expect(readdirSync(fixture.writer.directory).filter((name) => name.startsWith('.catalog-'))).toEqual([]);
+      expect(fixture.db.prepare('SELECT count(*) AS n FROM session_source_validation_receipts').get()!.n).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('revalidates an unchanged capture after a physical identity change and replaces its receipt', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    fixture.authority.close();
+    const receipt = () =>
+      String(fixture.db.prepare('SELECT physical_identity AS p FROM session_source_validation_receipts').get()!.p);
+    const before = receipt();
+    const records = join(fixture.writer.directory, 'records.jsonl');
+    chmodSync(records, 0o600);
+    chmodSync(records, 0o400);
+    const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
+    try {
+      const other = openCapturedSource(readonly, fixture.sessionId, fixture.descriptor.handle);
+      expect(other.readiness).toBe('ready');
+      if (other.readiness === 'ready') other.authority.close();
+    } finally {
+      readonly.close();
+    }
+    expect(receipt()).toBe(before);
+    const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+    expect(reopened.readiness).toBe('ready');
+    if (reopened.readiness === 'ready') {
+      expect(reopened.authority.readOwner('owner-b').entries.map((entry) => entry.fileId)).toEqual(['two']);
+      reopened.authority.close();
+    }
+    expect(receipt()).not.toBe(before);
+    const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
+    try {
+      const again = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+      expect(again.readiness).toBe('ready');
+      if (again.readiness === 'ready') again.authority.close();
+      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(0);
+    } finally {
+      digest.mockRestore();
     }
   });
   it('verifies and catalogs once at sealing, then reuses the proof through three later opens', () => {
@@ -659,6 +712,7 @@ describe('captured source record authority', () => {
       }),
     ).toThrow('rollback');
     expect(context.db.prepare('SELECT count(*) AS n FROM session_source_envelopes').get()!.n).toBe(0);
+    expect(context.db.prepare('SELECT count(*) AS n FROM session_source_validation_receipts').get()!.n).toBe(0);
     expect(() => writer.publish(descriptor, () => {})).toThrow('complete exact extraction outputs');
     writer.abort();
     expect(existsSync(writer.directory)).toBe(false);
@@ -720,7 +774,10 @@ describe('captured source record authority', () => {
     bytes[marker + 6] = 'c'.charCodeAt(0);
     writeFileSync(records, bytes);
     expect(position).toBe(-1);
+    const receipt = () => fixture.db.prepare('SELECT * FROM session_source_validation_receipts').all();
+    const before = receipt();
     expect(openCapturedSource(fixture.db, fixture.sessionId).readiness).toBe('unavailable');
+    expect(receipt()).toEqual(before);
   });
   it('closes and cancels without publishing partial artifacts or serving closed pages', async () => {
     const context = setup(),

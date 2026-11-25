@@ -1,5 +1,9 @@
 import { observeGenerationMemoryBound } from '../../../../../memory/generation-memory-mode.js';
-import { readSourceValidationReceipt, writeSourceValidationReceipt } from './validation-receipt.js';
+import {
+  readSourceValidationReceipt,
+  writeSourceValidationReceipt,
+  type SourceValidationReceipt,
+} from './validation-receipt.js';
 import { BoundedResidentCache } from '../../../../../memory/bounded-resident-cache.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { dirname, join, resolve } from 'node:path';
@@ -64,7 +68,12 @@ export class CapturedSourceReader {
   constructor(
     private readonly db: DatabaseSync,
     descriptor: CapturedSourceDescriptor,
-    options: { storageDirectory?: string; signal?: AbortSignal; persistValidation?: boolean } = {},
+    options: {
+      storageDirectory?: string;
+      signal?: AbortSignal;
+      persistValidation?: boolean;
+      verified?: SourceValidationReceipt;
+    } = {},
   ) {
     this.signal = options.signal;
     this.handle = Object.freeze({ ...descriptor.handle });
@@ -74,9 +83,10 @@ export class CapturedSourceReader {
     );
     try {
       const physicalProof = this.codec.physicalIdentity();
-      const receipt = readSourceValidationReceipt(db, descriptor);
-      if (receipt && receipt.physicalIdentity !== physicalProof)
-        throw new Error('Changed captured source physical identity');
+      const saved = options.verified ?? readSourceValidationReceipt(db, descriptor);
+      const stale = saved !== undefined && saved.physicalIdentity !== physicalProof;
+      if (stale && options.verified) throw new Error('Changed captured source physical identity');
+      const receipt = stale ? undefined : saved;
       const root = { ref: this.handle.rootRecordId };
       this.codec.validateManifest(this.handle.rootRecordId);
       if (!receipt && this.codec.digest(root) !== this.handle.digest)
@@ -111,12 +121,21 @@ export class CapturedSourceReader {
             receipt ? { directory, identity: receipt.catalogIdentity } : undefined,
           ),
       );
-      if (!receipt && options.persistValidation) {
+      if (!receipt && (stale || options.persistValidation)) {
         try {
           if (this.codec.physicalIdentity() !== physicalProof)
             throw new Error('Changed captured source physical identity');
           const identity = catalog.seal(directory);
-          writeSourceValidationReceipt(db, descriptor, { physicalIdentity: physicalProof, catalogIdentity: identity });
+          try {
+            writeSourceValidationReceipt(
+              db,
+              descriptor,
+              { physicalIdentity: physicalProof, catalogIdentity: identity },
+              stale,
+            );
+          } catch (error) {
+            if (!stale || (error as { errcode?: number }).errcode !== 8) throw error;
+          }
           this.catalog = new SourceCatalog(this.codec, this.capture, this.observations, root, { directory, identity });
         } finally {
           catalog.close();

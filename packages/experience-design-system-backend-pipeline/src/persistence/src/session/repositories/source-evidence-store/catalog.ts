@@ -3,7 +3,6 @@ import { currentImportWorkTiming, startImportWorkTiming } from '../../../../../p
 import { profileImportSync } from '../../../../../profiling/import-profile.js';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { readSourceInventory } from '../../../../../steps/extraction/source-evidence/discovery-validation.js';
@@ -70,7 +69,7 @@ export class SourceCatalog {
       }
       return;
     }
-    this.directory = mkdtempSync(join(tmpdir(), 'captured-source-catalog-'));
+    this.directory = mkdtempSync(join(codec.directory, '.catalog-'));
     this.db = new DatabaseSync(join(this.directory, 'catalog.sqlite'));
     try {
       this.db.exec(`PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA temp_store=FILE;
@@ -400,9 +399,7 @@ export class SourceCatalog {
       ON f.canonical_path=r.path`);
     const closure = db.prepare(`INSERT OR IGNORE INTO selected SELECT e.target_id FROM edges e
       JOIN selected s ON s.file_id=e.from_id WHERE e.target_id IS NOT NULL`);
-    while (closure.run().changes > 0) {
-      /* Complete disk-backed fixed point, including cycles. */
-    }
+    while (closure.run().changes > 0);
     db.exec(`INSERT OR IGNORE INTO selected SELECT c.file_id FROM configs c JOIN files f
       ON f.context_id=c.context_id JOIN selected s ON s.file_id=f.file_id`);
     this.selectedFingerprint = exact;
