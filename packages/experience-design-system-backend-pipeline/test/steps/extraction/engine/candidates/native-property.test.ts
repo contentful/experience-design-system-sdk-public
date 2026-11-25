@@ -125,6 +125,27 @@ it('binds stable constant defaults to exact initializers and rejects mutated or 
   }
 });
 
+it('binds defaults when the project holds a script outside the compiler program', () => {
+  const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true } });
+  project.createSourceFile('/scripts/audit.mjs', `const rows = []; report(rows); report({ rows });`);
+  const file = project.createSourceFile(
+    '/defaults.ts',
+    `
+    const stable = { count: 1 } as const;
+    type Props = { good: object };
+    function Example({ good = stable }: Props) {}
+  `,
+  );
+  expect(project.getProgram().compilerObject.getSourceFile('/scripts/audit.mjs')).toBeUndefined();
+  const pattern = file.getFunctionOrThrow('Example').getParameters()[0]!.getNameNode();
+  if (!Node.isObjectBindingPattern(pattern)) throw new Error('Expected binding pattern');
+  const initializer = pattern.getElements()[0]!.getInitializerOrThrow();
+  expect(decodeSourceDefault(initializer.getText(), null, initializer)).toMatchObject({
+    state: 'value',
+    value: { count: 1 },
+  });
+});
+
 it('retains non-JSON kinds, discriminator provenance and complete ordered tuple source semantics', () => {
   const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true } });
   const file = project.createSourceFile(
