@@ -102,9 +102,14 @@ export function currentSessionDir(): string | undefined {
  */
 export async function startDebugSessionIn(base: string, { replace = false } = {}): Promise<void> {
   try {
+    // With no base directory saved, the project the import starts for is the first place its `.contentful` folder is
+    // known, so this is where its expired logs go. Expired logs go whether or not logging is on.
+    const cleanup = await removeExpiredLogs(base);
     if (!(await isDebugModeEnabled())) return;
-    await mkdir(join(startSession(resolve(base), { replace }), 'debug'), { recursive: true });
+    const debugDir = join(startSession(resolve(base), { replace }), 'debug');
+    await mkdir(debugDir, { recursive: true });
     await writeWaitingLogs();
+    await writeCleanupRecord(debugDir, cleanup);
   } catch {
     // Debug logging must never get in the way of the user.
   }
@@ -140,27 +145,46 @@ export async function startImportRun(projectPath: string): Promise<string> {
 void Promise.all([isDebugModeEnabled(), readBaseDir()]).then(async ([enabled, base]) => {
   if (!base) return;
   // Expired logs go whether or not logging is on now, so turning it off does not keep old ones around.
-  const retention = await readDebugModeSetting().catch(() => undefined);
-  const pruned = retention ? await pruneExpiredLogs(base, retention.retentionDays).catch(() => undefined) : undefined;
+  const cleanup = await removeExpiredLogs(base);
   if (!enabled) return;
   const debugDir = join(startSession(base, { replace: false }), 'debug');
   await mkdir(debugDir, { recursive: true });
   await writeWaitingLogs();
-  // Say what was deleted, so "my logs are gone" can be answered from the log. Nothing is written when nothing expired.
-  if (retention && pruned && pruned.logs + pruned.folders > 0) {
-    await writeFile(
-      join(debugDir, `${datePrefix()}-cleanup-${generateRunId()}.md`),
-      `# Debug Log Cleanup
+  await writeCleanupRecord(debugDir, cleanup);
+});
+
+type Cleanup = { retentionDays: number; logs: number; folders: number };
+
+// The folders already cleaned in this process. The boot start and the import both ask for the same folder, and it only
+// needs cleaning once.
+const cleanedFolders = new Set<string>();
+
+/** Deletes the logs in `<base>/.contentful` that are older than the saved retention, the first time it is asked for a folder. */
+async function removeExpiredLogs(base: string): Promise<Cleanup | undefined> {
+  const folder = resolve(base);
+  if (cleanedFolders.has(folder)) return undefined;
+  cleanedFolders.add(folder);
+  const retention = await readDebugModeSetting().catch(() => undefined);
+  if (!retention) return undefined;
+  const pruned = await pruneExpiredLogs(folder, retention.retentionDays).catch(() => undefined);
+  return pruned && { retentionDays: retention.retentionDays, ...pruned };
+}
+
+// Say what was deleted, so "my logs are gone" can be answered from the log. Nothing is written when nothing expired.
+async function writeCleanupRecord(debugDir: string, cleanup: Cleanup | undefined): Promise<void> {
+  if (!cleanup || cleanup.logs + cleanup.folders === 0) return;
+  await writeFile(
+    join(debugDir, `${datePrefix()}-cleanup-${generateRunId()}.md`),
+    `# Debug Log Cleanup
 
 - Date: ${new Date().toISOString()}
-- Retention: ${retention.retentionDays} days
-- Logs deleted: ${pruned.logs}
-- Empty folders removed: ${pruned.folders}
+- Retention: ${cleanup.retentionDays} days
+- Logs deleted: ${cleanup.logs}
+- Empty folders removed: ${cleanup.folders}
 `,
-      { mode: 0o600 },
-    );
-  }
-});
+    { mode: 0o600 },
+  );
+}
 
 async function isDebugModeEnabled(): Promise<boolean> {
   try {

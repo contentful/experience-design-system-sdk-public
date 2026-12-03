@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The debug store reads the settings and may create its session folder when it is imported, so every test loads a
@@ -113,6 +113,31 @@ describe('the debug store', () => {
       expect.stringMatching(/debug\/import\/preflight\/\d\d-\d\d-\d{4}-preflight-attempt-1\.md$/),
     ]);
     await logRun(store, join(base, '.contentful'));
+  });
+
+  // The retention only means something if it reaches the folder the logs go to, and with no base directory saved that is
+  // the project's own `.contentful`, which is not known until the import starts.
+  it('deletes expired logs in the project folder when no base directory is set', async () => {
+    const store = await load({ debugMode: { enabled: true, retentionDays: 7 } });
+    const logAt = async (session: string, ageDays: number): Promise<string> => {
+      const path = join(base, '.contentful', session, 'debug', 'settings', 'x-attempt-1.md');
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, 'x');
+      const when = new Date(Date.now() - ageDays * 24 * 60 * 60 * 1000);
+      await utimes(path, when, when);
+      return path;
+    };
+    const expired = await logAt('01-05-2026-session-1', 45);
+    const recent = await logAt('01-06-2026-session-1', 2);
+
+    await store.startDebugSessionIn(base);
+
+    expect(existsSync(expired)).toBe(false);
+    expect(existsSync(recent)).toBe(true);
+    // It says what it deleted, in the new session's log.
+    expect(await logFiles(join(base, '.contentful'))).toContainEqual(
+      expect.stringMatching(/debug\/.*-cleanup-.*\.md$/),
+    );
   });
 
   it('gives every import run its own numbered folder in the session', async () => {
