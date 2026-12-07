@@ -6,6 +6,7 @@ import { extractorRegistry, routeFilesToExtractors } from './helpers/register-ex
 import { runExtractorBatches } from './helpers/run-extractor-batches.js';
 import { collectSvelteKitRouteExclusions } from './helpers/collect-sveltekit-route-exclusions.js';
 import { mergeExtractionDiagnostics } from '../../compiler/diagnostics.js';
+import { aggregateExtractionSourceInventory } from '../../../source-evidence/extraction-inventory.js';
 
 export async function extractComponents(
   filePaths: string[],
@@ -28,5 +29,8 @@ export async function extractComponents(
     ...(allExclusions.length > 0 ? { exclusions: allExclusions } : {}),
     ...(extractionDiagnostics ? { extractionDiagnostics } : {}),
     compilerSources: results.flatMap((result) => result.compilerSources ?? []),
+    sourceInventory: profileImportSync('extraction.inventory', () =>
+      aggregateExtractionSourceInventory(filePaths, results, opts),
+    ),
   };
 }

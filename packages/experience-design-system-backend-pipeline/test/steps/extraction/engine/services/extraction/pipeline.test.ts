@@ -87,6 +87,7 @@ describe('extractComponents pipeline contract', () => {
       components: [],
       warnings: [],
       compilerSources: [],
+      sourceInventory: undefined,
     });
   });
 });

@@ -4,9 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { EvidenceRecordIndex, RECORD_INDEX_FILE } from '../../src/source-evidence/indexed-evidence/record-index.js';
-import { StreamingEvidenceWriter } from '../../src/source-evidence/indexed-evidence/stream-write.js';
-import type { EvidenceValue } from '../../src/source-evidence/indexed-evidence/types.js';
+import { writeIndexedEvidence } from '../../src/source-evidence/indexed-evidence/write.js';
 import { ExactSourceCodec } from '../../src/persistence/src/session/repositories/source-evidence-store/exact-codec.js';
 
 const roots: string[] = [];
@@ -17,18 +15,8 @@ afterEach(() => {
 function fixture(input: Record<string, unknown>) {
   const directory = mkdtempSync(join(tmpdir(), 'record-retrieval-cache-'));
   roots.push(directory);
-  const index = new EvidenceRecordIndex(directory, 'create');
-  const writer = new StreamingEvidenceWriter(directory, index);
-  let root: EvidenceValue;
-  try {
-    root = writer.encode(input);
-    index.publish();
-  } finally {
-    writer.close();
-    index.close();
-  }
-  chmodSync(join(directory, 'records.jsonl'), 0o400);
-  chmodSync(join(directory, RECORD_INDEX_FILE), 0o400);
+  writeIndexedEvidence({ directory, input });
+  const root = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')).root;
   vi.stubEnv('EDS_IMPORT_PROFILE_DIR', directory);
   return { directory, root, codec: new ExactSourceCodec(directory) };
 }

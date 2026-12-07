@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type {
+  CompactExtractAndComposeSessionResponse,
   RunExtractAndComposeSessionRequest,
   RunExtractAndComposeSessionResponse,
 } from '@contentful/experience-design-system-backend-pipeline';
@@ -16,6 +17,14 @@ const input = (overrides: Partial<ExtractionInput> = {}): ExtractionInput => ({
   noCache: false,
   ...overrides,
 });
+
+const sourceEvidenceHandle: RunExtractAndComposeSessionResponse['sourceEvidenceHandle'] = {
+  envelopeId: 'source-1',
+  digest: 'a'.repeat(64),
+  extractionStepId: 1,
+  coverage: 'complete-within-declared-bound',
+  readiness: 'ready',
+};
 
 type Session = (req: RunExtractAndComposeSessionRequest) => Promise<RunExtractAndComposeSessionResponse>;
 
@@ -35,7 +44,21 @@ const successResponse = (
   scannedFileCount: 3,
   sourceCallSiteEvidence: [],
   sourceCallSiteRejections: [],
+  sourceEvidenceHandle,
   ...overrides,
+});
+
+const compactResponse = (componentCount: number): CompactExtractAndComposeSessionResponse => ({
+  sessionId: 'sess-1',
+  componentCount,
+  scannedFileCount: 3,
+  compositionPhase: 'done',
+  sourceEvidenceHandle,
+  warnings: {
+    extractionAndQuality: { totalCount: 0, samples: [], omittedCount: 0, truncatedCount: 0 },
+    composition: { totalCount: 0, samples: [], omittedCount: 0, truncatedCount: 0 },
+    conflictCount: 0,
+  },
 });
 
 /** Default-success deps; each test overrides the one thing it is about. */
@@ -148,21 +171,16 @@ describe('runExtraction — the happy path', () => {
 });
 
 describe('runExtraction — ordering', () => {
-  it('starts selection as soon as onSessionCreated fires, while extraction is still running', async () => {
-    // The orchestrator mock holds the extraction promise open until selection has run.
-    // If selection only began after extract returned, this would never be released and the run would hang.
-    let selectionStarted: () => void = () => {};
-    const selectionRan = new Promise<void>((resolve) => (selectionStarted = resolve));
+  it('starts selection once extraction has returned, not when the session is created', async () => {
     const log: string[] = [];
     const deps = makeDeps(
       {
         runSelection: vi.fn(async () => {
           log.push('selection');
-          selectionStarted();
         }),
         runExtractAndComposeSession: vi.fn(async (req) => {
           await req.onSessionCreated?.('sess-1');
-          await selectionRan;
+          await new Promise((resolve) => setTimeout(resolve, 20));
           log.push('extract:exit');
           return successResponse();
         }) as ExtractionDeps['runExtractAndComposeSession'],
@@ -170,13 +188,20 @@ describe('runExtraction — ordering', () => {
       log,
     );
 
-    const result = await Promise.race([
-      runExtraction(input(), () => {}, deps),
-      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 2000)),
-    ]);
+    await runExtraction(input(), () => {}, deps);
 
-    expect(result).not.toBe('hung');
-    expect(log.indexOf('selection')).toBeLessThan(log.indexOf('extract:exit'));
+    expect(log.indexOf('selection')).toBeGreaterThan(log.indexOf('extract:exit'));
+  });
+
+  it('does not run selection when extraction finds no components', async () => {
+    const deps = makeDeps({
+      runExtractAndComposeSession: vi.fn(async (req) => {
+        await req.onSessionCreated?.('sess-1');
+        return successResponse({ components: [] });
+      }) as ExtractionDeps['runExtractAndComposeSession'],
+    });
+    await runExtraction(input(), () => {}, deps);
+    expect(deps.runSelection).not.toHaveBeenCalled();
   });
 
   it('makes selection wait for the entities fetch', async () => {
@@ -288,6 +313,20 @@ describe('runExtraction — failures', () => {
     const result = await runExtraction(input(), () => {}, deps);
     expect(result).toMatchObject({ ok: false, step: 'analyze extract' });
     expect(!result.ok && result.message).toContain('No components found in /proj.');
+  });
+
+  it('reads the component count from a compact extraction response', async () => {
+    const run = (count: number) =>
+      makeDeps({
+        runExtractAndComposeSession: vi.fn(async (req: RunExtractAndComposeSessionRequest) => {
+          await req.onSessionCreated?.('sess-1');
+          return compactResponse(count);
+        }),
+      });
+    expect(await runExtraction(input(), () => {}, run(3))).toMatchObject({ ok: true });
+    const empty = await runExtraction(input(), () => {}, run(0));
+    expect(empty).toMatchObject({ ok: false, step: 'analyze extract' });
+    expect(!empty.ok && empty.message).toContain('No components found in /proj.');
   });
 
   it('reports a selection failure', async () => {

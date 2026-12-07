@@ -26,6 +26,9 @@ export function applyProgressEvent(progress: ExtractionProgress, event: Progress
       return { ...progress, scan: { scanned: event.done, total: event.total } };
     case 'composition':
       return { ...progress, composition: event.phase };
+    case 'preparation':
+    case 'source':
+      return progress;
   }
 }
 

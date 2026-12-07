@@ -58,6 +58,14 @@ describe('applyProgressEvent', () => {
     expect(next.selection).toBe('complete');
   });
 
+  it('keeps the current rows for source and preparation activity', () => {
+    const before = base({ scan: { scanned: 4, total: 4 } });
+    expect(
+      applyProgressEvent(before, { kind: 'source', phase: 'capturing', activity: 'Capturing source evidence…' }),
+    ).toBe(before);
+    expect(applyProgressEvent(before, { kind: 'preparation', steps: [] })).toBe(before);
+  });
+
   it('does not change the progress it was given', () => {
     const before = base();
     applyProgressEvent(before, { kind: 'extract', done: 1, total: 10, componentsSoFar: 0 });
