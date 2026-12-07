@@ -2,24 +2,29 @@ import type { RawComponentDefinition } from '../../steps/extraction/src/types/co
 import type { EdgeConflict } from '../../steps/composition/src/helpers/edges/merge-edges.js';
 import type { AgentDebugEvent } from '../../agents/types/agent-run.js';
 import type { ResolveCompositionServiceResult } from '../../steps/composition/src/types/contract.js';
+import type { SourceEvidenceHandle } from '../../persistence/src/session/repositories/db.js';
 
-/**
- * Structured progress events emitted during extraction and composition.
- * Scan progress is NOT included here — callers walk the project tree
- * themselves (via `collectFiles`) and emit their own scan progress before
- * handing `filePaths` to the orchestrator.
- */
 export type ExtractAndComposeProgress =
-  | { kind: 'extract'; done: number; total: number; componentsSoFar: number }
-  | { kind: 'composition'; phase: 'resolving' | 'cache-hit' | `agent:${string}` | 'done' };
+  | {
+      kind: 'preparation';
+      activity?: undefined;
+      steps: readonly import('../../profiling/preparation-progress.js').PreparationStepProgress[];
+    }
+  | { kind: 'extract'; done: number; total: number; componentsSoFar: number; activity?: string }
+  | { kind: 'source'; phase: 'validating' | 'capturing' | 'captured' | 'publishing' | 'complete'; activity: string }
+  | { kind: 'composition'; phase: 'resolving' | 'cache-hit' | `agent:${string}` | 'done'; activity?: string };
 
 export interface RunExtractAndComposeSessionRequest {
+  discoveryHandle?: import('../../import-discovery/types.js').ImportDiscoveryHandle;
+  evidenceFilePaths?: readonly string[];
+  sourceInventory?: import('../../steps/extraction/index.js').SourceEvidenceInventory;
+  signal?: AbortSignal;
   /** Absolute project root. Used as the session's inputPath and for relative file-path storage. */
   projectPath: string;
   /** Absolute path to the session's output directory (typically `<projectPath>/.contentful`). */
   outDir: string;
   /** Source files (absolute paths) to extract from. Caller walks + filters (via `collectFiles`). */
-  filePaths: string[];
+  filePaths?: string[];
   agent?: string;
   agentModel?: string;
   /** `--prompt stage=value` overrides, repeatable, as passed through from CLI/TUI. */
@@ -55,6 +60,6 @@ export interface RunExtractAndComposeSessionResponse extends Pick<
   conflicts: EdgeConflict[];
   /** Deterministic composition warnings and edge conflicts. */
   compositionWarnings: string[];
-  /** Count of source files scanned (equal to `request.filePaths.length`). */
   scannedFileCount: number;
+  sourceEvidenceHandle: SourceEvidenceHandle;
 }

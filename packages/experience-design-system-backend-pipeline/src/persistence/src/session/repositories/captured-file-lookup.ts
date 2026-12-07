@@ -1,6 +1,5 @@
 import { canonicalSourceFactPath } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
-import type { SourceFactLocation } from '../../../../steps/extraction/src/candidates/types.js';
-import type { SourceCapture } from '../../../../steps/extraction/source-evidence/types.js';
+import type { SourceCapture, SourceFactLocation } from '../../../../steps/extraction/index.js';
 
 function createCapturedFileLookup(
   files: SourceCapture['files'],

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { runAgent } from '../../src/agents/index.js';
 import { runCompositionService } from '../../src/steps/composition/src/services/run-composition-service.js';
-import { readCandidateFiles } from '../../src/orchestrators/run-extract-and-compose-session/helpers/read-candidate-files.js';
+import { readCompositionFiles } from '../../src/orchestrators/run-extract-and-compose-session/helpers/read-composition-files.js';
 import { resolveComposition } from '../../src/orchestrators/run-extract-and-compose-session/helpers/resolve-composition.js';
 
 vi.mock('../../src/agents/index.js', () => ({
@@ -17,7 +17,7 @@ it('retains complete composition source files', async () => {
   try {
     const path = join(root, 'registry.ts');
     writeFileSync(path, content);
-    const result = await readCandidateFiles([], [path]);
+    const result = await readCompositionFiles([], [path]);
     expect(result).toEqual([{ path, content }]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -53,8 +53,12 @@ it('reports incomplete caller coverage instead of presenting an unavailable inde
     onProgress,
   });
   expect(result.sourceCallSiteCoverage?.components[0]?.outcome).toBe('unknown');
-  expect(onProgress.mock.calls).toEqual([
-    [{ kind: 'composition', phase: 'resolving' }],
-    [{ kind: 'composition', phase: 'done' }],
-  ]);
+  expect(onProgress).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: 'composition',
+      phase: 'done',
+      activity:
+        '0 source call-site observations collected · partial caller coverage — unobserved callers remain unknown',
+    }),
+  );
 });

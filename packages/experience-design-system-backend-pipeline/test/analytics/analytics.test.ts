@@ -151,4 +151,48 @@ describe('analytics tracker', () => {
     await completeActiveCommand();
     expect(trackEventMock).not.toHaveBeenCalled();
   });
+  it.each([false, true])(
+    'keeps compact extraction analytics in the active parent command (inherited=%s)',
+    async (inherited) => {
+      const { mkdtemp, rm } = await import('node:fs/promises');
+      const { tmpdir } = await import('node:os');
+      const { join } = await import('node:path');
+      const { runCompactExtractAndComposeSession } =
+        await import('../../src/orchestrators/run-extract-and-compose-session/run-compact-extract-and-compose-session.js');
+      const directory = await mkdtemp(join(tmpdir(), 'compact-analytics-'));
+      const previous = process.env.EDS_PIPELINE_DB_PATH;
+      process.env.EDS_PIPELINE_DB_PATH = join(directory, 'pipeline.sqlite');
+      process.env.DISABLE_ANALYTICS = '1';
+      if (inherited) process.env[ANALYTICS_SESSION_ENV] = 'inherited-session';
+      try {
+        noteCommandStart('import');
+        const result = await runCompactExtractAndComposeSession({
+          projectPath: directory,
+          outDir: join(directory, 'output'),
+          filePaths: [],
+          promptOverrides: [],
+          noCache: true,
+        });
+        await completeActiveCommand();
+        const events = trackEventMock.mock.calls;
+        expect(events.map(([name]) => name)).toEqual(
+          inherited
+            ? ['dsi_cli_command_invoked', 'dsi_cli_command_completed']
+            : ['dsi_cli_command_invoked', 'dsi_cli_session_started', 'dsi_cli_command_completed'],
+        );
+        expect(events[0][1]).toMatchObject({
+          command: 'import',
+          dsi_session_id: inherited ? 'inherited-session' : result.sessionId,
+        });
+        expect(events.at(-1)![1]).toMatchObject({
+          command: 'import',
+          extracted_component_count: result.componentCount,
+        });
+      } finally {
+        if (previous === undefined) delete process.env.EDS_PIPELINE_DB_PATH;
+        else process.env.EDS_PIPELINE_DB_PATH = previous;
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
 });

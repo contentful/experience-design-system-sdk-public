@@ -13,12 +13,12 @@ import { hasBoundComponentDeclaration } from '../../../../steps/extraction/src/c
 import { bindSavedSourceReferences } from './source-reference-binding.js';
 import { readSourceInventory } from '../../../../steps/extraction/source-evidence/discovery-validation.js';
 import { readSourceReferences } from '../../../../steps/extraction/src/component-facts/source-reference-validation.js';
-import type { ComponentFactsRead } from './component-facts-validation.js';
+import { readComponentFacts, type ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { getPipelineDbPath } from '../helpers/pipeline-db-path.js';
 export { getPipelineDbPath } from '../helpers/pipeline-db-path.js';
 import { dirname, resolve } from 'node:path';
@@ -46,9 +46,13 @@ import { type RawPropTokenPathSource } from './tokens/write.js';
 import { initializeCapturedSourceStore } from './source-evidence-store/schema.js';
 import { jsonValueIssue } from '@contentful/experience-design-system-types';
 import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
-import { bindSourceCandidatesToCapture } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
+import {
+  bindCompilerReadsToCapture,
+  bindSourceCandidatesToCapture,
+} from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import {
   SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS,
+  type ExtractionDiagnostics,
   type SourceCandidate,
   type SourceCandidateSource,
 } from '../../../../steps/extraction/src/candidates/types.js';
@@ -135,6 +139,11 @@ CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
   component_facts_json TEXT,
   PRIMARY KEY (session_id, component_id),
   FOREIGN KEY (session_id, component_id) REFERENCES raw_components(session_id, component_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS extraction_source_diagnostics (
+  session_id  TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  payload_json TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS raw_props (
@@ -982,6 +991,8 @@ export function storeRawComponents(
     status?: string;
     preserveCDF?: boolean;
     preserveStatus?: boolean;
+    withinTransaction?: boolean;
+    extractionDiagnostics?: ExtractionDiagnostics;
   },
 ): void {
   const now = new Date().toISOString();
@@ -1013,7 +1024,8 @@ export function storeRawComponents(
      VALUES (?, ?, ?, ?, ?)`,
   );
 
-  db.exec('BEGIN');
+  const ownsTransaction = !options?.withinTransaction;
+  if (ownsTransaction) db.exec('BEGIN');
   try {
     type CDFSnapshot = {
       component_id: string;
@@ -1237,10 +1249,16 @@ export function storeRawComponents(
     if (options?.status) {
       db.prepare('UPDATE raw_components SET status = ? WHERE session_id = ?').run(options.status, sessionId);
     }
+    if (options?.extractionDiagnostics !== undefined) {
+      db.prepare(
+        `INSERT INTO extraction_source_diagnostics (session_id, payload_json) VALUES (?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET payload_json = excluded.payload_json`,
+      ).run(sessionId, JSON.stringify(options.extractionDiagnostics));
+    }
     db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
-    db.exec('COMMIT');
+    if (ownsTransaction) db.exec('COMMIT');
   } catch (e) {
-    db.exec('ROLLBACK');
+    if (ownsTransaction) db.exec('ROLLBACK');
     throw e;
   }
 }
@@ -2764,17 +2782,23 @@ export function storeCaches(
   }
 }
 
-export function storeScannedFiles(db: DatabaseSync, sessionId: string, filePaths: string[]): void {
-  db.exec('BEGIN');
+export function storeScannedFiles(
+  db: DatabaseSync,
+  sessionId: string,
+  filePaths: string[],
+  options?: { withinTransaction?: boolean },
+): void {
+  const ownsTransaction = !options?.withinTransaction;
+  if (ownsTransaction) db.exec('BEGIN');
   try {
     db.prepare('DELETE FROM scanned_files WHERE session_id = ?').run(sessionId);
     const insert = db.prepare('INSERT INTO scanned_files (session_id, path) VALUES (?, ?)');
     for (const path of filePaths) {
       insert.run(sessionId, path);
     }
-    db.exec('COMMIT');
+    if (ownsTransaction) db.exec('COMMIT');
   } catch (e) {
-    db.exec('ROLLBACK');
+    if (ownsTransaction) db.exec('ROLLBACK');
     throw e;
   }
 }
@@ -2790,8 +2814,10 @@ export function storeSlotCycles(
   db: DatabaseSync,
   sessionId: string,
   cycles: Array<SlotCycle & { suggestedBreak?: SlotEdge | null }>,
+  options?: { withinTransaction?: boolean },
 ): void {
-  db.exec('BEGIN');
+  const ownsTransaction = !options?.withinTransaction;
+  if (ownsTransaction) db.exec('BEGIN');
   try {
     db.prepare('DELETE FROM slot_cycles WHERE session_id = ?').run(sessionId);
     const insert = db.prepare(
@@ -2808,9 +2834,9 @@ export function storeSlotCycles(
         cycle.suggestedBreak ? JSON.stringify(cycle.suggestedBreak) : null,
       );
     }
-    db.exec('COMMIT');
+    if (ownsTransaction) db.exec('COMMIT');
   } catch (e) {
-    db.exec('ROLLBACK');
+    if (ownsTransaction) db.exec('ROLLBACK');
     throw e;
   }
 }
@@ -2843,6 +2869,164 @@ export type CompletedSourceEvidence =
 
 function sourceEnvelopeDigest(payload: Omit<SessionSourceEnvelope, 'digest'>): string {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+export function assertPendingExtractionStep(db: DatabaseSync, input: { sessionId: string; stepId: number }): void {
+  const step = db.prepare('SELECT session_id, status, command FROM steps WHERE id = ?').get(input.stepId) as
+    | { session_id: string; status: string; command: string }
+    | undefined;
+  if (!step || step.session_id !== input.sessionId || step.status !== 'pending' || step.command !== 'analyze extract') {
+    throw new Error('Extraction step is missing, belongs to another session, or is not pending');
+  }
+}
+
+export interface ExtractionCompletionWrite {
+  sessionId: string;
+  stepId: number;
+  components: RawComponentDefinition[];
+  cycles: Array<SlotCycle & { suggestedBreak?: SlotEdge | null }>;
+  scannedFiles: string[];
+  extractionDiagnostics?: ExtractionDiagnostics;
+  outputs: Record<string, string>;
+}
+
+export function writePreparedExtractionCompletion(
+  db: DatabaseSync,
+  input: ExtractionCompletionWrite,
+  publishSource?: () => void,
+): void {
+  if (!db.isTransaction) throw new Error('Extraction completion requires an active transaction');
+  assertPendingExtractionStep(db, input);
+  profileImportSync('extraction.persist.bound-components', () =>
+    storeRawComponents(db, input.sessionId, input.components, {
+      preserveStatus: true,
+      preserveCDF: true,
+      withinTransaction: true,
+      extractionDiagnostics: input.extractionDiagnostics,
+    }),
+  );
+  profileImportSync('extraction.persist.cycles', () =>
+    storeSlotCycles(db, input.sessionId, input.cycles, { withinTransaction: true }),
+  );
+  profileImportSync('extraction.persist.scanned-files', () =>
+    storeScannedFiles(db, input.sessionId, input.scannedFiles, { withinTransaction: true }),
+  );
+  publishSource?.();
+  profileImportSync('extraction.persist.complete-step', () =>
+    updateStep(db, input.stepId, 'complete', input.outputs, undefined, { withinTransaction: true }),
+  );
+}
+
+export function completeExtractionWithSourceEvidence(
+  db: DatabaseSync,
+  input: {
+    sessionId: string;
+    stepId: number;
+    components: RawComponentDefinition[];
+    cycles: Array<SlotCycle & { suggestedBreak?: SlotEdge | null }>;
+    scannedFiles: string[];
+    capture: SourceCapture;
+    observations: NonNullable<import('@contentful/experience-design-system-types').SharedSource['observations']>;
+    extractionDiagnostics?: ExtractionDiagnostics;
+  },
+): SourceEvidenceHandle {
+  assertPendingExtractionStep(db, input);
+  const unavailableComponentFacts = new Map<number, RawComponentDefinition['componentFacts']>();
+  const bindingComponents = input.components.map((component, index) => {
+    const read = readComponentFacts(component.componentFacts);
+    if (read.status === 'available') return { ...component, componentFacts: read.facts! };
+    if (component.componentFacts === undefined) return component;
+    unavailableComponentFacts.set(index, component.componentFacts);
+    const { componentFacts: _facts, ...raw } = component;
+    return raw;
+  });
+  const envelopeId = `source-${randomUUID()}`;
+  if (input.capture.inventory && readSourceInventory(input.capture.inventory).status !== 'available')
+    throw new Error('Invalid completed source inventory');
+  const referenceIndexes = input.components.flatMap((component) => {
+    const index = component.componentFacts?.sourceObservations?.referenceIndex;
+    if (!index) return [];
+    if (
+      readSourceReferences(index).status !== 'available' ||
+      index.componentDeclarationId !== component.componentFacts?.sourceObservations?.componentDeclarationId
+    )
+      throw new Error('Invalid completed source reference index');
+    return [bindSavedSourceReferences(index, input.capture.files)];
+  });
+  const createdAt = new Date().toISOString();
+  const payload: Omit<SessionSourceEnvelope, 'digest'> = {
+    schemaVersion: 1,
+    envelopeId,
+    sessionId: input.sessionId,
+    extractionStepId: input.stepId,
+    revision: 'source-evidence-v1',
+    candidateDigests: Object.fromEntries(
+      bindSourceCandidatesToCapture(bindingComponents, input.capture.files).map((component) => [
+        deriveComponentId(component.name, component.source),
+        candidateEvidenceDigest(component),
+      ]),
+    ),
+    readiness: 'ready',
+    extractionByteBinding: input.capture.extractionByteBinding,
+    capture: input.capture,
+    observations: { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
+  };
+  const digest = sourceEnvelopeDigest(payload);
+  const envelope: SessionSourceEnvelope = { ...payload, digest };
+  const outputs = {
+    sessionId: input.sessionId,
+    compositionEvidence: JSON.stringify(input.observations.accepted),
+    compositionRejections: JSON.stringify(input.observations.rejected),
+    ...(input.observations.callerCoverage
+      ? { compositionCallerCoverage: JSON.stringify(input.observations.callerCoverage) }
+      : {}),
+    sourceEnvelopeId: envelope.envelopeId,
+    sourceEnvelopeDigest: envelope.digest,
+    sourceExtractionStepId: String(input.stepId),
+  };
+  const boundComponents = bindSourceCandidatesToCapture(bindingComponents, input.capture.files, {
+    captureId: envelope.capture.captureId,
+    captureDigest: envelope.capture.digest,
+    envelopeId: envelope.envelopeId,
+    envelopeDigest: envelope.digest,
+    sessionId: envelope.sessionId,
+    extractionStepId: envelope.extractionStepId,
+  }).map((component, index) =>
+    unavailableComponentFacts.has(index)
+      ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
+      : component,
+  );
+
+  db.exec('BEGIN');
+  try {
+    writePreparedExtractionCompletion(
+      db,
+      {
+        ...input,
+        components: boundComponents,
+        extractionDiagnostics: bindCompilerReadsToCapture(input.extractionDiagnostics, input.capture.files),
+        outputs,
+      },
+      () => {
+        db.prepare(
+          `INSERT INTO session_source_envelopes (envelope_id, session_id, step_id, digest, payload_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run(envelope.envelopeId, input.sessionId, input.stepId, envelope.digest, JSON.stringify(envelope), createdAt);
+      },
+    );
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
+  return {
+    envelopeId: envelope.envelopeId,
+    digest: envelope.digest,
+    extractionStepId: input.stepId,
+    coverage: envelope.capture.coverage,
+    readiness: 'ready',
+  };
 }
 
 export function loadCompletedSourceEvidence(

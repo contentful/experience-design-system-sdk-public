@@ -1,28 +1,13 @@
-import { mkdir } from 'node:fs/promises';
-import { relative } from 'node:path';
-import { evaluateExtractionQuality } from '../../steps/extraction/src/helpers/quality/evaluate-extraction-quality.js';
-import { preClassifyComponent } from '../../steps/extraction/src/helpers/pre-classify.js';
-import {
-  createStep,
-  getOrCreateSession,
-  openPipelineDb,
-  storeRawComponents,
-  storeScannedFiles,
-  updateStep,
-} from '../../persistence/src/session/repositories/db.js';
-import { emitPreClassificationExclusions } from './helpers/emit-pre-classification-exclusions.js';
-import { extractSessionComponents } from './helpers/extract-session-components.js';
-import { persistSlotCycles } from './helpers/persist-slot-cycles.js';
-import { resolveComposition } from './helpers/resolve-composition.js';
-import { parsePromptOverrides } from '../../agents/helpers/prompt-overrides/parse-prompt-overrides.js';
-import { retryDatabaseWrite } from './helpers/retry-database-write.js';
-import { withoutComponentFacts } from './helpers/without-component-facts.js';
+import { getPipelineDbPath } from '../../persistence/src/session/repositories/db.js';
 import {
   bindAnalyticsSessionId,
   emitSessionStarted,
   enrichCommandResult,
   isPipelineAnalyticsChild,
 } from '../../analytics/index.js';
+import { runSourceAnalysis } from '../../source-analysis/run.js';
+import { resolveImportDiscovery } from '../../import-discovery/run.js';
+import { runExtractAndComposeSessionCore } from './run-extract-and-compose-session-core.js';
 import type { RunExtractAndComposeSessionRequest, RunExtractAndComposeSessionResponse } from './types.js';
 
 export type {
@@ -30,120 +15,21 @@ export type {
   RunExtractAndComposeSessionRequest,
   RunExtractAndComposeSessionResponse,
 } from './types.js';
+export { runCompactExtractAndComposeSession } from './run-compact-extract-and-compose-session.js';
 
-/**
- * Runs extraction + composition in-process against a pipeline session.
- *
- * Does, in order, everything the legacy `__extract` command does between
- * `openPipelineDb()` and the final summary emit — see
- * `cli-legacy/src/analyze/extract-command.ts:303-563` for the historical home.
- *
- * Writes to the session DB:
- *   - sessions row (via `getOrCreateSession`)
- *   - steps row (via `createStep` / `updateStep`)
- *   - raw_components (two writes: before composition, then after with
- *     `preserveStatus: true`)
- *   - slot_cycles rows
- *   - scanned_files rows
- *
- * The caller (either legacy CLI or v2 TUI) owns:
- *   - Scanning the project tree (`collectFiles`) and emitting scan progress
- *   - Analytics session binding / event emission
- *     (TODO: lifted into backend-pipeline in a follow-up PR)
- *   - Final summary / exit code
- */
+/** @deprecated Use `runCompactExtractAndComposeSession`; the full response can exceed the task result limit on large projects. */
 export async function runExtractAndComposeSession(
   request: RunExtractAndComposeSessionRequest,
 ): Promise<RunExtractAndComposeSessionResponse> {
-  const {
-    projectPath,
-    outDir,
-    filePaths: sourceFiles,
-    promptOverrides,
-    resolveUnreachable = 'auto',
-    onProgress,
-    onSessionCreated,
-    onExclusion,
-  } = request;
-
-  const db = openPipelineDb();
-  try {
-    const { errors } = parsePromptOverrides(promptOverrides);
-    if (errors.length > 0) throw new Error(`Prompt override error(s): ${errors.join('; ')}`);
-
-    const extraction = await extractSessionComponents({
-      sourceFiles,
-      projectPath,
-      resolveUnreachable,
-      onProgress,
-    });
-
-    await mkdir(outDir, { recursive: true });
-
-    // Mint the session and tell the caller — selection lane can start now.
-    const { sessionId } = getOrCreateSession(db, undefined, undefined, {
-      command: 'analyze extract',
-      inputPath: projectPath,
-      outDir,
-    });
-    await onSessionCreated?.(sessionId);
-
-    await bindAnalyticsSessionId(sessionId);
-    if (!isPipelineAnalyticsChild()) await emitSessionStarted('import');
-
-    const stepId = createStep(db, sessionId, 'analyze extract', { project: projectPath });
-
-    emitPreClassificationExclusions(extraction, onExclusion);
-
-    const classifiedComponents = extraction.components.map(preClassifyComponent);
-    const { components: initialValidatedComponents, warnings: filterWarnings } =
-      await evaluateExtractionQuality(classifiedComponents);
-
-    storeRawComponents(db, sessionId, withoutComponentFacts(initialValidatedComponents));
-
-    const composition = await resolveComposition({
-      components: initialValidatedComponents,
-      sourceFiles,
-      onProgress,
-    });
-
-    // Final writes — raw components (preserving selection decisions), slot
-    // cycles, scanned files, step completion.
-    await retryDatabaseWrite(() =>
-      storeRawComponents(db, sessionId, withoutComponentFacts(composition.components), { preserveStatus: true }),
-    );
-    await persistSlotCycles(db, sessionId, composition.components);
-    storeScannedFiles(
-      db,
-      sessionId,
-      sourceFiles.map((f) => relative(projectPath, f)),
-    );
-    await retryDatabaseWrite(() =>
-      updateStep(db, stepId, 'complete', {
-        sessionId,
-        compositionEvidence: JSON.stringify(composition.sourceCallSiteEvidence),
-        compositionRejections: JSON.stringify(composition.sourceCallSiteRejections),
-        ...(composition.sourceCallSiteCoverage
-          ? { compositionCallerCoverage: JSON.stringify(composition.sourceCallSiteCoverage) }
-          : {}),
-      }),
-    );
-
-    enrichCommandResult({ extracted_component_count: composition.components.length });
-
-    return {
-      sessionId,
-      compositionPhase: composition.phase,
-      components: composition.components,
-      warnings: [...extraction.warnings, ...filterWarnings],
-      conflicts: composition.conflicts,
-      compositionWarnings: composition.warnings,
-      scannedFileCount: sourceFiles.length,
-      sourceCallSiteEvidence: composition.sourceCallSiteEvidence,
-      sourceCallSiteRejections: composition.sourceCallSiteRejections,
-      sourceCallSiteCoverage: composition.sourceCallSiteCoverage,
-    };
-  } finally {
-    db.close();
-  }
+  return runExtractAndComposeSessionCore(request, {
+    dbPath: getPipelineDbPath(),
+    resolveDiscovery: resolveImportDiscovery,
+    run: runSourceAnalysis,
+    analytics: {
+      bindSession: bindAnalyticsSessionId,
+      startSession: emitSessionStarted,
+      isChild: isPipelineAnalyticsChild,
+      enrichResult: enrichCommandResult,
+    },
+  });
 }

@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,9 +23,13 @@ import { ExactSourceCodec } from '../src/session/repositories/source-evidence-st
 import { SourceCatalog } from '../src/session/repositories/source-evidence-store/catalog.js';
 import {
   SOURCE_CATALOG_FILE,
+  SOURCE_VALIDATION_REVISION,
   catalogIdentity,
 } from '../src/session/repositories/source-evidence-store/validation-receipt.js';
+import { StagedTextDigest } from '../src/session/repositories/source-evidence-store/staged-text.js';
+import { warmSourceValidation } from '../../source-analysis/warm-source-validation.js';
 import { createCapturedLocationBinder } from '../src/session/repositories/captured-file-lookup.js';
+import { buildSharedSource } from '../../source-evidence/shared-source.js';
 import {
   createStep,
   getOrCreateSession,
@@ -133,6 +146,56 @@ function publish(
 }
 
 describe('captured source record authority', () => {
+  it('warms an older saved capture once before later read-only opens', () => {
+    const fixture = publish(capture([file('one')]));
+    fixture.authority.close();
+    fixture.db
+      .prepare(
+        `INSERT INTO session_source_validation_receipts
+      SELECT store_id,1,session_id,step_id,descriptor_json,physical_identity,catalog_identity
+      FROM session_source_validation_receipts WHERE revision=?`,
+      )
+      .run(SOURCE_VALIDATION_REVISION);
+    fixture.db
+      .prepare('DELETE FROM session_source_validation_receipts WHERE revision=?')
+      .run(SOURCE_VALIDATION_REVISION);
+    renameSync(
+      join(fixture.writer.directory, SOURCE_CATALOG_FILE),
+      join(fixture.writer.directory, 'validated-catalog-v1.sqlite'),
+    );
+    const textHashes = vi.spyOn(StagedTextDigest.prototype, 'update');
+    const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
+    try {
+      const input = { dbPath: join(fixture.directory, 'pipeline.sqlite'), sessionId: fixture.sessionId };
+      warmSourceValidation(input);
+      const once = textHashes.mock.calls.length;
+      expect(once).toBeGreaterThan(0);
+      warmSourceValidation(input);
+      const readonly = new DatabaseSync(input.dbPath, { readOnly: true });
+      try {
+        const opened = openCapturedSource(readonly, fixture.sessionId);
+        expect(opened.readiness).toBe('ready');
+        if (opened.readiness === 'ready') {
+          expect(opened.authority.inputInventoryProof()).toMatchObject({ status: 'ready', fullFiles: 1 });
+          opened.authority.close();
+        }
+      } finally {
+        readonly.close();
+      }
+      expect(textHashes).toHaveBeenCalledTimes(once);
+      expect(
+        fixture.db
+          .prepare('SELECT revision FROM session_source_validation_receipts ORDER BY revision')
+          .all()
+          .map((row) => row.revision),
+      ).toEqual([1, SOURCE_VALIDATION_REVISION]);
+      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(1);
+      expect(digest.mock.calls.filter(([, omit]) => omit === 'digest')).toHaveLength(1);
+    } finally {
+      digest.mockRestore();
+      textHashes.mockRestore();
+    }
+  });
   it('shares immutable catalogs through read-only databases while isolating reader selections', () => {
     const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
     const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
@@ -662,12 +725,13 @@ describe('captured source record authority', () => {
     source.digest = hash(JSON.stringify(payload));
     const fixture = publish(source);
     try {
+      const expected = buildSharedSource({ ...fixture.logical, digest: fixture.descriptor.handle.digest }, ['owner-a']);
       expect(
         fixture.authority
           .selectedFiles(['owner-a'])
           .entries.map((entry) => entry.fileId)
           .sort(),
-      ).toEqual(['config', 'excerpt', 'missing', 'one']);
+      ).toEqual(expected.files.map((entry) => entry.fileId).sort());
       expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).not.toContain('two');
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('missing')!).entries).toEqual([]);
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('excerpt')!).entries[0]?.startLine).toBe(2);

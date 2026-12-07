@@ -3,6 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { CapturedSourceReader } from '../../persistence/src/session/repositories/source-evidence-store/reader.js';
+import {
+  assertRecordedCaptureActive,
+  type RecordedCaptureResult,
+} from '../../steps/extraction/source-evidence/capture-records.js';
 import { catalogKey } from '../../persistence/src/session/repositories/source-evidence-store/catalog.js';
 import {
   canonicalSourceFactPath,
@@ -81,6 +85,28 @@ export function createGenerationHashBindings(
     fileCount: bindings.fileCount,
     close: bindings.close,
   };
+}
+
+export function createUnpublishedCaptureHashBindings(
+  recorded: RecordedCaptureResult,
+  options: BindingOptions = {},
+): ProducerHashBindings {
+  assertRecordedCaptureActive(recorded);
+  return createHashBindings(
+    {
+      assertCurrent: () => assertRecordedCaptureActive(recorded),
+      *files() {
+        let count = 0;
+        for (const file of recorded.evidence.files()) {
+          assertRecordedCaptureActive(recorded);
+          if (++count > recorded.fileCount) throw new Error('Incomplete captured hash metadata inventory');
+          yield file;
+        }
+        if (count !== recorded.fileCount) throw new Error('Incomplete captured hash metadata inventory');
+      },
+    },
+    options,
+  );
 }
 
 function createHashBindings(
