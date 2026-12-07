@@ -12,7 +12,12 @@ import { StreamingEvidenceWriter } from '../../../../../source-evidence/indexed-
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
 import { SourceCatalog, requiredField } from './catalog.js';
-import { capturedStorageDirectory, capturedStorePath, CapturedSourceReader } from './reader.js';
+import {
+  capturedStorageDirectory,
+  capturedStorePath,
+  CapturedSourceReader,
+  removeDeletedCapturedStores,
+} from './reader.js';
 import type {
   CapturedSourceDescriptor,
   CapturedSourceFinalization,
@@ -76,6 +81,7 @@ export class CapturedSourceWriter {
     if (!step || step.session_id !== input.sessionId || step.status !== 'pending' || step.command !== 'analyze extract')
       throw new Error('Extraction step is missing, belongs to another session, or is not pending');
     initializeCapturedSourceStore(db);
+    removeDeletedCapturedStores(db, input.storageDirectory);
     this.envelopeId = input.envelopeId ?? `source-${randomUUID()}`;
     mkdirSync(capturedStorageDirectory(db, input.storageDirectory), { recursive: true, mode: 0o700 });
     this.directory = capturedStorePath(db, this.storeId, input.storageDirectory);

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -234,6 +235,81 @@ describe('captured source record authority', () => {
       fixture.authority.close();
     }
   });
+  it('deletes store and temporary catalog directories of deleted sessions before the next capture', () => {
+    const removed = publish(capture([file('one')]));
+    removed.authority.close();
+    mkdirSync(join(removed.writer.directory, '.catalog-interrupted'));
+    const kept = getOrCreateSession(removed.db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+    const keptStep = createStep(removed.db, kept, 'analyze extract', {});
+    const inFlight = beginCapturedSource(removed.db, {
+      sessionId: kept,
+      extractionStepId: keptStep,
+    });
+    removed.db.prepare('DELETE FROM sessions WHERE id = ?').run(removed.sessionId);
+    expect(existsSync(removed.writer.directory)).toBe(true);
+    const next = getOrCreateSession(removed.db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+    const writer = beginCapturedSource(removed.db, {
+      sessionId: next,
+      extractionStepId: createStep(removed.db, next, 'analyze extract', {}),
+    });
+    try {
+      expect(existsSync(removed.writer.directory)).toBe(false);
+      expect(existsSync(inFlight.directory)).toBe(true);
+      expect(removed.db.prepare('SELECT count(*) AS n FROM session_captured_source_garbage').get()!.n).toBe(0);
+    } finally {
+      writer.abort();
+      inFlight.abort();
+    }
+  });
+
+  it('starts the next capture when a deleted session store cannot be removed, and retries the removal later', () => {
+    const removed = publish(capture([file('one')]));
+    removed.authority.close();
+    removed.db.prepare('DELETE FROM sessions WHERE id = ?').run(removed.sessionId);
+    chmodSync(removed.writer.directory, 0o500);
+    const garbage = () => removed.db.prepare('SELECT count(*) AS n FROM session_captured_source_garbage').get()!.n;
+    const begin = () => {
+      const sessionId = getOrCreateSession(removed.db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+      return beginCapturedSource(removed.db, {
+        sessionId,
+        extractionStepId: createStep(removed.db, sessionId, 'analyze extract', {}),
+      });
+    };
+    const blocked = begin();
+    try {
+      expect(existsSync(removed.writer.directory)).toBe(true);
+      expect(garbage()).toBe(1);
+    } finally {
+      blocked.abort();
+      chmodSync(removed.writer.directory, 0o700);
+    }
+    const retried = begin();
+    try {
+      expect(existsSync(removed.writer.directory)).toBe(false);
+      expect(garbage()).toBe(0);
+    } finally {
+      retried.abort();
+    }
+  });
+
+  it('keeps store directories while their session remains', () => {
+    const fixture = publish(capture([file('one')]));
+    fixture.authority.close();
+    const next = getOrCreateSession(fixture.db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+    const writer = beginCapturedSource(fixture.db, {
+      sessionId: next,
+      extractionStepId: createStep(fixture.db, next, 'analyze extract', {}),
+    });
+    try {
+      expect(existsSync(fixture.writer.directory)).toBe(true);
+      const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+      expect(reopened.readiness).toBe('ready');
+      if (reopened.readiness === 'ready') reopened.authority.close();
+    } finally {
+      writer.abort();
+    }
+  });
+
   it('builds catalogs inside the store directory instead of the system temporary directory', () => {
     vi.stubEnv('TMPDIR', join(root, 'missing-temporary-directory'));
     try {
