@@ -6,17 +6,10 @@
   "tags": [],
   "targets": {
     "build": {
+      "executor": "nx:noop",
       "cache": false,
-      "executor": "@nx/js:tsc",
-      "outputs": ["{options.outputPath}"],
-      "options": {
-        "outputPath": "packages/experience-design-system-backend-pipeline/dist",
-        "main": "packages/experience-design-system-backend-pipeline/src/index.ts",
-        "tsConfig": "packages/experience-design-system-backend-pipeline/tsconfig.build.json",
-        "clean": false,
-        "assets": []
-      },
-      "dependsOn": ["^build"]
+      "outputs": [],
+      "dependsOn": ["compile"]
     },
     "typecheck": {
       "executor": "nx:run-commands",
@@ -71,6 +64,47 @@
         "packageRoot": "packages/experience-design-system-backend-pipeline"
       },
       "dependsOn": ["build"]
+    },
+    "compile": {
+      "executor": "@nx/js:tsc",
+      "outputs": ["{options.outputPath}/src", "{options.outputPath}/test", "{options.outputPath}/package.json"],
+      "options": {
+        "outputPath": "packages/experience-design-system-backend-pipeline/dist",
+        "main": "packages/experience-design-system-backend-pipeline/src/index.ts",
+        "tsConfig": "packages/experience-design-system-backend-pipeline/tsconfig.build.json",
+        "clean": false,
+        "assets": []
+      },
+      "dependsOn": ["^build"],
+      "cache": false,
+      "inputs": ["package", "^package", "{workspaceRoot}/pnpm-lock.yaml"]
+    },
+    "compile-watch": {
+      "executor": "@nx/js:tsc",
+      "cache": false,
+      "outputs": [],
+      "options": {
+        "outputPath": "packages/experience-design-system-backend-pipeline/dist",
+        "main": "packages/experience-design-system-backend-pipeline/src/index.ts",
+        "tsConfig": "packages/experience-design-system-backend-pipeline/tsconfig.build.json",
+        "assets": [],
+        "watch": true,
+        "clean": false
+      },
+      "dependsOn": []
+    },
+    "dev": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "outputs": [],
+      "options": {
+        "parallel": false,
+        "commands": [
+          "nx build experience-design-system-backend-pipeline",
+          "nx run experience-design-system-backend-pipeline:compile-watch"
+        ]
+      },
+      "dependsOn": []
     }
   }
 }

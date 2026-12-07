@@ -27,7 +27,8 @@
     "clean": "nx clean experience-design-system-backend-pipeline",
     "test": "nx test experience-design-system-backend-pipeline",
     "lint": "nx lint experience-design-system-backend-pipeline",
-    "lint:fix": "nx lint:fix experience-design-system-backend-pipeline"
+    "lint:fix": "nx lint:fix experience-design-system-backend-pipeline",
+    "dev": "nx run experience-design-system-backend-pipeline:dev"
   },
   "dependencies": {
     "@contentful/experience-design-system-client": "workspace:*",
