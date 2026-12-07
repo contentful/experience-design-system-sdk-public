@@ -6,6 +6,7 @@ import {
 } from './validation-receipt.js';
 import { BoundedResidentCache } from '../../../../../memory/bounded-resident-cache.js';
 import type { DatabaseSync } from 'node:sqlite';
+import { rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { SourceEvidenceHandle } from '../db.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
@@ -35,6 +36,19 @@ export function capturedStorageDirectory(db: DatabaseSync, configured?: string):
 export function capturedStorePath(db: DatabaseSync, storeId: string, configured?: string): string {
   if (!/^[a-f0-9-]{36}$/.test(storeId)) throw new Error('Invalid captured source store identity');
   return join(capturedStorageDirectory(db, configured), storeId);
+}
+export function removeDeletedCapturedStores(db: DatabaseSync, configured?: string): void {
+  const rows = db.prepare('SELECT store_id FROM session_captured_source_garbage').all() as Array<{ store_id: string }>;
+  const forget = db.prepare('DELETE FROM session_captured_source_garbage WHERE store_id = ?');
+  for (const { store_id: storeId } of rows) {
+    try {
+      if (/^[a-f0-9-]{36}$/.test(storeId))
+        rmSync(capturedStorePath(db, storeId, configured), { recursive: true, force: true });
+    } catch {
+      continue;
+    }
+    forget.run(storeId);
+  }
 }
 function limits(offset: number, limit: number): void {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
