@@ -9,7 +9,7 @@
       "executor": "nx:noop",
       "cache": false,
       "outputs": [],
-      "dependsOn": ["compile"]
+      "dependsOn": ["compile", "bundle-evidence-reader"]
     },
     "typecheck": {
       "executor": "nx:run-commands",
@@ -79,6 +79,33 @@
       "cache": false,
       "inputs": ["package", "^package", "{workspaceRoot}/pnpm-lock.yaml"]
     },
+    "bundle-evidence-reader": {
+      "executor": "@nx/esbuild:esbuild",
+      "outputs": ["{options.outputPath}/read.mjs"],
+      "options": {
+        "outputPath": "packages/experience-design-system-backend-pipeline/dist/tools",
+        "outputFileName": "read.mjs",
+        "main": "packages/experience-design-system-backend-pipeline/src/source-evidence/indexed-evidence/read-cli.ts",
+        "tsConfig": "packages/experience-design-system-backend-pipeline/tsconfig.build.json",
+        "platform": "node",
+        "format": ["esm"],
+        "bundle": true,
+        "thirdParty": true,
+        "declaration": false,
+        "deleteOutputPath": false,
+        "generatePackageJson": false,
+        "assets": [],
+        "esbuildOptions": {
+          "outExtension": {
+            ".js": ".mjs"
+          }
+        },
+        "skipTypeCheck": true
+      },
+      "dependsOn": ["compile"],
+      "cache": false,
+      "inputs": ["package", "^package", "{workspaceRoot}/pnpm-lock.yaml"]
+    },
     "compile-watch": {
       "executor": "@nx/js:tsc",
       "cache": false,
@@ -93,6 +120,33 @@
       },
       "dependsOn": []
     },
+    "bundle-evidence-reader-watch": {
+      "executor": "@nx/esbuild:esbuild",
+      "cache": false,
+      "outputs": [],
+      "options": {
+        "outputPath": "packages/experience-design-system-backend-pipeline/dist/tools",
+        "outputFileName": "read.mjs",
+        "main": "packages/experience-design-system-backend-pipeline/src/source-evidence/indexed-evidence/read-cli.ts",
+        "tsConfig": "packages/experience-design-system-backend-pipeline/tsconfig.build.json",
+        "platform": "node",
+        "format": ["esm"],
+        "bundle": true,
+        "thirdParty": true,
+        "declaration": false,
+        "deleteOutputPath": false,
+        "generatePackageJson": false,
+        "assets": [],
+        "esbuildOptions": {
+          "outExtension": {
+            ".js": ".mjs"
+          }
+        },
+        "watch": true,
+        "skipTypeCheck": true
+      },
+      "dependsOn": []
+    },
     "dev": {
       "executor": "nx:run-commands",
       "cache": false,
@@ -101,7 +155,7 @@
         "parallel": false,
         "commands": [
           "nx build experience-design-system-backend-pipeline",
-          "nx run experience-design-system-backend-pipeline:compile-watch"
+          "nx run-many --projects=experience-design-system-backend-pipeline --targets=compile-watch,bundle-evidence-reader-watch --parallel=2"
         ]
       },
       "dependsOn": []

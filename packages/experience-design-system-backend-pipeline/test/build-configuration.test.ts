@@ -7,9 +7,13 @@ const client = JSON.parse(
 );
 
 describe('backend build orchestration', () => {
-  it('uses one graph that runs TypeScript emission', () => {
+  it('uses one graph and orders the standalone bundle after TypeScript emission', () => {
     expect(backend.targets.build.executor).toBe('nx:noop');
-    expect(backend.targets.build.dependsOn).toEqual(['compile']);
+    expect(backend.targets.build.dependsOn).toEqual(['compile', 'bundle-evidence-reader']);
+    const reader = backend.targets['bundle-evidence-reader'];
+    expect(reader.dependsOn).toEqual(['compile']);
+    expect(reader.options.deleteOutputPath).toBe(false);
+    expect(reader.options.skipTypeCheck).toBe(true);
   });
 
   it('keeps separate live outputs without restoring over runtime directories', () => {
@@ -20,8 +24,10 @@ describe('backend build orchestration', () => {
       '{options.outputPath}/test',
       '{options.outputPath}/package.json',
     ]);
-    expect(backend.targets.compile.cache).toBe(false);
-    expect(backend.targets.compile.inputs).toContain('{workspaceRoot}/pnpm-lock.yaml');
+    for (const name of ['compile', 'bundle-evidence-reader']) {
+      expect(backend.targets[name].cache).toBe(false);
+      expect(backend.targets[name].inputs).toContain('{workspaceRoot}/pnpm-lock.yaml');
+    }
   });
 
   it('invalidates code generation for generator and configuration changes', () => {
@@ -37,17 +43,26 @@ describe('backend build orchestration', () => {
     }
   });
 
-  it('keeps the compile watcher uncached and preserves sibling outputs', () => {
-    const watcher = backend.targets['compile-watch'];
-    expect(watcher.cache).toBe(false);
-    expect(watcher.dependsOn).toEqual([]);
-    expect(watcher.options).toEqual({ ...backend.targets.compile.options, watch: true, clean: false });
+  it('keeps both development watchers uncached and preserves sibling outputs', () => {
+    for (const name of ['compile', 'bundle-evidence-reader']) {
+      const watcher = backend.targets[`${name}-watch`];
+      expect(watcher.cache).toBe(false);
+      expect(watcher.options.watch).toBe(true);
+      expect(watcher.dependsOn).toEqual([]);
+      if (name === 'compile') expect(watcher.options.clean).toBe(false);
+      else expect(watcher.options.deleteOutputPath).toBe(false);
+      expect(watcher.options).toEqual({
+        ...backend.targets[name].options,
+        watch: true,
+        ...(name === 'compile' ? { clean: false } : {}),
+      });
+    }
   });
 
-  it('runs the compile watcher after an initial build in dev', () => {
+  it('runs both watchers after an initial build in dev', () => {
     expect(backend.targets.dev.options.commands).toEqual([
       'nx build experience-design-system-backend-pipeline',
-      'nx run experience-design-system-backend-pipeline:compile-watch',
+      'nx run-many --projects=experience-design-system-backend-pipeline --targets=compile-watch,bundle-evidence-reader-watch --parallel=2',
     ]);
   });
 });
