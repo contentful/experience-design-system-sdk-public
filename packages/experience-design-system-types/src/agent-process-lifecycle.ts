@@ -81,7 +81,10 @@ export function runAgentProcess(options: RunAgentProcessOptions): Promise<AgentP
       }
     };
 
-    const onStdinError = (error: Error) => appendError(error);
+    const appendStdinError = (error: unknown) => {
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== 'EPIPE') appendError(error);
+    };
+    const onStdinError = (error: Error) => appendStdinError(error);
     const onStdoutError = (error: Error) => appendError(error);
     const onStderrError = (error: Error) => appendError(error);
     const onStdoutData = (chunk: Buffer | string) => {
@@ -174,11 +177,11 @@ export function runAgentProcess(options: RunAgentProcessOptions): Promise<AgentP
       if (options.stdinText !== undefined && child.stdin) {
         try {
           child.stdin.write(options.stdinText, (error) => {
-            if (error) appendError(error);
+            if (error) appendStdinError(error);
             endStdin();
           });
         } catch (error) {
-          appendError(error);
+          appendStdinError(error);
           endStdin();
         }
       } else {

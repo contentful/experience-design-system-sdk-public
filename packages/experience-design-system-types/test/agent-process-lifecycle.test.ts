@@ -165,6 +165,18 @@ describe('shared agent process lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('keeps only the agent stderr when the agent exits before reading the prompt', async () => {
+    const child = createChild();
+    const promise = runAgentProcess({ spawn: () => child as never, timeoutMs: 100, stdinText: 'prompt' });
+
+    child.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    child.stderr.write('boom\n');
+    await new Promise((resolve) => setImmediate(resolve));
+    child.emit('close', 2, null);
+
+    await expect(promise).resolves.toMatchObject({ exitCode: 2, stderr: 'boom\n' });
+  });
+
   it('turns a synchronous spawn exception into one failed result and debug end', async () => {
     const onStart = vi.fn();
     const onEnd = vi.fn();
