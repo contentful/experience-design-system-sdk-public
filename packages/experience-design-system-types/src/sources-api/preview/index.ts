@@ -5,6 +5,7 @@ import { cloneJson, jsonValueIssue, own } from '../../property-contract/json-val
 export const PROPERTY_BREAKING_REASONS = [
   'removed',
   'added_required_no_default',
+  'required_content_property_added',
   'type_changed',
   'validation_narrowed',
 ] as const;

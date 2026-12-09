@@ -170,7 +170,7 @@ function parseToState(json: string): {
     const p = (raw ?? {}) as Record<string, unknown>;
     const type = typeof p.$type === 'string' ? p.$type : 'string';
     let defaultValue: string | boolean | null = null;
-    if (p.$default !== undefined && p.$default !== null) {
+    if (p.$category !== 'content' && p.$default !== undefined && p.$default !== null) {
       if (type === 'boolean') {
         defaultValue = typeof p.$default === 'boolean' ? p.$default : null;
       } else {
@@ -238,7 +238,7 @@ function serializeState(state: EditorState, originalJson: string): string {
     else if (p.preservedValues?.type === p.type) def.$values = p.preservedValues.values;
     if (p.type === 'token' && p.tokenKind) def['$token.kind'] = p.tokenKind;
     if (p.type === 'token' && p.allowed.length > 0) def['$token.allowed'] = p.allowed;
-    if (p.default !== null) {
+    if (p.category !== 'content' && p.default !== null) {
       if (p.type === 'boolean' && typeof p.default === 'boolean') {
         def.$default = p.default;
       } else if ((p.type === 'string' || p.type === 'token') && typeof p.default === 'string' && p.default !== '') {
@@ -680,13 +680,15 @@ function PropRow({
         </Box>
       )}
 
-      <DefaultSubRow
-        prop={prop}
-        active={selected && editingField && activeField === 'default'}
-        focused={selected && activeField === 'default'}
-        textCursor={textCursor}
-        cursorVisible={cursorVisible}
-      />
+      {propFields(prop).includes('default') && (
+        <DefaultSubRow
+          prop={prop}
+          active={selected && editingField && activeField === 'default'}
+          focused={selected && activeField === 'default'}
+          textCursor={textCursor}
+          cursorVisible={cursorVisible}
+        />
+      )}
 
       {prop.type === 'token' && prop.category === 'design' && (
         <Box gap={1} flexWrap="wrap" width={width} flexShrink={0}>
@@ -895,7 +897,7 @@ function propFields(prop: PropState): PropField[] {
     fields.push('tokenKind');
   }
   if (prop.type === 'string') fields.push('values');
-  if (prop.type !== 'richtext' && prop.type !== 'media' && prop.type !== 'link') {
+  if (prop.category !== 'content' && prop.type !== 'richtext' && prop.type !== 'media' && prop.type !== 'link') {
     fields.push('default');
   }
   if (prop.type === 'token' && prop.category === 'design') fields.push('allowed');
@@ -2331,7 +2333,7 @@ export function FieldEditor({
           <Text>{'  ↑/↓/←→           cycle through fields'}</Text>
           <Text>{'  ←/→              cycle picker values · move cursor in text inputs'}</Text>
           <Text>{'  Space/Enter      toggle required'}</Text>
-          <Text>{'  Type             edit description / string default'}</Text>
+          <Text>{'  Type             edit description / design default'}</Text>
           <Text>{'  Esc              exit field-edit back to the row'}</Text>
           <Text> </Text>
           <Text bold>Values / allowedComponents</Text>

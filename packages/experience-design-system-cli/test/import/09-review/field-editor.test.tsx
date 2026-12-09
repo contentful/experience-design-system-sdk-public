@@ -5,7 +5,7 @@ import { FieldEditor } from '../../../src/tui/import/steps/09-review/components/
 const value = JSON.stringify({
   $type: 'component',
   $properties: {
-    title: { $type: 'string', $category: 'content', $description: 'Property description', $default: 'Hello' },
+    title: { $type: 'string', $category: 'design', $description: 'Property description', $default: 'Hello' },
   },
   $slots: {
     children: { $description: 'Slot description', $allowedComponents: ['Button'] },
@@ -94,6 +94,39 @@ describe('FieldEditor', () => {
     expect(stripAnsi(view.lastFrame() ?? '')).toContain('› default:');
     expect(stripAnsi(view.lastFrame() ?? '')).not.toContain('Slot description');
   });
+  it('hides the default of a content property and drops it on save', async () => {
+    const onChange = vi.fn();
+    const content = JSON.stringify({
+      $type: 'component',
+      $properties: { title: { $type: 'string', $category: 'content', $default: 'Hello' } },
+    });
+    const view = render(
+      <FieldEditor
+        value={content}
+        width={80}
+        height={18}
+        fixedHeight
+        initialFocusTarget={{ kind: 'prop', name: 'title' }}
+        onChange={onChange}
+        onSave={vi.fn()}
+        onDiscard={vi.fn()}
+      />,
+    );
+    const press = async (key: string) => {
+      view.stdin.write(key);
+      await settle();
+    };
+
+    await settle();
+    await press('\r');
+    expect(stripAnsi(view.lastFrame() ?? '')).not.toContain('default:');
+    await press('\x1b[B');
+    await press('\r');
+    await press(' ');
+    const saved = JSON.parse(onChange.mock.calls.at(-1)?.[0] ?? '{}');
+    expect(saved.$properties.title).toEqual({ $type: 'string', $category: 'content', $required: true });
+  });
+
   it('keeps finite number choices it cannot edit when another field changes', async () => {
     const onChange = vi.fn();
     const numeric = JSON.stringify({
