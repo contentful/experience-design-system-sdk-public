@@ -2,7 +2,8 @@ import type { BreakingChange, ComponentTypeSummary } from '@contentful/experienc
 
 const PROPERTY_REASON_COPY: Record<string, string> = {
   removed: 'removed',
-  added_required_no_default: 'now required, no default',
+  added_required_no_default: 'new required property',
+  required_content_property_added: 'new required content property',
   type_changed: 'type changed',
   validation_narrowed: 'allowed values narrowed',
 };

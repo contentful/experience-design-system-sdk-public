@@ -9,7 +9,7 @@ import {
 } from '../../../src/tui/import/steps/09-review/generate-review-step.js';
 import { formatBreakingChange } from '../../../src/tui/import/steps/09-review/helpers/breaking-change-format.js';
 import { vi } from 'vitest';
-it('carries required-slot reasons through the real API sanitizer and wizard detail/focus rows', async () => {
+it('carries required-property and slot reasons through the real API sanitizer and wizard rows', async () => {
   const response = {
     components: {
       new: [],
@@ -40,6 +40,8 @@ it('carries required-slot reasons through the real API sanitizer and wizard deta
           changeClassification: {
             classification: 'breaking',
             breakingChanges: [
+              { propertyId: 'legacy', reason: 'added_required_no_default' },
+              { propertyId: 'headline', reason: 'required_content_property_added' },
               { slotId: 'constructor', reason: 'slot_became_required' },
               { slotId: 'new', reason: 'slot_added_required' },
               { slotId: 'items', reason: 'slot_cardinality_narrowed' },
@@ -79,11 +81,15 @@ it('carries required-slot reasons through the real API sanitizer and wizard deta
     );
     const rows = buildBreakingRows(deriveBreakingChanges(preview));
     expect(rows.map((row) => row.focusTarget)).toEqual([
+      { kind: 'prop', name: 'legacy' },
+      { kind: 'prop', name: 'headline' },
       { kind: 'slot', name: 'constructor' },
       { kind: 'slot', name: 'new' },
       { kind: 'slot', name: 'items' },
     ]);
     expect(rows.map((row) => row.label)).toEqual([
+      'legacy — new required property',
+      'headline — new required content property',
       'constructor — slot now required',
       'new — new required slot',
       'items — allowed child count narrowed',

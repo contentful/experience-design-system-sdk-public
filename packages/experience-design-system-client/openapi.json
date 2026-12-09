@@ -9434,7 +9434,8 @@
                                                 "removed",
                                                 "added_required_no_default",
                                                 "type_changed",
-                                                "validation_narrowed"
+                                                "validation_narrowed",
+                                                "required_content_property_added"
                                               ]
                                             }
                                           },
@@ -9997,7 +9998,8 @@
                                                 "removed",
                                                 "added_required_no_default",
                                                 "type_changed",
-                                                "validation_narrowed"
+                                                "validation_narrowed",
+                                                "required_content_property_added"
                                               ]
                                             }
                                           },
@@ -10295,7 +10297,8 @@
                                                 "removed",
                                                 "added_required_no_default",
                                                 "type_changed",
-                                                "validation_narrowed"
+                                                "validation_narrowed",
+                                                "required_content_property_added"
                                               ]
                                             }
                                           },
@@ -12898,7 +12901,8 @@
                                                 "removed",
                                                 "added_required_no_default",
                                                 "type_changed",
-                                                "validation_narrowed"
+                                                "validation_narrowed",
+                                                "required_content_property_added"
                                               ]
                                             }
                                           },
@@ -13461,7 +13465,8 @@
                                                 "removed",
                                                 "added_required_no_default",
                                                 "type_changed",
-                                                "validation_narrowed"
+                                                "validation_narrowed",
+                                                "required_content_property_added"
                                               ]
                                             }
                                           },
@@ -13759,7 +13764,8 @@
                                                 "removed",
                                                 "added_required_no_default",
                                                 "type_changed",
-                                                "validation_narrowed"
+                                                "validation_narrowed",
+                                                "required_content_property_added"
                                               ]
                                             }
                                           },
