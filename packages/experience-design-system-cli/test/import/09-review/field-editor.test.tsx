@@ -94,11 +94,19 @@ describe('FieldEditor', () => {
     expect(stripAnsi(view.lastFrame() ?? '')).toContain('› default:');
     expect(stripAnsi(view.lastFrame() ?? '')).not.toContain('Slot description');
   });
-  it('hides the default of a content property and drops it on save', async () => {
+  it('preserves content fields that the editor does not change', async () => {
     const onChange = vi.fn();
+    const sourceInput = {
+      schemaVersion: 1,
+      componentId: 'example',
+      componentDeclarationId: 'declaration',
+      rootSymbolId: 'inputs',
+      inputName: 'title',
+      inputPath: ['title'],
+    };
     const content = JSON.stringify({
       $type: 'component',
-      $properties: { title: { $type: 'string', $category: 'content', $default: 'Hello' } },
+      $properties: { title: { $type: 'string', $category: 'content', $default: 'Hello', $sourceInput: sourceInput } },
     });
     const view = render(
       <FieldEditor
@@ -124,7 +132,13 @@ describe('FieldEditor', () => {
     await press('\r');
     await press(' ');
     const saved = JSON.parse(onChange.mock.calls.at(-1)?.[0] ?? '{}');
-    expect(saved.$properties.title).toEqual({ $type: 'string', $category: 'content', $required: true });
+    expect(saved.$properties.title).toEqual({
+      $type: 'string',
+      $category: 'content',
+      $default: 'Hello',
+      $sourceInput: sourceInput,
+      $required: true,
+    });
   });
 
   it('keeps finite number choices it cannot edit when another field changes', async () => {

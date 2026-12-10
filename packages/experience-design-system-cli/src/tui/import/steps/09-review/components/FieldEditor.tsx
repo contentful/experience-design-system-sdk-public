@@ -77,6 +77,7 @@ type PropState = {
   description: string;
   values: string[];
   preservedValues?: { type: string; values: NonNullable<CDFPropertyDefinition['$values']> };
+  originalDefinition?: Record<string, unknown>;
   tokenKind: string;
   allowed: string[];
   default: string | boolean | null;
@@ -180,6 +181,7 @@ function parseToState(json: string): {
     return {
       name,
       type,
+      originalDefinition: p,
       category: typeof p.$category === 'string' ? (p.$category as PropState['category']) : 'content',
       required: p.$required === true,
       description: typeof p.$description === 'string' ? p.$description : '',
@@ -228,17 +230,26 @@ function serializeState(state: EditorState, originalJson: string): string {
 
   const $properties: Record<string, DraftPropertyDefinition> = {};
   for (const p of state.props) {
+    const sameShape =
+      p.originalDefinition?.$type === p.type && (p.originalDefinition.$category ?? 'content') === p.category;
     const def: DraftPropertyDefinition = {
+      ...(sameShape ? p.originalDefinition : {}),
       $type: p.type,
       $category: p.category,
     };
+    delete def.$required;
+    delete def.$description;
+    delete def.$values;
+    delete def['$token.kind'];
+    delete def['$token.allowed'];
     if (p.required) def.$required = true;
     if (p.description) def.$description = p.description;
     if (p.type === 'string' && p.values.length > 0) def.$values = p.values;
     else if (p.preservedValues?.type === p.type) def.$values = p.preservedValues.values;
     if (p.type === 'token' && p.tokenKind) def['$token.kind'] = p.tokenKind;
     if (p.type === 'token' && p.allowed.length > 0) def['$token.allowed'] = p.allowed;
-    if (p.category !== 'content' && p.default !== null) {
+    if (propFields(p).includes('default')) {
+      delete def.$default;
       if (p.type === 'boolean' && typeof p.default === 'boolean') {
         def.$default = p.default;
       } else if ((p.type === 'string' || p.type === 'token') && typeof p.default === 'string' && p.default !== '') {
