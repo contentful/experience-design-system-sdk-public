@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexConnection } from '../../src/agents/services/codex-app-server/connection.js';
 import { createCodexAppServerRuntime } from '../../src/agents/services/codex-app-server/runtime.js';
 import type { AgentAssignment, CodexAppServerOptions } from '../../src/agents/types/invoker.js';
@@ -169,7 +169,15 @@ describe('operation-owned Codex app-server (no provider, no automatic retries)',
     const controller = new AbortController();
     const cancelled = invoke('cancel', 'hang', { signal: controller.signal });
     const survivor = invoke('survive', 'slow');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await vi.waitFor(
+      async () => {
+        const started = (await trace())
+          .filter((line) => line.kind === 'assignment-input')
+          .map((line) => line.text.split('\n')[0]);
+        expect(started).toEqual(expect.arrayContaining(['hang', 'slow']));
+      },
+      { interval: 10, timeout: 2000 },
+    );
     controller.abort();
     expect((await cancelled).exitCode).not.toBe(0);
     expect((await survivor).exitCode).toBe(0);

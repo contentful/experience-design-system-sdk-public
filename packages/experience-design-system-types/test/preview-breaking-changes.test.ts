@@ -5,6 +5,8 @@ describe('sanitizeBreakingChanges', () => {
   it('keeps known property and slot reasons', () => {
     const input = [
       { propertyId: 'title', reason: 'removed' },
+      { propertyId: 'legacy', reason: 'added_required_no_default' },
+      { propertyId: 'headline', reason: 'required_content_property_added' },
       { slotId: 'body', reason: 'slot_allowed_components_narrowed' },
       { slotId: 'body', reason: 'slot_became_required' },
       { slotId: 'footer', reason: 'slot_added_required' },
