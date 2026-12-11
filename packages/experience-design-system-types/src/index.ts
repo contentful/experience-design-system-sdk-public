@@ -83,6 +83,7 @@ export type {
   ApplyGateError,
 } from './sources-api/apply/index.js';
 
+export * from './exploration/index.js';
 export type {
   SharedSource,
   SharedSourceFile,

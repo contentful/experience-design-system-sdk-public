@@ -70,7 +70,7 @@ function effectiveBinary(name: AgentName, savedBinary: string): string {
   return savedBinary.trim() || AGENT_BINARIES[name];
 }
 
-/** The model the agent runs with when none is saved ("haiku", "gpt-mini", or the agent's own pick), for the model row. */
+/** The model the agent runs with when none is saved, for the model row. */
 export function defaultModelLabel(name: AgentName): string {
   // Copilot's "Auto" means --model is left out, which is the same thing as the agent choosing.
   const model = DEFAULT_MODELS[name];

@@ -11,6 +11,9 @@
     "packages/experience-design-system-cli/**": ["files"]
   },
   "workspaces": {
+    "packages/experience-design-system-backend-pipeline": {
+      "entry": ["src/index.ts", "src/source-evidence/indexed-evidence/read-cli.ts"]
+    },
     "packages/experience-design-system-cli": {
       "ignoreDependencies": [
         "@contentful/experience-design-system-types",
@@ -18,6 +21,7 @@
         "ajv",
         "contentful-management",
         "figures",
+        "parse5",
         "zod"
       ]
     }

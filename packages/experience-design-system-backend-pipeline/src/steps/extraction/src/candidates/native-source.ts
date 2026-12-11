@@ -21,14 +21,16 @@ export function decodeSourceDefault(
 ): SourceDefaultFact {
   const dependencies: SourceFactLocation[] = [];
   const project = initializerNode?.getSourceFile().getProject();
-  const checker = project?.getTypeChecker().compilerObject as ts.TypeChecker | undefined;
+  const program = project?.getProgram().compilerObject as unknown as ts.Program | undefined;
+  const checker = program?.getTypeChecker();
   const bindings = checker ? new SourceValueBindings(checker) : undefined;
   let scanComplete = true;
-  if (bindings && project) {
+  if (bindings && project && program) {
     let remaining = 100_000;
     for (const file of project.getSourceFiles()) {
-      if (file.isDeclarationFile()) continue;
-      if (remaining <= 0 || !bindings.scan(file.compilerNode as unknown as ts.SourceFile, remaining, true)) {
+      const sourceFile = program.getSourceFile(file.getFilePath());
+      if (!sourceFile || sourceFile.isDeclarationFile) continue;
+      if (remaining <= 0 || !bindings.scan(sourceFile, remaining, true)) {
         scanComplete = false;
         break;
       }

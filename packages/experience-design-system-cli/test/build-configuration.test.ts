@@ -42,8 +42,12 @@ describe('workspace CLI build', () => {
   });
 
   it('preserves live output for TypeScript packages without restoring it from cache', () => {
-    for (const name of ['types', 'client', 'backend-pipeline']) {
-      const build = readProject(name).targets.build;
+    for (const [name, target] of [
+      ['types', 'build'],
+      ['client', 'build'],
+      ['backend-pipeline', 'compile'],
+    ]) {
+      const build = readProject(name).targets[target];
       expect(build.executor).toBe('@nx/js:tsc');
       expect(build.cache).toBe(false);
       expect(build.options.clean).toBe(false);

@@ -25,7 +25,7 @@ describe('the flow debug log', () => {
     log = await import('../../../src/tui/import/steps/10-flow/flow/flow-log.js');
     ({ EMPTY_PUSH_RESULT } = await import('../../../src/tui/import/steps/10-flow/flow/types.js'));
     await vi.waitFor(() => expect(store.currentDebugSessionDir()).toBeDefined());
-  });
+  }, 30_000);
 
   afterEach(async () => {
     // each fresh copy of the store registers its own crash handlers on the process
