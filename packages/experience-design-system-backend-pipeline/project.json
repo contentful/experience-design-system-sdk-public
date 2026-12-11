@@ -73,11 +73,22 @@
         "main": "packages/experience-design-system-backend-pipeline/src/index.ts",
         "tsConfig": "packages/experience-design-system-backend-pipeline/tsconfig.build.json",
         "clean": false,
-        "assets": []
+        "assets": [
+          {
+            "input": "packages/experience-design-system-backend-pipeline/src/agents/skills/selection",
+            "glob": "debate-select.md",
+            "output": "src/agents/skills/selection"
+          },
+          {
+            "input": "packages/experience-design-system-backend-pipeline/src/agents/skills",
+            "glob": "**/*.md",
+            "output": "src/agents/skills"
+          }
+        ]
       },
       "dependsOn": ["^build"],
       "cache": false,
-      "inputs": ["package", "^package", "{workspaceRoot}/pnpm-lock.yaml"]
+      "inputs": ["package", "^package", "{projectRoot}/src/agents/skills/**/*.md", "{workspaceRoot}/pnpm-lock.yaml"]
     },
     "bundle-evidence-reader": {
       "executor": "@nx/esbuild:esbuild",
@@ -104,7 +115,7 @@
       },
       "dependsOn": ["compile"],
       "cache": false,
-      "inputs": ["package", "^package", "{workspaceRoot}/pnpm-lock.yaml"]
+      "inputs": ["package", "^package", "{projectRoot}/src/agents/skills/**/*.md", "{workspaceRoot}/pnpm-lock.yaml"]
     },
     "compile-watch": {
       "executor": "@nx/js:tsc",
@@ -114,7 +125,18 @@
         "outputPath": "packages/experience-design-system-backend-pipeline/dist",
         "main": "packages/experience-design-system-backend-pipeline/src/index.ts",
         "tsConfig": "packages/experience-design-system-backend-pipeline/tsconfig.build.json",
-        "assets": [],
+        "assets": [
+          {
+            "input": "packages/experience-design-system-backend-pipeline/src/agents/skills/selection",
+            "glob": "debate-select.md",
+            "output": "src/agents/skills/selection"
+          },
+          {
+            "input": "packages/experience-design-system-backend-pipeline/src/agents/skills",
+            "glob": "**/*.md",
+            "output": "src/agents/skills"
+          }
+        ],
         "watch": true,
         "clean": false
       },
