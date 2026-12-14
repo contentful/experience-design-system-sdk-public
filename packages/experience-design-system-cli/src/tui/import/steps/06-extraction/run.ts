@@ -51,13 +51,16 @@ const errorMessage = (error: unknown): string => (error instanceof Error ? error
  *
  *   entities fetch ───────────────────┐
  *   extract + compose (in-process)    │
- *     └─ onSessionCreated(id) ────────┴─ selection agent (waits for fetch) ──┐
+ *     └─ onComponentsStored(id) ──────┴─ selection agent (waits for fetch) ──┐
  *     └──────────────────────── returns (composition done) ─────────────────┴─ result
  *   token generation            (only when the tokens are not being reused)
  *
- * Selection starts the moment the orchestrator mints the sessionId, so it
- * overlaps with composition. When more than one job fails, the error reported
- * is the first of: extract, no components, selection, token generation.
+ * Selection starts once the orchestrator has saved the extracted components, so
+ * it overlaps with composition. It must not start earlier, at session creation:
+ * it reads the components from the session database, and a read before they are
+ * saved finds none, so it would silently decide nothing. When more than one job
+ * fails, the error reported is the first of: extract, no components, selection,
+ * token generation.
  */
 export async function runExtraction(
   input: ExtractionInput,
@@ -162,7 +165,7 @@ export async function runExtraction(
       promptOverrides: input.promptOverrides,
       noCache: input.noCache,
       onProgress: (event) => update(applyProgressEvent(progress, event)),
-      onSessionCreated: (sessionId) => startSelection(sessionId),
+      onComponentsStored: (sessionId) => startSelection(sessionId),
     });
   } catch (error) {
     return fail('analyze extract', errorMessage(error));
