@@ -88,6 +88,12 @@ describe('runExtraction — the happy path', () => {
         existingEntitiesStatus: 'complete',
         compositionPhase: 'done',
       },
+      diagnostics: {
+        imported: expect.objectContaining({
+          files: expect.objectContaining({ count: 3 }),
+          components: expect.objectContaining({ count: 3 }),
+        }),
+      },
     });
   });
 });

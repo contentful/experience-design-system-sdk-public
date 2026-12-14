@@ -1,4 +1,5 @@
 import type { ExtractionHandoff } from '@contentful/experience-design-system-types/handoff';
+import type { ImportBreakdown } from './import-breakdown.js';
 
 // What the extraction stage needs, what it reports while it runs, and what it hands to the legacy wizard.
 
@@ -60,5 +61,9 @@ export interface SelectionStats {
 }
 
 export type ExtractionResult =
-  | { ok: true; extraction: ExtractionHandoff; diagnostics?: { selection?: SelectionStats } }
+  | {
+      ok: true;
+      extraction: ExtractionHandoff;
+      diagnostics?: { selection?: SelectionStats; imported?: ImportBreakdown };
+    }
   | { ok: false; step: ExtractionStepName; message: string };

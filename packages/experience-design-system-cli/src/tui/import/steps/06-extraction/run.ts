@@ -10,6 +10,7 @@ import {
   type AgentName,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
+import { readImportBreakdown } from './import-breakdown.js';
 import { agentAuthMessage, applyProgressEvent, initialProgress, noComponentsMessage } from './logic.js';
 import { runSelection } from './selection.js';
 import type { ExtractionHandoff } from '@contentful/experience-design-system-types/handoff';
@@ -190,7 +191,12 @@ export async function runExtraction(
         : 'idle',
     compositionPhase: extracted.compositionPhase,
   };
-  return { ok: true, extraction, ...(selectionStats ? { diagnostics: { selection: selectionStats } } : {}) };
+  const imported = await readImportBreakdown({
+    filePaths: input.filePaths,
+    components: extracted.components,
+    existingEntitiesPath,
+  });
+  return { ok: true, extraction, diagnostics: { imported, ...(selectionStats ? { selection: selectionStats } : {}) } };
 }
 
 async function fetchEntities(

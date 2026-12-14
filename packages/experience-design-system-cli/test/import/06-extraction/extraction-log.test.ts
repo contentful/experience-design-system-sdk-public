@@ -88,4 +88,63 @@ describe('the Extraction debug log', () => {
     expect(written).toContain('could not read: no tool calls found in the output');
     expect(data).toMatchObject({ selection: { asked: 188, tool_calls: 0 } });
   });
+
+  it('breaks down how much is imported and what the target space already holds', () => {
+    const { summary, data } = extractionLog({
+      input: {
+        projectPath: '/proj',
+        filePaths: [],
+        rawTokensPath: '',
+        credentials: null,
+        agent: 'claude',
+        promptOverrides: [],
+        noCache: true,
+      },
+      result: {
+        ok: true,
+        extraction: {
+          sessionId: 's1',
+          outDir: '/proj/.contentful',
+          tokensPath: '',
+          tokenSessionId: null,
+          tokenCount: 0,
+          existingEntitiesPath: null,
+          existingEntitiesStatus: 'complete',
+          compositionPhase: 'done',
+        },
+        diagnostics: {
+          imported: {
+            files: { count: 2, bytes: 3_412, unreadable: 0, by_extension: { '.tsx': { files: 2, bytes: 3_412 } } },
+            components: {
+              count: 1,
+              source_chars: 3_000,
+              props: 7,
+              slots: 1,
+              max_props: 7,
+              by_framework: { react: 1 },
+              props_by_category: { design: 3, content: 2, none: 2 },
+              props_by_type: { string: 3, 'literal union': 2, function: 2 },
+            },
+            space: {
+              file_bytes: 412_000,
+              components: 120,
+              tokens: 5_000,
+              tokens_by_type: { color: 3_500, dimension: 1_500 },
+            },
+          },
+        },
+      },
+      rows: [],
+    });
+
+    const written = summary.join('\n');
+    expect(written).toContain('Imported: 1 component from 2 files, 3,412 bytes');
+    expect(written).toContain('files by extension: .tsx 2 files, 3,412 bytes');
+    expect(written).toContain('7 props (at most 7 on one component), 1 slot');
+    expect(written).toContain('props by category: design 3, content 2, none 2');
+    expect(written).toContain(
+      'Target space: 120 components, 5,000 tokens (existing entities file 412,000 bytes); tokens by type: color 3,500, dimension 1,500',
+    );
+    expect(data).toMatchObject({ imported: { space: { tokens: 5_000 } } });
+  });
 });
