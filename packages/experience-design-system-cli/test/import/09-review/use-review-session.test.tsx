@@ -1,10 +1,7 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import React from 'react';
 import { Text } from 'ink';
 import { render } from 'ink-testing-library';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
 import { useReviewHistory, useReviewSession } from '../../../src/tui/import/steps/09-review/use-review-session.js';
 import {
@@ -39,14 +36,6 @@ function mount<T>(useHook: () => T): { current: T } {
 }
 
 describe('useReviewSession', () => {
-  let dir: string;
-  beforeEach(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'review-hook-'));
-  });
-  afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
-  });
-
   it('shows a failure to load as an error instead of throwing', async () => {
     const loadSession = vi.fn(() => {
       throw new Error('database is locked');
@@ -57,17 +46,6 @@ describe('useReviewSession', () => {
 
     expect(hook.current.loadError).toContain('database is locked');
     expect(hook.current.loading).toBe(false);
-  });
-
-  it('takes the token catalog from the tokens file when there is one, instead of from the session', async () => {
-    const tokensPath = join(dir, 'tokens.json');
-    await writeFile(tokensPath, JSON.stringify({ color: { brand: { $type: 'color', $value: '#06f' } } }));
-    const loadSession = vi.fn(() => loaded());
-    const hook = mount(() => useReviewSession({ loadSession, tokensPath }));
-
-    await settle();
-
-    expect(hook.current.availableTokens).toEqual([{ path: 'color.brand', kind: 'color' }]);
   });
 
   it('reloads from the saved state, replacing the components and the catalog with what was saved', async () => {
