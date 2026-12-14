@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   extractComponents,
   getOrCreateSession,
+  loadRawComponents,
   openPipelineDb,
   storeRawComponents,
 } from '@contentful/experience-design-system-backend-pipeline';
