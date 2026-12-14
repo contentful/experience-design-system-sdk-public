@@ -7,7 +7,7 @@ import type { AgentName } from '../types/agent-name.js';
  * its account supports.
  */
 export const DEFAULT_MODELS: Partial<Record<AgentName, string>> = {
-  claude: 'haiku',
+  claude: 'sonnet',
   opencode: 'claude-haiku-4-5',
   cursor: 'gpt-mini',
   copilot: 'Auto',
