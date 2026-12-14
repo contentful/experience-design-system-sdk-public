@@ -33,6 +33,7 @@ export interface RunAgentOptions {
   signal?: AbortSignal;
   preserveConversation?: boolean;
   conversation?: AgentConversation;
+  readableDirectories?: readonly string[];
 }
 
 export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult> {
@@ -65,6 +66,7 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
       useStdin,
       bedrock,
       conversational ? { id: conversation?.id, newSession: agent === 'copilot' && !options.conversation } : undefined,
+      options.readableDirectories,
     );
     if (signal?.aborted) {
       profileStatus = 'cancelled';

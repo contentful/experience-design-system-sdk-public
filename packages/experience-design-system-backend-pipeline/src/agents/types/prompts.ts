@@ -57,6 +57,7 @@ export interface PromptOptions {
   existingComponentsInline?: string;
   /** JSON-serialized summary of existing space DesignTokens. */
   existingTokensInline?: string;
+  spaceInventoryIndexInline?: string;
   /** JSON-serialized hard allowlist for generated slot allowed-components references. */
   componentAllowlistInline?: string;
 }

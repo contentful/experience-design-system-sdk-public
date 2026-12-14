@@ -8,7 +8,7 @@ Context: You are classifying a React component for **Contentful Experience Orche
 
 Your task: classify every prop and slot in the component below. Apply all judgment calls yourself — do not pause to ask for confirmation. Include a "description" field on each tool call to document your reasoning so the developer can review it afterward.
 
-All input data is provided inline below — do not read any additional files.
+All input data is provided inline below — do not read any additional files, except the space inventory files named in the inventory index, which you may search with Grep or Read.
 
 ## Output protocol
 
