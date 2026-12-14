@@ -5,7 +5,6 @@ import { agentModelLabel, resolvedAgentModel } from '../../shared/agent-model-la
 import { jobData, jobLines } from '../../shared/job-log.js';
 import type { RunningLine } from '../../shared/running-step/logic.js';
 import type { TokensOnlyInput, TokensOnlyResult } from './run-tokens-only.js';
-import type { ImportBreakdown } from './import-breakdown.js';
 import type { ExtractionInput, ExtractionResult, SelectionStats } from './types.js';
 
 // What the debug log says about the Extraction: which agent ran and with what, what each job did and how long it took, and
@@ -27,36 +26,6 @@ function selectionLines(stats: SelectionStats): string[] {
   return [
     `Selection: asked about ${stats.asked} of ${stats.components} components (${stats.cached} already decided); prompt ${stats.prompt_chars.toLocaleString('en-US')} characters; ${outcome}`,
     ...stats.warnings.map((warning) => `  - could not read: ${warning}`),
-  ];
-}
-
-const n = (value: number): string => value.toLocaleString('en-US');
-const plural = (count: number, word: string): string => `${n(count)} ${word}${count === 1 ? '' : 's'}`;
-const MAX_BUCKETS = 10;
-
-function buckets(counts: Record<string, number>): string {
-  const sorted = Object.entries(counts).sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
-  const shown = sorted.slice(0, MAX_BUCKETS).map(([key, count]) => `${key} ${n(count)}`);
-  const rest = sorted.length - MAX_BUCKETS;
-  return [...shown, ...(rest > 0 ? [`${rest} more`] : [])].join(', ') || 'none';
-}
-
-/** How much went in and how it splits: files by extension, components and props by bucket, and the target space. */
-function importedLines({ files, components, space }: ImportBreakdown): string[] {
-  const extensions = Object.entries(files.by_extension)
-    .sort(([a, x], [b, y]) => y.bytes - x.bytes || a.localeCompare(b))
-    .map(([ext, bucket]) => `${ext} ${plural(bucket.files, 'file')}, ${n(bucket.bytes)} bytes`)
-    .join('; ');
-  return [
-    `Imported: ${plural(components.count, 'component')} from ${plural(files.count, 'file')}, ${n(files.bytes)} bytes${files.unreadable ? ` (${n(files.unreadable)} unreadable)` : ''}`,
-    `  - files by extension: ${extensions || 'none'}`,
-    `  - components by framework: ${buckets(components.by_framework)}; source ${n(components.source_chars)} characters`,
-    `  - ${plural(components.props, 'prop')} (at most ${n(components.max_props)} on one component), ${plural(components.slots, 'slot')}`,
-    `  - props by category: ${buckets(components.props_by_category)}`,
-    `  - props by type: ${buckets(components.props_by_type)}`,
-    space
-      ? `Target space: ${plural(space.components, 'component')}, ${plural(space.tokens, 'token')} (existing entities file ${n(space.file_bytes)} bytes); tokens by type: ${buckets(space.tokens_by_type)}`
-      : 'Target space: not read',
   ];
 }
 
@@ -110,7 +79,6 @@ export function extractionLog({
     `Tokens: ${extraction.tokenCount}`,
     `Existing entities: ${extraction.existingEntitiesStatus}`,
     `Composition: ${extraction.compositionPhase}`,
-    ...(imported ? importedLines(imported) : []),
     ...(selection ? selectionLines(selection) : []),
     'What ran:',
     ...jobLines(rows),
