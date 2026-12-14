@@ -45,11 +45,13 @@ describe('writeSpaceInventory', () => {
         ['Card', 'Button'],
       ),
     );
-    const index = JSON.parse(inventory.indexInline);
+    const pointer = JSON.parse(inventory.indexInline);
+    const index = JSON.parse(await readFile(pointer.index, 'utf8'));
 
     expect(inventory.directory).toBe(join(base, 'space-inventory'));
     expect(await listFiles(inventory.directory)).toEqual([
       'components.jsonl',
+      'index.json',
       'tokens/color/color.jsonl',
       'tokens/dimension/radius.jsonl',
       'tokens/dimension/spacing.jsonl',
@@ -57,10 +59,17 @@ describe('writeSpaceInventory', () => {
     expect(await readFile(join(inventory.directory, 'tokens/color/color.jsonl'), 'utf8')).toBe(
       '{"id":"t-3","name":"color.accent","type":"color"}\n{"id":"t-1","name":"color.brand","type":"color"}\n',
     );
-    expect(index.components).toEqual({ file: join(inventory.directory, 'components.jsonl'), count: 2 });
-    expect(index.tokens.count).toBe(4);
-    expect(index.tokens.directory).toBe(join(inventory.directory, 'tokens'));
-    expect(index.tokens.files[0]).toEqual({ file: 'color/color.jsonl', count: 2 });
+    expect(pointer).toEqual({
+      index: join(inventory.directory, 'index.json'),
+      components: { file: join(inventory.directory, 'components.jsonl'), count: 2 },
+      tokens: { directory: join(inventory.directory, 'tokens'), count: 4 },
+    });
+    expect(index.components).toEqual(pointer.components);
+    expect(index.tokens.files).toEqual([
+      { file: 'color/color.jsonl', type: 'color', group: 'color', count: 2 },
+      { file: 'dimension/radius.jsonl', type: 'dimension', group: 'radius', count: 1 },
+      { file: 'dimension/spacing.jsonl', type: 'dimension', group: 'spacing', count: 1 },
+    ]);
     expect(index.tokensByType).toEqual({ color: 2, dimension: 2 });
   });
 
@@ -81,6 +90,7 @@ describe('writeSpaceInventory', () => {
 
     expect(files.every((file) => !file.startsWith('..') && !file.includes('stale'))).toBe(true);
     expect(await listFiles(base)).toEqual(files.map((file) => join('space-inventory', file)));
-    expect(JSON.parse(inventory.indexInline).tokens.count).toBe(3);
+    const index = JSON.parse(await readFile(join(inventory.directory, 'index.json'), 'utf8'));
+    expect(index.tokens.files.reduce((sum: number, file: { count: number }) => sum + file.count, 0)).toBe(3);
   });
 });

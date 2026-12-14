@@ -37,7 +37,7 @@ export function buildInputSections(options: PromptOptions): string[] {
   }
   if (spaceInventoryIndexInline) {
     sections.push(
-      `Existing Contentful space inventory index (JSON). Every space component and token is in the listed files, one JSON object per line sorted by name; tokens are split into one file per type and leading name group under tokens.directory:\n\`\`\`json\n${spaceInventoryIndexInline}\n\`\`\``,
+      `Existing Contentful space inventory (JSON pointer). components.file lists every space component; tokens.directory holds every token, one file per type and leading name group; index is a file listing every token file with its type, group and count:\n\`\`\`json\n${spaceInventoryIndexInline}\n\`\`\``,
     );
   }
   if (spaceCandidatesInline) {

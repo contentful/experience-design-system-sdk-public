@@ -4,7 +4,6 @@ import { summarizeForMapTokens } from '../../../steps/generation/src/controller/
 import type { ExistingContentfulEntities } from '../../../steps/generation/src/types/existing-entities.js';
 
 const INVENTORY_DIRECTORY = 'space-inventory';
-const MAX_LISTED_FILES = 40;
 const MAX_SLUG_CHARS = 60;
 
 export interface SpaceInventory {
@@ -69,20 +68,28 @@ export async function writeSpaceInventory(
   const listed = [...files]
     .map(([path, entry]) => ({
       file: `${entry.type}/${entry.group}.jsonl`,
+      type: entry.type,
+      group: entry.group,
       count: entry.tokens.length,
       path,
     }))
     .sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))
-    .map(({ file, count }) => ({ file, count }));
-  const index = {
-    components: { file: componentsPath, count: entities.components.length },
-    tokens: {
-      directory: join(directory, 'tokens'),
-      count: tokens.length,
-      files: listed.slice(0, MAX_LISTED_FILES),
-      ...(listed.length > MAX_LISTED_FILES ? { filesNotShown: listed.length - MAX_LISTED_FILES } : {}),
-    },
-    tokensByType: Object.fromEntries(countBy(tokens, (token) => token.type)),
-  };
-  return { directory, indexInline: JSON.stringify(index, null, 2) };
+    .map(({ path: _path, ...file }) => file);
+  const indexPath = join(directory, 'index.json');
+  const components = { file: componentsPath, count: entities.components.length };
+  const tokensDirectory = join(directory, 'tokens');
+  await writeFile(
+    indexPath,
+    `${JSON.stringify(
+      {
+        components,
+        tokens: { directory: tokensDirectory, count: tokens.length, files: listed },
+        tokensByType: Object.fromEntries(countBy(tokens, (token) => token.type)),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const pointer = { index: indexPath, components, tokens: { directory: tokensDirectory, count: tokens.length } };
+  return { directory, indexInline: JSON.stringify(pointer, null, 2) };
 }
