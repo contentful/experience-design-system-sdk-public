@@ -20,6 +20,9 @@ import type {
 
 type Failure = Extract<ImportGenerationResult, { ok: false }>;
 
+/** The log says why the first few failed, not every one: a prompt that is too big is usually too big for all of them. */
+const MAX_DIAGNOSED_COMPONENTS = 5;
+
 export interface ImportGenerationDeps {
   checkAgentAuth: typeof checkAgentAuth;
   saveDecisions: typeof saveDecisions;
@@ -94,8 +97,17 @@ export async function runImportGeneration(
       'None of the selected components are in this session, so nothing was generated.',
     );
   if (!generated.allOk) {
-    const firstFailure = generated.results.find((r) => r.failed && r.failureKind !== 'preflight');
-    if (firstFailure) return fail('generate components', firstFailure.error ?? 'unknown error');
+    const failures = generated.results.filter((r) => r.failed && r.failureKind !== 'preflight');
+    const [firstFailure] = failures;
+    if (firstFailure) {
+      const diagnosed = failures
+        .slice(0, MAX_DIAGNOSED_COMPONENTS)
+        .flatMap((r) => (r.diagnostics ? [{ component: r.componentName, ...r.diagnostics }] : []));
+      return {
+        ...fail('generate components', firstFailure.error ?? 'unknown error'),
+        ...(diagnosed.length ? { failedComponents: failures.length, componentDiagnostics: diagnosed } : {}),
+      };
+    }
     if (!generated.results.some((result) => result.failed)) return fail('generate components', 'unknown error');
   }
 

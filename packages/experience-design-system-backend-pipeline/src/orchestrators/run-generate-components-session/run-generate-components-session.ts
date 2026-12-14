@@ -17,6 +17,7 @@ import { bindAnalyticsSessionId } from '../../analytics/index.js';
 import type { RunGenerateComponentsSessionRequest, RunGenerateComponentsSessionResponse } from './types.js';
 
 export type {
+  ComponentDiagnostics,
   GenerateComponentsProgress,
   GeneratedComponentResult,
   RunGenerateComponentsSessionRequest,

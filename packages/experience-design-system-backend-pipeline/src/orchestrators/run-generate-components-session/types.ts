@@ -50,6 +50,33 @@ export type GenerateComponentsProgress =
       newName: string;
     };
 
+/** What went into one component's prompt, in characters and counts. Never the text itself. */
+export interface GeneratePromptSizes {
+  prompt_chars: number;
+  /** Characters each input added. `instructions_and_framing` is the rest: the skill text and the headings. */
+  sections: Record<string, number>;
+  largest_section: string;
+  component: { props: number; slots: number; longest_prop_type: { name: string; chars: number } | null };
+  source: { main_chars: number; sibling_files: number; sibling_chars: number; truncated_siblings: number };
+  /** How many components and tokens the target space has, or null when it was not looked up. */
+  space: { components: number; tokens: number } | null;
+}
+
+/** One agent call for one component: how it ended, and the agent's own token counts when it reported them. */
+export interface AgentAttemptSummary {
+  attempt: number;
+  exit_code: number;
+  timed_out: boolean;
+  stdout_chars: number;
+  stderr_chars: number;
+  usage?: Record<string, number>;
+}
+
+export interface ComponentDiagnostics {
+  prompt: GeneratePromptSizes;
+  attempts: AgentAttemptSummary[];
+}
+
 export interface GeneratedComponentResult {
   componentName: string;
   classified: number;
@@ -62,6 +89,8 @@ export interface GeneratedComponentResult {
   error?: string;
   cached: boolean;
   renamedSlotsCount: number;
+  /** Set when the agent was started for this component, so a result that came from the cache has none. */
+  diagnostics?: ComponentDiagnostics;
 }
 
 export interface RunGenerateComponentsSessionRequest {

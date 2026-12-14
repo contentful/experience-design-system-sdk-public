@@ -21,8 +21,14 @@ import { normalizeComponentForCache } from '../../../steps/generation/src/helper
 import { resolveComponentCache } from '../../../steps/generation/src/helpers/components/resolve-component-cache.js';
 import { summarizeForGenerateAgent } from '../../../steps/generation/src/controller/existing-entities/summarize-for-generate.js';
 import type { ExistingContentfulEntities } from '../../../steps/generation/src/types/existing-entities.js';
-import type { GeneratedComponentResult, GenerateComponentsProgress } from '../types.js';
+import type {
+  AgentAttemptSummary,
+  ComponentDiagnostics,
+  GeneratedComponentResult,
+  GenerateComponentsProgress,
+} from '../types.js';
 import type { SpaceInventory } from './write-space-inventory.js';
+import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { buildCachedComponentResult } from './build-cached-component-result.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
 import {
@@ -158,6 +164,7 @@ export async function runOneGenerateComponent(
     ? summarizeForGenerateAgent(existingContentfulEntities, component.name).likelyMatch
     : undefined;
   const existingComponentsInline = likelyMatch ? JSON.stringify({ likelyMatch }) : undefined;
+  const componentAllowlistInline = JSON.stringify([...allowedComponentNames].sort());
   const prompt = await buildPrompt({
     skill: 'components',
     mode: 'autonomous',
@@ -171,8 +178,25 @@ export async function runOneGenerateComponent(
     skillContentOverride,
     existingComponentsInline,
     spaceInventoryIndexInline: spaceInventory?.indexInline,
-    componentAllowlistInline: JSON.stringify([...allowedComponentNames].sort()),
+    componentAllowlistInline,
   });
+  const promptSizes = measureGeneratePrompt({
+    prompt,
+    rawComponentsInline,
+    props: component.props,
+    slotCount: effectiveSlots.length,
+    sourceRef,
+    existingComponentsInline,
+    spaceInventoryIndexInline: spaceInventory?.indexInline,
+    componentAllowlistInline,
+    tokensInline,
+    tokenMapInline,
+    space: existingContentfulEntities
+      ? { components: existingContentfulEntities.components.length, tokens: existingContentfulEntities.tokens.length }
+      : null,
+  });
+  const attempts: AgentAttemptSummary[] = [];
+  const diagnostics = (): ComponentDiagnostics => ({ prompt: promptSizes, attempts: [...attempts] });
 
   const maxAttempts = 2;
   let lastError = '';
@@ -197,10 +221,12 @@ export async function runOneGenerateComponent(
       verbose,
     );
 
+    attempts.push(summarizeAttempt(attempt, result));
+
     if (result.timedOut) {
       const error = `timed out after ${DEFAULT_TIMEOUT_MS / 60000} minutes`;
       onProgress?.({ kind: 'component:failed', index, total, name: component.name, error });
-      return buildFailedComponentResult(component.name, error, renames.length);
+      return { ...buildFailedComponentResult(component.name, error, renames.length), diagnostics: diagnostics() };
     }
 
     if (result.exitCode !== 0) {
@@ -258,6 +284,7 @@ export async function runOneGenerateComponent(
           ...buildFailedComponentResult(component.name, lastError, renames.length),
           failureKind: 'preflight',
           reviewRequired: true,
+          diagnostics: diagnostics(),
         };
       }
       continue;
@@ -292,6 +319,7 @@ export async function runOneGenerateComponent(
       failed: false,
       cached: false,
       renamedSlotsCount: renames.length,
+      diagnostics: diagnostics(),
     };
   }
 
@@ -299,5 +327,6 @@ export async function runOneGenerateComponent(
   return {
     ...buildFailedComponentResult(component.name, lastError, renames.length),
     ...(failureKind ? { failureKind } : {}),
+    diagnostics: diagnostics(),
   };
 }
