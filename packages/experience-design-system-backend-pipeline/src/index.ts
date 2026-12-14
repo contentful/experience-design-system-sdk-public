@@ -194,6 +194,7 @@ export {
   buildUserAgent,
   invokeAgentWithOutput,
   type InvokeAgentWithOutputResult,
+  describeAgentFailure,
   runInPromptBatches,
   type PromptBatch,
   OutputFormatter,

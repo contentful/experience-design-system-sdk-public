@@ -1,4 +1,5 @@
 import { buildPrompt, createLocalCliAgentInvoker, parseSelectToolCalls } from '../../../../agents/index.js';
+import { describeAgentFailure } from '../../../../agents/helpers/metadata/describe-agent-failure.js';
 import { runInPromptBatches } from '../../../../agents/helpers/run-in-prompt-batches.js';
 import type { RunSelectionServiceOptions, SelectionServiceResult, ComponentSelection } from '../types/contract.js';
 
@@ -30,10 +31,12 @@ export async function runSelectionService(options: RunSelectionServiceOptions): 
   const calls: ReturnType<typeof parseSelectToolCalls>['calls'] = [];
   for (const { result } of batches) {
     if (result.timedOut) throw new Error('selection agent timed out');
-    if (result.exitCode !== 0) throw new Error(`selection agent exited with code ${result.exitCode}`);
+    if (result.exitCode !== 0) throw new Error(`selection ${describeAgentFailure(result)}`);
 
     const parsed = parseSelectToolCalls(result.stdout);
     for (const warning of parsed.warnings) warnings.push(`selection agent: ${warning}`);
+    // An agent that was asked about components and decided none of them did not do the job.
+    if (parsed.calls.length === 0) throw new Error(`selection ${describeAgentFailure(result)}`);
     calls.push(...parsed.calls);
   }
 

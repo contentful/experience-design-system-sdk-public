@@ -4,6 +4,7 @@ import {
   buildPrompt,
   computeComponentInputHash,
   createLocalCliAgentInvoker,
+  describeAgentFailure,
   getCliCacheVersion,
   hashContent,
   hashFile,
@@ -108,10 +109,13 @@ export async function runSelection(options: SelectionOptions): Promise<void> {
     });
     for (const { result } of batches) {
       if (result.timedOut) throw new Error('selection agent timed out');
-      if (result.exitCode !== 0) throw new Error(`selection agent exited with code ${result.exitCode}`);
+      if (result.exitCode !== 0) throw new Error(`selection ${describeAgentFailure(result)}`);
 
       const parsed = parseSelectToolCalls(result.stdout);
       for (const warning of parsed.warnings) process.stderr.write(`Warning: selection agent: ${warning}\n`);
+      // An agent that was asked about components and decided none of them did not do the job. Without this the run
+      // went on as if it had, and every component came back with no suggestion.
+      if (parsed.calls.length === 0) throw new Error(`selection ${describeAgentFailure(result)}`);
       calls.push(...parsed.calls);
     }
   }

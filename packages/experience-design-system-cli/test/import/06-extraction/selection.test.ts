@@ -223,6 +223,25 @@ describe('runSelection', () => {
     expect(statuses()).toEqual(before);
   });
 
+  it('says what the agent said when it refuses the prompt as too long', async () => {
+    seed(['Card']);
+    agent.result = { stdout: 'Prompt is too long', stderr: '', exitCode: 1, timedOut: false };
+
+    await expect(runSelection(options())).rejects.toThrow('selection agent exited with code 1 — Prompt is too long');
+  });
+
+  it('fails, and writes nothing, when the agent exits cleanly but decides none of the components', async () => {
+    seed(['Card', 'Hero']);
+    const before = statuses();
+    agent.result = { stdout: 'Prompt is too long', stderr: '', exitCode: 0, timedOut: false };
+
+    await expect(runSelection(options())).rejects.toThrow(
+      'selection agent produced no tool calls — Prompt is too long',
+    );
+
+    expect(statuses()).toEqual(before);
+  });
+
   it('writes nothing, and caches nothing, when the update fails part way through', async () => {
     seed(['Card', 'Hero']);
     agent.result.stdout = lines({ tool: 'select_component', name: 'Card' }, { tool: 'select_component', name: 'Hero' });
