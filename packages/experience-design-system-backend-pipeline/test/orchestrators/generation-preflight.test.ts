@@ -195,7 +195,11 @@ describe('generation agent preflight', () => {
       '/compact',
       CONTINUE_PROMPT,
     ]);
-    const isolated = { tools: ['Read', 'Grep', 'Glob'], strictMcpConfig: true };
+    const isolated = {
+      tools: ['Read', 'Grep', 'Glob'],
+      strictMcpConfig: true,
+      env: expect.objectContaining({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' }),
+    };
     expect(invoke.mock.calls[0]![0]).toMatchObject(isolated);
     expect(invoke.mock.calls[1]![0]).toMatchObject(isolated);
     expect(invoke.mock.calls[1]![0]).not.toHaveProperty('conversation');

@@ -88,6 +88,7 @@ export interface InvokeAgentOptions {
   readableDirectories?: readonly string[];
   tools?: readonly string[];
   strictMcpConfig?: boolean;
+  env?: Readonly<Record<string, string>>;
 }
 
 /**

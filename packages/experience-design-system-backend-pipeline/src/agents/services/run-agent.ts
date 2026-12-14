@@ -38,6 +38,7 @@ export interface RunAgentOptions {
   readableDirectories?: readonly string[];
   tools?: readonly string[];
   strictMcpConfig?: boolean;
+  env?: Readonly<Record<string, string>>;
 }
 
 export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult> {
@@ -95,7 +96,9 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
         const child = spawn(binary, args, {
           stdio: ['pipe', 'pipe', 'pipe'],
           detached: true,
-          ...(bedrockEnv || capEnv ? { env: { ...capEnv, ...process.env, ...bedrockEnv } } : {}),
+          ...(bedrockEnv || capEnv || options.env
+            ? { env: { ...capEnv, ...process.env, ...options.env, ...bedrockEnv } }
+            : {}),
         });
         runtime.attach(child);
         return child;
