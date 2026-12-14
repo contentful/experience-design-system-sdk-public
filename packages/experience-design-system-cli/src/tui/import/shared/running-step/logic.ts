@@ -38,7 +38,7 @@ function isFinished(row: RunningLine): boolean {
  * when it was first seen finished, and it does not change after that. Rows keep their position for the whole run, so a row
  * that appears later is added at the end.
  */
-export function trackFinished(
+function trackFinished(
   previous: ReadonlyArray<number | undefined>,
   rows: readonly RunningLine[],
   elapsedMs: number,

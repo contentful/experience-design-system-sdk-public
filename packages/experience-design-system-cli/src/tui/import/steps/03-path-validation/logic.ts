@@ -110,7 +110,7 @@ export function summarize(counts: FileCounts, { hasTokens = true }: { hasTokens?
  * Whether the scan found anything to import: component files, or (when the import also generates tokens) `.json`
  * files. Without either there is nothing for the later steps to work on.
  */
-export function hasImportableFiles(counts: FileCounts, { hasTokens = true }: { hasTokens?: boolean } = {}): boolean {
+function hasImportableFiles(counts: FileCounts, { hasTokens = true }: { hasTokens?: boolean } = {}): boolean {
   return componentFileCount(counts) > 0 || (hasTokens && counts.json > 0);
 }
 

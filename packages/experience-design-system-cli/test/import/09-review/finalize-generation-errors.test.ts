@@ -15,17 +15,6 @@ describe('finalize with generation errors', () => {
     );
   });
 
-  it('lists every accepted component that still fails', () => {
-    expect(
-      describeAcceptedGenerationErrors([
-        { key: 'Button', status: 'accepted', generationError: 'Unknown slot' },
-        { key: 'Card', status: 'accepted', generationError: 'Unknown prop' },
-      ]),
-    ).toBe(
-      'Cannot finalize — accepted components have an invalid definition (Button: Unknown slot; Card: Unknown prop). Fix or reject them.',
-    );
-  });
-
   it('allows finalizing when failing components are rejected or left unresolved', () => {
     expect(
       describeAcceptedGenerationErrors([

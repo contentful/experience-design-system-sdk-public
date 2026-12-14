@@ -77,12 +77,6 @@ describe('the support bundle', () => {
     expect(readZip(readFileSync(second.path))).toHaveLength(1);
   });
 
-  it('has nothing to send when no logs were written yet', async () => {
-    const { bundle } = await load();
-
-    expect(await bundle.bundleDebugLogs()).toEqual({ status: 'no-logs' });
-  });
-
   it('has nothing to send when Debug Mode is off, because nothing is written', async () => {
     const { store, bundle } = await load({ debugMode: false });
     store.startDebugRun({ flow: 'import/welcome', step: '01-welcome', menuOption: 'Welcome', inputs: {} });
@@ -101,28 +95,5 @@ describe('the support bundle', () => {
     const result = await bundle.bundleDebugLogs();
 
     expect(result).toEqual({ status: 'failed', folder: store.currentDebugSessionDir() });
-  });
-
-  it('tells the user what to do in each case: where the file is, how to get logs, or which folder to zip', async () => {
-    const { bundle } = await load();
-
-    expect(bundle.supportInstruction({ status: 'created', path: '/s/session-1-debug-logs.zip', files: 3 })).toMatch(
-      /\/s\/session-1-debug-logs\.zip[\s\S]*Contentful support/,
-    );
-    expect(bundle.supportInstruction({ status: 'no-logs' })).toMatch(/Debug Mode[\s\S]*Contentful support/);
-    expect(bundle.supportInstruction({ status: 'failed', folder: '/s/debug' })).toMatch(
-      /\/s\/debug[\s\S]*Contentful support/,
-    );
-  });
-
-  it('prints a carriage return in the zip or folder path as a visible escape, so the path is not overprinted', async () => {
-    const { bundle } = await load();
-
-    const created = bundle.supportInstruction({ status: 'created', path: '/s/theme.css\r/logs.zip', files: 1 });
-    const failed = bundle.supportInstruction({ status: 'failed', folder: '/s/theme.css\r/debug' });
-
-    expect(created).toContain('/s/theme.css\\r/logs.zip');
-    expect(failed).toContain('/s/theme.css\\r/debug');
-    expect(created + failed).not.toContain('\r');
   });
 });

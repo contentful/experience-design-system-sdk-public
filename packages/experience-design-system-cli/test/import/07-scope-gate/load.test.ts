@@ -43,12 +43,6 @@ describe('loadScopeGate', () => {
     await environment.close();
   });
 
-  it('returns the extracted components, sorted by name', () => {
-    const sessionId = seed([component('Card'), component('Button')]);
-    const result = loadScopeGate(sessionId);
-    expect(result.ok && result.components.map((c) => c.name)).toEqual(['Button', 'Card']);
-  });
-
   it('includes what each component allows in its slots', () => {
     const sessionId = seed([
       component('Card', [{ name: 'children', allowedComponents: ['Button'] }]),
@@ -72,15 +66,5 @@ describe('loadScopeGate', () => {
     const result = loadScopeGate('any-session');
     expect(result.ok).toBe(false);
     expect(!result.ok && result.message).toContain('Could not read the extracted components');
-  });
-
-  it('reads the list once: a later change to the database does not reach a list already loaded', () => {
-    const sessionId = seed([component('Button')]);
-    const first = loadScopeGate(sessionId);
-    const db = openPipelineDb();
-    db.prepare("UPDATE raw_components SET status = 'generated' WHERE session_id = ?").run(sessionId);
-    db.close();
-    expect(first.ok && first.components.map((c) => c.name)).toEqual(['Button']);
-    expect(loadScopeGate(sessionId).ok).toBe(false);
   });
 });

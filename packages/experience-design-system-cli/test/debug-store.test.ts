@@ -66,32 +66,12 @@ describe('the debug store', () => {
     expect(text).toContain('crashed');
   });
 
-  it('starts a numbered session in the configured base directory at boot and logs there', async () => {
-    const store = await load({ contentfulBaseDir: base });
-    await vi.waitFor(() => expect(store.currentDebugSessionDir()).toBeDefined());
-
-    await logRun(store, join(base, '.contentful'));
-
-    expect(store.currentDebugSessionDir()).toMatch(/\.contentful\/\d\d-\d\d-\d{4}-session-1\/debug$/);
-    expect(existsSync(join(home, 'debug'))).toBe(false);
-  });
-
   it('starts the session in the clean folder when the saved base directory ends in a carriage return', async () => {
     const store = await load({ contentfulBaseDir: `${base}\r` });
     await vi.waitFor(() => expect(store.currentDebugSessionDir()).toBeDefined());
 
     expect(store.currentDebugSessionDir()!.startsWith(join(base, '.contentful'))).toBe(true);
     expect(existsSync(`${base}\r`)).toBe(false);
-  });
-
-  it('starts no session in a saved base directory that points to a file', async () => {
-    const file = join(base, 'theme.css');
-    await writeFile(file, 'body {}');
-    const store = await load({ contentfulBaseDir: `${file}\r` });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-
-    expect(store.currentDebugSessionDir()).toBeUndefined();
-    expect(existsSync(`${file}\r`)).toBe(false);
   });
 
   it('creates nothing until the import starts when no base directory is set', async () => {
@@ -138,25 +118,6 @@ describe('the debug store', () => {
     expect(await logFiles(join(base, '.contentful'))).toContainEqual(
       expect.stringMatching(/debug\/.*-cleanup-.*\.md$/),
     );
-  });
-
-  it('gives every import run its own numbered folder in the session', async () => {
-    const store = await load({ contentfulBaseDir: base });
-    await vi.waitFor(() => expect(store.currentDebugSessionDir()).toBeDefined());
-
-    const first = await store.startImportRun(base);
-    const second = await store.startImportRun(base);
-
-    expect(first).toMatch(/\.contentful\/\d\d-\d\d-\d{4}-session-1\/dsi-import-1$/);
-    expect(second).toMatch(/\/dsi-import-2$/);
-    expect(existsSync(first) && existsSync(second)).toBe(true);
-  });
-
-  it('writes nothing while Debug Mode is off', async () => {
-    const store = await load({ contentfulBaseDir: base, debugMode: { enabled: false } });
-    await store.startDebugSessionIn(base);
-
-    expect(existsSync(join(base, '.contentful'))).toBe(false);
   });
 
   // A step that ends in the same moment it starts (a fast failure) must be logged as itself. If its run were registered

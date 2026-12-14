@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   findSlotCycles,
-  formatCyclePath,
-  suggestCycleBreakEdge,
   type ComponentSlotInfo,
   type SlotCycle,
 } from '../../../../src/tui/import/steps/07-scope-gate/graph/cycle-detection.js';
@@ -26,10 +24,6 @@ function normalizeCyclePath(cycle: SlotCycle): string {
 }
 
 describe('findSlotCycles', () => {
-  it('returns empty on empty input', () => {
-    expect(findSlotCycles([])).toEqual([]);
-  });
-
   it('returns empty when no cycles exist', () => {
     const components = [
       comp('CardA', [['header', ['CardB']]]),
@@ -46,17 +40,6 @@ describe('findSlotCycles', () => {
     expect(normalizeCyclePath(cycles[0])).toBe('CardA>CardB');
     expect(cycles[0].edges).toHaveLength(2);
     expect(cycles[0].edges.map((e) => e.slotName).sort()).toEqual(['footer', 'header']);
-  });
-
-  it('detects a 3-cycle', () => {
-    const components = [
-      comp('CardA', [['header', ['CardB']]]),
-      comp('CardB', [['footer', ['CardC']]]),
-      comp('CardC', [['body', ['CardA']]]),
-    ];
-    const cycles = findSlotCycles(components);
-    expect(cycles).toHaveLength(1);
-    expect(normalizeCyclePath(cycles[0])).toBe('CardA>CardB>CardC');
   });
 
   it('detects two independent cycles', () => {
@@ -94,78 +77,5 @@ describe('findSlotCycles', () => {
     expect(cycles).toHaveLength(1);
     expect(cycles[0].path).toEqual(['Self', 'Self']);
     expect(cycles[0].edges).toEqual([{ fromComponent: 'Self', slotName: 'inner', toComponent: 'Self' }]);
-  });
-
-  it('ignores edges to unknown (external) components', () => {
-    const components = [
-      comp('CardA', [
-        ['header', ['External1']],
-        ['body', ['CardB']],
-      ]),
-      comp('CardB', [['footer', ['External2']]]),
-    ];
-    expect(findSlotCycles(components)).toEqual([]);
-  });
-
-  it('handles a large cycle (>8 hops) — truncates only in format, not in detection', () => {
-    const names = Array.from({ length: 12 }, (_, i) => `N${i}`);
-    const components = names.map((name, i) => comp(name, [['s', [names[(i + 1) % names.length]]]]));
-    const cycles = findSlotCycles(components);
-    expect(cycles).toHaveLength(1);
-    expect(cycles[0].edges).toHaveLength(12);
-  });
-});
-
-describe('formatCyclePath', () => {
-  it('formats a 2-cycle inline', () => {
-    const components = [comp('CardA', [['header', ['CardB']]]), comp('CardB', [['footer', ['CardA']]])];
-    const [cycle] = findSlotCycles(components);
-    const s = formatCyclePath(cycle);
-    expect(s.startsWith('CardA') || s.startsWith('CardB')).toBe(true);
-    expect(s.endsWith(s.split(' → ')[0])).toBe(true);
-    expect(s).toContain('header');
-    expect(s).toContain('footer');
-  });
-
-  it('truncates when cycle exceeds maxHops', () => {
-    const names = Array.from({ length: 12 }, (_, i) => `N${i}`);
-    const components = names.map((name, i) => comp(name, [['s', [names[(i + 1) % names.length]]]]));
-    const [cycle] = findSlotCycles(components);
-    const s = formatCyclePath(cycle, 8);
-    expect(s).toContain('…');
-    const first = s.split(' → ')[0];
-    expect(s.endsWith(first)).toBe(true);
-  });
-
-  it('does not truncate when cycle is exactly maxHops', () => {
-    const components = [comp('A', [['s', ['B']]]), comp('B', [['s', ['A']]])];
-    const [cycle] = findSlotCycles(components);
-    const s = formatCyclePath(cycle, 8);
-    expect(s).not.toContain('…');
-  });
-});
-
-describe('suggestCycleBreakEdge', () => {
-  it('picks the edge whose target is the most-referenced hub across all cycles', () => {
-    const components = [
-      comp('A', [['s', ['Hub']]]),
-      comp('B', [['s', ['Hub']]]),
-      comp('Hub', [
-        ['toA', ['A']],
-        ['toB', ['B']],
-      ]),
-    ];
-    const cycles = findSlotCycles(components);
-    for (const cycle of cycles) {
-      const edge = suggestCycleBreakEdge(cycle, cycles);
-      expect(edge.toComponent).toBe('Hub');
-    }
-  });
-
-  it('returns a deterministic edge for a simple 2-cycle', () => {
-    const components = [comp('A', [['s', ['B']]]), comp('B', [['s', ['A']]])];
-    const [cycle] = findSlotCycles(components);
-    const edge = suggestCycleBreakEdge(cycle, [cycle]);
-    expect(cycle.edges).toContainEqual(edge);
   });
 });

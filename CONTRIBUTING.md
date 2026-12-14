@@ -115,6 +115,8 @@ pnpm affected:test                                        # affected only (print
 pnpm -F @contentful/experience-design-system-cli test     # one package
 ```
 
+**Add a test only when something that matters would break without it** (a crashing or hanging import, lost or misplaced data, a wrong payload or CDF, a leaked credential, or a bug that already happened). Keep it to **five tests per file**; a sixth needs a critical reason written at the top of the file. Do not add screen, layout, copy or per-branch tests. The full rule is in [AGENTS.md](AGENTS.md#how-many-tests-to-write).
+
 TUI tests use [`ink-testing-library`](https://github.com/vadimdemedes/ink-testing-library). The CLI's `vitest.config.ts` sets `FORCE_COLOR=3`, so rendered frames contain ANSI codes; strip them before comparing strings. The CLI's `test` target depends on its `build` target, so it builds first.
 
 Backend-pipeline tests run with `pool: 'forks'` and `retry: 1` for worker isolation. Expect wall-clock time to reflect per-test process forks, and a flaky test retries once before failing the suite.

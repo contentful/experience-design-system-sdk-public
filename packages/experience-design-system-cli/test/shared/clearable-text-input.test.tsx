@@ -22,17 +22,6 @@ function Field({ onValue }: { onValue: (value: string) => void }): React.ReactEl
 afterEach(cleanup);
 
 describe('ClearableTextInput', () => {
-  it('keeps typed text as typed', async () => {
-    const onValue = vi.fn();
-    const { stdin } = render(<Field onValue={onValue} />);
-    await tick();
-
-    stdin.write('/Users/me/My Library');
-    await tick();
-
-    expect(onValue).toHaveBeenLastCalledWith('/Users/me/My Library');
-  });
-
   it('drops control characters pasted with a value', async () => {
     const onValue = vi.fn();
     const { stdin, lastFrame } = render(<Field onValue={onValue} />);

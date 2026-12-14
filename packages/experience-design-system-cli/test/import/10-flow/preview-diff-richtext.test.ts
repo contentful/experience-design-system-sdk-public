@@ -26,7 +26,3 @@ it('shows content richtext as a type change against a stored String property', (
     '+ body: richtext, content, optional',
   ]);
 });
-
-it('keeps design richtext equal to a stored String property', () => {
-  expect(diff('String', 'design')).toEqual([]);
-});

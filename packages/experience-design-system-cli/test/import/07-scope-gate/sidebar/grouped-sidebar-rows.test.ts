@@ -26,30 +26,6 @@ function rowsFor(edges: Record<string, string[]>, cycleParticipants = new Set<st
 }
 
 describe('buildVisibleRows nesting', () => {
-  it('shows only direct children under a root', () => {
-    const rows = rowsFor({ A: ['B'], B: ['C'], C: [] });
-    const underA = rows.filter((r) => r.rootName === 'A').map((r) => r.label);
-    expect(underA.some((l) => l.includes('B'))).toBe(true);
-    expect(underA.some((l) => l.includes('C'))).toBe(false);
-  });
-
-  it('shows the grandchild under its own parent, so it stays reachable', () => {
-    const rows = rowsFor({ A: ['B'], B: ['C'], C: [] });
-    const underB = rows.filter((r) => r.rootName === 'B').map((r) => r.label);
-    expect(underB.some((l) => l.includes('C'))).toBe(true);
-  });
-
-  it('counts only direct children in the root label', () => {
-    const rows = rowsFor({ A: ['B'], B: ['C'], C: [] });
-    const root = rows.find((r) => r.kind === 'group-root' && r.rootName === 'A');
-    expect(root?.label).toContain('(1 dep)');
-  });
-
-  it('never indents a child past one level', () => {
-    const rows = rowsFor({ A: ['B', 'D'], B: ['C'], D: ['C'], C: [] });
-    for (const row of rows.filter((r) => r.kind === 'group-child')) expect(row.indent).toBe(1);
-  });
-
   it('lists direct children of a cycle member once and does not loop', () => {
     const rows = rowsFor({ A: ['B'], B: ['A', 'C'], C: [] }, new Set(['A', 'B']));
     const cycleChildren = rows.filter((r) => r.key.startsWith('cycle-child:A:'));

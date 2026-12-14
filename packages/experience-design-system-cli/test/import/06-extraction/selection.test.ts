@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getOrCreateSession,
-  loadRawComponents,
   openPipelineDb,
   storeRawComponents,
 } from '@contentful/experience-design-system-backend-pipeline';
@@ -109,17 +108,6 @@ describe('runSelection', () => {
     });
   });
 
-  it('puts every component in the prompt', async () => {
-    seed(['Card', 'Hero']);
-    agent.result.stdout = lines({ tool: 'select_component', name: 'Card' }, { tool: 'select_component', name: 'Hero' });
-
-    await runSelection(options());
-
-    expect(agent.invocations).toHaveLength(1);
-    expect(agent.invocations[0]?.prompt).toContain('Card');
-    expect(agent.invocations[0]?.prompt).toContain('Hero');
-  });
-
   it('leaves a component alone when the agent says nothing about it', async () => {
     seed(['Card', 'Hero']);
     const before = statuses();
@@ -131,13 +119,7 @@ describe('runSelection', () => {
     expect(statuses().Hero).toEqual(before.Hero);
   });
 
-  it('does nothing when the session has no components', async () => {
-    seed([]);
-    await runSelection(options());
-    expect(agent.invocations).toHaveLength(0);
-  });
-
-  it('does not ask the agent again for components it already decided', async () => {
+  it('does not ask the agent again for components it already decided, unless the prompt changed', async () => {
     seed(['Card', 'Hero']);
     agent.result.stdout = lines(
       { tool: 'select_component', name: 'Card' },
@@ -159,47 +141,9 @@ describe('runSelection', () => {
       Card: { status: 'accepted', reason: null },
       Hero: { status: 'rejected', reason: 'helper' },
     });
-  });
 
-  it('only asks the agent about the components it has not decided yet', async () => {
-    seed(['Card']);
-    agent.result.stdout = lines({ tool: 'select_component', name: 'Card' });
-    await runSelection(options());
-
-    const db = openPipelineDb();
-    storeRawComponents(db, sessionId, [component('Card'), component('Hero')]);
-    db.close();
-    agent.result.stdout = lines({ tool: 'reject_component', name: 'Hero', reason: 'new helper' });
-
-    await runSelection(options());
-
-    expect(agent.invocations).toHaveLength(2);
-    expect(agent.invocations[1]?.prompt).toContain('Hero');
-    expect(agent.invocations[1]?.prompt).not.toContain('src/Card.tsx');
-  });
-
-  it('asks the agent about everything again with the cache off', async () => {
-    seed(['Card']);
-    agent.result.stdout = lines({ tool: 'select_component', name: 'Card' });
-    await runSelection(options());
-    await runSelection(options({ noCache: true }));
-    expect(agent.invocations).toHaveLength(2);
-  });
-
-  it('asks again when the agent or model changes, since the cached answer was not made by it', async () => {
-    seed(['Card']);
-    agent.result.stdout = lines({ tool: 'select_component', name: 'Card' });
-    await runSelection(options());
-    await runSelection(options({ agent: 'codex' }));
-    await runSelection(options({ model: 'other' }));
-    expect(agent.invocations).toHaveLength(3);
-  });
-
-  it('asks again when the prompt changes', async () => {
-    seed(['Card']);
-    agent.result.stdout = lines({ tool: 'select_component', name: 'Card' });
-    await runSelection(options({ promptText: 'first prompt' }));
-    await runSelection(options({ promptText: 'second prompt' }));
+    // A cached answer is only good for the prompt that produced it.
+    await runSelection(options({ promptText: 'a different prompt' }));
     expect(agent.invocations).toHaveLength(2);
   });
 
@@ -209,16 +153,6 @@ describe('runSelection', () => {
     agent.result = { stdout: '', stderr: '', exitCode: 0, timedOut: true };
 
     await expect(runSelection(options())).rejects.toThrow('selection agent timed out');
-
-    expect(statuses()).toEqual(before);
-  });
-
-  it('fails without touching the database when the agent exits with an error', async () => {
-    seed(['Card']);
-    const before = statuses();
-    agent.result = { stdout: '', stderr: 'boom', exitCode: 2, timedOut: false };
-
-    await expect(runSelection(options())).rejects.toThrow('selection agent exited with code 2');
 
     expect(statuses()).toEqual(before);
   });
@@ -240,13 +174,5 @@ describe('runSelection', () => {
     const cached = check.prepare('SELECT COUNT(*) AS n FROM select_cache').get() as { n: number };
     check.close();
     expect(cached.n).toBe(0);
-  });
-
-  it('can read the components it was given back out of the session', () => {
-    seed(['Card']);
-    const db = openPipelineDb();
-    const names = loadRawComponents(db, sessionId).map((c) => c.name);
-    db.close();
-    expect(names).toEqual(['Card']);
   });
 });

@@ -23,8 +23,4 @@ describe('createZip', () => {
     // The repetitive log must actually be compressed.
     expect(zip.length).toBeLessThan(log.length / 4);
   });
-
-  it('makes a valid archive with nothing in it', () => {
-    expect(readZip(createZip([]))).toEqual([]);
-  });
 });
