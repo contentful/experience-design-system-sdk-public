@@ -1,4 +1,5 @@
 import type { ComponentSourceRef } from '../../../agents/types/prompts.js';
+import type { AgentRunTrace } from '../../../agents/types/agent-run.js';
 import type { AgentAttemptSummary, GeneratePromptSizes } from '../types.js';
 
 // What a failed generation can say about its prompt without saying anything in it: how many characters each input added,
@@ -66,6 +67,7 @@ export function summarizeAttempt(
     stdout: string;
     stderr: string;
     nativeUsage?: { counters: Record<string, number> };
+    trace?: AgentRunTrace;
   },
 ): AgentAttemptSummary {
   return {
@@ -75,5 +77,6 @@ export function summarizeAttempt(
     stdout_chars: result.stdout.length,
     stderr_chars: result.stderr.length,
     ...(result.nativeUsage ? { usage: result.nativeUsage.counters } : {}),
+    ...(result.trace ? { trace: result.trace } : {}),
   };
 }

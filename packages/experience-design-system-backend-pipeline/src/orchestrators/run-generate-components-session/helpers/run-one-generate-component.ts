@@ -24,10 +24,12 @@ import type { ExistingContentfulEntities } from '../../../steps/generation/src/t
 import type {
   AgentAttemptSummary,
   ComponentDiagnostics,
+  ContextProbe,
   GeneratedComponentResult,
   GenerateComponentsProgress,
 } from '../types.js';
 import type { SpaceInventory } from './write-space-inventory.js';
+import { isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { buildCachedComponentResult } from './build-cached-component-result.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
@@ -196,7 +198,13 @@ export async function runOneGenerateComponent(
       : null,
   });
   const attempts: AgentAttemptSummary[] = [];
-  const diagnostics = (): ComponentDiagnostics => ({ prompt: promptSizes, attempts: [...attempts] });
+  let contextProbe: ContextProbe | undefined;
+  const diagnostics = (): ComponentDiagnostics => ({
+    prompt: promptSizes,
+    attempts: [...attempts],
+    ...(contextProbe ? { context_probe: contextProbe } : {}),
+  });
+  const readableDirectories = spaceInventory ? [spaceInventory.directory] : undefined;
 
   const maxAttempts = 2;
   let lastError = '';
@@ -216,7 +224,7 @@ export async function runOneGenerateComponent(
         model,
         prompt: attemptPrompt,
         timeoutMs: DEFAULT_TIMEOUT_MS,
-        ...(spaceInventory ? { readableDirectories: [spaceInventory.directory] } : {}),
+        ...(readableDirectories ? { readableDirectories } : {}),
       },
       verbose,
     );
@@ -230,7 +238,13 @@ export async function runOneGenerateComponent(
     }
 
     if (result.exitCode !== 0) {
-      lastError = `${describeAgentFailure(result)} (prompt: ${attemptPrompt.length} characters)`;
+      lastError = `${describeAgentFailure(result)} (initial task: ${attemptPrompt.length} characters)`;
+      if (!contextProbe && isContextOverflow(agent, result))
+        contextProbe = await probeAgentContext(invoker, {
+          agent,
+          model,
+          ...(readableDirectories ? { readableDirectories } : {}),
+        });
       continue;
     }
 

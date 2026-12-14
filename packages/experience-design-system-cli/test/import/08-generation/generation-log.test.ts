@@ -52,6 +52,81 @@ describe('the Generation debug log', () => {
     expect(data).toMatchObject({ failed_components: 3, component_diagnostics: [{ component: 'Card' }] });
   });
 
+  it('says what the agent CLI ran with, how far each call got, and how much context was free', () => {
+    const trace = {
+      cli_version: '1.2.3',
+      model: 'claude-sonnet-5-5',
+      tools: 40,
+      mcp_tools: 30,
+      mcp_servers: [
+        { name: 'docs', status: 'connected' },
+        { name: 'tickets', status: 'needs-auth' },
+      ],
+      requests: [
+        { input_tokens: 35_010, output_tokens: 40 },
+        { input_tokens: 210_002, output_tokens: 0 },
+      ],
+      peak_input_tokens: 210_002,
+      tool_calls: [{ name: 'Read', input_chars: 39, result_chars: 120_000 }],
+      context_window: 200_000,
+      result: { subtype: 'success', is_error: true, message: 'Prompt is too long' },
+    };
+    const result: GenerationResult = {
+      ok: false,
+      step: 'generate components',
+      message: 'agent exited with code 1 — Prompt is too long',
+      failedComponents: 1,
+      componentDiagnostics: [
+        {
+          component: 'Card',
+          prompt: prompt('instructions_and_framing', 65_000),
+          attempts: [{ attempt: 1, exit_code: 1, timed_out: false, stdout_chars: 0, stderr_chars: 18, trace }],
+          context_probe: {
+            total: 200_000,
+            occupied: 41_000,
+            reserved: 33_000,
+            deferred: 0,
+            free: 126_000,
+            categories: { 'MCP tools': 12_000 },
+            mcp_servers: [{ name: 'docs', tokens: 12_000 }],
+            memory_files: [{ type: 'User', tokens: 4_000 }],
+          },
+        },
+      ],
+    };
+
+    const written = generationLog({ input, result, rows: [] }).summary.join('\n');
+
+    expect(written).toContain(
+      '  - call 1: Claude Code 1.2.3, claude-sonnet-5-5, context window 200,000; 2 requests, peak input 210,002 tokens; tools: Read (39 in, 120,000 back); MCP: docs (connected), tickets (needs-auth), 30 tools; ended: Prompt is too long',
+    );
+    expect(written).toContain(
+      '  - context: 200,000 total, 41,000 used, 33,000 reserved, 126,000 free; largest: MCP docs 12,000, memory User 4,000',
+    );
+  });
+
+  it('says when the context could not be read, and leaves call lines out when the agent gave no trace', () => {
+    const result: GenerationResult = {
+      ok: false,
+      step: 'generate components',
+      message: 'agent exited with code 1',
+      failedComponents: 1,
+      componentDiagnostics: [
+        {
+          component: 'Card',
+          prompt: prompt('component', 5_000),
+          attempts: [{ attempt: 1, exit_code: 1, timed_out: false, stdout_chars: 0, stderr_chars: 0 }],
+          context_probe: { error: 'spawn claude ENOENT' },
+        },
+      ],
+    };
+
+    const written = generationLog({ input, result, rows: [] }).summary.join('\n');
+
+    expect(written).toContain('  - context: not available (spawn claude ENOENT)');
+    expect(written).not.toContain('  - call 1');
+  });
+
   it('names the model the default resolves to, instead of only saying "default model"', () => {
     const { summary, data } = generationLog({
       input,

@@ -12,7 +12,51 @@ import type { GenerationInput, GenerationResult } from './types.js';
 
 type FailedResult = Extract<GenerationResult, { ok: false }>;
 
-const chars = (count: number): string => `${count.toLocaleString('en-US')} characters`;
+type Diagnosed = NonNullable<FailedResult['componentDiagnostics']>[number];
+type Trace = NonNullable<Diagnosed['attempts'][number]['trace']>;
+
+const num = (count: number): string => count.toLocaleString('en-US');
+const chars = (count: number): string => `${num(count)} characters`;
+
+function callLine(attempt: number, trace: Trace): string {
+  const setup = [
+    trace.cli_version ? `Claude Code ${trace.cli_version}` : undefined,
+    trace.model,
+    trace.context_window ? `context window ${num(trace.context_window)}` : undefined,
+  ].filter(Boolean);
+  const tools = trace.tool_calls.length
+    ? trace.tool_calls
+        .map((call) => `${call.name} (${num(call.input_chars)} in, ${num(call.result_chars ?? 0)} back)`)
+        .join(', ')
+    : 'none';
+  const servers = trace.mcp_servers?.map((server) => `${server.name} (${server.status})`).join(', ');
+  const ended = trace.result?.message ?? trace.errors?.at(-1);
+  return [
+    `  - call ${attempt}: ${setup.length ? `${setup.join(', ')}; ` : ''}${trace.requests.length} request${trace.requests.length === 1 ? '' : 's'}, peak input ${num(trace.peak_input_tokens)} tokens`,
+    `tools: ${tools}`,
+    ...(servers ? [`MCP: ${servers}, ${trace.mcp_tools ?? 0} tools`] : []),
+    ...(ended ? [`ended: ${ended}`] : []),
+  ].join('; ');
+}
+
+function contextLine(probe: NonNullable<Diagnosed['context_probe']>): string {
+  if ('error' in probe) return `  - context: not available (${probe.error})`;
+  const largest = [
+    ...probe.mcp_servers.map((server) => ({ label: `MCP ${server.name}`, tokens: server.tokens })),
+    ...probe.memory_files.map((file) => ({ label: `memory ${file.type}`, tokens: file.tokens })),
+  ]
+    .sort((a, b) => b.tokens - a.tokens)
+    .slice(0, 5)
+    .map((entry) => `${entry.label} ${num(entry.tokens)}`);
+  return `  - context: ${num(probe.total)} total, ${num(probe.occupied)} used, ${num(probe.reserved)} reserved, ${num(probe.free)} free${largest.length ? `; largest: ${largest.join(', ')}` : ''}`;
+}
+
+function agentLines({ attempts, context_probe }: Diagnosed): string[] {
+  return [
+    ...attempts.flatMap((attempt) => (attempt.trace ? [callLine(attempt.attempt, attempt.trace)] : [])),
+    ...(context_probe ? [contextLine(context_probe)] : []),
+  ];
+}
 
 /** One line per diagnosed component, plus the size of the target space once, since every prompt carries a summary of it. */
 function diagnosticLines(result: FailedResult): string[] {
@@ -23,12 +67,16 @@ function diagnosticLines(result: FailedResult): string[] {
     `Failed in the agent: ${result.failedComponents ?? diagnosed.length} component${(result.failedComponents ?? diagnosed.length) === 1 ? '' : 's'}`,
     ...(space ? [`Target space: ${space.components} components, ${space.tokens} tokens`] : []),
     'What went into the prompts:',
-    ...diagnosed.map(({ component, prompt, attempts }) => {
+    ...diagnosed.flatMap((entry) => {
+      const { component, prompt, attempts } = entry;
       const largest = `${prompt.largest_section} ${prompt.sections[prompt.largest_section]?.toLocaleString('en-US') ?? 0}`;
       const calls = attempts
         .map((attempt) => `exit ${attempt.exit_code}${attempt.timed_out ? ' (timed out)' : ''}`)
         .join(', ');
-      return `- ${component}: ${chars(prompt.prompt_chars)}, largest input ${largest}; ${attempts.length} call${attempts.length === 1 ? '' : 's'}: ${calls}`;
+      return [
+        `- ${component}: ${chars(prompt.prompt_chars)}, largest input ${largest}; ${attempts.length} call${attempts.length === 1 ? '' : 's'}: ${calls}`,
+        ...agentLines(entry),
+      ];
     }),
   ];
 }

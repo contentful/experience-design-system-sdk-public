@@ -14,6 +14,7 @@ import { resolveBinary } from '../helpers/resolution/resolve-binary.js';
 import type { AgentConversation, AgentDebugEvent, AgentRunResult } from '../types/agent-run.js';
 import type { AgentName } from '../types/agent-name.js';
 import { decodeAgentConversationOutput, isAgentConversation } from '../helpers/agent-conversation-output.js';
+import { readAgentRunTrace } from '../helpers/read-agent-run-trace.js';
 import { createAgentRuntimeRecorder } from '../helpers/agent-runtime-measurements.js';
 import {
   startImportProfileSpan,
@@ -125,8 +126,9 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
     });
     profileStatus = signal?.aborted ? 'cancelled' : result.exitCode === 0 && !result.timedOut ? 'success' : 'error';
     subprocessProfile.end(profileStatus);
+    const trace = conversational ? readAgentRunTrace(agent, result.stdout) : undefined;
     const decoded: AgentRunResult = conversational
-      ? decodeAgentConversationOutput(agent, result, conversation)
+      ? { ...decodeAgentConversationOutput(agent, result, conversation), ...(trace ? { trace } : {}) }
       : result;
     profileStatus = signal?.aborted ? 'cancelled' : decoded.exitCode === 0 && !decoded.timedOut ? 'success' : 'error';
     if (conversational)

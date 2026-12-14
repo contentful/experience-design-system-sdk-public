@@ -41,6 +41,7 @@ function setup(
   props: Parameters<typeof storeRawComponents>[2][number]['props'] = [
     { name: 'label', type: 'string', required: false },
   ],
+  agent: 'codex' | 'claude' = 'codex',
 ) {
   const db = openPipelineDb(':memory:');
   databases.push(db);
@@ -64,7 +65,7 @@ function setup(
         db,
         sessionId,
         invoker: { invoke, checkAuth: async () => 'ok' },
-        agent: 'codex',
+        agent,
         model: undefined,
         tokensInline: undefined,
         tokenMapInline: undefined,
@@ -164,7 +165,39 @@ describe('generation agent preflight', () => {
     await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
     await vi.runAllTimersAsync();
 
-    expect((await pending).error).toBe('agent exited with code 1 — Prompt is too long (prompt: 13 characters)');
+    expect((await pending).error).toBe('agent exited with code 1 — Prompt is too long (initial task: 13 characters)');
+  });
+
+  it('asks Claude for its context budget once when the prompt is too long, and logs it with each attempt', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const trace = {
+      requests: [{ input_tokens: 210_000, output_tokens: 0 }],
+      peak_input_tokens: 210_000,
+      tool_calls: [],
+    };
+    const failure = { exitCode: 1, stdout: '', stderr: 'Prompt is too long', timedOut: false, trace };
+    const context = { total: 200_000, occupied: 41_000, reserved: 33_000, deferred: 0, free: 126_000 };
+    const probe = {
+      exitCode: 0,
+      stdout: '## Context Usage',
+      stderr: '',
+      timedOut: false,
+      trace: { requests: [], peak_input_tokens: 0, tool_calls: [], context },
+    };
+    const { invoke, run } = setup([failure, probe, failure], undefined, 'claude');
+    const pending = run();
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(invoke.mock.calls.map(([options]) => options.prompt)).toEqual([
+      'Generate Card',
+      '/context',
+      'Generate Card',
+    ]);
+    expect(invoke.mock.calls[1]![0]).toMatchObject({ agent: 'claude', model: undefined });
+    expect(result.diagnostics?.context_probe).toEqual(context);
+    expect(result.diagnostics?.attempts.map((attempt) => attempt.trace)).toEqual([trace, trace]);
   });
 
   it('rolls back an invalid CDF and immediately regenerates with validation feedback', async () => {
