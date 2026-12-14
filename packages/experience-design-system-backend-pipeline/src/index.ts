@@ -194,6 +194,8 @@ export {
   buildUserAgent,
   invokeAgentWithOutput,
   type InvokeAgentWithOutputResult,
+  runInPromptBatches,
+  type PromptBatch,
   OutputFormatter,
   formatToolCall,
 } from './agents/index.js';

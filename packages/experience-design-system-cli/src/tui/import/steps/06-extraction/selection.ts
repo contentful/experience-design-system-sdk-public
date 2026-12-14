@@ -12,6 +12,7 @@ import {
   lookupSelectCache,
   openPipelineDb,
   parseSelectToolCalls,
+  runInPromptBatches,
   storeSelectCache,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
@@ -77,31 +78,42 @@ export async function runSelection(options: SelectionOptions): Promise<void> {
   if (components.length === 0) return;
 
   const componentsToRun = components.filter((component) => !cachedDecisions.has(component.name));
-  let calls: Array<{ name: string; tool: 'select_component' | 'reject_component'; reason?: string }> = [];
+  const calls: Array<{ name: string; tool: 'select_component' | 'reject_component'; reason?: string }> = [];
 
   if (componentsToRun.length > 0) {
     const invoker = createLocalCliAgentInvoker({});
 
-    const prompt = await buildPrompt({
-      skill: 'select',
-      mode: 'autonomous',
-      rawComponentsInline: JSON.stringify(componentsToRun, null, 2),
-      outDir: process.cwd(),
-      ...(options.promptText !== undefined
-        ? { skillContentOverride: options.promptText }
-        : { skillPathOverride: options.promptPath ?? SELECT_SKILL_PATH }),
+    // One prompt per batch of components, so the prompt does not grow with the size of the library. The agent answers by
+    // component name, so the calls from every batch merge into one list.
+    const batches = await runInPromptBatches({
+      items: componentsToRun,
+      buildPrompt: (batch) =>
+        buildPrompt({
+          skill: 'select',
+          mode: 'autonomous',
+          rawComponentsInline: JSON.stringify(batch, null, 2),
+          outDir: process.cwd(),
+          ...(options.promptText !== undefined
+            ? { skillContentOverride: options.promptText }
+            : { skillPathOverride: options.promptPath ?? SELECT_SKILL_PATH }),
+        }),
+      invoke: async (prompt) =>
+        (
+          await invokeAgentWithOutput(
+            invoker,
+            { agent: options.agent, model: options.model, prompt, timeoutMs: DEFAULT_TIMEOUT_MS },
+            false,
+          )
+        ).result,
     });
-    const { result } = await invokeAgentWithOutput(
-      invoker,
-      { agent: options.agent, model: options.model, prompt, timeoutMs: DEFAULT_TIMEOUT_MS },
-      false,
-    );
-    if (result.timedOut) throw new Error('selection agent timed out');
-    if (result.exitCode !== 0) throw new Error(`selection agent exited with code ${result.exitCode}`);
+    for (const { result } of batches) {
+      if (result.timedOut) throw new Error('selection agent timed out');
+      if (result.exitCode !== 0) throw new Error(`selection agent exited with code ${result.exitCode}`);
 
-    const parsed = parseSelectToolCalls(result.stdout);
-    for (const warning of parsed.warnings) process.stderr.write(`Warning: selection agent: ${warning}\n`);
-    calls = parsed.calls;
+      const parsed = parseSelectToolCalls(result.stdout);
+      for (const warning of parsed.warnings) process.stderr.write(`Warning: selection agent: ${warning}\n`);
+      calls.push(...parsed.calls);
+    }
   }
   const byName = new Map(calls.map((call) => [call.name, call]));
 

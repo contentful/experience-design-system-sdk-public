@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { buildPrompt } from '../../../../../agents/prompts/build-prompt.js';
 import { createLocalCliAgentInvoker } from '../../../../../agents/invoker/create-local-cli-agent-invoker.js';
 import { describeAgentFailure } from '../../../../../agents/helpers/metadata/describe-agent-failure.js';
+import { runInPromptBatches } from '../../../../../agents/helpers/run-in-prompt-batches.js';
 import { resolveBinary } from '../../../../../agents/helpers/resolution/resolve-binary.js';
 import { resolveSkillPath } from '../../../../../agents/prompts/resolve-skill-path.js';
 import { parseMapTokenPropToolCalls } from '../../../../../agents/parsers/parse-map-token-prop-tool-calls.js';
@@ -126,13 +127,16 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     const tokenTree = rebuildDTCGTree(groups, tokens);
     const componentSourceRefs = await loadComponentSourceRefs(db, sessionId);
 
-    const buildMapPrompt = (): Promise<string> =>
+    const buildMapPrompt = (
+      cdf: typeof generatedCdf = generatedCdf,
+      sourceRefs: typeof componentSourceRefs = componentSourceRefs,
+    ): Promise<string> =>
       buildPrompt({
         skill: 'map-tokens',
         mode: 'autonomous',
-        generatedCdf,
+        generatedCdf: cdf,
         tokenTree,
-        componentSourceRefs,
+        componentSourceRefs: sourceRefs,
         outDir: process.cwd(),
         existingTokensInline: request.existingEntitiesInline,
         ...(request.skillContentOverride !== undefined ? { skillContentOverride: request.skillContentOverride } : {}),
@@ -189,18 +193,35 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     }
 
     const stepId = createStep(db, sessionId, 'map tokens', { agent, model: request.model ?? '' });
-    const prompt = await buildMapPrompt();
     const invoker = createLocalCliAgentInvoker();
-    const result = await invoker.invoke({ agent, model: request.model, prompt, timeoutMs });
+    // One prompt per batch of components, so the prompt does not grow with the size of the library. Each mapping names
+    // its component and prop, so the calls from every batch merge into one list.
+    const batches = await runInPromptBatches({
+      items: cdfEntries,
+      buildPrompt: (batch) => {
+        const names = new Set(batch.map((entry) => entry.key));
+        return buildMapPrompt(
+          Object.fromEntries(batch.map((entry) => [entry.key, entry.entry])),
+          componentSourceRefs.filter((ref) => names.has(ref.component)),
+        );
+      },
+      invoke: (prompt) => invoker.invoke({ agent, model: request.model, prompt, timeoutMs }),
+    });
 
-    if (result.timedOut || result.exitCode !== 0) {
-      const error = result.timedOut ? `timed out after ${timeoutMs / 60000} minutes` : describeAgentFailure(result);
+    const failed = batches.map((batch) => batch.result).find((result) => result.timedOut || result.exitCode !== 0);
+    if (failed) {
+      const error = failed.timedOut ? `timed out after ${timeoutMs / 60000} minutes` : describeAgentFailure(failed);
       updateStep(db, stepId, 'failed', {}, error);
       throw new MapTokensRunFailure({ type: 'agent-failed', sessionId, stepId, error });
     }
 
-    const { calls, warnings: parseWarnings } = parseMapTokenPropToolCalls(result.stdout);
-    const { applied, warnings } = applyMapTokenPropCalls(db, sessionId, calls, parseWarnings);
+    const parsed = batches.map((batch) => parseMapTokenPropToolCalls(batch.result.stdout));
+    const { applied, warnings } = applyMapTokenPropCalls(
+      db,
+      sessionId,
+      parsed.flatMap((entry) => entry.calls),
+      parsed.flatMap((entry) => entry.warnings),
+    );
 
     if (!noCache) {
       storeCache(db, inputHash, 'token_mapping', '__map_tokens__', sessionId, false, promptHash);

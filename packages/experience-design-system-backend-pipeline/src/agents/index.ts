@@ -11,6 +11,7 @@ export { resolveAgentModel } from './helpers/resolution/resolve-agent-model.js';
 export { agentSupportsBedrock } from './helpers/bedrock/agent-supports-bedrock.js';
 export { buildArgs } from './helpers/build-agent-args.js';
 export { describeAgentFailure } from './helpers/metadata/describe-agent-failure.js';
+export { runInPromptBatches, type PromptBatch } from './helpers/run-in-prompt-batches.js';
 export { extractSentinelOutput } from './helpers/metadata/extract-sentinel-output.js';
 export { formatGenerateProgressLine } from './helpers/metadata/format-generate-progress-line.js';
 export { parseAgentModel, type ParsedAgentModel } from './helpers/resolution/parse-agent-model.js';
