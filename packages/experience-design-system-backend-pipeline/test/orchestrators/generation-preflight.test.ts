@@ -11,6 +11,7 @@ import {
 } from '../../src/persistence/src/session/repositories/db.js';
 import { storeGenerationReviewDraft } from '../../src/persistence/src/session/repositories/generation-review-drafts.js';
 import { runOneGenerateComponent } from '../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js';
+import { CONTINUE_PROMPT } from '../../src/orchestrators/run-generate-components-session/helpers/probe-agent-context.js';
 import type { AgentInvoker } from '../../src/agents/types/invoker.js';
 import type { GenerateComponentsProgress } from '../../src/orchestrators/run-generate-components-session/types.js';
 
@@ -41,6 +42,7 @@ function setup(
   props: Parameters<typeof storeRawComponents>[2][number]['props'] = [
     { name: 'label', type: 'string', required: false },
   ],
+  agent: 'codex' | 'claude' = 'codex',
 ) {
   const db = openPipelineDb(':memory:');
   databases.push(db);
@@ -64,7 +66,7 @@ function setup(
         db,
         sessionId,
         invoker: { invoke, checkAuth: async () => 'ok' },
-        agent: 'codex',
+        agent,
         model: undefined,
         tokensInline: undefined,
         tokenMapInline: undefined,
@@ -164,7 +166,48 @@ describe('generation agent preflight', () => {
     await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
     await vi.runAllTimersAsync();
 
-    expect((await pending).error).toBe('agent exited with code 1 — Prompt is too long (prompt: 13 characters)');
+    expect((await pending).error).toBe('agent exited with code 1 — Prompt is too long (initial task: 13 characters)');
+  });
+
+  it('when Claude runs out of context, logs its context budget, compacts the conversation and continues it', async () => {
+    const trace = {
+      requests: [{ input_tokens: 210_000, output_tokens: 0 }],
+      peak_input_tokens: 210_000,
+      tool_calls: [],
+    };
+    const conversation = { agent: 'claude' as const, id: '6f1d1c3e-2b8a-4c55-9a43-6f0f6a3e2c11' };
+    const failure = { exitCode: 1, stdout: '', stderr: 'Prompt is too long', timedOut: false, trace, conversation };
+    const context = { total: 200_000, occupied: 41_000, reserved: 33_000, free: 126_000 };
+    const probe = {
+      exitCode: 0,
+      stdout: '## Context Usage',
+      stderr: '',
+      timedOut: false,
+      trace: { requests: [], peak_input_tokens: 0, tool_calls: [], context },
+    };
+    const compacted = { exitCode: 1, stdout: '', stderr: '', timedOut: false, conversation };
+    const { invoke, run } = setup([failure, probe, compacted, output(propCall())], undefined, 'claude');
+    const result = await run();
+
+    expect(invoke.mock.calls.map(([options]) => options.prompt)).toEqual([
+      'Generate Card',
+      '/context',
+      '/compact',
+      CONTINUE_PROMPT,
+    ]);
+    const isolated = {
+      tools: ['Read', 'Grep', 'Glob'],
+      strictMcpConfig: true,
+      env: expect.objectContaining({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' }),
+    };
+    expect(invoke.mock.calls[0]![0]).toMatchObject(isolated);
+    expect(invoke.mock.calls[1]![0]).toMatchObject(isolated);
+    expect(invoke.mock.calls[1]![0]).not.toHaveProperty('conversation');
+    expect(invoke.mock.calls[2]![0]).toMatchObject({ conversation });
+    expect(invoke.mock.calls[3]![0]).toMatchObject({ conversation });
+    expect(result.failed).toBe(false);
+    expect(result.diagnostics?.context_probe).toEqual(context);
+    expect(result.diagnostics?.attempts.map((attempt) => attempt.trace)).toEqual([trace, undefined]);
   });
 
   it('rolls back an invalid CDF and immediately regenerates with validation feedback', async () => {

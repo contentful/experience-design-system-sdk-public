@@ -168,6 +168,16 @@ When a step ends on the shared error screen (`ErrorStep`), `CLI/src/tui/support-
 - Backend-pipeline tests live beside each module (`BP/steps/*/test/`, `BP/persistence/test/`) and in `packages/experience-design-system-backend-pipeline/test/`.
 - Vitest, no Jest. Tests that run extraction or generation must set `EDS_PIPELINE_DB_PATH` to an isolated temp path.
 
+### How many tests to write
+
+**The default is to add no test.** A test earns its place only when, without it, something that matters would break unnoticed: an import that crashes or hangs, data that is lost, overwritten or written to the wrong place, a payload or CDF that is wrong or sends the wrong data to Contentful, a credential that leaks into a log, or a bug that has already happened once (name the bug in the test). Covering a line is not a reason.
+
+- **At most five tests per file.** A sixth needs a critical reason, written as a comment at the top of the file: `// More than five tests: <the critical reason>`. "Coverage", "every branch" and "every variation" are not critical reasons. Each row of an `it.each` counts as a test.
+- **Before adding a test, say in one sentence what breaks without it.** If you cannot, do not add it.
+- **Do not write:** screen, layout, copy, colour or ordering tests; tests that restate the implementation or only check that a mock was called; one test per branch of a pure function (cover the risky branch and stop); "renders without crashing"; near-duplicates of a test that exists; snapshots of large output.
+- **Change before you add.** Extend or fix an existing test when you can, and delete a test that a change makes obsolete.
+- **Never restore a test the team removed on purpose.**
+
 ### End-to-end import tests
 
 `CLI/test/e2e/` renders the real app, types the keystrokes a person would, and goes from the first screen to Done for each import choice (both, components only, tokens only). Only the agent (a fake `claude`, found through `EDS_AGENT_BINARY_CLAUDE`) and Contentful (a local server whose address is typed in as the API host) are fake. Each scenario checks the saved CDF against the schema.

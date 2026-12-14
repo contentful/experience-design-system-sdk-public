@@ -9,11 +9,13 @@ import {
   shouldUseStdinForPrompt,
 } from '@contentful/experience-design-system-types';
 import { BEDROCK_ENV_BY_AGENT } from '../constants/bedrock.js';
+import { OUTPUT_CAP_ENV_BY_AGENT } from '../constants/output-caps.js';
 import { buildArgs } from '../helpers/build-agent-args.js';
 import { resolveBinary } from '../helpers/resolution/resolve-binary.js';
 import type { AgentConversation, AgentDebugEvent, AgentRunResult } from '../types/agent-run.js';
 import type { AgentName } from '../types/agent-name.js';
 import { decodeAgentConversationOutput, isAgentConversation } from '../helpers/agent-conversation-output.js';
+import { readAgentRunTrace } from '../helpers/read-agent-run-trace.js';
 import { createAgentRuntimeRecorder } from '../helpers/agent-runtime-measurements.js';
 import {
   startImportProfileSpan,
@@ -34,6 +36,9 @@ export interface RunAgentOptions {
   preserveConversation?: boolean;
   conversation?: AgentConversation;
   readableDirectories?: readonly string[];
+  tools?: readonly string[];
+  strictMcpConfig?: boolean;
+  env?: Readonly<Record<string, string>>;
 }
 
 export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult> {
@@ -67,6 +72,8 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
       bedrock,
       conversational ? { id: conversation?.id, newSession: agent === 'copilot' && !options.conversation } : undefined,
       options.readableDirectories,
+      options.tools,
+      options.strictMcpConfig,
     );
     if (signal?.aborted) {
       profileStatus = 'cancelled';
@@ -84,11 +91,14 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
       onOutput,
       spawn: () => {
         const bedrockEnv = bedrock ? BEDROCK_ENV_BY_AGENT[agent] : undefined;
+        const capEnv = OUTPUT_CAP_ENV_BY_AGENT[agent];
         runtime.launch();
         const child = spawn(binary, args, {
           stdio: ['pipe', 'pipe', 'pipe'],
           detached: true,
-          ...(bedrockEnv ? { env: { ...process.env, ...bedrockEnv } } : {}),
+          ...(bedrockEnv || capEnv || options.env
+            ? { env: { ...capEnv, ...process.env, ...options.env, ...bedrockEnv } }
+            : {}),
         });
         runtime.attach(child);
         return child;
@@ -125,8 +135,9 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
     });
     profileStatus = signal?.aborted ? 'cancelled' : result.exitCode === 0 && !result.timedOut ? 'success' : 'error';
     subprocessProfile.end(profileStatus);
+    const trace = conversational ? readAgentRunTrace(agent, result.stdout) : undefined;
     const decoded: AgentRunResult = conversational
-      ? decodeAgentConversationOutput(agent, result, conversation)
+      ? { ...decodeAgentConversationOutput(agent, result, conversation), ...(trace ? { trace } : {}) }
       : result;
     profileStatus = signal?.aborted ? 'cancelled' : decoded.exitCode === 0 && !decoded.timedOut ? 'success' : 'error';
     if (conversational)

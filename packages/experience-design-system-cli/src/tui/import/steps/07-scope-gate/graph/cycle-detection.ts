@@ -227,26 +227,6 @@ export function suggestCycleBreakEdge(cycle: SlotCycle, allCycles: SlotCycle[]):
   return best;
 }
 
-export function formatCyclePath(cycle: SlotCycle, maxHops = 8): string {
-  const arrow = ' → ';
-  const parts: string[] = [];
-  for (let i = 0; i < cycle.edges.length; i += 1) {
-    parts.push(cycle.path[i]);
-    parts.push(cycle.edges[i].slotName);
-  }
-  parts.push(cycle.path[cycle.path.length - 1]);
-
-  if (cycle.edges.length <= maxHops) {
-    return parts.join(arrow);
-  }
-
-  const keepHops = Math.max(1, maxHops - 1);
-  const keepTokens = keepHops * 2;
-  const head = parts.slice(0, keepTokens).join(arrow);
-  const tail = parts[parts.length - 1];
-  return `${head}${arrow}…${arrow}${tail}`;
-}
-
 export interface CyclePathSegment {
   kind: 'component' | 'slot' | 'arrow';
   text: string;

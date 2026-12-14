@@ -88,6 +88,7 @@ describe('conversation continuation across agent providers', () => {
     const result = await createLocalCliAgentInvoker().invoke({ agent, prompt: 'task', timeoutMs: 0 });
     expect(result).toMatchObject({ exitCode: 0, stdout: 'answer' });
     for (const flag of flags) expect(captures[0].args).toContain(flag);
+    expect(result.trace === undefined).toBe(agent !== 'claude' && agent !== 'codex');
   });
 
   it.each(AGENT_NAMES)('retains %s identity when its process exits before a final response', async (agent) => {

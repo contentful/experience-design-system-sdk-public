@@ -24,7 +24,7 @@ const LIGHT = {
 export type ColorMode = 'dark' | 'light';
 
 // Read the terminal background from COLORFGBG ("fg;bg", set by many terminals; bg 7 and 15 are light). Default to dark mode if unset or unrecognized.
-export function detectColorMode(env: NodeJS.ProcessEnv = process.env): ColorMode {
+function detectColorMode(env: NodeJS.ProcessEnv = process.env): ColorMode {
   const bg = env.COLORFGBG?.split(';').pop();
   if (bg === '7' || bg === '15') return 'light';
   return 'dark';

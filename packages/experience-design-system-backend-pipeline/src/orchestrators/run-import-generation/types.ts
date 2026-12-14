@@ -1,5 +1,5 @@
 import type { GenerationHandoff } from '@contentful/experience-design-system-types/handoff';
-import type { GenerateComponentsProgress } from '../run-generate-components-session/types.js';
+import type { ComponentDiagnostics, GenerateComponentsProgress } from '../run-generate-components-session/types.js';
 
 export interface ImportGenerationInput {
   /** The extraction session the scope was decided on. */
@@ -33,4 +33,15 @@ export type ImportGenerationStepName = 'save decisions' | 'generate components' 
 
 export type ImportGenerationResult =
   | { ok: true; generation: GenerationHandoff }
-  | { ok: false; step: ImportGenerationStepName; message: string; authStatus?: 'not-found' | 'unauthenticated' };
+  | {
+      ok: false;
+      step: ImportGenerationStepName;
+      message: string;
+      authStatus?: 'not-found' | 'unauthenticated';
+      /**
+       * When components failed in the agent: how many, and for the first few, what went into the prompt and how each call
+       * ended. Sizes and counts only, so they are safe in a debug log.
+       */
+      failedComponents?: number;
+      componentDiagnostics?: Array<{ component: string } & ComponentDiagnostics>;
+    };

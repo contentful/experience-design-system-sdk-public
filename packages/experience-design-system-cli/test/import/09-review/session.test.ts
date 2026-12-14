@@ -9,14 +9,6 @@ const review = (key: string, status: CdfReviewEntry['status']): CdfReviewEntry =
 
 describe('review history', () => {
   describe('createReviewHistorySnapshot', () => {
-    it('copies the components, with no auto-rejected and no undo snapshot by default', () => {
-      expect(createReviewHistorySnapshot([review('A', 'accepted')])).toEqual({
-        components: [{ key: 'A', entry, status: 'accepted' }],
-        autoRejected: [],
-        undoSnapshot: null,
-      });
-    });
-
     it('copies the undo snapshot instead of sharing it', () => {
       const undo = new Map<string, ReviewComponentStatus>([['A', 'accepted']]);
       const snapshot = createReviewHistorySnapshot([review('A', 'rejected')], {
@@ -27,10 +19,6 @@ describe('review history', () => {
 
       expect(snapshot.autoRejected).toEqual(['B']);
       expect([...snapshot.undoSnapshot!]).toEqual([['A', 'accepted']]);
-    });
-
-    it('treats a null undo snapshot as none', () => {
-      expect(createReviewHistorySnapshot([], { undoSnapshot: null }).undoSnapshot).toBeNull();
     });
   });
 });

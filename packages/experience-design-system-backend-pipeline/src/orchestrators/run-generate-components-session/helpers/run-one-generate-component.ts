@@ -2,7 +2,7 @@ import { storeGenerationReviewDraft } from '../../../persistence/src/session/rep
 import { buildGenerationReviewDraft } from './build-generation-review-draft.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentName } from '../../../agents/types/agent-name.js';
-import type { AgentInvoker } from '../../../agents/types/invoker.js';
+import type { AgentInvoker, InvokeAgentOptions } from '../../../agents/types/invoker.js';
 import { buildPrompt } from '../../../agents/prompts/build-prompt.js';
 import { describeAgentFailure } from '../../../agents/helpers/metadata/describe-agent-failure.js';
 import { invokeAgentWithOutput } from '../../../agents/services/invoke-agent-with-output.js';
@@ -21,8 +21,17 @@ import { normalizeComponentForCache } from '../../../steps/generation/src/helper
 import { resolveComponentCache } from '../../../steps/generation/src/helpers/components/resolve-component-cache.js';
 import { summarizeForGenerateAgent } from '../../../steps/generation/src/controller/existing-entities/summarize-for-generate.js';
 import type { ExistingContentfulEntities } from '../../../steps/generation/src/types/existing-entities.js';
-import type { GeneratedComponentResult, GenerateComponentsProgress } from '../types.js';
+import type {
+  AgentAttemptSummary,
+  ComponentDiagnostics,
+  ContextProbe,
+  GeneratedComponentResult,
+  GenerateComponentsProgress,
+} from '../types.js';
 import type { SpaceInventory } from './write-space-inventory.js';
+import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
+import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
+import { recommendSpaceCandidates } from './recommend-space-candidates.js';
 import { buildCachedComponentResult } from './build-cached-component-result.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
 import {
@@ -30,6 +39,15 @@ import {
   validateGeneratedCDF,
   validateGenerationCalls,
 } from './validate-generation-preflight.js';
+
+const GENERATION_TOOLS = ['Read', 'Grep', 'Glob'] as const;
+const GENERATION_ENV = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1',
+  CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1',
+  CLAUDE_CODE_DISABLE_POLICY_SKILLS: '1',
+};
 
 const DEFAULT_TIMEOUT_MS = Number(process.env['EDS_AGENT_TIMEOUT_MS'] ?? 5 * 60 * 1000);
 const RETRY_BACKOFF_MS = Number(process.env['EDS_RETRY_BACKOFF_MS'] ?? 5_000);
@@ -158,6 +176,17 @@ export async function runOneGenerateComponent(
     ? summarizeForGenerateAgent(existingContentfulEntities, component.name).likelyMatch
     : undefined;
   const existingComponentsInline = likelyMatch ? JSON.stringify({ likelyMatch }) : undefined;
+  const componentAllowlistInline = JSON.stringify([...allowedComponentNames].sort());
+  const spaceCandidatesInline = existingContentfulEntities
+    ? JSON.stringify(
+        recommendSpaceCandidates({
+          entities: existingContentfulEntities,
+          componentName: component.name,
+          props: component.props,
+          sources: [sourceRef.content ?? '', ...(sourceRef.siblingFiles ?? []).map((file) => file.content)],
+        }),
+      )
+    : undefined;
   const prompt = await buildPrompt({
     skill: 'components',
     mode: 'autonomous',
@@ -171,8 +200,33 @@ export async function runOneGenerateComponent(
     skillContentOverride,
     existingComponentsInline,
     spaceInventoryIndexInline: spaceInventory?.indexInline,
-    componentAllowlistInline: JSON.stringify([...allowedComponentNames].sort()),
+    spaceCandidatesInline,
+    componentAllowlistInline,
   });
+  const promptSizes = measureGeneratePrompt({
+    prompt,
+    rawComponentsInline,
+    props: component.props,
+    slotCount: effectiveSlots.length,
+    sourceRef,
+    existingComponentsInline,
+    spaceInventoryIndexInline: spaceInventory?.indexInline,
+    spaceCandidatesInline,
+    componentAllowlistInline,
+    tokensInline,
+    tokenMapInline,
+    space: existingContentfulEntities
+      ? { components: existingContentfulEntities.components.length, tokens: existingContentfulEntities.tokens.length }
+      : null,
+  });
+  const attempts: AgentAttemptSummary[] = [];
+  let contextProbe: ContextProbe | undefined;
+  const diagnostics = (): ComponentDiagnostics => ({
+    prompt: promptSizes,
+    attempts: [...attempts],
+    ...(contextProbe ? { context_probe: contextProbe } : {}),
+  });
+  const readableDirectories = spaceInventory ? [spaceInventory.directory] : undefined;
 
   const maxAttempts = 2;
   let lastError = '';
@@ -185,26 +239,43 @@ export async function runOneGenerateComponent(
     retryBackoffMs = RETRY_BACKOFF_MS;
     failureKind = undefined;
     onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
-    const { result } = await invokeAgentWithOutput(
-      invoker,
-      {
+    const call = async (options: Omit<InvokeAgentOptions, 'onOutput'>) =>
+      (await invokeAgentWithOutput(invoker, options, verbose)).result;
+    const callOptions = {
+      agent,
+      model,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      tools: GENERATION_TOOLS,
+      strictMcpConfig: true,
+      env: GENERATION_ENV,
+      ...(readableDirectories ? { readableDirectories } : {}),
+    };
+    let result = await call({ ...callOptions, prompt: attemptPrompt });
+    attempts.push(summarizeAttempt(attempt, result));
+
+    if (result.exitCode !== 0 && isContextOverflow(agent, result)) {
+      contextProbe ??= await probeAgentContext(invoker, {
         agent,
         model,
-        prompt: attemptPrompt,
-        timeoutMs: DEFAULT_TIMEOUT_MS,
-        ...(spaceInventory ? { readableDirectories: [spaceInventory.directory] } : {}),
-      },
-      verbose,
-    );
+        tools: GENERATION_TOOLS,
+        strictMcpConfig: true,
+        env: GENERATION_ENV,
+        ...(readableDirectories ? { readableDirectories } : {}),
+      });
+      if (result.conversation) {
+        result = await compactAndContinue(call, { ...callOptions, conversation: result.conversation });
+        attempts.push(summarizeAttempt(attempt, result));
+      }
+    }
 
     if (result.timedOut) {
       const error = `timed out after ${DEFAULT_TIMEOUT_MS / 60000} minutes`;
       onProgress?.({ kind: 'component:failed', index, total, name: component.name, error });
-      return buildFailedComponentResult(component.name, error, renames.length);
+      return { ...buildFailedComponentResult(component.name, error, renames.length), diagnostics: diagnostics() };
     }
 
     if (result.exitCode !== 0) {
-      lastError = `${describeAgentFailure(result)} (prompt: ${attemptPrompt.length} characters)`;
+      lastError = `${describeAgentFailure(result)} (initial task: ${attemptPrompt.length} characters)`;
       continue;
     }
 
@@ -258,6 +329,7 @@ export async function runOneGenerateComponent(
           ...buildFailedComponentResult(component.name, lastError, renames.length),
           failureKind: 'preflight',
           reviewRequired: true,
+          diagnostics: diagnostics(),
         };
       }
       continue;
@@ -292,6 +364,7 @@ export async function runOneGenerateComponent(
       failed: false,
       cached: false,
       renamedSlotsCount: renames.length,
+      diagnostics: diagnostics(),
     };
   }
 
@@ -299,5 +372,6 @@ export async function runOneGenerateComponent(
   return {
     ...buildFailedComponentResult(component.name, lastError, renames.length),
     ...(failureKind ? { failureKind } : {}),
+    diagnostics: diagnostics(),
   };
 }

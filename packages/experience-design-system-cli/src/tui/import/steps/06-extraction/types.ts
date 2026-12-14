@@ -1,4 +1,5 @@
 import type { ExtractionHandoff } from '@contentful/experience-design-system-types/handoff';
+import type { ImportBreakdown } from './import-breakdown.js';
 
 // What the extraction stage needs, what it reports while it runs, and what it hands to the legacy wizard.
 
@@ -38,6 +39,31 @@ type ExtractionStepName =
   | 'print tokens'
   | `${string} auth check`;
 
+/**
+ * What the selection agent was asked and what it gave back, for the debug log. Without it a run that asks about 188
+ * components and gets no decisions looks the same as one that worked. Sizes and counts only.
+ */
+export interface SelectionStats {
+  components: number;
+  /** Components that already had a decision from an earlier run. */
+  cached: number;
+  /** Components sent to the agent in this run. */
+  asked: number;
+  prompt_chars: number;
+  /** Null when the agent was not run. */
+  exit_code: number | null;
+  stdout_chars: number;
+  stderr_chars: number;
+  /** Tool calls that could be read from the agent's output. */
+  tool_calls: number;
+  /** The first few things in the output that could not be read as a tool call, each cut short. */
+  warnings: string[];
+}
+
 export type ExtractionResult =
-  | { ok: true; extraction: ExtractionHandoff }
+  | {
+      ok: true;
+      extraction: ExtractionHandoff;
+      diagnostics?: { selection?: SelectionStats; imported?: ImportBreakdown };
+    }
   | { ok: false; step: ExtractionStepName; message: string };

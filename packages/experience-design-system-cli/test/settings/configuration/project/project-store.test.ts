@@ -51,18 +51,6 @@ describe('the project settings store', () => {
     expect(saved['contentfulBaseDir']).toBe(work);
   });
 
-  it('drops a path setting that is only control characters instead of saving it', async () => {
-    await writeCredentials({ contentfulBaseDir: '\r\n' });
-
-    expect(await settingsFile()).not.toHaveProperty('contentfulBaseDir');
-  });
-
-  it('accepts a base directory that is a folder or does not exist yet', async () => {
-    expect(baseDirProblem(work)).toBeNull();
-    expect(baseDirProblem(join(work, 'not-created-yet'))).toBeNull();
-    expect(baseDirProblem('')).toBeNull();
-  });
-
   it('rejects a base directory that points to a file', async () => {
     const file = join(work, 'theme.css');
     await writeFile(file, 'body {}');

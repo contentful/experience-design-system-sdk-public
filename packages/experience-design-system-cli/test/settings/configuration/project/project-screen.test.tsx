@@ -38,24 +38,6 @@ describe('ProjectScreen', () => {
     return { view, frame };
   };
 
-  it('shows a saved path that ends in a carriage return as the clean path', async () => {
-    await writeConfig({ defaultComponentDir: `${work}/src/components\r`, contentfulBaseDir: `${work}\r` });
-
-    const { frame } = await open();
-
-    expect(frame().replace(/\s+/g, '')).toContain(`${work}/src/components`);
-    expect(frame()).not.toContain('\r');
-  });
-
-  it('prints a control character saved in any other setting as a visible escape', async () => {
-    await writeConfig({ spaceId: 'space\r' });
-
-    const { frame } = await open();
-
-    expect(frame()).toContain('space\\r');
-    expect(frame()).not.toContain('\r');
-  });
-
   it('saves a cleaned base directory, so a legacy value recovers on the next save', async () => {
     await writeConfig({ contentfulBaseDir: `${work}\r` });
     const { view, frame } = await open();

@@ -10,10 +10,11 @@ import {
   type AgentName,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
+import { readImportBreakdown } from './import-breakdown.js';
 import { agentAuthMessage, applyProgressEvent, initialProgress, noComponentsMessage } from './logic.js';
 import { runSelection } from './selection.js';
 import type { ExtractionHandoff } from '@contentful/experience-design-system-types/handoff';
-import type { ExtractionInput, ExtractionProgress, ExtractionResult } from './types.js';
+import type { ExtractionInput, ExtractionProgress, ExtractionResult, SelectionStats } from './types.js';
 
 const TOKENS_SKILL_PATH = findSkillPath('generate-tokens.md');
 
@@ -29,7 +30,8 @@ export interface ExtractionDeps {
   fetchEntities: (credentials: NonNullable<ExtractionInput['credentials']>, outDir: string) => Promise<string | null>;
   runExtractAndComposeSession: typeof runExtractAndComposeSession;
   runGenerateTokensSession: typeof runGenerateTokensSession;
-  runSelection: typeof runSelection;
+  /** Returns what the agent was asked and gave back, for the debug log. */
+  runSelection: (options: Parameters<typeof runSelection>[0]) => Promise<SelectionStats | void>;
 }
 
 const realDeps: ExtractionDeps = {
@@ -129,17 +131,19 @@ export async function runExtraction(
 
   let selection: Promise<void> | null = null;
   let selectionError: unknown;
+  let selectionStats: SelectionStats | undefined;
   const startSelection = (sessionId: string): void => {
     if (selection) return;
     selection = (async () => {
       if (entities) await entities;
-      await deps.runSelection({
+      const stats = await deps.runSelection({
         sessionId,
         agent: input.agent as AgentName,
         model: input.agentModel,
         ...selectionPrompt,
         noCache: input.noCache,
       });
+      if (stats) selectionStats = stats;
     })()
       .catch((error: unknown) => {
         selectionError = error;
@@ -187,7 +191,12 @@ export async function runExtraction(
         : 'idle',
     compositionPhase: extracted.compositionPhase,
   };
-  return { ok: true, extraction };
+  const imported = await readImportBreakdown({
+    filePaths: input.filePaths,
+    components: extracted.components,
+    existingEntitiesPath,
+  });
+  return { ok: true, extraction, diagnostics: { imported, ...(selectionStats ? { selection: selectionStats } : {}) } };
 }
 
 async function fetchEntities(

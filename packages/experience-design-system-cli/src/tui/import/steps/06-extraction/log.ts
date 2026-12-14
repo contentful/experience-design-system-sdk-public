@@ -1,17 +1,33 @@
 import type { AgentName } from '@contentful/experience-design-system-backend-pipeline';
 import { AGENT_LABELS } from '@tui/settings/configuration/agents/agent-store.js';
 import { scrubError } from '@tui/shared/debug-trail.js';
+import { agentModelLabel, resolvedAgentModel } from '../../shared/agent-model-label.js';
 import { jobData, jobLines } from '../../shared/job-log.js';
 import type { RunningLine } from '../../shared/running-step/logic.js';
 import type { TokensOnlyInput, TokensOnlyResult } from './run-tokens-only.js';
-import type { ExtractionInput, ExtractionResult } from './types.js';
+import type { ExtractionInput, ExtractionResult, SelectionStats } from './types.js';
 
 // What the debug log says about the Extraction: which agent ran and with what, what each job did and how long it took, and
 // where it stopped if it failed. The credentials are not repeated here, since the Credentials log has them; the token is
 // only used to scrub a failure message, because the agent and the API can echo what they were sent.
 
 const agentLine = (agent: string, model: string | undefined): string =>
-  `${AGENT_LABELS[agent as AgentName] ?? agent} (${model ? `model ${model}` : 'default model'})`;
+  `${AGENT_LABELS[agent as AgentName] ?? agent} (${agentModelLabel(agent, model)})`;
+
+/**
+ * What the selection agent was asked and gave back. A run that asked about components and got no tool calls says so
+ * here, which is what tells a selection that decided nothing apart from one that worked.
+ */
+function selectionLines(stats: SelectionStats): string[] {
+  const outcome =
+    stats.asked === 0
+      ? 'every component already had a decision, so the agent was not asked'
+      : `exit ${stats.exit_code}, ${stats.tool_calls} tool call${stats.tool_calls === 1 ? '' : 's'} read from ${stats.stdout_chars.toLocaleString('en-US')} characters of output${stats.tool_calls === 0 ? ' (no decisions)' : ''}`;
+  return [
+    `Selection: asked about ${stats.asked} of ${stats.components} components (${stats.cached} already decided); prompt ${stats.prompt_chars.toLocaleString('en-US')} characters; ${outcome}`,
+    ...stats.warnings.map((warning) => `  - could not read: ${warning}`),
+  ];
+}
 
 /** The log's two sections: `summary` for a person, `data` for AI, both carrying the same facts. */
 export function extractionLog({
@@ -28,6 +44,7 @@ export function extractionLog({
   const settings = {
     agent: input.agent,
     agent_model: input.agentModel ?? '',
+    resolved_model: input.agentModel || resolvedAgentModel(input.agent, undefined),
     files_to_scan: input.filePaths.length,
     has_token_file: input.rawTokensPath !== '',
     existing_components_lookup: lookup,
@@ -54,12 +71,15 @@ export function extractionLog({
   }
 
   const { extraction } = result;
+  const selection = result.diagnostics?.selection;
+  const imported = result.diagnostics?.imported;
   summary.push(
     'Result: done',
     `Session: ${extraction.sessionId}`,
     `Tokens: ${extraction.tokenCount}`,
     `Existing entities: ${extraction.existingEntitiesStatus}`,
     `Composition: ${extraction.compositionPhase}`,
+    ...(selection ? selectionLines(selection) : []),
     'What ran:',
     ...jobLines(rows),
   );
@@ -72,6 +92,8 @@ export function extractionLog({
       token_count: extraction.tokenCount,
       existing_entities_status: extraction.existingEntitiesStatus,
       composition_phase: extraction.compositionPhase,
+      ...(imported ? { imported } : {}),
+      ...(selection ? { selection } : {}),
       jobs: jobData(rows),
     },
     status: 'success',
