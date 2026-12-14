@@ -40,8 +40,3 @@ export function countedThings({ components, tokens }: Produced, counts: Produced
   if (tokens) parts.push(counted(counts.tokens, 'design token'));
   return parts.join(' and ');
 }
-
-/** "component types and design tokens", "design tokens", or "component types": the things this run writes. */
-export function writtenThings(produced: Produced): string {
-  return countedThings(produced);
-}

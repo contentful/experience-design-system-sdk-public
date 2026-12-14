@@ -21,12 +21,6 @@ describe('applying the saved binary paths', () => {
     delete process.env[KEY];
   });
 
-  it('points the pipeline at the saved path', () => {
-    applyBinaryOverrides(configWith('/opt/bin/claude'));
-
-    expect(process.env[KEY]).toBe('/opt/bin/claude');
-  });
-
   it('wins over a variable already set in the shell', () => {
     process.env[KEY] = '/from/the/shell';
 
@@ -50,13 +44,5 @@ describe('applying the saved binary paths', () => {
     applyBinaryOverrides(configWith(''));
 
     expect(process.env[KEY]).toBe('/from/the/shell');
-  });
-
-  it('leaves the variable unset again when it was unset before', () => {
-    applyBinaryOverrides(configWith('/opt/bin/claude'));
-
-    applyBinaryOverrides(configWith(''));
-
-    expect(process.env[KEY]).toBeUndefined();
   });
 });

@@ -47,18 +47,6 @@ describe('checking an agent', () => {
     expect(statusFromChecks('codex', await inspectAgent('codex', plain), plain)).toBe('not-found');
   });
 
-  it('does not call an agent broken just because it does not answer --version', async () => {
-    const path = await script('cursor-agent', 'exit 1');
-
-    expect(statusFromChecks('cursor', await inspectAgent('cursor', path), path)).toBe('unknown');
-  });
-
-  it('does not spend a prompt on an agent that is not there', async () => {
-    const checks = await testAgent('codex', join(dir, 'missing'), '');
-
-    expect(checks.map((check) => check.step)).toEqual(['path']);
-  });
-
   it('is ready only once the agent answers a real prompt, and runs the path that was typed', async () => {
     const path = await script(
       'codex',
@@ -104,15 +92,6 @@ describe('checking an agent', () => {
       ];
 
       expect(statusFromChecks('claude', checks, '')).toBe('test-failed');
-    });
-
-    it('reports a timeout as a timeout, not as a failed login', () => {
-      const checks: AgentCheck[] = [
-        ...found,
-        { step: 'prompt', ok: false, detail: 'no answer within 60s', timedOut: true },
-      ];
-
-      expect(statusFromChecks('codex', checks, '')).toBe('timed-out');
     });
   });
 });

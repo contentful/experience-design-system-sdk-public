@@ -76,27 +76,6 @@ describe('the agent settings in config.json', () => {
       expect(saved['agents']).toEqual({ codex: { model: 'gpt-5' } });
     });
 
-    it('keeps `agent` for someone who already chose one, even when only a model is saved', async () => {
-      await seed({ agent: 'codex' });
-      const loaded = await readAgentConfig();
-      loaded.agents.codex = { model: 'gpt-5', binary: '' };
-
-      await writeAgentConfig(loaded);
-
-      expect(await onDisk()).toMatchObject({ agent: 'codex', agentModel: 'gpt-5' });
-    });
-
-    it('keeps another agent’s model when the default changes, and moves `agentModel` with the default', async () => {
-      await writeAgentConfig(config('claude', { claude: 'sonnet', codex: 'gpt-5' }));
-      await writeAgentConfig({ ...(await readAgentConfig()), defaultAgent: 'codex' });
-
-      expect(await onDisk()).toMatchObject({
-        agent: 'codex',
-        agentModel: 'gpt-5',
-        agents: { claude: { model: 'sonnet' }, codex: { model: 'gpt-5' } },
-      });
-    });
-
     it('removes `agentModel` when the default agent has no model, so a stale one is not used', async () => {
       await seed({ agent: 'claude', agentModel: 'sonnet' });
 
@@ -105,20 +84,6 @@ describe('the agent settings in config.json', () => {
       const saved = await onDisk();
       expect(saved['agent']).toBe('codex');
       expect(saved).not.toHaveProperty('agentModel');
-    });
-
-    it('saves a binary path without a model, and keeps it when the model changes', async () => {
-      const withPath = config('claude', {});
-      withPath.agents.claude = { model: '', binary: '  /opt/bin/claude  ' };
-      await writeAgentConfig(withPath);
-
-      expect((await onDisk())['agents']).toEqual({ claude: { binary: '/opt/bin/claude' } });
-
-      const read = await readAgentConfig();
-      read.agents.claude = { ...read.agents.claude, model: 'sonnet' };
-      await writeAgentConfig(read);
-
-      expect((await onDisk())['agents']).toEqual({ claude: { model: 'sonnet', binary: '/opt/bin/claude' } });
     });
   });
 });

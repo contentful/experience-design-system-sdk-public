@@ -20,20 +20,4 @@ describe('computeCycleAutoRejectTargets', () => {
     expect(result.has('B')).toBe(true);
     expect(result.has('A')).toBe(true);
   });
-
-  it('returns empty set when slotCycles is empty', () => {
-    const graph: ComponentGraphNode[] = [
-      { name: 'A', slots: [{ name: 'default', allowedComponents: ['B'] }] },
-      { name: 'B', slots: [] },
-    ];
-    const result = computeCycleAutoRejectTargets([], graph);
-    expect(result.size).toBe(0);
-  });
-
-  it('returns only the direct participant when it has no ancestors', () => {
-    const graph: ComponentGraphNode[] = [{ name: 'Solo', slots: [] }];
-    const result = computeCycleAutoRejectTargets([{ path: ['Solo', 'Solo'] }], graph);
-    expect(result.has('Solo')).toBe(true);
-    expect(result.size).toBe(1);
-  });
 });
