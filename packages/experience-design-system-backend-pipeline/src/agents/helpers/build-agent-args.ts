@@ -19,6 +19,7 @@ export function buildArgs(
   bedrock = false,
   conversation?: { id?: string; newSession?: boolean },
   readableDirectories: readonly string[] = [],
+  tools?: readonly string[],
 ): string[] {
   const resolvedModel = resolveAgentModel(agent, model, bedrock);
   const modelArg = resolvedModel ? ['--model', resolvedModel] : [];
@@ -26,7 +27,7 @@ export function buildArgs(
 
   switch (agent) {
     case 'claude':
-      return buildClaudeArgs(modelArg, promptArg, conversation, readableDirectories);
+      return buildClaudeArgs(modelArg, promptArg, conversation, readableDirectories, tools);
     case 'codex':
       return buildCodexArgs(modelArg, promptArg, bedrock, conversation);
     case 'opencode':

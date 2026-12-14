@@ -8,4 +8,11 @@ describe('buildArgs', () => {
     expect(args.slice(0, 2)).toEqual(['--print', '--add-dir=/runs/import-1']);
     expect(args.at(-1)).toBe('Generate Card');
   });
+
+  it('limits Claude to the named built-in tools, passed as one value', () => {
+    const args = buildArgs('claude', 'Generate Card', undefined, false, false, undefined, [], ['Read', 'Grep', 'Glob']);
+
+    expect(args.slice(0, 2)).toEqual(['--print', '--tools=Read,Grep,Glob']);
+    expect(args.at(-1)).toBe('Generate Card');
+  });
 });

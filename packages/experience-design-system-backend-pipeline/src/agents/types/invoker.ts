@@ -86,6 +86,7 @@ export interface InvokeAgentOptions {
   assignment?: AgentAssignment;
   relatedBatch?: RelatedBatchHandoff;
   readableDirectories?: readonly string[];
+  tools?: readonly string[];
 }
 
 /**

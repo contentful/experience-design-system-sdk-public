@@ -2,7 +2,7 @@ import { storeGenerationReviewDraft } from '../../../persistence/src/session/rep
 import { buildGenerationReviewDraft } from './build-generation-review-draft.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentName } from '../../../agents/types/agent-name.js';
-import type { AgentInvoker } from '../../../agents/types/invoker.js';
+import type { AgentInvoker, InvokeAgentOptions } from '../../../agents/types/invoker.js';
 import { buildPrompt } from '../../../agents/prompts/build-prompt.js';
 import { describeAgentFailure } from '../../../agents/helpers/metadata/describe-agent-failure.js';
 import { invokeAgentWithOutput } from '../../../agents/services/invoke-agent-with-output.js';
@@ -29,7 +29,7 @@ import type {
   GenerateComponentsProgress,
 } from '../types.js';
 import type { SpaceInventory } from './write-space-inventory.js';
-import { isContextOverflow, probeAgentContext } from './probe-agent-context.js';
+import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { buildCachedComponentResult } from './build-cached-component-result.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
@@ -38,6 +38,8 @@ import {
   validateGeneratedCDF,
   validateGenerationCalls,
 } from './validate-generation-preflight.js';
+
+const GENERATION_TOOLS = ['Read', 'Grep', 'Glob'] as const;
 
 const DEFAULT_TIMEOUT_MS = Number(process.env['EDS_AGENT_TIMEOUT_MS'] ?? 5 * 60 * 1000);
 const RETRY_BACKOFF_MS = Number(process.env['EDS_RETRY_BACKOFF_MS'] ?? 5_000);
@@ -217,19 +219,30 @@ export async function runOneGenerateComponent(
     retryBackoffMs = RETRY_BACKOFF_MS;
     failureKind = undefined;
     onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
-    const { result } = await invokeAgentWithOutput(
-      invoker,
-      {
+    const call = async (options: Omit<InvokeAgentOptions, 'onOutput'>) =>
+      (await invokeAgentWithOutput(invoker, options, verbose)).result;
+    const callOptions = {
+      agent,
+      model,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      tools: GENERATION_TOOLS,
+      ...(readableDirectories ? { readableDirectories } : {}),
+    };
+    let result = await call({ ...callOptions, prompt: attemptPrompt });
+    attempts.push(summarizeAttempt(attempt, result));
+
+    if (result.exitCode !== 0 && isContextOverflow(agent, result)) {
+      contextProbe ??= await probeAgentContext(invoker, {
         agent,
         model,
-        prompt: attemptPrompt,
-        timeoutMs: DEFAULT_TIMEOUT_MS,
+        tools: GENERATION_TOOLS,
         ...(readableDirectories ? { readableDirectories } : {}),
-      },
-      verbose,
-    );
-
-    attempts.push(summarizeAttempt(attempt, result));
+      });
+      if (result.conversation) {
+        result = await compactAndContinue(call, { ...callOptions, conversation: result.conversation });
+        attempts.push(summarizeAttempt(attempt, result));
+      }
+    }
 
     if (result.timedOut) {
       const error = `timed out after ${DEFAULT_TIMEOUT_MS / 60000} minutes`;
@@ -239,12 +252,6 @@ export async function runOneGenerateComponent(
 
     if (result.exitCode !== 0) {
       lastError = `${describeAgentFailure(result)} (initial task: ${attemptPrompt.length} characters)`;
-      if (!contextProbe && isContextOverflow(agent, result))
-        contextProbe = await probeAgentContext(invoker, {
-          agent,
-          model,
-          ...(readableDirectories ? { readableDirectories } : {}),
-        });
       continue;
     }
 

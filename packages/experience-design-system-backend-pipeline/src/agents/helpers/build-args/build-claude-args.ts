@@ -3,10 +3,12 @@ export function buildClaudeArgs(
   promptArg: string[],
   conversation?: { id?: string },
   readableDirectories: readonly string[] = [],
+  tools?: readonly string[],
 ): string[] {
   return [
     '--print',
     ...readableDirectories.map((directory) => `--add-dir=${directory}`),
+    ...(tools ? [`--tools=${tools.join(',')}`] : []),
     ...(conversation ? ['--output-format', 'stream-json', '--verbose'] : []),
     ...(conversation?.id ? ['--resume', conversation.id] : []),
     ...modelArg,
