@@ -19,6 +19,7 @@ export function buildInputSections(options: PromptOptions): string[] {
     existingComponentsInline,
     existingTokensInline,
     spaceInventoryIndexInline,
+    spaceCandidatesInline,
     componentAllowlistInline,
   } = options;
 
@@ -36,7 +37,12 @@ export function buildInputSections(options: PromptOptions): string[] {
   }
   if (spaceInventoryIndexInline) {
     sections.push(
-      `Existing Contentful space inventory index (JSON). The full token and component lists are in the listed files, one JSON object per line sorted by name. Search them with Grep or Read for candidates before binding a token or citing alignment with a space component:\n\`\`\`json\n${spaceInventoryIndexInline}\n\`\`\``,
+      `Existing Contentful space inventory index (JSON). Every space component and token is in the listed files, one JSON object per line sorted by name; tokens are split into one file per type and leading name group under tokens.directory:\n\`\`\`json\n${spaceInventoryIndexInline}\n\`\`\``,
+    );
+  }
+  if (spaceCandidatesInline) {
+    sections.push(
+      `Recommended space candidates (JSON) — a shortlist ranked by shared name words and by token names found in the source. Check these first; any component or token in the inventory files is still allowed:\n\`\`\`json\n${spaceCandidatesInline}\n\`\`\``,
     );
   }
   if (componentAllowlistInline) {

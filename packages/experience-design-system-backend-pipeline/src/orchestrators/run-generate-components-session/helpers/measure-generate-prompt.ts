@@ -15,6 +15,7 @@ export interface MeasureGeneratePromptInput {
   existingComponentsInline: string | undefined;
   /** The small index that points at the space's token and component files. The files themselves are not in the prompt. */
   spaceInventoryIndexInline: string | undefined;
+  spaceCandidatesInline?: string;
   componentAllowlistInline: string;
   tokensInline: string | undefined;
   tokenMapInline: string | undefined;
@@ -35,6 +36,7 @@ export function measureGeneratePrompt(input: MeasureGeneratePromptInput): Genera
     source: source.main_chars + source.sibling_chars,
     existing_components: input.existingComponentsInline?.length ?? 0,
     space_inventory_index: input.spaceInventoryIndexInline?.length ?? 0,
+    space_candidates: input.spaceCandidatesInline?.length ?? 0,
     allowlist: input.componentAllowlistInline.length,
     tokens: input.tokensInline?.length ?? 0,
     token_names: input.tokenMapInline?.length ?? 0,

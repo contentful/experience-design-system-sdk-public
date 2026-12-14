@@ -31,6 +31,7 @@ import type {
 import type { SpaceInventory } from './write-space-inventory.js';
 import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
+import { recommendSpaceCandidates } from './recommend-space-candidates.js';
 import { buildCachedComponentResult } from './build-cached-component-result.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
 import {
@@ -169,6 +170,16 @@ export async function runOneGenerateComponent(
     : undefined;
   const existingComponentsInline = likelyMatch ? JSON.stringify({ likelyMatch }) : undefined;
   const componentAllowlistInline = JSON.stringify([...allowedComponentNames].sort());
+  const spaceCandidatesInline = existingContentfulEntities
+    ? JSON.stringify(
+        recommendSpaceCandidates({
+          entities: existingContentfulEntities,
+          componentName: component.name,
+          props: component.props,
+          sources: [sourceRef.content ?? '', ...(sourceRef.siblingFiles ?? []).map((file) => file.content)],
+        }),
+      )
+    : undefined;
   const prompt = await buildPrompt({
     skill: 'components',
     mode: 'autonomous',
@@ -182,6 +193,7 @@ export async function runOneGenerateComponent(
     skillContentOverride,
     existingComponentsInline,
     spaceInventoryIndexInline: spaceInventory?.indexInline,
+    spaceCandidatesInline,
     componentAllowlistInline,
   });
   const promptSizes = measureGeneratePrompt({
@@ -192,6 +204,7 @@ export async function runOneGenerateComponent(
     sourceRef,
     existingComponentsInline,
     spaceInventoryIndexInline: spaceInventory?.indexInline,
+    spaceCandidatesInline,
     componentAllowlistInline,
     tokensInline,
     tokenMapInline,
