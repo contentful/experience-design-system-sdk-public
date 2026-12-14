@@ -3,6 +3,8 @@ import { join, resolve } from 'node:path';
 import {
   checkAgentAuth,
   fetchAndPersistExistingContentfulEntities,
+  loadRawComponents,
+  openPipelineDb,
   parsePromptOverrides,
   resolvePromptOverride,
   runExtractAndComposeSession,
@@ -198,10 +200,19 @@ export async function runExtraction(
   };
   const imported = await readImportBreakdown({
     filePaths: input.filePaths,
-    components: extracted.components,
+    components: 'components' in extracted ? extracted.components : savedComponents(extracted.sessionId),
     existingEntitiesPath,
   });
   return { ok: true, extraction, diagnostics: { imported, ...(selectionStats ? { selection: selectionStats } : {}) } };
+}
+
+function savedComponents(sessionId: string) {
+  const db = openPipelineDb();
+  try {
+    return loadRawComponents(db, sessionId);
+  } finally {
+    db.close();
+  }
 }
 
 async function fetchEntities(
