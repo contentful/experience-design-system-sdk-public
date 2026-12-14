@@ -43,6 +43,7 @@ function makeDeps(overrides: Partial<ExtractionDeps> = {}, log: string[] = []): 
     req.onProgress?.({ kind: 'extract', done: 3, total: 3, componentsSoFar: 3 });
     req.onProgress?.({ kind: 'composition', phase: 'agent:claude' });
     await req.onSessionCreated?.('sess-1');
+    await req.onComponentsStored?.('sess-1');
     log.push('extract:session');
     req.onProgress?.({ kind: 'composition', phase: 'done' });
     log.push('extract:exit');
@@ -99,9 +100,11 @@ describe('runExtraction — the happy path', () => {
 });
 
 describe('runExtraction — ordering', () => {
-  it('starts selection as soon as onSessionCreated fires, while extraction is still running', async () => {
-    // The orchestrator mock holds the extraction promise open until selection has run.
-    // If selection only began after extract returned, this would never be released and the run would hang.
+  it('starts selection once the components are saved, not when the session is created, and while extraction is still running', async () => {
+    // The entities fetch in makeDeps resolves at once. If selection started at session creation, it would read the
+    // session before any component was saved, find none, and silently decide nothing: that is the bug this guards.
+    // The orchestrator mock also holds the extraction promise open until selection has run, so selection starting
+    // only after extract returned would hang this test.
     let selectionStarted: () => void = () => {};
     const selectionRan = new Promise<void>((resolve) => (selectionStarted = resolve));
     const log: string[] = [];
@@ -113,6 +116,10 @@ describe('runExtraction — ordering', () => {
         }),
         runExtractAndComposeSession: vi.fn(async (req) => {
           await req.onSessionCreated?.('sess-1');
+          // Extraction is still working: the components are not saved yet.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          log.push('components:saved');
+          await req.onComponentsStored?.('sess-1');
           await selectionRan;
           log.push('extract:exit');
           return successResponse();
@@ -127,6 +134,7 @@ describe('runExtraction — ordering', () => {
     ]);
 
     expect(result).not.toBe('hung');
+    expect(log.indexOf('selection')).toBeGreaterThan(log.indexOf('components:saved'));
     expect(log.indexOf('selection')).toBeLessThan(log.indexOf('extract:exit'));
   });
 
