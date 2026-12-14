@@ -9,10 +9,20 @@ describe('buildArgs', () => {
     expect(args.at(-1)).toBe('Generate Card');
   });
 
-  it('limits Claude to the named built-in tools, passed as one value', () => {
-    const args = buildArgs('claude', 'Generate Card', undefined, false, false, undefined, [], ['Read', 'Grep', 'Glob']);
+  it('limits Claude to the named built-in tools, passed as one value, and to no MCP servers', () => {
+    const args = buildArgs(
+      'claude',
+      'Generate Card',
+      undefined,
+      false,
+      false,
+      undefined,
+      [],
+      ['Read', 'Grep', 'Glob'],
+      true,
+    );
 
-    expect(args.slice(0, 2)).toEqual(['--print', '--tools=Read,Grep,Glob']);
+    expect(args.slice(0, 3)).toEqual(['--print', '--tools=Read,Grep,Glob', '--strict-mcp-config']);
     expect(args.at(-1)).toBe('Generate Card');
   });
 });

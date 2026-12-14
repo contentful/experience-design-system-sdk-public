@@ -87,6 +87,7 @@ export interface InvokeAgentOptions {
   relatedBatch?: RelatedBatchHandoff;
   readableDirectories?: readonly string[];
   tools?: readonly string[];
+  strictMcpConfig?: boolean;
 }
 
 /**

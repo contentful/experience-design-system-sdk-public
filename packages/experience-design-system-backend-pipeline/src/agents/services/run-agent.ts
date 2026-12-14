@@ -37,6 +37,7 @@ export interface RunAgentOptions {
   conversation?: AgentConversation;
   readableDirectories?: readonly string[];
   tools?: readonly string[];
+  strictMcpConfig?: boolean;
 }
 
 export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult> {
@@ -71,6 +72,7 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
       conversational ? { id: conversation?.id, newSession: agent === 'copilot' && !options.conversation } : undefined,
       options.readableDirectories,
       options.tools,
+      options.strictMcpConfig,
     );
     if (signal?.aborted) {
       profileStatus = 'cancelled';

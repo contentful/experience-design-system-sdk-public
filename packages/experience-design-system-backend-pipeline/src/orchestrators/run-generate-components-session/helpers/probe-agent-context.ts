@@ -20,6 +20,7 @@ export async function probeAgentContext(
     model: string | undefined;
     readableDirectories?: readonly string[];
     tools?: readonly string[];
+    strictMcpConfig?: boolean;
   },
 ): Promise<ContextProbe> {
   try {

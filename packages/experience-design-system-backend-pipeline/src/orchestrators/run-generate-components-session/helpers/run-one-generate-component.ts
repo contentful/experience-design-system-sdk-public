@@ -226,6 +226,7 @@ export async function runOneGenerateComponent(
       model,
       timeoutMs: DEFAULT_TIMEOUT_MS,
       tools: GENERATION_TOOLS,
+      strictMcpConfig: true,
       ...(readableDirectories ? { readableDirectories } : {}),
     };
     let result = await call({ ...callOptions, prompt: attemptPrompt });
@@ -236,6 +237,7 @@ export async function runOneGenerateComponent(
         agent,
         model,
         tools: GENERATION_TOOLS,
+        strictMcpConfig: true,
         ...(readableDirectories ? { readableDirectories } : {}),
       });
       if (result.conversation) {
