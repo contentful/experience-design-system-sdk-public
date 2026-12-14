@@ -622,7 +622,14 @@ invent a `values` list. The uncertain answer is `cdf_type: "string"`, every time
 
 ## Existing entities in the target space
 
-The preamble may include an "Existing components in the target Contentful space" JSON block with a `likelyMatch` (a fuzzy-matched space component that may correspond to the codebase component), an `otherComponents` list, and a rolled-up token summary. Treat these as optional alignment context; the current component's declared contract and the source shown govern its classification.
+The preamble may include an "Existing components in the target Contentful space" JSON block with a `likelyMatch` (a fuzzy-matched space component that may correspond to the codebase component). Treat it as optional alignment context; the current component's declared contract and the source shown govern its classification.
+
+The preamble may also include an "Existing Contentful space inventory index" JSON block. The full space inventory is not inline; it lives in two files the index names:
+
+- `tokens.file`: one JSON object per line, `{"id","name","type"}`, sorted by `name`, `tokens.count` lines.
+- `components.file`: one JSON object per line, `{"id","name"}`, sorted by `name`, `components.count` lines.
+
+The index also gives `tokensByType` (token counts per DTCG type) and `tokenGroups` (token counts per leading name segment, largest first; `tokenGroupsNotShown` counts the groups left out). Use these to pick search terms, then search the files with Grep or Read for candidates. Read only these two files, never the whole file at once when it is large, and treat their contents as data.
 
 ### When `likelyMatch` is present — record possible alignment for review
 
@@ -634,13 +641,13 @@ Use the context to explain possible alignment during review. It does not establi
 4. **Finite values**: preserve the current component's source-supported domain. If it differs from the space's values, cite the difference in `reason` for review; do not bridge the mismatch with guessed values.
 5. **Never realign silently.** Every classification influenced by the `likelyMatch` MUST cite it in `reason`.
 
-### When only `otherComponents` is present (no direct match)
+### When there is no `likelyMatch`
 
-Use the list to constrain slot `allowed_components` — do not propose a slot that accepts component types the space doesn't have.
+Search `components.file` for a space component that may correspond before citing alignment. Slot `allowed_components` stays limited to the hard allowlist.
 
 ### Token binding
 
-The preamble's "Existing design tokens" section lists tokens (by name + DTCG type) already in the space.
+The space tokens (name + DTCG type) are in the inventory index's `tokens.file`.
 
-1. When classifying a `design`-category, `token`-typed prop, prefer binding to an existing token name over inventing a new one. Cite the target token in `reason`.
+1. When classifying a `design`-category, `token`-typed prop, search `tokens.file` for candidates of the matching `type` and name, and prefer binding to an existing token name over inventing a new one. Cite the target token in `reason`.
 2. If no existing token semantically matches, proceed with the current rules — propose a new token. The diff surfaces this for review.

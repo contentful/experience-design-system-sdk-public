@@ -18,6 +18,7 @@ export function buildInputSections(options: PromptOptions): string[] {
     componentSourceRefs,
     existingComponentsInline,
     existingTokensInline,
+    spaceInventoryIndexInline,
     componentAllowlistInline,
   } = options;
 
@@ -31,6 +32,11 @@ export function buildInputSections(options: PromptOptions): string[] {
   if (existingTokensInline) {
     sections.push(
       `Existing design tokens in the target Contentful space (JSON) — prefer binding to these paths over inventing new ones:\n\`\`\`json\n${existingTokensInline}\n\`\`\``,
+    );
+  }
+  if (spaceInventoryIndexInline) {
+    sections.push(
+      `Existing Contentful space inventory index (JSON). The full token and component lists are in the listed files, one JSON object per line sorted by name. Search them with Grep or Read for candidates before binding a token or citing alignment with a space component:\n\`\`\`json\n${spaceInventoryIndexInline}\n\`\`\``,
     );
   }
   if (componentAllowlistInline) {

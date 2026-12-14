@@ -74,7 +74,7 @@ function setup(
         skillContentOverride: undefined,
         promptHash: 'example-prompt',
         existingContentfulEntities: undefined,
-        existingTokensInline: undefined,
+        spaceInventory: undefined,
         precomputedCachedNames: new Set(),
         allowedComponentNames: new Set(['Card']),
         onProgress: (event) => events.push(event),
@@ -154,6 +154,17 @@ describe('generation agent preflight', () => {
     expect(db.prepare('SELECT cdf_schema FROM raw_components WHERE session_id = ?').get(target)).toEqual({
       cdf_schema: null,
     });
+  });
+
+  it('reports the prompt size when the agent call fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const failure = { exitCode: 1, stdout: '', stderr: 'Prompt is too long', timedOut: false };
+    const { run } = setup([failure, failure]);
+    const pending = run();
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+    await vi.runAllTimersAsync();
+
+    expect((await pending).error).toBe('agent exited with code 1 — Prompt is too long (prompt: 13 characters)');
   });
 
   it('rolls back an invalid CDF and immediately regenerates with validation feedback', async () => {

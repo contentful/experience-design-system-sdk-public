@@ -1,3 +1,4 @@
+import { dirname, resolve } from 'node:path';
 import { alignComponentIds, resolveComponentIds } from '../../persistence/src/session/services/component-identity.js';
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
@@ -11,6 +12,7 @@ import { readExistingEntities } from './helpers/read-existing-entities.js';
 import { resolveGeneratePrompt } from './helpers/resolve-generate-prompt.js';
 import { runOneGenerateComponent } from './helpers/run-one-generate-component.js';
 import { runWithPool } from './helpers/run-with-pool.js';
+import { writeSpaceInventory } from './helpers/write-space-inventory.js';
 import { bindAnalyticsSessionId } from '../../analytics/index.js';
 import type { RunGenerateComponentsSessionRequest, RunGenerateComponentsSessionResponse } from './types.js';
 
@@ -76,6 +78,10 @@ export async function runGenerateComponentsSession(
     components = filtered;
 
     const duplicateNames = collectDuplicateNames(components);
+    const spaceInventory =
+      existingEntities && request.existingEntitiesPath
+        ? await writeSpaceInventory(resolve(dirname(request.existingEntitiesPath)), existingEntities)
+        : undefined;
     const invoker = createLocalCliAgentInvoker({});
     const concurrency = Math.max(1, Math.min(DEFAULT_COMPONENT_CONCURRENCY, components.length));
     const results = await runWithPool(components, concurrency, (component, index) =>
@@ -94,7 +100,7 @@ export async function runGenerateComponentsSession(
           skillContentOverride: prompt.text,
           promptHash,
           existingContentfulEntities: existingEntities,
-          existingTokensInline,
+          spaceInventory,
           precomputedCachedNames: request.precomputedCachedNames ?? new Set(),
           allowedComponentNames,
           onProgress: request.onProgress,
