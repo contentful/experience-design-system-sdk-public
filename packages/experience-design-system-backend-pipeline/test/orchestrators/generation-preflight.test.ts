@@ -177,7 +177,7 @@ describe('generation agent preflight', () => {
     };
     const conversation = { agent: 'claude' as const, id: '6f1d1c3e-2b8a-4c55-9a43-6f0f6a3e2c11' };
     const failure = { exitCode: 1, stdout: '', stderr: 'Prompt is too long', timedOut: false, trace, conversation };
-    const context = { total: 200_000, occupied: 41_000, reserved: 33_000, deferred: 0, free: 126_000 };
+    const context = { total: 200_000, occupied: 41_000, reserved: 33_000, free: 126_000 };
     const probe = {
       exitCode: 0,
       stdout: '## Context Usage',

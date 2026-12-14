@@ -41,14 +41,7 @@ function callLine(attempt: number, trace: Trace): string {
 
 function contextLine(probe: NonNullable<Diagnosed['context_probe']>): string {
   if ('error' in probe) return `  - context: not available (${probe.error})`;
-  const largest = [
-    ...probe.mcp_servers.map((server) => ({ label: `MCP ${server.name}`, tokens: server.tokens })),
-    ...probe.memory_files.map((file) => ({ label: `memory ${file.type}`, tokens: file.tokens })),
-  ]
-    .sort((a, b) => b.tokens - a.tokens)
-    .slice(0, 5)
-    .map((entry) => `${entry.label} ${num(entry.tokens)}`);
-  return `  - context: ${num(probe.total)} total, ${num(probe.occupied)} used, ${num(probe.reserved)} reserved, ${num(probe.free)} free${largest.length ? `; largest: ${largest.join(', ')}` : ''}`;
+  return `  - context: ${num(probe.total)} total, ${num(probe.occupied)} used, ${num(probe.reserved)} reserved, ${num(probe.free)} free`;
 }
 
 function agentLines({ attempts, context_probe }: Diagnosed): string[] {

@@ -108,23 +108,7 @@ describe('readAgentRunTrace', () => {
       }),
     );
 
-    expect(trace?.context).toEqual({
-      model: 'claude-sonnet-5-5',
-      total: 200_000,
-      occupied: 13_688,
-      reserved: 33_000,
-      deferred: 43_215,
-      free: 153_312,
-      categories: { 'System prompt': 1_575, 'MCP tools': 12_113 },
-      mcp_servers: [
-        { name: 'b', tokens: 12_000 },
-        { name: 'a', tokens: 100 },
-      ],
-      memory_files: [
-        { type: 'User', tokens: 4_000 },
-        { type: 'Project', tokens: 900 },
-      ],
-    });
+    expect(trace?.context).toEqual({ total: 200_000, occupied: 13_688, reserved: 33_000, free: 153_312 });
   });
 
   it('reads Codex turns, tool output sizes and errors from exec JSON', () => {

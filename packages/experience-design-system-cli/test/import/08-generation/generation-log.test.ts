@@ -85,11 +85,7 @@ describe('the Generation debug log', () => {
             total: 200_000,
             occupied: 41_000,
             reserved: 33_000,
-            deferred: 0,
             free: 126_000,
-            categories: { 'MCP tools': 12_000 },
-            mcp_servers: [{ name: 'docs', tokens: 12_000 }],
-            memory_files: [{ type: 'User', tokens: 4_000 }],
           },
         },
       ],
@@ -100,9 +96,7 @@ describe('the Generation debug log', () => {
     expect(written).toContain(
       '  - call 1: Claude Code 1.2.3, claude-sonnet-5-5, context window 200,000; 2 requests, peak input 210,002 tokens; tools: Read (39 in, 120,000 back); MCP: docs (connected), tickets (needs-auth), 30 tools; ended: Prompt is too long',
     );
-    expect(written).toContain(
-      '  - context: 200,000 total, 41,000 used, 33,000 reserved, 126,000 free; largest: MCP docs 12,000, memory User 4,000',
-    );
+    expect(written).toContain('  - context: 200,000 total, 41,000 used, 33,000 reserved, 126,000 free');
   });
 
   it('says when the context could not be read, and leaves call lines out when the agent gave no trace', () => {

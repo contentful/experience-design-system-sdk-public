@@ -3,7 +3,6 @@ import type { AgentContextBudget, AgentRunTrace } from '../types/agent-run.js';
 import { isRecord } from './agent-event-values.js';
 
 const MAX_MESSAGE_CHARS = 300;
-const MAX_CONSUMERS = 10;
 
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
@@ -31,34 +30,15 @@ function parseEvents(stdout: string): Record<string, unknown>[] {
   return events;
 }
 
-function topBy<T extends { tokens: number }>(entries: T[]): T[] {
-  return entries.sort((a, b) => b.tokens - a.tokens).slice(0, MAX_CONSUMERS);
-}
-
 function readContextBudget(usage: Record<string, unknown>): AgentContextBudget {
   const categories = Array.isArray(usage.categories) ? usage.categories.filter(isRecord) : [];
   const sumOf = (kind: string): number =>
     categories.filter((entry) => entry.kind === kind).reduce((sum, entry) => sum + count(entry.tokens), 0);
-  const used = categories.filter((entry) => entry.kind === 'used' && typeof entry.name === 'string');
-  const servers = new Map<string, number>();
-  for (const tool of Array.isArray(usage.mcp_tools) ? usage.mcp_tools.filter(isRecord) : []) {
-    if (typeof tool.server_name === 'string')
-      servers.set(tool.server_name, (servers.get(tool.server_name) ?? 0) + count(tool.tokens));
-  }
-  const memoryFiles = (Array.isArray(usage.memory_files) ? usage.memory_files.filter(isRecord) : []).map((file) => ({
-    type: typeof file.type === 'string' ? file.type : 'unknown',
-    tokens: count(file.tokens),
-  }));
   return {
-    ...(typeof usage.model === 'string' ? { model: usage.model } : {}),
     total: count(usage.raw_max_tokens),
     occupied: count(usage.total_tokens),
     reserved: sumOf('buffer'),
-    deferred: sumOf('deferred'),
     free: sumOf('free'),
-    categories: Object.fromEntries(used.map((entry) => [entry.name as string, count(entry.tokens)])),
-    mcp_servers: topBy([...servers].map(([name, tokens]) => ({ name, tokens }))),
-    memory_files: topBy(memoryFiles),
   };
 }
 

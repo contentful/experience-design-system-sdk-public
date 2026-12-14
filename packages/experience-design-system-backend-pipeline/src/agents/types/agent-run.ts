@@ -25,15 +25,10 @@ export interface AgentNativeUsage {
 }
 
 export interface AgentContextBudget {
-  model?: string;
   total: number;
   occupied: number;
   reserved: number;
-  deferred: number;
   free: number;
-  categories: Record<string, number>;
-  mcp_servers: Array<{ name: string; tokens: number }>;
-  memory_files: Array<{ type: string; tokens: number }>;
 }
 
 export interface AgentRunTrace {
