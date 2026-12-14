@@ -1,4 +1,5 @@
 import type { ComponentSourceRef } from '../../../agents/types/prompts.js';
+import type { AgentRunTrace } from '../../../agents/types/agent-run.js';
 import type { AgentAttemptSummary, GeneratePromptSizes } from '../types.js';
 
 // What a failed generation can say about its prompt without saying anything in it: how many characters each input added,
@@ -14,6 +15,7 @@ export interface MeasureGeneratePromptInput {
   existingComponentsInline: string | undefined;
   /** The small index that points at the space's token and component files. The files themselves are not in the prompt. */
   spaceInventoryIndexInline: string | undefined;
+  spaceCandidatesInline?: string;
   componentAllowlistInline: string;
   tokensInline: string | undefined;
   tokenMapInline: string | undefined;
@@ -34,6 +36,7 @@ export function measureGeneratePrompt(input: MeasureGeneratePromptInput): Genera
     source: source.main_chars + source.sibling_chars,
     existing_components: input.existingComponentsInline?.length ?? 0,
     space_inventory_index: input.spaceInventoryIndexInline?.length ?? 0,
+    space_candidates: input.spaceCandidatesInline?.length ?? 0,
     allowlist: input.componentAllowlistInline.length,
     tokens: input.tokensInline?.length ?? 0,
     token_names: input.tokenMapInline?.length ?? 0,
@@ -66,6 +69,7 @@ export function summarizeAttempt(
     stdout: string;
     stderr: string;
     nativeUsage?: { counters: Record<string, number> };
+    trace?: AgentRunTrace;
   },
 ): AgentAttemptSummary {
   return {
@@ -75,5 +79,6 @@ export function summarizeAttempt(
     stdout_chars: result.stdout.length,
     stderr_chars: result.stderr.length,
     ...(result.nativeUsage ? { usage: result.nativeUsage.counters } : {}),
+    ...(result.trace ? { trace: result.trace } : {}),
   };
 }

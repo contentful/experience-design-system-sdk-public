@@ -72,6 +72,7 @@ export function extractionLog({
 
   const { extraction } = result;
   const selection = result.diagnostics?.selection;
+  const imported = result.diagnostics?.imported;
   summary.push(
     'Result: done',
     `Session: ${extraction.sessionId}`,
@@ -91,6 +92,7 @@ export function extractionLog({
       token_count: extraction.tokenCount,
       existing_entities_status: extraction.existingEntitiesStatus,
       composition_phase: extraction.compositionPhase,
+      ...(imported ? { imported } : {}),
       ...(selection ? { selection } : {}),
       jobs: jobData(rows),
     },

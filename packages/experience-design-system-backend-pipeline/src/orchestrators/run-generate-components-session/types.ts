@@ -1,4 +1,5 @@
 import type { ExistingContentfulEntities } from '../../steps/generation/src/types/existing-entities.js';
+import type { AgentContextBudget, AgentRunTrace } from '../../agents/types/agent-run.js';
 
 export type GenerateComponentsProgress =
   | { kind: 'component:review-required'; index: number; total: number; name: string; error: string }
@@ -70,11 +71,15 @@ export interface AgentAttemptSummary {
   stdout_chars: number;
   stderr_chars: number;
   usage?: Record<string, number>;
+  trace?: AgentRunTrace;
 }
+
+export type ContextProbe = AgentContextBudget | { error: string };
 
 export interface ComponentDiagnostics {
   prompt: GeneratePromptSizes;
   attempts: AgentAttemptSummary[];
+  context_probe?: ContextProbe;
 }
 
 export interface GeneratedComponentResult {

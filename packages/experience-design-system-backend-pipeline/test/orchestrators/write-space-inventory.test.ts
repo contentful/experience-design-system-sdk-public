@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ExistingContentfulEntities } from '../../src/steps/generation/src/types/existing-entities.js';
 import { writeSpaceInventory } from '../../src/orchestrators/run-generate-components-session/helpers/write-space-inventory.js';
@@ -10,39 +10,87 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
 });
 
+const tempDir = async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'space-inventory-test-'));
+  directories.push(directory);
+  return directory;
+};
+
+const entities = (tokens: Array<{ id: string; name: string; type: string }>, components: string[] = []) =>
+  ({
+    tokens: tokens.map(({ id, ...token }) => ({ sys: { id }, ...token })),
+    components: components.map((name, i) => ({ sys: { id: `c-${i}` }, name })),
+  }) as unknown as ExistingContentfulEntities;
+
+async function listFiles(root: string): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
+    .sort();
+}
+
 describe('writeSpaceInventory', () => {
-  it('writes sorted JSON Lines and a bounded index', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'space-inventory-test-'));
-    directories.push(directory);
-    const tokens = [
-      { sys: { id: 't-2' }, name: 'spacing/md', type: 'dimension' },
-      { sys: { id: 't-1' }, name: 'color.brand', type: 'color' },
-      { sys: { id: 't-3' }, name: 'color.accent', type: 'color' },
-      ...Array.from({ length: 41 }, (_, i) => ({ sys: { id: `g-${i}` }, name: `group${i}/a`, type: 'color' })),
-    ];
-    const entities = {
-      tokens,
-      components: [
-        { sys: { id: 'c-2' }, name: 'Card' },
-        { sys: { id: 'c-1' }, name: 'Button' },
-      ],
-    } as unknown as ExistingContentfulEntities;
-
-    const inventory = await writeSpaceInventory(directory, entities);
-    const index = JSON.parse(inventory.indexInline);
-
-    expect(await readFile(join(directory, 'space-components.jsonl'), 'utf8')).toBe(
-      '{"id":"c-1","name":"Button"}\n{"id":"c-2","name":"Card"}\n',
+  it('writes one sorted file per token type and group, a components file, and an index of every file', async () => {
+    const base = await tempDir();
+    const inventory = await writeSpaceInventory(
+      base,
+      entities(
+        [
+          { id: 't-2', name: 'spacing/md', type: 'dimension' },
+          { id: 't-1', name: 'color.brand', type: 'color' },
+          { id: 't-3', name: 'color.accent', type: 'color' },
+          { id: 't-4', name: 'radius.sm', type: 'dimension' },
+        ],
+        ['Card', 'Button'],
+      ),
     );
-    expect((await readFile(index.tokens.file, 'utf8')).split('\n').slice(0, 2)).toEqual([
-      '{"id":"t-3","name":"color.accent","type":"color"}',
-      '{"id":"t-1","name":"color.brand","type":"color"}',
+    const pointer = JSON.parse(inventory.indexInline);
+    const index = JSON.parse(await readFile(pointer.index, 'utf8'));
+
+    expect(inventory.directory).toBe(join(base, 'space-inventory'));
+    expect(await listFiles(inventory.directory)).toEqual([
+      'components.jsonl',
+      'index.json',
+      'tokens/color/color.jsonl',
+      'tokens/dimension/radius.jsonl',
+      'tokens/dimension/spacing.jsonl',
     ]);
-    expect(index.tokens.count).toBe(44);
-    expect(index.components).toEqual({ file: join(directory, 'space-components.jsonl'), count: 2 });
-    expect(index.tokensByType).toEqual({ color: 43, dimension: 1 });
-    expect(Object.keys(index.tokenGroups)).toHaveLength(40);
-    expect(index.tokenGroups.color).toBe(2);
-    expect(index.tokenGroupsNotShown).toBe(3);
+    expect(await readFile(join(inventory.directory, 'tokens/color/color.jsonl'), 'utf8')).toBe(
+      '{"id":"t-3","name":"color.accent","type":"color"}\n{"id":"t-1","name":"color.brand","type":"color"}\n',
+    );
+    expect(pointer).toEqual({
+      index: join(inventory.directory, 'index.json'),
+      components: { file: join(inventory.directory, 'components.jsonl'), count: 2 },
+      tokens: { directory: join(inventory.directory, 'tokens'), count: 4 },
+    });
+    expect(index.components).toEqual(pointer.components);
+    expect(index.tokens.files).toEqual([
+      { file: 'color/color.jsonl', type: 'color', group: 'color', count: 2 },
+      { file: 'dimension/radius.jsonl', type: 'dimension', group: 'radius', count: 1 },
+      { file: 'dimension/spacing.jsonl', type: 'dimension', group: 'spacing', count: 1 },
+    ]);
+    expect(index.tokensByType).toEqual({ color: 2, dimension: 2 });
+  });
+
+  it('keeps every file inside the inventory directory whatever the space names, and replaces an earlier inventory', async () => {
+    const base = await tempDir();
+    await mkdir(join(base, 'space-inventory', 'tokens', 'stale'), { recursive: true });
+    await writeFile(join(base, 'space-inventory', 'tokens', 'stale', 'old.jsonl'), '{}\n');
+
+    const inventory = await writeSpaceInventory(
+      base,
+      entities([
+        { id: 'a', name: '../../escape/x', type: '../../etc' },
+        { id: 'b', name: '/abs/y', type: 'C:\\Windows' },
+        { id: 'c', name: '', type: '' },
+      ]),
+    );
+    const files = await listFiles(inventory.directory);
+
+    expect(files.every((file) => !file.startsWith('..') && !file.includes('stale'))).toBe(true);
+    expect(await listFiles(base)).toEqual(files.map((file) => join('space-inventory', file)));
+    const index = JSON.parse(await readFile(join(inventory.directory, 'index.json'), 'utf8'));
+    expect(index.tokens.files.reduce((sum: number, file: { count: number }) => sum + file.count, 0)).toBe(3);
   });
 });
