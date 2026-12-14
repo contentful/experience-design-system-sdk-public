@@ -22,6 +22,7 @@ import { resolveComponentCache } from '../../../steps/generation/src/helpers/com
 import { summarizeForGenerateAgent } from '../../../steps/generation/src/controller/existing-entities/summarize-for-generate.js';
 import type { ExistingContentfulEntities } from '../../../steps/generation/src/types/existing-entities.js';
 import type { GeneratedComponentResult, GenerateComponentsProgress } from '../types.js';
+import type { SpaceInventory } from './write-space-inventory.js';
 import { buildCachedComponentResult } from './build-cached-component-result.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
 import {
@@ -47,7 +48,7 @@ export interface RunOneGenerateComponentOptions {
   skillContentOverride: string | undefined;
   promptHash: string;
   existingContentfulEntities: ExistingContentfulEntities | null | undefined;
-  existingTokensInline: string | undefined;
+  spaceInventory: SpaceInventory | undefined;
   precomputedCachedNames: ReadonlySet<string>;
   allowedComponentNames: ReadonlySet<string>;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
@@ -73,7 +74,7 @@ export async function runOneGenerateComponent(
     skillContentOverride,
     promptHash,
     existingContentfulEntities,
-    existingTokensInline,
+    spaceInventory,
     precomputedCachedNames,
     allowedComponentNames,
     onProgress,
@@ -153,9 +154,10 @@ export async function runOneGenerateComponent(
     component.props.map((p) => p.name),
     component.props.map((p) => p.type),
   );
-  const existingComponentsInline = existingContentfulEntities
-    ? JSON.stringify(summarizeForGenerateAgent(existingContentfulEntities, component.name))
+  const likelyMatch = existingContentfulEntities
+    ? summarizeForGenerateAgent(existingContentfulEntities, component.name).likelyMatch
     : undefined;
+  const existingComponentsInline = likelyMatch ? JSON.stringify({ likelyMatch }) : undefined;
   const prompt = await buildPrompt({
     skill: 'components',
     mode: 'autonomous',
@@ -168,7 +170,7 @@ export async function runOneGenerateComponent(
     skillPathOverride,
     skillContentOverride,
     existingComponentsInline,
-    existingTokensInline,
+    spaceInventoryIndexInline: spaceInventory?.indexInline,
     componentAllowlistInline: JSON.stringify([...allowedComponentNames].sort()),
   });
 
@@ -185,7 +187,13 @@ export async function runOneGenerateComponent(
     onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
     const { result } = await invokeAgentWithOutput(
       invoker,
-      { agent, model, prompt: attemptPrompt, timeoutMs: DEFAULT_TIMEOUT_MS },
+      {
+        agent,
+        model,
+        prompt: attemptPrompt,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        ...(spaceInventory ? { readableDirectories: [spaceInventory.directory] } : {}),
+      },
       verbose,
     );
 
@@ -196,7 +204,7 @@ export async function runOneGenerateComponent(
     }
 
     if (result.exitCode !== 0) {
-      lastError = describeAgentFailure(result);
+      lastError = `${describeAgentFailure(result)} (prompt: ${attemptPrompt.length} characters)`;
       continue;
     }
 
