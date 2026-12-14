@@ -185,6 +185,7 @@ export {
   parseAgentModel,
   type ParsedAgentModel,
   resolveAgent,
+  resolveAgentModel,
   resolveModel,
   parsePromptOverrides,
   type PromptOverride,
@@ -428,6 +429,7 @@ export type {
   RunGenerateComponentsSessionResponse,
   GenerateComponentsProgress,
   GeneratedComponentResult,
+  ComponentDiagnostics,
   CheckGenerateComponentsCacheRequest,
   CheckGenerateComponentsCacheResponse,
 } from './orchestrators/run-generate-components-session/run-generate-components-session.js';

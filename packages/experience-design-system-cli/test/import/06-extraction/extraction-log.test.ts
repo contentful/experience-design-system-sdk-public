@@ -40,4 +40,52 @@ describe('the Extraction debug log', () => {
     });
     expect(summary.join('\n')).toContain('Result: failed at selection agent: 401 Unauthorized for [redacted]');
   });
+
+  // A selection that was asked about every component and decided none of them used to look the same as one that worked.
+  it('says when the selection agent was asked about components and gave no decisions back', () => {
+    const { summary, data } = extractionLog({
+      input: {
+        projectPath: '/proj',
+        filePaths: [],
+        rawTokensPath: '',
+        credentials: null,
+        agent: 'claude',
+        promptOverrides: [],
+        noCache: true,
+      },
+      result: {
+        ok: true,
+        extraction: {
+          sessionId: 's1',
+          outDir: '/proj/.contentful',
+          tokensPath: '',
+          tokenSessionId: null,
+          tokenCount: 0,
+          existingEntitiesPath: null,
+          existingEntitiesStatus: 'idle',
+          compositionPhase: 'done',
+        },
+        diagnostics: {
+          selection: {
+            components: 188,
+            cached: 0,
+            asked: 188,
+            prompt_chars: 640_000,
+            exit_code: 0,
+            stdout_chars: 18,
+            stderr_chars: 0,
+            tool_calls: 0,
+            warnings: ['no tool calls found in the output'],
+          },
+        },
+      },
+      rows: [],
+    });
+
+    const written = summary.join('\n');
+    expect(written).toContain('asked about 188 of 188 components');
+    expect(written).toContain('0 tool calls read from 18 characters of output (no decisions)');
+    expect(written).toContain('could not read: no tool calls found in the output');
+    expect(data).toMatchObject({ selection: { asked: 188, tool_calls: 0 } });
+  });
 });

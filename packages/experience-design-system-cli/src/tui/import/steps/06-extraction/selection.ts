@@ -15,6 +15,7 @@ import {
   storeSelectCache,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
+import type { SelectionStats } from './types.js';
 
 const SELECT_SKILL_PATH = findSkillPath('select-components.md');
 
@@ -56,7 +57,7 @@ export interface SelectionOptions {
  * raw_components and stores the new decisions in the cache in one transaction. Throws on a timeout, a non-zero exit,
  * or a database error.
  */
-export async function runSelection(options: SelectionOptions): Promise<void> {
+export async function runSelection(options: SelectionOptions): Promise<SelectionStats> {
   const db = openPipelineDb();
   let components: ReturnType<typeof loadRawComponents>;
   const cachedDecisions = new Map<string, Decision>();
@@ -74,7 +75,18 @@ export async function runSelection(options: SelectionOptions): Promise<void> {
     db.close();
   }
 
-  if (components.length === 0) return;
+  const stats: SelectionStats = {
+    components: components.length,
+    cached: cachedDecisions.size,
+    asked: 0,
+    prompt_chars: 0,
+    exit_code: null,
+    stdout_chars: 0,
+    stderr_chars: 0,
+    tool_calls: 0,
+    warnings: [],
+  };
+  if (components.length === 0) return stats;
 
   const componentsToRun = components.filter((component) => !cachedDecisions.has(component.name));
   let calls: Array<{ name: string; tool: 'select_component' | 'reject_component'; reason?: string }> = [];
@@ -102,6 +114,13 @@ export async function runSelection(options: SelectionOptions): Promise<void> {
     const parsed = parseSelectToolCalls(result.stdout);
     for (const warning of parsed.warnings) process.stderr.write(`Warning: selection agent: ${warning}\n`);
     calls = parsed.calls;
+    stats.asked = componentsToRun.length;
+    stats.prompt_chars = prompt.length;
+    stats.exit_code = result.exitCode;
+    stats.stdout_chars = result.stdout.length;
+    stats.stderr_chars = result.stderr.length;
+    stats.tool_calls = parsed.calls.length;
+    stats.warnings = parsed.warnings.slice(0, 3).map((warning) => warning.slice(0, 160));
   }
   const byName = new Map(calls.map((call) => [call.name, call]));
 
@@ -141,4 +160,5 @@ export async function runSelection(options: SelectionOptions): Promise<void> {
   } finally {
     writeDb.close();
   }
+  return stats;
 }
