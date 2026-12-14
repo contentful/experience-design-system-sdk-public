@@ -37,6 +37,12 @@ export interface RunExtractAndComposeSessionRequest {
   onProgress?: (event: ExtractAndComposeProgress) => void;
   /** Fires exactly once with the newly-minted sessionId, as early as possible — before any heavy work. Awaited. */
   onSessionCreated?: (sessionId: string) => void | Promise<void>;
+  /**
+   * Fires exactly once, right after the extracted components are first saved to the session, so reading them from the
+   * pipeline database now returns them. Awaited. Start anything that reads the components from here: at
+   * `onSessionCreated` they are not saved yet, and a reader finds an empty session.
+   */
+  onComponentsStored?: (sessionId: string) => void | Promise<void>;
   /** Optional debug event sink; callers own how/where events get logged. */
   onDebugEvent?: AgentDebugEvent;
   /** Optional filter-exclusion sink; callers own how/where exclusions get logged. */

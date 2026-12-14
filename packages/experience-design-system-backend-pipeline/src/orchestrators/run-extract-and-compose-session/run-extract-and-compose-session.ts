@@ -72,6 +72,7 @@ export async function runExtractAndComposeSession(
     bedrock = false,
     onProgress,
     onSessionCreated,
+    onComponentsStored,
     onDebugEvent,
     onExclusion,
   } = request;
@@ -96,7 +97,8 @@ export async function runExtractAndComposeSession(
 
     await mkdir(outDir, { recursive: true });
 
-    // Mint the session and tell the caller — selection lane can start now.
+    // Mint the session and tell the caller. The components are not saved yet, so anything that reads them waits for
+    // `onComponentsStored` below.
     const { sessionId } = getOrCreateSession(db, undefined, undefined, {
       command: 'analyze extract',
       inputPath: projectPath,
@@ -122,6 +124,7 @@ export async function runExtractAndComposeSession(
     // First raw-components write — before composition so downstream stages can
     // start working while the (potentially agent-backed) mapper continues.
     storeRawComponents(db, sessionId, initialValidatedComponents);
+    await onComponentsStored?.(sessionId);
 
     const sources = resolveCompositionSources({ noCache, compositionRefresh });
     const composition = await resolveComposition({
