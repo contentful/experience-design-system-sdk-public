@@ -3,9 +3,12 @@ import { join, resolve } from 'node:path';
 import {
   checkAgentAuth,
   fetchAndPersistExistingContentfulEntities,
+  loadRawComponents,
+  openPipelineDb,
   parsePromptOverrides,
   resolvePromptOverride,
   runExtractAndComposeSession,
+  runCompactExtractAndComposeSession,
   runGenerateTokensSession,
   type AgentName,
 } from '@contentful/experience-design-system-backend-pipeline';
@@ -28,7 +31,12 @@ type TokenGenerationResult =
 export interface ExtractionDeps {
   checkAgentAuth: typeof checkAgentAuth;
   fetchEntities: (credentials: NonNullable<ExtractionInput['credentials']>, outDir: string) => Promise<string | null>;
-  runExtractAndComposeSession: typeof runExtractAndComposeSession;
+  runExtractAndComposeSession: (
+    request: Parameters<typeof runExtractAndComposeSession>[0],
+  ) => Promise<
+    | Awaited<ReturnType<typeof runExtractAndComposeSession>>
+    | Awaited<ReturnType<typeof runCompactExtractAndComposeSession>>
+  >;
   runGenerateTokensSession: typeof runGenerateTokensSession;
   /** Returns what the agent was asked and gave back, for the debug log. */
   runSelection: (options: Parameters<typeof runSelection>[0]) => Promise<SelectionStats | void>;
@@ -37,7 +45,7 @@ export interface ExtractionDeps {
 const realDeps: ExtractionDeps = {
   checkAgentAuth,
   fetchEntities,
-  runExtractAndComposeSession,
+  runExtractAndComposeSession: runCompactExtractAndComposeSession,
   runGenerateTokensSession,
   runSelection,
 };
@@ -50,17 +58,12 @@ const errorMessage = (error: unknown): string => (error instanceof Error ? error
  * subprocess:
  *
  *   entities fetch ───────────────────┐
- *   extract + compose (in-process)    │
- *     └─ onComponentsStored(id) ──────┴─ selection agent (waits for fetch) ──┐
- *     └──────────────────────── returns (composition done) ─────────────────┴─ result
+ *   extract + compose (isolated) ── returns (components saved) ─┴─ selection agent (waits for fetch) ── result
  *   token generation            (only when the tokens are not being reused)
  *
- * Selection starts once the orchestrator has saved the extracted components, so
- * it overlaps with composition. It must not start earlier, at session creation:
- * it reads the components from the session database, and a read before they are
- * saved finds none, so it would silently decide nothing. When more than one job
- * fails, the error reported is the first of: extract, no components, selection,
- * token generation.
+ * Selection starts once extraction has saved the components. When more than one
+ * job fails, the error reported is the first of: extract, no components,
+ * selection, token generation.
  */
 export async function runExtraction(
   input: ExtractionInput,
@@ -154,7 +157,7 @@ export async function runExtraction(
       .finally(() => update({ selection: 'complete' }));
   };
 
-  let extracted: Awaited<ReturnType<typeof runExtractAndComposeSession>>;
+  let extracted: Awaited<ReturnType<ExtractionDeps['runExtractAndComposeSession']>>;
   try {
     extracted = await deps.runExtractAndComposeSession({
       projectPath: input.projectPath,
@@ -165,16 +168,17 @@ export async function runExtraction(
       promptOverrides: input.promptOverrides,
       noCache: input.noCache,
       onProgress: (event) => update(applyProgressEvent(progress, event)),
-      onComponentsStored: (sessionId) => startSelection(sessionId),
     });
   } catch (error) {
     return fail('analyze extract', errorMessage(error));
   }
 
+  const componentCount = 'componentCount' in extracted ? extracted.componentCount : extracted.components.length;
+  if (componentCount > 0) startSelection(extracted.sessionId);
   if (selection) await selection;
   if (!selection && entities) await entities;
 
-  if (extracted.components.length === 0) return fail('analyze extract', noComponentsMessage(input.projectPath));
+  if (componentCount === 0) return fail('analyze extract', noComponentsMessage(input.projectPath));
   if (selectionError) return fail('selection agent', errorMessage(selectionError));
 
   const tokens = await tokenGeneration;
@@ -196,10 +200,19 @@ export async function runExtraction(
   };
   const imported = await readImportBreakdown({
     filePaths: input.filePaths,
-    components: extracted.components,
+    components: 'components' in extracted ? extracted.components : savedComponents(extracted.sessionId),
     existingEntitiesPath,
   });
   return { ok: true, extraction, diagnostics: { imported, ...(selectionStats ? { selection: selectionStats } : {}) } };
+}
+
+function savedComponents(sessionId: string) {
+  const db = openPipelineDb();
+  try {
+    return loadRawComponents(db, sessionId);
+  } finally {
+    db.close();
+  }
 }
 
 async function fetchEntities(

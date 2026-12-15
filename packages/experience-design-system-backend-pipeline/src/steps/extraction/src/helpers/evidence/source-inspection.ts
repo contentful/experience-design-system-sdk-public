@@ -5,7 +5,7 @@ import {
   ZERO_SURFACE_RENDERED_UI_REASON,
 } from '../../constants/index.js';
 import type { RawComponentDefinition } from '../../types/component.js';
-import { parseImportedNames } from '../../framework-adapters/shared/parse-imported-names.js';
+import { parseImportedNames } from './parse-source-imports.js';
 
 export {
   HIGH_CONFIDENCE_DATA_FETCH_WRAPPER_REASON,

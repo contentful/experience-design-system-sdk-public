@@ -66,7 +66,7 @@ describe('import scenarios', () => {
 
     // Token generation runs alongside extraction, so the order of the agent's calls is not fixed.
     expect((await agent.calls()).sort()).toEqual(
-      ['compose', 'generate-tokens', 'map-tokens', 'select', ...Array(6).fill('generate-components')].sort(),
+      ['generate-tokens', 'map-tokens', 'select', ...Array(6).fill('generate-components')].sort(),
     );
     expectButtonFromFixtureWasPushed(contentful);
     await expectValidCdf(world.outDir);
@@ -89,7 +89,7 @@ describe('import scenarios', () => {
     expect(app.screen()).toContain('6 Components created');
     expect(app.screen()).toContain('Push result: 6/6 succeeded');
 
-    expect(await agent.calls()).toEqual(['compose', 'select', ...Array(6).fill('generate-components')]);
+    expect(await agent.calls()).toEqual(['select', ...Array(6).fill('generate-components')]);
     expect(Object.keys(contentful.pushed[0] ?? {}).filter((key) => !key.startsWith('$'))).toEqual(
       expect.arrayContaining(['Button', 'Flex', 'Image', 'SiteFooter', 'SiteHeader', 'Text']),
     );
@@ -122,10 +122,8 @@ describe('import scenarios', () => {
     expect(app.screen()).not.toContain('SiteFooter');
 
     expect(await agent.calls()).toEqual([
-      'compose',
       'select',
       ...Array(6).fill('generate-components'),
-      'compose',
       'select',
       'generate-components',
     ]);
@@ -141,7 +139,7 @@ describe('import scenarios', () => {
     await app.type('f');
     await app.waitForText('No components were selected');
 
-    expect(await agent.calls()).toEqual(['compose', 'select']);
+    expect(await agent.calls()).toEqual(['select']);
     expect(contentful.pushed).toHaveLength(0);
   }, 60_000);
 

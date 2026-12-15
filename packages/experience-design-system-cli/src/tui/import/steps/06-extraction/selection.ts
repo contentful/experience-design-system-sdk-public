@@ -13,6 +13,7 @@ import {
   openPipelineDb,
   parseSelectToolCalls,
   storeSelectCache,
+  toPromptComponent,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
 import type { SelectionStats } from './types.js';
@@ -97,7 +98,7 @@ export async function runSelection(options: SelectionOptions): Promise<Selection
     const prompt = await buildPrompt({
       skill: 'select',
       mode: 'autonomous',
-      rawComponentsInline: JSON.stringify(componentsToRun, null, 2),
+      rawComponentsInline: JSON.stringify(componentsToRun.map(toPromptComponent), null, 2),
       outDir: process.cwd(),
       ...(options.promptText !== undefined
         ? { skillContentOverride: options.promptText }

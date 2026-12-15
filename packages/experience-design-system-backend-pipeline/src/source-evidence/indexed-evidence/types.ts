@@ -9,3 +9,80 @@ export interface EvidenceRecordLocation {
   kind: EvidenceRecord['kind'];
   count: number;
 }
+export interface EvidenceRecordDescriptor extends EvidenceRecordLocation {
+  recordId: string;
+}
+export interface EvidenceEncodedPage {
+  recordId: string;
+  kind: EvidenceRecord['kind'];
+  total: number;
+  offset: number;
+  nextOffset: number | null;
+  complete: boolean;
+  entries: Array<{ key: string; value: EvidenceValue }>;
+}
+export interface EvidenceCatalogAuthority {
+  bytes: number;
+  sha256: string;
+}
+export interface EvidenceCatalogPage {
+  operation: 'catalog';
+  pointer: string;
+  total: number;
+  offset: number;
+  nextOffset: number | null;
+  unread: number;
+  complete: boolean;
+  entries: Array<Record<string, unknown>>;
+}
+export type EvidenceManifest =
+  | { version: 1; root: EvidenceValue; records: Record<string, EvidenceRecordLocation> }
+  | {
+      version: 2;
+      root: EvidenceValue;
+      recordCount: number;
+      catalog?: EvidenceCatalogAuthority;
+      capturedSource?: import('./captured-source-view.js').CapturedEvidenceReference;
+    };
+export interface IndexedEvidenceRequest {
+  directory: string;
+  signal?: AbortSignal;
+  input: Record<string, unknown>;
+  rawComponentsInline?: string;
+  rawComponents?: readonly import('../../steps/extraction/src/types/component.js').RawComponentDefinition[];
+  candidateFree?: boolean;
+  savedSourceKey?: string | readonly string[];
+  savedSource?: import('../captured-view-binding.js').CapturedExplorationViewBinding;
+}
+export interface IndexedEvidenceResult {
+  digest: string;
+  recordCount: number;
+  bytes: number;
+  index: Record<string, unknown>;
+}
+
+export type EvidenceReadOperation =
+  | { op: 'component'; pointer: string }
+  | { op: 'read'; pointer: string; depth?: number }
+  | { op: 'exact'; pointer: string }
+  | { op: 'catalog'; pointer: string; offset?: number; limit?: number }
+  | { op: 'list'; pointer: string; offset?: number; limit?: number }
+  | { op: 'inputs'; pointer: string; offset?: number; limit?: number }
+  | { op: 'source'; pointer: string; start: number; end: number; offset?: number }
+  | { op: 'candidates'; pointer: string; name: string };
+
+export type EvidenceReadRequest = EvidenceReadOperation & { id: string };
+export interface EvidenceReadBatch {
+  operations: EvidenceReadRequest[];
+}
+export type EvidenceReadResponse =
+  | { id: string; op: EvidenceReadOperation['op']; ok: true; result: unknown }
+  | {
+      id: string;
+      op: EvidenceReadOperation['op'];
+      ok: false;
+      error: { code: 'EVIDENCE_READ_FAILED'; message: string };
+    };
+export interface EvidenceReadBatchResult {
+  results: EvidenceReadResponse[];
+}

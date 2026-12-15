@@ -26,6 +26,9 @@ export function applyProgressEvent(progress: ExtractionProgress, event: Progress
       return { ...progress, scan: { scanned: event.done, total: event.total } };
     case 'composition':
       return { ...progress, composition: event.phase };
+    case 'preparation':
+    case 'source':
+      return progress;
   }
 }
 
@@ -61,7 +64,7 @@ export function progressRows(
           ? 'Composition mapping (cached)'
           : compositionDone(progress)
             ? 'Composition mapping complete'
-            : `Mapping composition via ${composition.startsWith('agent:') ? composition.slice('agent:'.length) : agent}...`,
+            : 'Collecting composition evidence from source...',
       complete: compositionDone(progress),
     },
     {

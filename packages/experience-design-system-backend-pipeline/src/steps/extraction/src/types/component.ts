@@ -1,4 +1,5 @@
 import type { SourceCandidate, SourceCandidateSource } from '../candidates/types.js';
+import type { ComponentFacts, ComponentEvidenceReadStatus } from './component-facts.js';
 
 export type RawPropCategory = 'content' | 'design' | 'state';
 
@@ -56,6 +57,8 @@ export interface RawSlotDefinition {
 }
 
 export interface RawComponentDefinition {
+  componentFacts?: ComponentFacts;
+  componentEvidenceReadStatus?: ComponentEvidenceReadStatus;
   name: string;
   source: string;
   framework: 'react' | 'next' | 'vue' | 'astro' | 'web-component' | 'stencil' | 'svelte' | 'angular';
@@ -75,6 +78,7 @@ export interface RawComponentDefinition {
   sourcePath?: string;
   sourceCandidates?: SourceCandidate[];
   sourceCandidateSources?: SourceCandidateSource[];
+  sourceEvidenceReadStatus?: 'available' | 'unknown-legacy' | 'corrupt' | 'unsupported';
   factSchemaVersion?: number;
 }
 

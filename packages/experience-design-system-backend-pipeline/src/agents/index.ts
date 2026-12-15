@@ -48,4 +48,3 @@ export { createLocalCliAgentInvoker } from './invoker/create-local-cli-agent-inv
 // --- Prompt building ---
 export { buildPrompt } from './prompts/build-prompt.js';
 export { resolveSkillPath } from './prompts/resolve-skill-path.js';
-export { formatCustomPromptBanner } from './prompts/format-custom-prompt-banner.js';

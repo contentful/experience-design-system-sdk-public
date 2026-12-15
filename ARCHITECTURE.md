@@ -29,7 +29,7 @@ flowchart TD
     BP --> DISK[("~/.contentful/experience-design-system-cli/<br/>session DB, caches, config, run history")]
 ```
 
-`experience-design-system-types` is imported by both the CLI and the backend pipeline. The CLI has one command, `experiences import` (the default); everything else happens in TUI screens.
+`experience-design-system-types` is imported by both the CLI and the backend pipeline. The CLI has one command, `experiences import` (the default); everything else happens in TUI screens. Composition is deterministic and invokes no agent.
 
 ## Packages
 
@@ -65,7 +65,7 @@ Everything the import does that is not drawing a screen. The public API is the b
 
 ```
 packages/experience-design-system-backend-pipeline/
-├── prompts/composition-edges.md   composition agent prompt
+├── prompts/composition-edges.md   retired composition agent prompt (unused by the pipeline)
 └── src/
     ├── steps/                     one folder per step, each with its own AGENTS.md
     │   ├── extraction/src/        step 1: per-framework extractors (ts-morph and SFC compilers)
@@ -105,8 +105,8 @@ CDF and DTCG types, Zod schemas and validators (`src/cdf/`, `src/dtcg/`), the so
 
 | Step | Name        | Code (under `backend-pipeline/src/`)                                       | Reads                                 | Writes                                                                                |
 | ---- | ----------- | -------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- |
-| 1    | Extraction  | `steps/extraction`, run by `run-extract-and-compose-session`               | Customer source files                 | `raw_components`, `raw_props`, `raw_slots`, `scanned_files`, `extract_cache`          |
-| 2    | Composition | `steps/composition`, run by `run-extract-and-compose-session`              | Extracted components, source excerpts | Slot wiring on `raw_slots`, `slot_cycles`, `composition_cache`                        |
+| 1    | Extraction  | `steps/extraction`, run by `run-extract-and-compose-session`               | Customer source files                 | `raw_components`, `raw_props`, `raw_slots`, `scanned_files`          |
+| 2    | Composition | `steps/composition`, run by `run-extract-and-compose-session`              | Extracted components, source files    | Composition claims and caller observations in the extraction step outputs, `slot_cycles` |
 | 3    | Selection   | `steps/selection`, called from the CLI's `06-extraction/selection.ts`      | Extracted components                  | Accept/reject decisions with rationale, `select_cache`, review state under `reviews/` |
 | 4    | Generation  | `steps/generation`, run by `run-generate-components-session`               | Accepted components, tokens           | CDF fields on `raw_props` / `raw_components`, `generation_cache`; files on save       |
 | 5    | Apply       | `steps/apply`, driven by the CLI's `10-flow/flow/preview.ts` and `push.ts` | The saved CDF document                | Run record update; calls the sources API                                              |
@@ -134,7 +134,7 @@ Main tables in `pipeline.db`:
 - `raw_token_groups`, `raw_tokens`: the session's DTCG input tokens.
 - `raw_prop_token_paths`, `raw_token_name_paths`: token-mapping sidecars. The first holds the ordered paths behind `$token.allowed` (source `agent` or `review`; review wins). The second maps an extracted source reference to a canonical DTCG path.
 - `scanned_files`, `slot_cycles`: files seen by extraction, and detected slot cycles with a suggested break edge.
-- `extract_cache`, `composition_cache`, `select_cache`, `generation_cache`: content-hash caches, also keyed by CLI version (and by prompt hash for selection and generation). Unchanged inputs skip agent calls; a new CLI version or prompt invalidates them.
+- `select_cache`, `generation_cache`: content-hash caches, also keyed by CLI version and prompt hash. Unchanged inputs skip agent calls; a new CLI version or prompt invalidates them. `extract_cache` and `composition_cache` remain in the schema; extraction and composition are not cached.
 
 ## Data Formats
 
@@ -226,9 +226,9 @@ sequenceDiagram
 
     CLI->>BP: runExtractAndComposeSession
     BP->>BP: extraction: walk source files, run framework adapters
-    BP->>DB: sessions, steps, raw_components, raw_props, raw_slots, extract_cache
-    BP->>Agent: composition edges (cached)
-    BP->>DB: slot edges, slot_cycles, composition_cache
+    BP->>DB: sessions, steps, raw_components, raw_props, raw_slots
+    BP->>BP: composition: deterministic source claims and caller observations (no agent)
+    BP->>DB: slot_cycles, extraction step outputs
 
     CLI->>BP: selection, one agent call per undecided component
     BP->>Agent: spawn subprocess

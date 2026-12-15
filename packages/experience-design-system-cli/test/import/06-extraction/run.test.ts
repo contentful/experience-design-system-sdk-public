@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type {
+  CompactExtractAndComposeSessionResponse,
   RunExtractAndComposeSessionRequest,
   RunExtractAndComposeSessionResponse,
 } from '@contentful/experience-design-system-backend-pipeline';
@@ -17,6 +18,14 @@ const input = (overrides: Partial<ExtractionInput> = {}): ExtractionInput => ({
   ...overrides,
 });
 
+const sourceEvidenceHandle: RunExtractAndComposeSessionResponse['sourceEvidenceHandle'] = {
+  envelopeId: 'source-1',
+  digest: 'a'.repeat(64),
+  extractionStepId: 1,
+  coverage: 'complete-within-declared-bound',
+  readiness: 'ready',
+};
+
 type Session = (req: RunExtractAndComposeSessionRequest) => Promise<RunExtractAndComposeSessionResponse>;
 
 const successResponse = (
@@ -33,7 +42,23 @@ const successResponse = (
   conflicts: [],
   compositionWarnings: [],
   scannedFileCount: 3,
+  sourceCallSiteEvidence: [],
+  sourceCallSiteRejections: [],
+  sourceEvidenceHandle,
   ...overrides,
+});
+
+const compactResponse = (componentCount: number): CompactExtractAndComposeSessionResponse => ({
+  sessionId: 'sess-1',
+  componentCount,
+  scannedFileCount: 3,
+  compositionPhase: 'done',
+  sourceEvidenceHandle,
+  warnings: {
+    extractionAndQuality: { totalCount: 0, samples: [], omittedCount: 0, truncatedCount: 0 },
+    composition: { totalCount: 0, samples: [], omittedCount: 0, truncatedCount: 0 },
+    conflictCount: 0,
+  },
 });
 
 /** Default-success deps; each test overrides the one thing it is about. */
@@ -43,7 +68,6 @@ function makeDeps(overrides: Partial<ExtractionDeps> = {}, log: string[] = []): 
     req.onProgress?.({ kind: 'extract', done: 3, total: 3, componentsSoFar: 3 });
     req.onProgress?.({ kind: 'composition', phase: 'agent:claude' });
     await req.onSessionCreated?.('sess-1');
-    await req.onComponentsStored?.('sess-1');
     log.push('extract:session');
     req.onProgress?.({ kind: 'composition', phase: 'done' });
     log.push('extract:exit');
@@ -100,27 +124,16 @@ describe('runExtraction — the happy path', () => {
 });
 
 describe('runExtraction — ordering', () => {
-  it('starts selection once the components are saved, not when the session is created, and while extraction is still running', async () => {
-    // The entities fetch in makeDeps resolves at once. If selection started at session creation, it would read the
-    // session before any component was saved, find none, and silently decide nothing: that is the bug this guards.
-    // The orchestrator mock also holds the extraction promise open until selection has run, so selection starting
-    // only after extract returned would hang this test.
-    let selectionStarted: () => void = () => {};
-    const selectionRan = new Promise<void>((resolve) => (selectionStarted = resolve));
+  it('starts selection once extraction has returned, not when the session is created', async () => {
     const log: string[] = [];
     const deps = makeDeps(
       {
         runSelection: vi.fn(async () => {
           log.push('selection');
-          selectionStarted();
         }),
         runExtractAndComposeSession: vi.fn(async (req) => {
           await req.onSessionCreated?.('sess-1');
-          // Extraction is still working: the components are not saved yet.
           await new Promise((resolve) => setTimeout(resolve, 20));
-          log.push('components:saved');
-          await req.onComponentsStored?.('sess-1');
-          await selectionRan;
           log.push('extract:exit');
           return successResponse();
         }) as ExtractionDeps['runExtractAndComposeSession'],
@@ -128,14 +141,9 @@ describe('runExtraction — ordering', () => {
       log,
     );
 
-    const result = await Promise.race([
-      runExtraction(input(), () => {}, deps),
-      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 2000)),
-    ]);
+    await runExtraction(input(), () => {}, deps);
 
-    expect(result).not.toBe('hung');
-    expect(log.indexOf('selection')).toBeGreaterThan(log.indexOf('components:saved'));
-    expect(log.indexOf('selection')).toBeLessThan(log.indexOf('extract:exit'));
+    expect(log.indexOf('selection')).toBeGreaterThan(log.indexOf('extract:exit'));
   });
 
   it('passes the cache setting to extraction and selection', async () => {
@@ -149,16 +157,17 @@ describe('runExtraction — ordering', () => {
 });
 
 describe('runExtraction — failures', () => {
-  it('reports no components found when the count is zero', async () => {
+  it('reports no components found and skips selection when the compact count is zero', async () => {
     const deps = makeDeps({
-      runExtractAndComposeSession: vi.fn(async (req) => {
+      runExtractAndComposeSession: vi.fn(async (req: RunExtractAndComposeSessionRequest) => {
         await req.onSessionCreated?.('sess-1');
-        return successResponse({ components: [] });
-      }) as ExtractionDeps['runExtractAndComposeSession'],
+        return compactResponse(0);
+      }),
     });
     const result = await runExtraction(input(), () => {}, deps);
     expect(result).toMatchObject({ ok: false, step: 'analyze extract' });
     expect(!result.ok && result.message).toContain('No components found in /proj.');
+    expect(deps.runSelection).not.toHaveBeenCalled();
   });
 
   it('treats a failed entities fetch as unavailable and carries on', async () => {

@@ -68,7 +68,6 @@ describe('an import, from extraction to the hand-off to the review', () => {
           component('Spacer'),
         ]);
         await request.onSessionCreated?.(sessionId);
-        await request.onComponentsStored?.(sessionId);
         return {
           sessionId,
           compositionPhase: 'done',
@@ -189,7 +188,6 @@ describe('an import, from extraction to the hand-off to the review', () => {
     const deps = extractionDeps();
     deps.runExtractAndComposeSession = vi.fn(async (request) => {
       await request.onSessionCreated?.('empty-session');
-      await request.onComponentsStored?.('empty-session');
       return {
         sessionId: 'empty-session',
         compositionPhase: 'done',
@@ -215,7 +213,6 @@ describe('an import, from extraction to the hand-off to the review', () => {
       try {
         const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
         await request.onSessionCreated?.(sessionId);
-        await request.onComponentsStored?.(sessionId);
         return {
           sessionId,
           compositionPhase: 'done',

@@ -16,6 +16,16 @@ export function initializeCapturedSourceStore(db: DatabaseSync): void {
     catalog_identity TEXT NOT NULL CHECK(length(catalog_identity)<=8192),
     PRIMARY KEY(store_id,revision)
   ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS session_captured_source_garbage (
+    store_id TEXT PRIMARY KEY
+  ) WITHOUT ROWID;
+  CREATE TRIGGER IF NOT EXISTS session_captured_source_roots_deleted
+  AFTER DELETE ON session_captured_source_roots
+  WHEN json_valid(OLD.descriptor_json) AND json_extract(OLD.descriptor_json,'$.handle.storeId') IS NOT NULL
+  BEGIN
+    INSERT OR IGNORE INTO session_captured_source_garbage(store_id)
+    VALUES (json_extract(OLD.descriptor_json,'$.handle.storeId'));
+  END;
   CREATE TRIGGER IF NOT EXISTS session_source_validation_receipts_immutable
   BEFORE UPDATE ON session_source_validation_receipts
   BEGIN SELECT RAISE(ABORT,'source validation receipts are immutable'); END;

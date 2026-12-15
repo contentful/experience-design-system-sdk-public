@@ -1,0 +1,1006 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  beginCapturedSource,
+  appendCandidateDigest,
+  finalizeCapturedSource,
+  openCapturedSource,
+} from '../src/session/repositories/source-evidence-store/index.js';
+import { ExactSourceCodec } from '../src/session/repositories/source-evidence-store/exact-codec.js';
+import { SourceCatalog } from '../src/session/repositories/source-evidence-store/catalog.js';
+import {
+  SOURCE_CATALOG_FILE,
+  SOURCE_VALIDATION_REVISION,
+  catalogIdentity,
+} from '../src/session/repositories/source-evidence-store/validation-receipt.js';
+import { StagedTextDigest } from '../src/session/repositories/source-evidence-store/staged-text.js';
+import { warmSourceValidation } from '../../source-analysis/warm-source-validation.js';
+import { createCapturedLocationBinder } from '../src/session/repositories/captured-file-lookup.js';
+import { buildSharedSource } from '../../source-evidence/shared-source.js';
+import {
+  createStep,
+  getOrCreateSession,
+  openPipelineDb,
+  updateStep,
+  loadCompletedSourceEvidence,
+  type SessionSourceEnvelope,
+} from '../src/session/repositories/db.js';
+import type { CapturedSourceFile, SourceCapture } from '../../steps/extraction/source-evidence/types.js';
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const root = tmpdir();
+const directories: string[] = [];
+const databases: DatabaseSync[] = [];
+afterEach(() => {
+  for (const db of databases.splice(0)) db.close();
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+function setup() {
+  const directory = mkdtempSync(join(root, 'source-record-store-'));
+  directories.push(directory);
+  const db = openPipelineDb(join(directory, 'pipeline.sqlite'));
+  databases.push(db);
+  const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+  const extractionStepId = createStep(db, sessionId, 'analyze extract', {});
+  return { directory, db, sessionId, extractionStepId };
+}
+function file(id: string, owner = 'owner-a', kind: 'full' | 'excerpts' | 'unavailable' = 'full'): CapturedSourceFile {
+  const text = 'first\nsecond 😀\nlast\ud800';
+  return {
+    fileId: id,
+    canonicalPath: `/example/${id}.ts`,
+    displayPath: `src/${id}.ts`,
+    textHash: hash(text),
+    captured:
+      kind === 'full'
+        ? { kind, text }
+        : kind === 'excerpts'
+          ? { kind, ranges: [{ startLine: 2, endLine: 2, text: 'second 😀' }] }
+          : { kind, reason: 'not available' },
+    roles: ['definition'],
+    componentRefs: owner ? [{ componentId: owner, name: owner, roles: ['definition'] }] : [],
+  };
+}
+function capture(files: CapturedSourceFile[]): SourceCapture {
+  const payload = {
+    schemaVersion: 1 as const,
+    projectRoot: '/example',
+    files,
+    compilerContexts: [],
+    resolution: [],
+    diagnostics: [],
+    bounds: {
+      limits: {
+        maxFiles: null,
+        maxFileBytes: 1024 * 1024,
+        maxTotalBytes: 1024 * 1024,
+        maxImportDepth: 4,
+        maxReadAttempts: 100,
+        maxResolverProbes: 100,
+        maxCaptureMs: 1000,
+      },
+      used: { files: files.length, captureMs: 123 },
+    },
+    coverage: 'partial' as const,
+    extractionByteBinding: 'unverified' as const,
+    captureId: 'capture-example',
+  };
+  return { ...payload, digest: hash(JSON.stringify(payload)) };
+}
+function publish(
+  source: SourceCapture,
+  observations: SessionSourceEnvelope['observations'] = { accepted: [], rejected: [] },
+  candidates: Record<string, string> | null = { 'owner-a': hash('bundle-a'), 'owner-b': hash('bundle-b') },
+) {
+  const context = setup(),
+    writer = beginCapturedSource(context.db, { ...context, envelopeId: 'source-example' });
+  const logical = {
+    schemaVersion: 1 as const,
+    envelopeId: writer.envelopeId,
+    sessionId: context.sessionId,
+    extractionStepId: context.extractionStepId,
+    revision: 'source-evidence-v1' as const,
+    ...(candidates !== null ? { candidateDigests: candidates } : {}),
+    readiness: 'ready' as const,
+    extractionByteBinding: source.extractionByteBinding,
+    capture: source,
+    observations,
+  };
+  const descriptor = finalizeCapturedSource(writer, {
+    capture: writer.encode(source),
+    observations: writer.encode(observations),
+    ...(candidates !== null ? { candidateDigests: writer.encode(candidates) } : {}),
+    extractionByteBinding: source.extractionByteBinding,
+    expectedLogicalDigest: hash(JSON.stringify(logical)),
+  });
+  writer.publish(descriptor, (handle) =>
+    updateStep(
+      context.db,
+      context.extractionStepId,
+      'complete',
+      {
+        sourceEnvelopeId: handle.envelopeId,
+        sourceEnvelopeDigest: handle.digest,
+        sourceExtractionStepId: String(handle.extractionStepId),
+      },
+      undefined,
+      { withinTransaction: true },
+    ),
+  );
+  const opened = openCapturedSource(context.db, context.sessionId, descriptor.handle);
+  if (opened.readiness !== 'ready') throw new Error(opened.reason);
+  return { ...context, writer, descriptor, authority: opened.authority, logical };
+}
+
+describe('captured source record authority', () => {
+  it('warms an older saved capture once before later read-only opens', () => {
+    const fixture = publish(capture([file('one')]));
+    fixture.authority.close();
+    fixture.db
+      .prepare(
+        `INSERT INTO session_source_validation_receipts
+      SELECT store_id,1,session_id,step_id,descriptor_json,physical_identity,catalog_identity
+      FROM session_source_validation_receipts WHERE revision=?`,
+      )
+      .run(SOURCE_VALIDATION_REVISION);
+    fixture.db
+      .prepare('DELETE FROM session_source_validation_receipts WHERE revision=?')
+      .run(SOURCE_VALIDATION_REVISION);
+    renameSync(
+      join(fixture.writer.directory, SOURCE_CATALOG_FILE),
+      join(fixture.writer.directory, 'validated-catalog-v1.sqlite'),
+    );
+    const textHashes = vi.spyOn(StagedTextDigest.prototype, 'update');
+    const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
+    try {
+      const input = { dbPath: join(fixture.directory, 'pipeline.sqlite'), sessionId: fixture.sessionId };
+      warmSourceValidation(input);
+      const once = textHashes.mock.calls.length;
+      expect(once).toBeGreaterThan(0);
+      warmSourceValidation(input);
+      const readonly = new DatabaseSync(input.dbPath, { readOnly: true });
+      try {
+        const opened = openCapturedSource(readonly, fixture.sessionId);
+        expect(opened.readiness).toBe('ready');
+        if (opened.readiness === 'ready') {
+          expect(opened.authority.inputInventoryProof()).toMatchObject({ status: 'ready', fullFiles: 1 });
+          opened.authority.close();
+        }
+      } finally {
+        readonly.close();
+      }
+      expect(textHashes).toHaveBeenCalledTimes(once);
+      expect(
+        fixture.db
+          .prepare('SELECT revision FROM session_source_validation_receipts ORDER BY revision')
+          .all()
+          .map((row) => row.revision),
+      ).toEqual([1, SOURCE_VALIDATION_REVISION]);
+      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(1);
+      expect(digest.mock.calls.filter(([, omit]) => omit === 'digest')).toHaveLength(1);
+    } finally {
+      digest.mockRestore();
+      textHashes.mockRestore();
+    }
+  });
+  it('shares immutable catalogs through read-only databases while isolating reader selections', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
+    const other = openCapturedSource(readonly, fixture.sessionId, fixture.descriptor.handle);
+    try {
+      expect(other.readiness).toBe('ready');
+      if (other.readiness !== 'ready') return;
+      const identity = catalogIdentity(fixture.writer.directory);
+      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
+      expect(other.authority.selectedFiles(['owner-b']).entries.map((entry) => entry.fileId)).toEqual(['two']);
+      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
+      expect(catalogIdentity(fixture.writer.directory)).toBe(identity);
+    } finally {
+      if (other.readiness === 'ready') other.authority.close();
+      readonly.close();
+      fixture.authority.close();
+    }
+  });
+  it('rejects catalog mutation and makes persisted validation receipts immutable', () => {
+    const fixture = publish(capture([file('one')]));
+    try {
+      expect(() =>
+        fixture.db.prepare('UPDATE session_source_validation_receipts SET physical_identity=?').run('fake'),
+      ).toThrow('immutable');
+      const path = join(fixture.writer.directory, SOURCE_CATALOG_FILE);
+      chmodSync(path, 0o600);
+      const mutable = new DatabaseSync(path);
+      try {
+        mutable.exec('DELETE FROM files');
+      } finally {
+        mutable.close();
+      }
+      expect(() => fixture.authority.assertComplete()).toThrow('verified source catalog');
+      expect(openCapturedSource(fixture.db, fixture.sessionId).readiness).toBe('unavailable');
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('deletes store and temporary catalog directories of deleted sessions before the next capture', () => {
+    const removed = publish(capture([file('one')]));
+    removed.authority.close();
+    mkdirSync(join(removed.writer.directory, '.catalog-interrupted'));
+    const kept = getOrCreateSession(removed.db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+    const keptStep = createStep(removed.db, kept, 'analyze extract', {});
+    const inFlight = beginCapturedSource(removed.db, {
+      sessionId: kept,
+      extractionStepId: keptStep,
+    });
+    removed.db.prepare('DELETE FROM sessions WHERE id = ?').run(removed.sessionId);
+    expect(existsSync(removed.writer.directory)).toBe(true);
+    const next = getOrCreateSession(removed.db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+    const writer = beginCapturedSource(removed.db, {
+      sessionId: next,
+      extractionStepId: createStep(removed.db, next, 'analyze extract', {}),
+    });
+    try {
+      expect(existsSync(removed.writer.directory)).toBe(false);
+      expect(existsSync(inFlight.directory)).toBe(true);
+      expect(removed.db.prepare('SELECT count(*) AS n FROM session_captured_source_garbage').get()!.n).toBe(0);
+    } finally {
+      writer.abort();
+      inFlight.abort();
+    }
+  });
+
+  it('starts the next capture when a deleted session store cannot be removed, and retries the removal later', () => {
+    const removed = publish(capture([file('one')]));
+    removed.authority.close();
+    removed.db.prepare('DELETE FROM sessions WHERE id = ?').run(removed.sessionId);
+    chmodSync(removed.writer.directory, 0o500);
+    const garbage = () => removed.db.prepare('SELECT count(*) AS n FROM session_captured_source_garbage').get()!.n;
+    const begin = () => {
+      const sessionId = getOrCreateSession(removed.db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+      return beginCapturedSource(removed.db, {
+        sessionId,
+        extractionStepId: createStep(removed.db, sessionId, 'analyze extract', {}),
+      });
+    };
+    const blocked = begin();
+    try {
+      expect(existsSync(removed.writer.directory)).toBe(true);
+      expect(garbage()).toBe(1);
+    } finally {
+      blocked.abort();
+      chmodSync(removed.writer.directory, 0o700);
+    }
+    const retried = begin();
+    try {
+      expect(existsSync(removed.writer.directory)).toBe(false);
+      expect(garbage()).toBe(0);
+    } finally {
+      retried.abort();
+    }
+  });
+
+  it('keeps store directories while their session remains', () => {
+    const fixture = publish(capture([file('one')]));
+    fixture.authority.close();
+    const next = getOrCreateSession(fixture.db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+    const writer = beginCapturedSource(fixture.db, {
+      sessionId: next,
+      extractionStepId: createStep(fixture.db, next, 'analyze extract', {}),
+    });
+    try {
+      expect(existsSync(fixture.writer.directory)).toBe(true);
+      const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+      expect(reopened.readiness).toBe('ready');
+      if (reopened.readiness === 'ready') reopened.authority.close();
+    } finally {
+      writer.abort();
+    }
+  });
+
+  it('builds catalogs inside the store directory instead of the system temporary directory', () => {
+    vi.stubEnv('TMPDIR', join(root, 'missing-temporary-directory'));
+    try {
+      const fixture = publish(capture([file('one')]));
+      fixture.authority.close();
+      fixture.db.prepare('DELETE FROM session_source_validation_receipts').run();
+      const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle, {
+        persistValidation: true,
+      });
+      expect(reopened.readiness).toBe('ready');
+      if (reopened.readiness === 'ready') reopened.authority.close();
+      expect(readdirSync(fixture.writer.directory).filter((name) => name.startsWith('.catalog-'))).toEqual([]);
+      expect(fixture.db.prepare('SELECT count(*) AS n FROM session_source_validation_receipts').get()!.n).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('revalidates an unchanged capture after a physical identity change and replaces its receipt', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    fixture.authority.close();
+    const receipt = () =>
+      String(fixture.db.prepare('SELECT physical_identity AS p FROM session_source_validation_receipts').get()!.p);
+    const before = receipt();
+    const records = join(fixture.writer.directory, 'records.jsonl');
+    chmodSync(records, 0o600);
+    chmodSync(records, 0o400);
+    const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
+    try {
+      const other = openCapturedSource(readonly, fixture.sessionId, fixture.descriptor.handle);
+      expect(other.readiness).toBe('ready');
+      if (other.readiness === 'ready') other.authority.close();
+    } finally {
+      readonly.close();
+    }
+    expect(receipt()).toBe(before);
+    const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+    expect(reopened.readiness).toBe('ready');
+    if (reopened.readiness === 'ready') {
+      expect(reopened.authority.readOwner('owner-b').entries.map((entry) => entry.fileId)).toEqual(['two']);
+      reopened.authority.close();
+    }
+    expect(receipt()).not.toBe(before);
+    const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
+    try {
+      const again = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+      expect(again.readiness).toBe('ready');
+      if (again.readiness === 'ready') again.authority.close();
+      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(0);
+    } finally {
+      digest.mockRestore();
+    }
+  });
+  it('verifies and catalogs once at sealing, then reuses the proof through three later opens', () => {
+    const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
+    let current: ReturnType<typeof publish> | undefined;
+    try {
+      current = publish(capture([file('one'), file('two', 'owner-b')]));
+      current.authority.close();
+      const reopened = openCapturedSource(current.db, current.sessionId, current.descriptor.handle);
+      expect(reopened.readiness).toBe('ready');
+      if (reopened.readiness === 'ready') {
+        expect(reopened.authority.readOwner('owner-b').entries.map((entry) => entry.fileId)).toEqual(['two']);
+        reopened.authority.close();
+      }
+      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(1);
+      expect(digest.mock.calls.filter(([, omit]) => omit === 'digest')).toHaveLength(1);
+    } finally {
+      current?.authority.close();
+      digest.mockRestore();
+    }
+  });
+  it('retains native candidate dictionary order, special keys and optional absence', () => {
+    const context = setup(),
+      writer = beginCapturedSource(context.db, context),
+      entries = ['10', '2', 'owner-z', '__proto__'].map((key) => [key, hash(key)] as const);
+    for (const [key, digest] of entries) appendCandidateDigest(writer, key, digest);
+    const candidates = writer.collection('candidateDigests', 'object');
+    writer.finalize({
+      capture: writer.encode(capture([file('one')])),
+      observations: writer.encode({ accepted: [], rejected: [] }),
+      candidateDigests: candidates,
+      extractionByteBinding: 'unverified',
+    });
+    const codec = new ExactSourceCodec(writer.directory);
+    try {
+      expect([...codec.entries(candidates)].map((entry) => entry.key)).toEqual(
+        Object.keys(Object.fromEntries(entries)),
+      );
+      expect(codec.digest(candidates)).toBe(hash(JSON.stringify(Object.fromEntries(entries))));
+    } finally {
+      codec.close();
+      writer.abort();
+    }
+    const fixture = publish(capture([file('one')]), { accepted: [], rejected: [] }, null);
+    try {
+      expect(fixture.authority.candidateDigest('owner-a')).toBeUndefined();
+      expect(fixture.authority.candidateDigest('__proto__')).toBeUndefined();
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('terminates bounded file/text pages without dropping ordinals and rejects invalid page budgets', () => {
+    const files = Array.from({ length: 120 }, (_, ordinal) => ({
+      ...file(String(ordinal)),
+      displayPath: `src/${'x'.repeat(1024)}/${ordinal}.ts`,
+    }));
+    const text = '😀\n'.repeat(32768);
+    files[0] = { ...files[0]!, textHash: hash(text), captured: { kind: 'full', text } };
+    const fixture = publish(capture(files));
+    try {
+      let offset: number | null = 0;
+      const ordinals: number[] = [];
+      while (offset !== null) {
+        const page = fixture.authority.pageFiles(offset, 100);
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(64 * 1024);
+        ordinals.push(...page.entries.map((entry) => entry.ordinal));
+        offset = page.nextOffset;
+      }
+      expect(ordinals).toEqual(files.map((_, ordinal) => ordinal));
+      offset = 0;
+      let recovered = '';
+      while (offset !== null) {
+        const page = fixture.authority.readFileChunks(fixture.authority.fileById('0')!, offset, 100);
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(64 * 1024);
+        recovered += page.entries.map((entry) => entry.text).join('');
+        offset = page.nextOffset;
+      }
+      expect(recovered).toBe(text);
+      expect(fixture.authority.pageFiles(120, 100).entries).toEqual([]);
+      expect(() => fixture.authority.pageFiles(-1)).toThrow('page bounds');
+      expect(() => fixture.authority.readOwner('owner-a', 0, 101)).toThrow('page bounds');
+      expect(() => fixture.authority.readBoundedRecord(fixture.authority.capture, 8 * 1024 * 1024 + 1)).toThrow(
+        'unit budget',
+      );
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('fences unrequested data mutation during a page and rejects index/manifest metadata changes on reopen', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    const records = join(fixture.writer.directory, 'records.jsonl');
+    const original = SourceCatalog.prototype.file;
+    let mutated = false;
+    const guard = vi.spyOn(SourceCatalog.prototype, 'file').mockImplementation(function (this: SourceCatalog, row) {
+      const saved = original.call(this, row);
+      if (!mutated) {
+        mutated = true;
+        chmodSync(records, 0o600);
+        const bytes = readFileSync(records);
+        const marker = bytes.indexOf(Buffer.from('owner-b'));
+        bytes[marker + 6] = 'c'.charCodeAt(0);
+        writeFileSync(records, bytes);
+      }
+      return saved;
+    });
+    try {
+      expect(() => fixture.authority.readOwner('owner-a')).toThrow('physical identity');
+    } finally {
+      guard.mockRestore();
+      fixture.authority.close();
+    }
+    for (const kind of ['manifest', 'index']) {
+      const next = publish(capture([file('one')]));
+      try {
+        if (kind === 'manifest') {
+          const manifest = join(next.writer.directory, 'manifest.json');
+          chmodSync(manifest, 0o600);
+          const value = JSON.parse(readFileSync(manifest, 'utf8'));
+          value.recordCount++;
+          writeFileSync(manifest, JSON.stringify(value));
+        } else {
+          const index = join(next.writer.directory, 'record-index.sqlite');
+          chmodSync(index, 0o600);
+          const db = new DatabaseSync(index);
+          try {
+            db.prepare('UPDATE records SET count=count+1 WHERE id=?').run(next.descriptor.handle.rootRecordId);
+          } finally {
+            db.close();
+          }
+        }
+        expect(() => next.authority.assertComplete()).toThrow('physical identity');
+        expect(openCapturedSource(next.db, next.sessionId).readiness).toBe('unavailable');
+      } finally {
+        next.authority.close();
+      }
+    }
+  });
+  it('admits the complete root once and keeps repeated page statement metadata bounded', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    const digest = vi.spyOn(fixture.authority.codec, 'digest'),
+      prepare = vi.spyOn(fixture.db, 'prepare');
+    try {
+      for (let iteration = 0; iteration < 100; iteration++) {
+        expect(fixture.authority.readOwner('owner-a').entries).toHaveLength(1);
+        expect(fixture.authority.selectedFiles(['owner-a']).entries).toHaveLength(1);
+      }
+      expect(digest).not.toHaveBeenCalled();
+      expect(prepare.mock.calls.length).toBeLessThanOrEqual(1);
+    } finally {
+      digest.mockRestore();
+      prepare.mockRestore();
+      fixture.authority.close();
+    }
+  });
+  it('never reads or measures legacy source JSON or completed-step outputs during paged admission', () => {
+    const fixture = publish(capture([file('one')]));
+    const prepare = fixture.db.prepare.bind(fixture.db);
+    const guard = vi.spyOn(fixture.db, 'prepare').mockImplementation((sql) => {
+      if (/\b(payload_json|outputs)\b/.test(sql)) throw new Error('indivisible legacy column read');
+      return prepare(sql);
+    });
+    try {
+      const opened = openCapturedSource(fixture.db, fixture.sessionId);
+      if (opened.readiness !== 'ready') throw new Error(opened.reason);
+      try {
+        expect(opened.authority.pageFiles().entries).toHaveLength(1);
+      } finally {
+        opened.authority.close();
+      }
+    } finally {
+      guard.mockRestore();
+      fixture.authority.close();
+    }
+  });
+  it('invalidates changed completed-step source identity and preserves immutable compact locators', () => {
+    const fixture = publish(capture([file('one')]));
+    try {
+      expect(() => fixture.db.prepare('UPDATE session_captured_source_roots SET descriptor_json=?').run('{}')).toThrow(
+        'immutable',
+      );
+      updateStep(fixture.db, fixture.extractionStepId, 'complete', {
+        sourceEnvelopeId: fixture.descriptor.handle.envelopeId,
+        sourceEnvelopeDigest: hash('changed'),
+        sourceExtractionStepId: String(fixture.extractionStepId),
+      });
+      expect(() => fixture.authority.assertComplete()).toThrow('Stale');
+      expect(openCapturedSource(fixture.db, fixture.sessionId).readiness).toBe('unavailable');
+      expect(() => fixture.db.prepare('UPDATE session_captured_source_roots SET current=1').run()).toThrow('immutable');
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('admits paged source when an identical legacy whole-envelope parse exceeds the unit budget', () => {
+    const original = file('one');
+    original.captured = { kind: 'full', text: 'example\n'.repeat(15000) };
+    original.textHash = hash(original.captured.text);
+    const fixture = publish(capture([original])),
+      legacy = setup();
+    const payload = { ...fixture.logical, sessionId: legacy.sessionId, extractionStepId: legacy.extractionStepId };
+    const digest = hash(JSON.stringify(payload));
+    legacy.db
+      .prepare(
+        `INSERT INTO session_source_envelopes(envelope_id,session_id,step_id,digest,payload_json,created_at)
+      VALUES(?,?,?,?,?,?)`,
+      )
+      .run(
+        payload.envelopeId,
+        legacy.sessionId,
+        legacy.extractionStepId,
+        digest,
+        JSON.stringify({ ...payload, digest }),
+        'now',
+      );
+    updateStep(legacy.db, legacy.extractionStepId, 'complete', {
+      sourceEnvelopeId: payload.envelopeId,
+      sourceEnvelopeDigest: digest,
+      sourceExtractionStepId: String(legacy.extractionStepId),
+    });
+    expect(loadCompletedSourceEvidence(legacy.db, legacy.sessionId).readiness).toBe('ready');
+    const parse = JSON.parse;
+    let oversized = 0;
+    const guard = vi.spyOn(JSON, 'parse').mockImplementation((text, reviver) => {
+      if (Buffer.byteLength(text) > 65536) {
+        oversized++;
+        throw new Error('whole-envelope expansion');
+      }
+      return parse(text, reviver);
+    });
+    try {
+      expect(loadCompletedSourceEvidence(legacy.db, legacy.sessionId).readiness).toBe('unavailable');
+      expect(oversized).toBe(1);
+      const opened = openCapturedSource(fixture.db, fixture.sessionId);
+      if (opened.readiness !== 'ready') throw new Error(opened.reason);
+      try {
+        expect(opened.authority.readOwner('owner-a').entries).toHaveLength(1);
+      } finally {
+        opened.authority.close();
+      }
+      expect(oversized).toBe(1);
+    } finally {
+      guard.mockRestore();
+      fixture.authority.close();
+    }
+  });
+  it('preserves surrogate and NUL metadata identities through disk lookup', () => {
+    const original = file('one\ud800', 'owner\udfff');
+    original.displayPath = 'alias\0\ud800.ts';
+    const fixture = publish(capture([original]));
+    try {
+      const saved = fixture.authority.readOwner('owner\udfff').entries[0]!;
+      expect(saved.fileId).toBe(original.fileId);
+      expect(saved.canonicalPath).toBe(original.canonicalPath);
+      expect(saved.displayPath).toBe(original.displayPath);
+      expect(fixture.authority.firstFileByPath(original.canonicalPath)).toEqual(saved);
+      expect(fixture.authority.fileById(original.fileId)).toEqual(saved);
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('includes unselected-owner global reference locations and roleless owner membership', () => {
+    const first = file('one');
+    first.componentRefs[0]!.roles = [];
+    const second = file('two', 'owner-b');
+    const location = {
+      fileId: second.fileId,
+      canonicalPath: second.canonicalPath,
+      textHash: second.textHash,
+      startLine: 1,
+      endLine: 1,
+      startOffset: 0,
+      endOffset: 1,
+      binding: 'verified' as const,
+    };
+    const identity = `${location.canonicalPath}:${location.textHash}:0:1`;
+    const reference = {
+      id: `${identity}:value`,
+      kind: 'value',
+      location,
+      expression: 'example',
+      owner: null,
+      ancestors: [],
+      conditions: [],
+      targets: [],
+      inputs: [],
+      history: [],
+      arguments: [],
+      reasons: ['unresolved'],
+    };
+    const index = {
+      schemaVersion: 1,
+      semantics: 'lexical-reference-observations',
+      componentDeclarationId: identity,
+      declaration: location,
+      files: [],
+      references: [reference],
+      summaries: [],
+      omissions: [],
+      coverage: 'partial',
+      limits: { maxNodes: 100, maxReferences: 100, maxFiles: 100, maxDepth: 10 },
+      used: { nodes: 1, references: 1, files: 0, depth: 0 },
+    };
+    const fixture = publish(capture([first, second]), { accepted: [], rejected: [], referenceIndexes: [index] });
+    try {
+      expect(fixture.authority.readOwner('owner-a').entries.map((entry) => entry.fileId)).toEqual(['one']);
+      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one', 'two']);
+      expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(1);
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('retains original provisional ordinals across second-pass replacements', () => {
+    const context = setup(),
+      writer = beginCapturedSource(context.db, context);
+    writer.stageFile('first', { roles: [], text: { ref: 'a'.repeat(64) } });
+    writer.stageFile('second', { roles: ['binding'] });
+    writer.stageFile('first', { roles: ['definition'], text: { ref: 'a'.repeat(64) } });
+    expect([...writer.stagedFiles()].map((entry) => [entry.key, entry.ordinal, entry.metadata.roles])).toEqual([
+      ['first', 0, ['definition']],
+      ['second', 1, ['binding']],
+    ]);
+    writer.abort();
+  });
+  it('preserves native exact serialization, optional fields, numeric keys, nulls and split surrogates', () => {
+    const context = setup(),
+      writer = beginCapturedSource(context.db, context);
+    const text = 'x'.repeat(8191) + '😀\ud800\udc00\udfff';
+    const value = {
+      optional: undefined,
+      '10': null,
+      '2': -0,
+      empty: [],
+      nested: { text, number: Infinity, truth: true },
+    };
+    const source = capture([file('one')]);
+    const encoded = writer.encode(value);
+    const descriptor = writer.finalize({
+      capture: writer.encode(source),
+      observations: writer.encode({ accepted: [value], rejected: [] }),
+      extractionByteBinding: 'unverified',
+    });
+    const codec = new ExactSourceCodec(writer.directory);
+    try {
+      expect(codec.digest(encoded)).toBe(hash(JSON.stringify(value)));
+      expect(codec.materialize(encoded)).toEqual(JSON.parse(JSON.stringify(value)));
+    } finally {
+      codec.close();
+      writer.abort();
+    }
+    expect(descriptor.handle.digest).toMatch(/^[a-f0-9]{64}$/);
+  });
+  it('supports incremental original text and arrays without a hydrated envelope', () => {
+    const context = setup(),
+      writer = beginCapturedSource(context.db, context);
+    const text = 'x'.repeat(8191) + '😀' + 'z'.repeat(16000) + '\ud800';
+    const textRoot = writer.text([text.slice(0, 8192), text.slice(8192, 16385), text.slice(16385)]);
+    const captured = writer.object([
+      { key: 'kind', value: 'full' },
+      { key: 'text', value: textRoot },
+    ]);
+    const original = { ...file('one'), textHash: hash(text), captured: { kind: 'full' as const, text } };
+    const fileRoot = writer.object(
+      Object.entries(original).map(([key, value]) => ({
+        key,
+        value: key === 'captured' ? captured : writer.encode(value),
+      })),
+    );
+    writer.append('files', fileRoot);
+    const originalCapture = capture([original]);
+    const captureRoot = writer.object(
+      Object.entries(originalCapture).map(([key, value]) => ({
+        key,
+        value: key === 'files' ? writer.collection('files') : writer.encode(value),
+      })),
+    );
+    const descriptor = writer.finalize({
+      capture: captureRoot,
+      observations: writer.encode({ accepted: [], rejected: [] }),
+      extractionByteBinding: 'unverified',
+    });
+    writer.publish(descriptor, (handle) =>
+      updateStep(
+        context.db,
+        context.extractionStepId,
+        'complete',
+        {
+          sourceEnvelopeId: handle.envelopeId,
+          sourceEnvelopeDigest: handle.digest,
+          sourceExtractionStepId: String(handle.extractionStepId),
+        },
+        undefined,
+        { withinTransaction: true },
+      ),
+    );
+    const opened = openCapturedSource(context.db, context.sessionId);
+    if (opened.readiness !== 'ready') throw new Error(opened.reason);
+    try {
+      const saved = opened.authority.fileById('one')!;
+      let offset: number | null = 0,
+        recovered = '';
+      while (offset !== null) {
+        const page = opened.authority.readFileChunks(saved, offset, 2);
+        recovered += page.entries.map((entry) => entry.text).join('');
+        offset = page.nextOffset;
+      }
+      expect(recovered).toBe(text);
+    } finally {
+      opened.authority.close();
+    }
+  });
+  it('matches selected outgoing/config closure and preserves unavailable and excerpt files', () => {
+    const files = [
+      file('one'),
+      file('two', 'owner-b'),
+      file('excerpt', '', 'excerpts'),
+      file('missing', '', 'unavailable'),
+      file('config', ''),
+    ];
+    files[0]!.compilerContextId = 'ctx';
+    files[1]!.compilerContextId = 'other';
+    const source = capture(files);
+    source.resolution = [
+      { fromFileId: 'one', specifier: './excerpt', outcome: 'resolved', targetFileId: 'excerpt' },
+      { fromFileId: 'excerpt', specifier: './missing', outcome: 'resolved', targetFileId: 'missing' },
+      { fromFileId: 'missing', specifier: './one', outcome: 'cycle', targetFileId: 'one' },
+      { fromFileId: 'config', specifier: './two', outcome: 'resolved', targetFileId: 'two' },
+    ];
+    source.compilerContexts = [
+      {
+        contextId: 'ctx',
+        configPath: null,
+        status: 'fallback',
+        referenceOutcome: 'fallback',
+        configFiles: [{ fileId: 'config', textHash: files[4]!.textHash! }],
+        compilerOptions: {},
+        diagnostics: [],
+      },
+    ];
+    const { digest: _digest, ...payload } = source;
+    source.digest = hash(JSON.stringify(payload));
+    const fixture = publish(source);
+    try {
+      const expected = buildSharedSource({ ...fixture.logical, digest: fixture.descriptor.handle.digest }, ['owner-a']);
+      expect(
+        fixture.authority
+          .selectedFiles(['owner-a'])
+          .entries.map((entry) => entry.fileId)
+          .sort(),
+      ).toEqual(expected.files.map((entry) => entry.fileId).sort());
+      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).not.toContain('two');
+      expect(fixture.authority.readFileChunks(fixture.authority.fileById('missing')!).entries).toEqual([]);
+      expect(fixture.authority.readFileChunks(fixture.authority.fileById('excerpt')!).entries[0]?.startLine).toBe(2);
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('preserves first alias/ordinal owner precedence and exact canonical UTF16 location binding', () => {
+    const first = file('one');
+    const alias = { ...file('alias'), canonicalPath: first.canonicalPath, displayPath: 'alias.ts' };
+    const fixture = publish(capture([first, alias]));
+    try {
+      expect(fixture.authority.firstFileByPath(first.canonicalPath)?.fileId).toBe('one');
+      expect(fixture.authority.ownerFile('owner-a')?.ordinal).toBe(0);
+      const binder = createCapturedLocationBinder([first, alias]);
+      for (const location of [
+        {
+          fileId: null,
+          canonicalPath: first.canonicalPath,
+          textHash: first.textHash,
+          startLine: 2,
+          endLine: 2,
+          startOffset: 6,
+          endOffset: 12,
+          binding: 'unverified' as const,
+        },
+        {
+          fileId: null,
+          canonicalPath: first.canonicalPath,
+          textHash: hash('changed'),
+          startLine: 1,
+          endLine: 1,
+          startOffset: 0,
+          endOffset: 1,
+          binding: 'unverified' as const,
+        },
+        {
+          fileId: null,
+          canonicalPath: first.canonicalPath,
+          textHash: first.textHash,
+          startLine: 1,
+          endLine: 2,
+          startOffset: 0,
+          endOffset: 500,
+          binding: 'unverified' as const,
+        },
+      ])
+        expect(fixture.authority.bindLocation(location)).toEqual(binder(location));
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('withholds readiness until atomic completion and rolls back callback failures', () => {
+    const context = setup(),
+      writer = beginCapturedSource(context.db, context),
+      source = capture([file('one')]);
+    const descriptor = writer.finalize({
+      capture: writer.encode(source),
+      observations: writer.encode({ accepted: [], rejected: [] }),
+      extractionByteBinding: 'unverified',
+    });
+    expect(openCapturedSource(context.db, context.sessionId).readiness).toBe('unavailable');
+    expect(() =>
+      writer.publish(descriptor, () => {
+        throw new Error('rollback');
+      }),
+    ).toThrow('rollback');
+    expect(context.db.prepare('SELECT count(*) AS n FROM session_source_envelopes').get()!.n).toBe(0);
+    expect(context.db.prepare('SELECT count(*) AS n FROM session_source_validation_receipts').get()!.n).toBe(0);
+    expect(() => writer.publish(descriptor, () => {})).toThrow('complete exact extraction outputs');
+    writer.abort();
+    expect(existsSync(writer.directory)).toBe(false);
+  });
+  it('rolls back publication when the artifact changes during the completion callback', () => {
+    const context = setup(),
+      writer = beginCapturedSource(context.db, context),
+      descriptor = writer.finalize({
+        capture: writer.encode(capture([file('one'), file('two', 'owner-b')])),
+        observations: writer.encode({ accepted: [], rejected: [] }),
+        extractionByteBinding: 'unverified',
+      });
+    try {
+      expect(() =>
+        writer.publish(descriptor, (handle) => {
+          updateStep(
+            context.db,
+            context.extractionStepId,
+            'complete',
+            {
+              sourceEnvelopeId: handle.envelopeId,
+              sourceEnvelopeDigest: handle.digest,
+              sourceExtractionStepId: String(handle.extractionStepId),
+            },
+            undefined,
+            { withinTransaction: true },
+          );
+          const path = join(writer.directory, 'records.jsonl'),
+            bytes = readFileSync(path),
+            marker = bytes.indexOf(Buffer.from('owner-b'));
+          chmodSync(path, 0o600);
+          bytes[marker + 6] = 'c'.charCodeAt(0);
+          writeFileSync(path, bytes);
+        }),
+      ).toThrow('physical identity');
+      expect(context.db.prepare('SELECT count(*) AS n FROM session_source_envelopes').get()!.n).toBe(0);
+      expect(context.db.prepare('SELECT count(*) AS n FROM session_captured_source_roots').get()!.n).toBe(0);
+      expect(context.db.prepare('SELECT status FROM steps WHERE id=?').get(context.extractionStepId)!.status).toBe(
+        'pending',
+      );
+    } finally {
+      if (context.db.prepare('SELECT count(*) AS n FROM session_source_envelopes').get()!.n === 0) writer.abort();
+    }
+  });
+  it('rejects stale expected handles, changed candidates and unrequested global record tamper on reopen', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    expect(
+      openCapturedSource(fixture.db, fixture.sessionId, { ...fixture.descriptor.handle, digest: hash('stale') })
+        .readiness,
+    ).toBe('unavailable');
+    expect(fixture.authority.candidateDigest('owner-b')).toBe(hash('bundle-b'));
+    const records = join(fixture.writer.directory, 'records.jsonl');
+    fixture.authority.close();
+    chmodSync(records, 0o600);
+    const bytes = readFileSync(records);
+    const position = bytes.indexOf(Buffer.from('bundle'));
+    const marker = bytes.indexOf(Buffer.from('owner-b'));
+    expect(marker).toBeGreaterThan(-1);
+    bytes[marker + 6] = 'c'.charCodeAt(0);
+    writeFileSync(records, bytes);
+    expect(position).toBe(-1);
+    const receipt = () => fixture.db.prepare('SELECT * FROM session_source_validation_receipts').all();
+    const before = receipt();
+    expect(openCapturedSource(fixture.db, fixture.sessionId).readiness).toBe('unavailable');
+    expect(receipt()).toEqual(before);
+  });
+  it('closes and cancels without publishing partial artifacts or serving closed pages', async () => {
+    const context = setup(),
+      controller = new AbortController(),
+      writer = beginCapturedSource(context.db, { ...context, signal: controller.signal });
+    controller.abort();
+    expect(() => writer.encode({ partial: true })).toThrow();
+    writer.abort();
+    writer.abort();
+    expect(existsSync(writer.directory)).toBe(false);
+    const fixture = publish(capture([file('one')]));
+    await fixture.authority.drain();
+    fixture.authority.close();
+    expect(() => fixture.authority.pageFiles()).toThrow('closed');
+  });
+  it('refuses legacy envelope expansion and unsupported indivisible source units explicitly', () => {
+    const context = setup();
+    updateStep(context.db, context.extractionStepId, 'complete', {
+      sourceEnvelopeId: 'legacy',
+      sourceEnvelopeDigest: hash('legacy'),
+      sourceExtractionStepId: String(context.extractionStepId),
+    });
+    context.db
+      .prepare(
+        `INSERT INTO session_source_envelopes(envelope_id,session_id,step_id,digest,payload_json,created_at)VALUES(?,?,?,?,?,?)`,
+      )
+      .run(
+        'legacy',
+        context.sessionId,
+        context.extractionStepId,
+        hash('legacy'),
+        JSON.stringify({ capture: { text: 'x'.repeat(100000) } }),
+        'now',
+      );
+    expect(openCapturedSource(context.db, context.sessionId)).toEqual({
+      readiness: 'unavailable',
+      reason: 'legacy-source-envelope-requires-admitted-expansion',
+    });
+    const next = setup(),
+      writer = beginCapturedSource(next.db, next);
+    expect(() => writer.encode({ text: 'x'.repeat(2 * 1024 * 1024) })).toThrow('incremental publication');
+    writer.abort();
+  });
+  it('rejects logical/capture digest mismatch and invalid global reference/composition evidence before seal', () => {
+    for (const observations of [
+      { accepted: [], rejected: [], referenceIndexes: [{ schemaVersion: 1 }] },
+      { accepted: [], rejected: [], composition: { claims: [], conflicts: {} } },
+    ]) {
+      const context = setup(),
+        writer = beginCapturedSource(context.db, context),
+        source = capture([file('one')]);
+      expect(() =>
+        writer.finalize({
+          capture: writer.encode(source),
+          observations: writer.encode(observations),
+          extractionByteBinding: 'unverified',
+        }),
+      ).toThrow();
+      expect(existsSync(writer.directory)).toBe(false);
+    }
+  });
+});
