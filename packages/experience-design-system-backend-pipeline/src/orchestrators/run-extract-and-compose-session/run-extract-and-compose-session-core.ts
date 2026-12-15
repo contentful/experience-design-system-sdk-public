@@ -67,6 +67,7 @@ export async function runExtractAndComposeSessionCore(
     resolveUnreachable = 'auto',
     onProgress,
     onSessionCreated,
+    onComponentsStored,
     onExclusion,
   } = request;
 
@@ -152,6 +153,8 @@ export async function runExtractAndComposeSessionCore(
         },
       ),
     );
+    throwIfAborted(request.signal);
+    await onComponentsStored?.(sessionId);
     throwIfAborted(request.signal);
 
     onProgress?.({

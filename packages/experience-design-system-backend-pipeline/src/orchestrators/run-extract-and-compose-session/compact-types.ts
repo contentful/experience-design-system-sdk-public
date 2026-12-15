@@ -9,7 +9,7 @@ import { SourceIsolationError } from '../../source-analysis/isolation/errors.js'
 
 export type CompactExtractAndComposeSessionRequest = Omit<
   RunExtractAndComposeSessionRequest,
-  'onDebugEvent' | 'onExclusion' | 'agent' | 'agentModel' | 'bedrock' | 'compositionRefresh'
+  'onDebugEvent' | 'onExclusion' | 'onComponentsStored' | 'agent' | 'agentModel' | 'bedrock' | 'compositionRefresh'
 >;
 export type CompactExtractionInput = Omit<
   CompactExtractAndComposeSessionRequest,
