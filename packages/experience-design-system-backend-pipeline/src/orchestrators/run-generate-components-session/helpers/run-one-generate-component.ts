@@ -153,19 +153,15 @@ export async function runOneGenerateComponent(
     }
   }
 
-  const rawComponentsInline = JSON.stringify(
-    [
-      {
-        name: component.name,
-        source: component.source,
-        framework: component.framework,
-        props: component.props,
-        slots: effectiveSlots,
-      },
-    ],
-    null,
-    2,
-  );
+  const rawComponentsInline = JSON.stringify([
+    {
+      name: component.name,
+      source: component.source,
+      framework: component.framework,
+      props: component.props,
+      slots: effectiveSlots,
+    },
+  ]);
   const sourceRef = await loadComponentSourceRef(
     component.name,
     component.sourcePath ?? component.source,

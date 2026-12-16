@@ -80,16 +80,12 @@ export async function writeSpaceInventory(
   const tokensDirectory = join(directory, 'tokens');
   await writeFile(
     indexPath,
-    `${JSON.stringify(
-      {
-        components,
-        tokens: { directory: tokensDirectory, count: tokens.length, files: listed },
-        tokensByType: Object.fromEntries(countBy(tokens, (token) => token.type)),
-      },
-      null,
-      2,
-    )}\n`,
+    `${JSON.stringify({
+      components,
+      tokens: { directory: tokensDirectory, count: tokens.length, files: listed },
+      tokensByType: Object.fromEntries(countBy(tokens, (token) => token.type)),
+    })}\n`,
   );
   const pointer = { index: indexPath, components, tokens: { directory: tokensDirectory, count: tokens.length } };
-  return { directory, indexInline: JSON.stringify(pointer, null, 2) };
+  return { directory, indexInline: JSON.stringify(pointer) };
 }

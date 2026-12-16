@@ -46,7 +46,11 @@ describe('writeSpaceInventory', () => {
       ),
     );
     const pointer = JSON.parse(inventory.indexInline);
-    const index = JSON.parse(await readFile(pointer.index, 'utf8'));
+    const indexText = await readFile(pointer.index, 'utf8');
+    const index = JSON.parse(indexText);
+
+    expect(inventory.indexInline).toBe(JSON.stringify(pointer));
+    expect(indexText).toBe(`${JSON.stringify(index)}\n`);
 
     expect(inventory.directory).toBe(join(base, 'space-inventory'));
     expect(await listFiles(inventory.directory)).toEqual([

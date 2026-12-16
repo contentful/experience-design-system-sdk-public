@@ -15,7 +15,8 @@ import { CONTINUE_PROMPT } from '../../src/orchestrators/run-generate-components
 import type { AgentInvoker } from '../../src/agents/types/invoker.js';
 import type { GenerateComponentsProgress } from '../../src/orchestrators/run-generate-components-session/types.js';
 
-vi.mock('../../src/agents/prompts/build-prompt.js', () => ({ buildPrompt: async () => 'Generate Card' }));
+const buildPrompt = vi.hoisted(() => vi.fn(async (_options: { rawComponentsInline?: string }) => 'Generate Card'));
+vi.mock('../../src/agents/prompts/build-prompt.js', () => ({ buildPrompt }));
 
 const databases: DatabaseSync[] = [];
 afterEach(() => {
@@ -156,6 +157,15 @@ describe('generation agent preflight', () => {
     expect(db.prepare('SELECT cdf_schema FROM raw_components WHERE session_id = ?').get(target)).toEqual({
       cdf_schema: null,
     });
+  });
+
+  it('gives the agent the component as compact JSON', async () => {
+    buildPrompt.mockClear();
+    const { run } = setup([output(propCall())]);
+    await run();
+
+    const inline = buildPrompt.mock.calls[0]![0].rawComponentsInline!;
+    expect(inline).toBe(JSON.stringify(JSON.parse(inline)));
   });
 
   it('reports the prompt size when the agent call fails', async () => {

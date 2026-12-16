@@ -98,7 +98,7 @@ export async function runSelection(options: SelectionOptions): Promise<Selection
     const prompt = await buildPrompt({
       skill: 'select',
       mode: 'autonomous',
-      rawComponentsInline: JSON.stringify(componentsToRun.map(toPromptComponent), null, 2),
+      rawComponentsInline: JSON.stringify(componentsToRun.map(toPromptComponent)),
       outDir: process.cwd(),
       ...(options.promptText !== undefined
         ? { skillContentOverride: options.promptText }
