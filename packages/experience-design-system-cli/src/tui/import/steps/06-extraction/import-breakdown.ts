@@ -27,8 +27,8 @@ const add = (counts: Record<string, number>, key: string, by = 1): void => {
 };
 
 /**
- * True for `'a' | "b"`: nothing but quoted literals joined by `|`. Each piece is checked on its own, because one regex over
- * the whole union backtracks exponentially when it does not match, such as thirty literals followed by `| undefined`.
+ * True when the type is only quoted strings joined by `|`, like `'a' | "b"`. It checks one piece at a time: one regex over
+ * the whole type can take minutes to fail on a long union, for example 30 strings followed by `| undefined`.
  */
 const isLiteralUnion = (type: string): boolean =>
   type.split('|').every((member) => /^(['"`]).*\1$/.test(member.trim()));
