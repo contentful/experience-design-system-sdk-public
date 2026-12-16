@@ -78,7 +78,12 @@ function makeDeps(overrides: Partial<ExtractionDeps> = {}, log: string[] = []): 
     fetchEntities: vi.fn(async () => {
       log.push('entities:start');
       log.push('entities:done');
-      return '/proj/.contentful/.existing-entities.json';
+      return {
+        ok: true as const,
+        path: '/proj/.contentful/.existing-entities.json',
+        durationMs: 5,
+        entities: { components: [], tokens: [] },
+      };
     }),
     runExtractAndComposeSession: vi.fn(defaultSession) as ExtractionDeps['runExtractAndComposeSession'],
     runGenerateTokensSession: vi.fn(async () => {
@@ -170,10 +175,25 @@ describe('runExtraction — failures', () => {
     expect(deps.runSelection).not.toHaveBeenCalled();
   });
 
-  it('treats a failed entities fetch as unavailable and carries on', async () => {
-    const deps = makeDeps({ fetchEntities: vi.fn().mockResolvedValue(null) });
+  it('treats a failed entities fetch as unavailable and carries on, keeping why it failed', async () => {
+    const failure = {
+      ok: false as const,
+      durationMs: 8_790,
+      stage: 'design tokens' as const,
+      error: '404 Not Found: The resource could not be found.',
+      status: 404,
+      requestId: 'req-123',
+    };
+    const deps = makeDeps({ fetchEntities: vi.fn().mockResolvedValue(failure) });
     const result = await runExtraction(input(), () => {}, deps);
     expect(result.ok && result.extraction.existingEntitiesStatus).toBe('failed');
     expect(result.ok && result.extraction.existingEntitiesPath).toBeNull();
+    expect(result.ok && result.diagnostics?.existingEntities).toEqual(failure);
+  });
+
+  it('keeps no entities failure when the fetch succeeds', async () => {
+    const result = await runExtraction(input(), () => {}, makeDeps());
+    expect(result.ok && result.extraction.existingEntitiesStatus).toBe('complete');
+    expect(result.ok && result.diagnostics).not.toHaveProperty('existingEntities');
   });
 });

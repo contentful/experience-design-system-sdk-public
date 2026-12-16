@@ -1,4 +1,4 @@
-import type { AgentName } from '@contentful/experience-design-system-backend-pipeline';
+import type { AgentName, FetchAndPersistFailure } from '@contentful/experience-design-system-backend-pipeline';
 import { AGENT_LABELS } from '@tui/settings/configuration/agents/agent-store.js';
 import { scrubError } from '@tui/shared/debug-trail.js';
 import { agentModelLabel, resolvedAgentModel } from '../../shared/agent-model-label.js';
@@ -27,6 +27,47 @@ function selectionLines(stats: SelectionStats): string[] {
     `Selection: asked about ${stats.asked} of ${stats.components} components (${stats.cached} already decided); prompt ${stats.prompt_chars.toLocaleString('en-US')} characters; ${outcome}`,
     ...stats.warnings.map((warning) => `  - could not read: ${warning}`),
   ];
+}
+
+const ENTITIES_STAGE_LABELS: Record<FetchAndPersistFailure['stage'], string> = {
+  client: 'Creating the API client',
+  components: 'Fetching components',
+  'design tokens': 'Fetching design tokens',
+  write: 'Writing .existing-entities.json',
+};
+
+function entitiesFailureLines(failure: FetchAndPersistFailure, scrub: (text: string) => string): string[] {
+  const answer =
+    failure.status !== undefined
+      ? `${`${failure.status} ${failure.statusText ?? ''}`.trim()}${failure.errorName ? ` (${failure.errorName})` : ''}${failure.apiMessage ? `: ${scrub(failure.apiMessage)}` : ''}`
+      : `${scrub(failure.error)}${failure.code && !failure.error.includes(failure.code) ? ` (${failure.code})` : ''}`;
+  const request = [
+    [failure.method, failure.path].filter(Boolean).join(' '),
+    failure.requestId ? `request id ${failure.requestId}` : '',
+  ].filter(Boolean);
+  return [
+    `  ${ENTITIES_STAGE_LABELS[failure.stage]} failed after ${(failure.durationMs / 1000).toFixed(1)}s: ${answer}`,
+    ...(request.length > 0 ? [`  Request: ${request.join(' · ')}`] : []),
+  ];
+}
+
+function entitiesFailureData(
+  failure: FetchAndPersistFailure,
+  scrub: (text: string) => string,
+): Record<string, unknown> {
+  return {
+    stage: failure.stage,
+    duration_ms: failure.durationMs,
+    error: scrub(failure.error),
+    ...(failure.status !== undefined ? { status: failure.status } : {}),
+    ...(failure.statusText ? { status_text: failure.statusText } : {}),
+    ...(failure.errorName ? { error_name: failure.errorName } : {}),
+    ...(failure.apiMessage ? { api_message: scrub(failure.apiMessage) } : {}),
+    ...(failure.requestId ? { request_id: failure.requestId } : {}),
+    ...(failure.method ? { method: failure.method } : {}),
+    ...(failure.path ? { path: scrub(failure.path) } : {}),
+    ...(failure.code ? { code: failure.code } : {}),
+  };
 }
 
 /** The log's two sections: `summary` for a person, `data` for AI, both carrying the same facts. */
@@ -73,11 +114,14 @@ export function extractionLog({
   const { extraction } = result;
   const selection = result.diagnostics?.selection;
   const imported = result.diagnostics?.imported;
+  const entitiesFailure = result.diagnostics?.existingEntities;
+  const scrub = (text: string): string => scrubError(text, [input.credentials?.cmaToken ?? '']);
   summary.push(
     'Result: done',
     `Session: ${extraction.sessionId}`,
     `Tokens: ${extraction.tokenCount}`,
     `Existing entities: ${extraction.existingEntitiesStatus}`,
+    ...(entitiesFailure ? entitiesFailureLines(entitiesFailure, scrub) : []),
     `Composition: ${extraction.compositionPhase}`,
     ...(selection ? selectionLines(selection) : []),
     'What ran:',
@@ -91,6 +135,7 @@ export function extractionLog({
       session_id: extraction.sessionId,
       token_count: extraction.tokenCount,
       existing_entities_status: extraction.existingEntitiesStatus,
+      ...(entitiesFailure ? { existing_entities_failure: entitiesFailureData(entitiesFailure, scrub) } : {}),
       composition_phase: extraction.compositionPhase,
       ...(imported ? { imported } : {}),
       ...(selection ? { selection } : {}),

@@ -140,4 +140,98 @@ describe('the Extraction debug log', () => {
     expect(summary.join('\n')).not.toContain('Imported');
     expect(data).toMatchObject({ imported: { space: { tokens: 5_000 } } });
   });
+
+  describe('when the existing entities could not be fetched', () => {
+    const token = 'CFPAT-s3cr3t/abc+def=';
+    const logFor = (
+      existingEntities?: Parameters<typeof extractionLog>[0] extends { result: infer R }
+        ? R extends { ok: true; diagnostics?: infer D }
+          ? D extends { existingEntities?: infer E }
+            ? E
+            : never
+          : never
+        : never,
+    ) =>
+      extractionLog({
+        input: {
+          projectPath: '/proj',
+          filePaths: [],
+          rawTokensPath: '',
+          credentials: { spaceId: 'space1', environmentId: 'master', cmaToken: token, host: 'api.example.com' },
+          agent: 'codex',
+          promptOverrides: [],
+          noCache: true,
+        },
+        result: {
+          ok: true,
+          extraction: {
+            sessionId: 's1',
+            outDir: '/proj/.contentful',
+            tokensPath: '',
+            tokenSessionId: null,
+            tokenCount: 0,
+            existingEntitiesPath: null,
+            existingEntitiesStatus: existingEntities ? 'failed' : 'complete',
+            compositionPhase: 'done',
+          },
+          diagnostics: existingEntities ? { existingEntities } : {},
+        },
+        rows: [],
+      });
+
+    it('says which request failed, how the API answered and its request id, without the token', () => {
+      const { summary, data } = logFor({
+        ok: false,
+        durationMs: 8_790,
+        stage: 'design tokens',
+        error: `404 Not Found: no space for ${token}`,
+        status: 404,
+        statusText: 'Not Found',
+        errorName: 'NotFound',
+        apiMessage: `no space for ${token}`,
+        requestId: 'req-123',
+        method: 'GET',
+        path: '/spaces/space1/environments/master/design_tokens',
+      });
+
+      const written = summary.join('\n');
+      expect(written).toContain(
+        '  Fetching design tokens failed after 8.8s: 404 Not Found (NotFound): no space for [redacted]',
+      );
+      expect(written).toContain('  Request: GET /spaces/space1/environments/master/design_tokens · request id req-123');
+      expect(data).toMatchObject({
+        existing_entities_status: 'failed',
+        existing_entities_failure: {
+          stage: 'design tokens',
+          duration_ms: 8_790,
+          status: 404,
+          error_name: 'NotFound',
+          request_id: 'req-123',
+        },
+      });
+      expect(JSON.stringify({ summary, data })).not.toContain(token);
+    });
+
+    it('names the network error when no response came back', () => {
+      const { summary } = logFor({
+        ok: false,
+        durationMs: 210,
+        stage: 'components',
+        error: 'getaddrinfo ENOTFOUND api.example.com',
+        code: 'ENOTFOUND',
+      });
+
+      expect(summary.join('\n')).toContain(
+        '  Fetching components failed after 0.2s: getaddrinfo ENOTFOUND api.example.com',
+      );
+    });
+
+    it('adds nothing when the fetch worked', () => {
+      const { summary, data } = logFor(undefined);
+
+      expect(summary).toContain('Existing entities: complete');
+      expect(summary.join('\n')).not.toContain('failed after');
+      expect(data).not.toHaveProperty('existing_entities_failure');
+    });
+  });
 });
