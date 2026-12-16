@@ -17,6 +17,7 @@ import type { AgentName } from '../types/agent-name.js';
 import { decodeAgentConversationOutput, isAgentConversation } from '../helpers/agent-conversation-output.js';
 import { readAgentRunTrace } from '../helpers/read-agent-run-trace.js';
 import { createAgentRuntimeRecorder } from '../helpers/agent-runtime-measurements.js';
+import { readAgentDispatchContext, reportAgentDispatch } from '../helpers/agent-dispatch-context.js';
 import {
   startImportProfileSpan,
   type ImportProfileSpan,
@@ -149,6 +150,7 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
       });
     const measured: AgentRunResult = { ...decoded, measurements: runtime.finish() };
     onDebugEvent?.('run.measurements', { ...measured.measurements, nativeUsage: measured.nativeUsage });
+    reportAgentDispatch(readAgentDispatchContext(agent, model, measured));
     return measured;
   } catch (error) {
     profileStatus = signal?.aborted ? 'cancelled' : 'error';

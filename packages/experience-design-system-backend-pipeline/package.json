@@ -11,6 +11,11 @@
       "types": "./dist/src/index.d.ts",
       "import": "./dist/src/index.js",
       "node": "./dist/src/index.js"
+    },
+    "./agent-dispatch": {
+      "types": "./dist/src/agents/helpers/agent-dispatch-context.d.ts",
+      "import": "./dist/src/agents/helpers/agent-dispatch-context.js",
+      "node": "./dist/src/agents/helpers/agent-dispatch-context.js"
     }
   },
   "publishConfig": {
