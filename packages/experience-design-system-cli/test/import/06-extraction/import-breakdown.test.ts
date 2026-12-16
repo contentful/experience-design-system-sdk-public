@@ -63,4 +63,24 @@ describe('the import breakdown', () => {
       space: { file_bytes: entities.length, components: 1, tokens: 3, tokens_by_type: { color: 2, dimension: 1 } },
     });
   });
+
+  it('classifies a prop type that is a very long string union, with or without undefined, without hanging', async () => {
+    const literals = Array.from({ length: 60 }, (_, i) => `"variant-${i}"`).join(' | ');
+    const breakdown = await readImportBreakdown({
+      filePaths: [],
+      components: [
+        {
+          name: 'Button',
+          props: [
+            { name: 'variant', type: literals, required: true },
+            { name: 'tone', type: `${literals} | undefined`, required: false },
+          ],
+          slots: [],
+        } as never,
+      ],
+      existingEntitiesPath: null,
+    });
+
+    expect(breakdown.components.props_by_type).toEqual({ 'literal union': 1, other: 1 });
+  });
 });

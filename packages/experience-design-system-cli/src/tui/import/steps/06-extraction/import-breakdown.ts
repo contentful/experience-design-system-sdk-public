@@ -26,11 +26,18 @@ const add = (counts: Record<string, number>, key: string, by = 1): void => {
   counts[key] = (counts[key] ?? 0) + by;
 };
 
+/**
+ * True when the type is only quoted strings joined by `|`, like `'a' | "b"`. It checks one piece at a time: one regex over
+ * the whole type can take minutes to fail on a long union, for example 30 strings followed by `| undefined`.
+ */
+const isLiteralUnion = (type: string): boolean =>
+  type.split('|').every((member) => /^(['"`]).*\1$/.test(member.trim()));
+
 function propKind(type: string): string {
   const t = type.trim();
   if (/=>/.test(t)) return 'function';
   if (/ReactNode|ReactElement|JSX\.Element|Snippet|TemplateRef/.test(t)) return 'node';
-  if (/^(['"`]).*\1(\s*\|\s*(['"`]).*\3)*$/.test(t)) return 'literal union';
+  if (isLiteralUnion(t)) return 'literal union';
   if (/^(string|number|boolean)$/.test(t)) return t;
   if (/\[\]$|^Array</.test(t)) return 'array';
   if (/^\{|^Record</.test(t)) return 'object';
