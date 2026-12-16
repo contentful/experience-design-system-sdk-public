@@ -30,7 +30,10 @@ Rules:
 - Emit exactly one JSON object per line. No multi-line JSON. No markdown fences around the lines.
 - Every prop in the input must have exactly one call: either classify_prop or exclude_prop.
 - Every slot in the input must have exactly one classify_slot call.
-- Valid cdf_type values: string, richtext, media, token, boolean
+- Valid cdf_type values: string, richtext, token, boolean, record, array
+- There is no media or link type: an image, video or asset URL is a content \`string\`, and an object such as \`{ url, alt }\` is a \`record\`.
+- \`richtext\` is only a content property; formatted text in another category is \`string\`.
+- \`record\` (content only) carries \`"fields"\`: a non-empty object mapping each source field name to \`{"$type":"string"|"boolean","$required":<bool>}\`, optionally with \`"$values"\` for a closed set of string choices. \`array\` (content only) carries \`"items":{"$type":"record","$fields":{...}}\` with the same field rules. Use them only when every field fits those rules; see the skill's nested object section otherwise.
 - Valid cdf_category values: content, design, state
 - Finite string choices use \`cdf_type: "string"\` with \`values\` (non-empty string array of the variant names the prop accepts); enum is not a supported type.
 - For token type, always include \`token_kind\` (DTCG \$type, e.g. "color"). **Never emit \`values\` for \`cdf_type: "token"\` props** — a string prop's \`values\` list holds variant names; a token prop's list holds design token paths, produced separately and never by you. Emitting \`values\` on a token prop makes the definition invalid.

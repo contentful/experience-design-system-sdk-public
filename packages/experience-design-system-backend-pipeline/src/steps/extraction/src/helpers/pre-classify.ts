@@ -2,7 +2,7 @@ import type { RawPropDefinition, RawComponentDefinition } from '../types/compone
 
 export interface PreClassification {
   category: 'content' | 'design' | 'state' | 'exclude';
-  cdfTypeHint?: 'string' | 'enum' | 'richtext' | 'media' | 'boolean';
+  cdfTypeHint?: 'string' | 'enum' | 'richtext' | 'boolean';
 }
 
 function isStringLiteralUnion(type: string): boolean {

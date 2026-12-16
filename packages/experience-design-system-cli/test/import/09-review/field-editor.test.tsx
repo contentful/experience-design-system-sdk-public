@@ -130,4 +130,102 @@ describe('FieldEditor', () => {
     const saved = JSON.parse(onChange.mock.calls.at(-1)?.[0] ?? '{}');
     expect(saved.$properties.size).toMatchObject({ $type: 'number', $required: true, $values: [1, 2, 3] });
   });
+
+  const renderProp = (definition: object) => {
+    const onChange = vi.fn();
+    const view = render(
+      <FieldEditor
+        value={JSON.stringify({ $type: 'component', $properties: { image: definition } })}
+        width={80}
+        height={18}
+        fixedHeight
+        initialFocusTarget={{ kind: 'prop', name: 'image' }}
+        onChange={onChange}
+        onSave={vi.fn()}
+        onDiscard={vi.fn()}
+      />,
+    );
+    const press = async (key: string) => {
+      view.stdin.write(key);
+      await settle();
+    };
+    const saved = () => JSON.parse(onChange.mock.calls.at(-1)?.[0] ?? '{}').$properties.image;
+    const frame = () => stripAnsi(view.lastFrame() ?? '');
+    return { press, saved, frame };
+  };
+
+  it('keeps the fields of a record property when another field changes', async () => {
+    const fields = { url: { $type: 'string', $required: true }, alt: { $type: 'string', $required: true } };
+    const { press, saved } = renderProp({ $type: 'record', $category: 'content', $fields: fields });
+
+    await settle();
+    await press('\r');
+    await press('\x1b[B');
+    await press('\r');
+    await press(' ');
+    expect(saved()).toEqual({ $type: 'record', $category: 'content', $required: true, $fields: fields });
+  });
+
+  it('shows and edits the fields of a record property', async () => {
+    const fields = { url: { $type: 'string', $required: true }, alt: { $type: 'string' } };
+    const { press, saved, frame } = renderProp({ $type: 'record', $category: 'content', $fields: fields });
+
+    await settle();
+    expect(frame()).toContain('url: string · required');
+    expect(frame()).toContain('alt: string');
+
+    await press('\r');
+    for (let i = 0; i < 3; i++) await press('\x1b[B');
+    expect(frame()).toContain('› fields:');
+    await press('\r');
+    await press('\x1b[B');
+    await press(' ');
+    await press('\x1b[C');
+    await press('a');
+    for (const ch of 'caption') await press(ch);
+    await press('\r');
+    await press('\x1b[A');
+    await press('\x1b[A');
+    await press('r');
+    expect(saved().$fields).toEqual({ alt: { $type: 'boolean', $required: true }, caption: { $type: 'string' } });
+
+    await press('e');
+    for (let i = 0; i < 3; i++) await press('\x7f');
+    for (const ch of 'label') await press(ch);
+    await press('\r');
+    expect(Object.keys(saved().$fields)).toEqual(['label', 'caption']);
+
+    await press('r');
+    await press('r');
+    expect(frame()).toContain('A record needs at least one field.');
+    expect(Object.keys(saved().$fields)).toEqual(['caption']);
+  });
+
+  it('edits the item fields of an array of records', async () => {
+    const items = { $type: 'record', $fields: { label: { $type: 'string' } } };
+    const { press, saved } = renderProp({ $type: 'array', $category: 'content', $items: items });
+
+    await settle();
+    await press('\r');
+    for (let i = 0; i < 3; i++) await press('\x1b[B');
+    await press('\r');
+    await press(' ');
+    expect(saved().$items).toEqual({ $type: 'record', $fields: { label: { $type: 'string', $required: true } } });
+  });
+
+  it('offers only types the target platform has when cycling the type', async () => {
+    const { press, saved } = renderProp({ $type: 'string', $category: 'content' });
+
+    await settle();
+    await press('\r');
+    await press('\x1b[B');
+    await press('\x1b[B');
+    await press('\r');
+    const types: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      await press('\x1b[C');
+      types.push(saved().$type);
+    }
+    expect(types).toEqual(['richtext', 'number', 'token', 'boolean', 'string']);
+  });
 });

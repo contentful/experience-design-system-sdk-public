@@ -35,6 +35,7 @@ import type { ComponentTypeSummary } from '../../../../steps/shared/index.js';
 import type { SlotCycle, SlotEdge } from '../../../../steps/composition/src/types/graph.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
 import { mapContentfulTypeToCdfType, resolveCdfCategory } from '../helpers/cdf/cdf-mappers.js';
+import { parseCdfStructure, serializeCdfStructure } from '../helpers/cdf/cdf-structure.js';
 import { indexRowsByKey } from '../helpers/shared/index-rows-by-key.js';
 import { getLatestCompletedSessionForCommand, type MatchHints as SessionMatchHints } from './sessions/read.js';
 import { updateSessionTimestamp } from './sessions/write.js';
@@ -408,6 +409,13 @@ function applyDbMigrations(db: DatabaseSync): void {
       db.exec('PRAGMA foreign_keys = ON');
     }
   }
+  const rebuiltPropCols = db.prepare('PRAGMA table_info(raw_props)').all() as Array<{ name: string }>;
+  if (!rebuiltPropCols.some((c) => c.name === 'cdf_structure')) {
+    db.exec('ALTER TABLE raw_props ADD COLUMN cdf_structure TEXT');
+  }
+  if (!rebuiltPropCols.some((c) => c.name === 'source_shape')) {
+    db.exec('ALTER TABLE raw_props ADD COLUMN source_shape TEXT');
+  }
 
   const tokenPathCols = db.prepare('PRAGMA table_info(raw_prop_token_paths)').all() as Array<{ name: string }>;
   if (tokenPathCols.length > 0 && !tokenPathCols.some((c) => c.name === 'source')) {
@@ -759,7 +767,7 @@ export function applyToolCalls(
   let slots = 0;
 
   const updateProp = db.prepare(
-    `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, required = ?, description = ?, rationale = ?
+    `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ?, description = ?, rationale = ?
      WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
   const clearProp = db.prepare(
@@ -767,6 +775,7 @@ export function applyToolCalls(
      SET cdf_type = CASE WHEN type = 'boolean' THEN 'boolean' ELSE 'string' END,
          cdf_category = 'unattached',
          cdf_token_kind = NULL,
+         cdf_structure = NULL,
          required = 0,
          rationale = ?
      WHERE session_id = ? AND component_id = ? AND name = ?`,
@@ -829,6 +838,7 @@ export function applyToolCalls(
           call.cdf_type ?? null,
           call.cdf_category,
           call.token_kind ?? null,
+          serializeCdfStructure({ $items: call.items, $fields: call.fields }),
           call.required !== undefined ? (call.required ? 1 : 0) : 0,
           call.description ?? null,
           call.reason ?? null,
@@ -1008,8 +1018,8 @@ export function storeRawComponents(
   );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1034,6 +1044,7 @@ export function storeRawComponents(
       cdf_type: string;
       cdf_category: string;
       cdf_token_kind: string | null;
+      cdf_structure: string | null;
     };
     type DescSnapshot = { component_id: string; description: string };
     type AVSnapshot = {
@@ -1056,7 +1067,7 @@ export function storeRawComponents(
     if (options?.preserveCDF) {
       cdfSnapshot = db
         .prepare(
-          `SELECT component_id, name, position, cdf_type, cdf_category, cdf_token_kind
+          `SELECT component_id, name, position, cdf_type, cdf_category, cdf_token_kind, cdf_structure
            FROM raw_props WHERE session_id = ? AND cdf_type IS NOT NULL`,
         )
         .all(sessionId) as CDFSnapshot[];
@@ -1146,6 +1157,7 @@ export function storeRawComponents(
           i,
           prop.sourceStartLine ?? null,
           prop.sourceEndLine ?? null,
+          prop.sourceShape ? JSON.stringify(prop.sourceShape) : null,
         );
         if (prop.allowedValues) {
           prop.allowedValues.forEach((v, j) => insertAllowedValue.run(sessionId, componentId, prop.name, j, v));
@@ -1165,11 +1177,11 @@ export function storeRawComponents(
 
     if (options?.preserveCDF && cdfSnapshot.length > 0) {
       const updateCDFByName = db.prepare(
-        `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?
+        `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?
          WHERE session_id = ? AND component_id = ? AND name = ?`,
       );
       const updateCDFByPosition = db.prepare(
-        `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?
+        `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?
          WHERE session_id = ? AND component_id = ? AND position = ? AND cdf_type IS NULL`,
       );
       const restoredPropKeys = new Set<string>();
@@ -1179,6 +1191,7 @@ export function storeRawComponents(
           snap.cdf_type,
           snap.cdf_category,
           snap.cdf_token_kind,
+          snap.cdf_structure,
           sessionId,
           snap.component_id,
           snap.name,
@@ -1194,6 +1207,7 @@ export function storeRawComponents(
           snap.cdf_type,
           snap.cdf_category,
           snap.cdf_token_kind,
+          snap.cdf_structure,
           sessionId,
           snap.component_id,
           snap.position,
@@ -1324,9 +1338,10 @@ function loadRawComponentsCore(
       rationale: string | null;
       source_start_line: number | null;
       source_end_line: number | null;
+      source_shape: string | null;
     }>(
       `SELECT component_id, name, type, required, category, default_value, description, token_reference, position,
-            rationale, source_start_line, source_end_line
+            rationale, source_start_line, source_end_line, source_shape
      FROM raw_props WHERE ${admission.where} ORDER BY component_id, position`,
     );
     const allowedValues = rows<{
@@ -1594,6 +1609,8 @@ function loadRawComponentsCore(
             if (av && av.length > 0) prop.allowedValues = av.map((v) => v.value);
             if (p.source_start_line !== null) prop.sourceStartLine = p.source_start_line;
             if (p.source_end_line !== null) prop.sourceEndLine = p.source_end_line;
+            if (p.source_shape !== null)
+              prop.sourceShape = JSON.parse(p.source_shape) as RawPropDefinition['sourceShape'];
             return prop;
           }),
           slots: (slotsByComponent.get(c.component_id) ?? []).map((s): RawSlotDefinition => {
@@ -1958,7 +1975,7 @@ export function storeCDFComponents(
     `UPDATE raw_components SET status = 'generated', description = ? WHERE session_id = ? AND name = ?`,
   );
   const updateProp = db.prepare(
-    `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, required = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
+    `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
   const deleteAllowedValues = db.prepare(
     `DELETE FROM raw_prop_allowed_values WHERE session_id = ? AND component_id = ? AND prop_name = ?`,
@@ -2028,6 +2045,7 @@ export function storeCDFComponents(
             prop.$type,
             prop.$category,
             prop['$token.kind'] ?? null,
+            serializeCdfStructure(prop),
             prop.$required ? 1 : 0,
             sessionId,
             componentId,
@@ -2083,8 +2101,8 @@ export function storeCDFComponents(
         for (const [propName, prop] of Object.entries(entry.$properties)) {
           db.prepare(
             `INSERT OR REPLACE INTO raw_props
-               (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, cdf_type, cdf_category, cdf_token_kind)
-             VALUES (?, ?, ?, '', ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?)`,
+               (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, cdf_type, cdf_category, cdf_token_kind, cdf_structure)
+             VALUES (?, ?, ?, '', ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?)`,
           ).run(
             sessionId,
             componentId,
@@ -2094,6 +2112,7 @@ export function storeCDFComponents(
             prop.$type,
             prop.$category,
             prop['$token.kind'] ?? null,
+            serializeCdfStructure(prop),
           );
           if (prop.$values && prop.$values.length > 0) insertStringAllowedValues(componentId, propName, prop.$values);
           if (prop.$type === 'token' && prop.$category === 'design') {
@@ -2152,7 +2171,7 @@ export function loadCDFComponents(
   const props = db
     .prepare(
       `SELECT component_id, name, required, default_value, description,
-              cdf_type, cdf_category, cdf_token_kind, position
+              cdf_type, cdf_category, cdf_token_kind, cdf_structure, position
        FROM raw_props
        WHERE session_id = ? AND cdf_type IS NOT NULL
        ORDER BY component_id, position`,
@@ -2166,6 +2185,7 @@ export function loadCDFComponents(
     cdf_type: string;
     cdf_category: string;
     cdf_token_kind: string | null;
+    cdf_structure: string | null;
     position: number;
   }>;
 
@@ -2248,6 +2268,7 @@ export function loadCDFComponents(
       const propDef: CDFComponentEntry['$properties'][string] = {
         $type: p.cdf_type as CDFComponentEntry['$properties'][string]['$type'],
         $category: p.cdf_category as CDFComponentEntry['$properties'][string]['$category'],
+        ...parseCdfStructure(p.cdf_structure),
       };
       if (p.required) propDef.$required = true;
       const isTokenProp = p.cdf_type === 'token' && p.cdf_category === 'design';
@@ -2436,13 +2457,16 @@ export function seedCDFFromPriorSession(db: DatabaseSync, targetSessionId: strin
                        AND p2.name = raw_props.name AND p2.cdf_type IS NOT NULL),
        cdf_token_kind = (SELECT p2.cdf_token_kind FROM raw_props p2
                          WHERE p2.session_id = ? AND p2.component_id = raw_props.component_id
-                         AND p2.name = raw_props.name AND p2.cdf_type IS NOT NULL)
+                         AND p2.name = raw_props.name AND p2.cdf_type IS NOT NULL),
+       cdf_structure = (SELECT p2.cdf_structure FROM raw_props p2
+                        WHERE p2.session_id = ? AND p2.component_id = raw_props.component_id
+                        AND p2.name = raw_props.name AND p2.cdf_type IS NOT NULL)
      WHERE session_id = ? AND cdf_type IS NULL
        AND EXISTS (SELECT 1 FROM raw_props p2
                    WHERE p2.session_id = ? AND p2.component_id = raw_props.component_id
                    AND p2.name = raw_props.name AND p2.cdf_type IS NOT NULL)`,
     )
-    .run(priorSessionId, priorSessionId, priorSessionId, targetSessionId, priorSessionId);
+    .run(priorSessionId, priorSessionId, priorSessionId, priorSessionId, targetSessionId, priorSessionId);
 
   db.prepare(
     `UPDATE raw_components SET description = (
@@ -3263,7 +3287,7 @@ export function copyComponentFromCache(
 
     const srcProps = db
       .prepare(
-        `SELECT name, cdf_type, cdf_category, cdf_token_kind, required, description, default_value, rationale
+        `SELECT name, cdf_type, cdf_category, cdf_token_kind, cdf_structure, required, description, default_value, rationale
          FROM raw_props WHERE session_id = ? AND component_id = ?`,
       )
       .all(sourceSessionId, componentId) as Array<{
@@ -3271,6 +3295,7 @@ export function copyComponentFromCache(
       cdf_type: string | null;
       cdf_category: string | null;
       cdf_token_kind: string | null;
+      cdf_structure: string | null;
       required: number;
       description: string | null;
       default_value: string | null;
@@ -3279,12 +3304,13 @@ export function copyComponentFromCache(
 
     for (const p of srcProps) {
       db.prepare(
-        `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, required = ?, description = ?, default_value = ?, rationale = ?
+        `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ?, description = ?, default_value = ?, rationale = ?
          WHERE session_id = ? AND component_id = ? AND name = ?`,
       ).run(
         p.cdf_type,
         p.cdf_category,
         p.cdf_token_kind,
+        p.cdf_structure,
         p.required,
         p.description,
         p.default_value,

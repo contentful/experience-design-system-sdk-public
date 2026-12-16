@@ -17,8 +17,6 @@ const EDITABLE_PROPERTY_TYPES: readonly string[] = [
   'string',
   'richtext',
   'number',
-  'media',
-  'link',
   'token',
   'boolean',
 ] satisfies CDFPropertyDefinition['$type'][];
@@ -77,6 +75,7 @@ type PropState = {
   description: string;
   values: string[];
   preservedValues?: { type: string; values: NonNullable<CDFPropertyDefinition['$values']> };
+  preservedStructure?: { type: string } & Pick<CDFPropertyDefinition, '$items' | '$fields'>;
   tokenKind: string;
   allowed: string[];
   default: string | boolean | null;
@@ -187,6 +186,15 @@ function parseToState(json: string): {
       ...(type !== 'string' && Array.isArray(p.$values)
         ? { preservedValues: { type, values: p.$values as NonNullable<CDFPropertyDefinition['$values']> } }
         : {}),
+      ...(p.$items || p.$fields
+        ? {
+            preservedStructure: {
+              type,
+              ...(p.$items ? { $items: p.$items as NonNullable<CDFPropertyDefinition['$items']> } : {}),
+              ...(p.$fields ? { $fields: p.$fields as NonNullable<CDFPropertyDefinition['$fields']> } : {}),
+            },
+          }
+        : {}),
       tokenKind: typeof p['$token.kind'] === 'string' ? p['$token.kind'] : '',
       allowed: Array.isArray(p['$token.allowed'])
         ? (p['$token.allowed'] as unknown[]).filter((v): v is string => typeof v === 'string')
@@ -209,6 +217,30 @@ function parseToState(json: string): {
   });
 
   return { state: { componentDescription, props, slots }, error: null };
+}
+
+type RecordFields = NonNullable<CDFPropertyDefinition['$fields']>;
+
+const RECORD_FIELD_TYPES = ['string', 'boolean'] as const;
+
+function recordFields(prop: PropState): RecordFields | null {
+  const structure = prop.preservedStructure;
+  if (!structure || structure.type !== prop.type) return null;
+  return structure.$fields ?? structure.$items?.$fields ?? null;
+}
+
+function withRecordFields(prop: PropState, fields: RecordFields): PropState {
+  const structure = prop.preservedStructure!;
+  return {
+    ...prop,
+    preservedStructure: structure.$items
+      ? { ...structure, $items: { ...structure.$items, $fields: fields } }
+      : { ...structure, $fields: fields },
+  };
+}
+
+function renameRecordField(fields: RecordFields, index: number, name: string): RecordFields {
+  return Object.fromEntries(Object.entries(fields).map(([key, def], i) => [i === index ? name : key, def]));
 }
 
 type DraftPropertyDefinition = Omit<CDFPropertyDefinition, '$type'> & { $type: string };
@@ -236,6 +268,10 @@ function serializeState(state: EditorState, originalJson: string): string {
     if (p.description) def.$description = p.description;
     if (p.type === 'string' && p.values.length > 0) def.$values = p.values;
     else if (p.preservedValues?.type === p.type) def.$values = p.preservedValues.values;
+    if (p.preservedStructure?.type === p.type) {
+      if (p.preservedStructure.$items) def.$items = p.preservedStructure.$items;
+      if (p.preservedStructure.$fields) def.$fields = p.preservedStructure.$fields;
+    }
     if (p.type === 'token' && p.tokenKind) def['$token.kind'] = p.tokenKind;
     if (p.type === 'token' && p.allowed.length > 0) def['$token.allowed'] = p.allowed;
     if (p.category !== 'content' && p.default !== null) {
@@ -468,6 +504,52 @@ function EditableValueList({
   );
 }
 
+function RecordFieldsList({
+  fields,
+  focused,
+  editing,
+  cursor,
+  editingValue,
+  valueText,
+  cursorVisible,
+}: {
+  fields: RecordFields;
+  focused: boolean;
+  editing: boolean;
+  cursor: number;
+  editingValue: EditingValue | null;
+  valueText: string;
+  cursorVisible: boolean;
+}): React.ReactElement {
+  return (
+    <Box flexDirection="column" flexShrink={0}>
+      <Box>
+        <Text color={focused ? PALETTE.warning : PALETTE.muted} bold={focused}>
+          {focused ? '› ' : '  '}fields:
+        </Text>
+        {editing && <Text>{'  [a] add  [e] rename  [r] remove  [Space] required  [←→] type  [↑↓] navigate'}</Text>}
+      </Box>
+      {Object.entries(fields).map(([name, def], index) => {
+        if (editing && editingValue?.mode === 'edit' && editingValue.index === index) {
+          return <ValueInputRow key={name} mode="edit" valueText={valueText} cursorVisible={cursorVisible} />;
+        }
+        const active = editing && cursor === index;
+        const values = Array.isArray(def.$values) && def.$values.length > 0 ? ` [${def.$values.join(', ')}]` : '';
+        return (
+          <Box key={name} paddingLeft={2}>
+            <Text color={active ? PALETTE.accent : undefined}>
+              {`${active ? figures.pointer : ' '} ${name}: ${def.$type}${def.$required ? ' · required' : ''}${values}`}
+            </Text>
+          </Box>
+        );
+      })}
+      {editing && editingValue?.mode === 'add' && (
+        <ValueInputRow mode="add" valueText={valueText} cursorVisible={cursorVisible} />
+      )}
+    </Box>
+  );
+}
+
 function DefaultSubRow({
   prop,
   active,
@@ -482,7 +564,7 @@ function DefaultSubRow({
   cursorVisible: boolean;
 }): React.ReactElement {
   const cursor = cursorVisible ? '█' : ' ';
-  if (prop.type === 'richtext' || prop.type === 'media' || prop.type === 'link') {
+  if (prop.type === 'richtext' || prop.type === 'record' || prop.type === 'array') {
     return (
       <Box gap={1} flexShrink={0}>
         <Text color={focused ? PALETTE.warning : PALETTE.muted} bold={focused}>
@@ -626,6 +708,7 @@ function PropRow({
 }): React.ReactElement {
   const descFocused = activeField === 'description';
   const descActive = editingField && descFocused;
+  const fields = recordFields(prop);
 
   return (
     <Box flexDirection="column" width={width} flexShrink={0}>
@@ -660,6 +743,18 @@ function PropRow({
           )}
         </InlinePropField>
       </Box>
+
+      {fields && (
+        <RecordFieldsList
+          fields={fields}
+          focused={activeField === 'fields'}
+          editing={editingField && activeField === 'fields'}
+          cursor={valueCursor}
+          editingValue={editingValue}
+          valueText={valueText}
+          cursorVisible={cursorVisible}
+        />
+      )}
 
       {prop.type === 'token' && (
         <InlinePropField label="kind:" focused={activeField === 'tokenKind'} width={width}>
@@ -886,18 +981,19 @@ function SlotRow({
   );
 }
 
-type PropField = 'type' | 'required' | 'description' | 'tokenKind' | 'allowed' | 'values' | 'default';
+type PropField = 'type' | 'required' | 'description' | 'tokenKind' | 'allowed' | 'values' | 'default' | 'fields';
 type SlotField = 'required' | 'description' | 'allowedComponents';
 type PropDisplayGroup = 'content' | 'design' | 'hidden';
 type SelectableRow = { kind: 'prop'; idx: number } | { kind: 'slot'; idx: number };
 
 function propFields(prop: PropState): PropField[] {
   const fields: PropField[] = ['description', 'required', 'type'];
+  if (recordFields(prop)) fields.push('fields');
   if (prop.type === 'token') {
     fields.push('tokenKind');
   }
   if (prop.type === 'string') fields.push('values');
-  if (prop.category !== 'content' && prop.type !== 'richtext' && prop.type !== 'media' && prop.type !== 'link') {
+  if (prop.category !== 'content' && prop.type !== 'richtext' && prop.type !== 'record' && prop.type !== 'array') {
     fields.push('default');
   }
   if (prop.type === 'token' && prop.category === 'design') fields.push('allowed');
@@ -1355,6 +1451,51 @@ export function FieldEditor({
       return;
     }
 
+    const currentRecordFields = currentProp && !inSlots ? recordFields(currentProp) : null;
+    const setCurrentRecordFields = (next: RecordFields) => {
+      const nextProps = props.map((p, i) => (i === propIdx ? withRecordFields(p, next) : p));
+      commit({ ...editorState, props: nextProps });
+    };
+    if (editingValue && currentRecordFields && activeField === 'fields') {
+      if (key.return) {
+        const name = valueText.trim();
+        const names = Object.keys(currentRecordFields);
+        const duplicate = names.some(
+          (n, i) => n === name && !(editingValue.mode === 'edit' && i === editingValue.index),
+        );
+        if (name && duplicate) {
+          setValidationError(`A field named "${name}" already exists.`);
+          return;
+        }
+        if (name) {
+          if (editingValue.mode === 'add') {
+            setCurrentRecordFields({ ...currentRecordFields, [name]: { $type: 'string' } });
+            setValueCursor(names.length);
+          } else {
+            setCurrentRecordFields(renameRecordField(currentRecordFields, editingValue.index ?? 0, name));
+          }
+          setValidationError(null);
+        }
+        setEditingValue(null);
+        setValueText('');
+        return;
+      }
+      if (key.escape) {
+        setEditingValue(null);
+        setValueText('');
+        setValidationError(null);
+        return;
+      }
+      if (key.backspace || key.delete) {
+        setValueText((t) => t.slice(0, -1));
+        return;
+      }
+      if (input && input.length === 1 && !key.ctrl && !key.meta) {
+        setValueText((t) => t + input);
+      }
+      return;
+    }
+
     const isPropValuesEntry = editingValue && currentProp && activeField === 'values' && !inSlots;
     const isSlotAllowedEntry = editingValue && currentSlot && activeField === 'allowedComponents' && inSlots;
     const slotAddCandidates =
@@ -1607,7 +1748,7 @@ export function FieldEditor({
     if (focusLevel === 'field') {
       const fields = inSlots ? SLOT_FIELDS : currentProp ? propFields(currentProp) : [];
       const currentFieldIdx = fields.indexOf(activeField as never);
-      const isValuesNav = activeField === 'values' || activeField === 'allowedComponents';
+      const isValuesNav = activeField === 'values' || activeField === 'allowedComponents' || activeField === 'fields';
       const arrowUp = key.upArrow;
       const arrowDown = key.downArrow;
       const arrowLeft = key.leftArrow;
@@ -1646,6 +1787,8 @@ export function FieldEditor({
                   ? currentSlot.allowedComponents
                   : [];
             setValueCursor(navNext ? 0 : Math.max(0, nextVals.length - 1));
+          } else if (next === 'fields') {
+            setValueCursor(0);
           }
         }
         return;
@@ -1662,7 +1805,9 @@ export function FieldEditor({
             ? currentProp.values
             : activeField === 'allowedComponents' && currentSlot
               ? currentSlot.allowedComponents
-              : null;
+              : activeField === 'fields' && currentRecordFields
+                ? Object.keys(currentRecordFields)
+                : null;
         if (vals !== null) {
           // Move the value cursor within the list. At a boundary, fall through to
           // field navigation so the field itself is escapable (e.g. reach the
@@ -1679,6 +1824,50 @@ export function FieldEditor({
             }
           }
         }
+      }
+
+      if (activeField === 'fields' && currentRecordFields) {
+        const entries = Object.entries(currentRecordFields);
+        const current = entries[valueCursor];
+        if (input === 'a') {
+          setEditingValue({ mode: 'add' });
+          setValueText('');
+          return;
+        }
+        if (!current) return;
+        const [name, def] = current;
+        if (input === 'e') {
+          setEditingValue({ mode: 'edit', index: valueCursor });
+          setValueText(name);
+          return;
+        }
+        if (input === 'r') {
+          if (entries.length === 1) {
+            setValidationError('A record needs at least one field.');
+            return;
+          }
+          setCurrentRecordFields(Object.fromEntries(entries.filter((_, i) => i !== valueCursor)));
+          setValueCursor((c) => Math.max(0, Math.min(c, entries.length - 2)));
+          setValidationError(null);
+          return;
+        }
+        if (input === ' ') {
+          const { $required, ...rest } = def;
+          setCurrentRecordFields({ ...currentRecordFields, [name]: $required ? rest : { ...rest, $required: true } });
+          return;
+        }
+        if (key.leftArrow || key.rightArrow) {
+          const idx = RECORD_FIELD_TYPES.indexOf(def.$type as (typeof RECORD_FIELD_TYPES)[number]);
+          const step = key.leftArrow ? RECORD_FIELD_TYPES.length - 1 : 1;
+          const $type = RECORD_FIELD_TYPES[(Math.max(idx, 0) + step) % RECORD_FIELD_TYPES.length]!;
+          const { $values, ...rest } = def;
+          setCurrentRecordFields({
+            ...currentRecordFields,
+            [name]: $type === 'string' && $values ? { ...rest, $type, $values } : { ...rest, $type },
+          });
+          return;
+        }
+        return;
       }
 
       if (activeField === 'type' && (key.leftArrow || key.rightArrow) && currentProp) {
@@ -1985,6 +2174,9 @@ export function FieldEditor({
     }
     if (focusLevel === 'field' && editingField && activeField === 'required') {
       return '[Space] toggle  [Enter] save  [Esc] back';
+    }
+    if (focusLevel === 'field' && editingField && activeField === 'fields') {
+      return '[a] add  [e] rename  [r] remove  [Space] required  [←→] type  [↑↓] navigate  [Esc] back';
     }
     if (focusLevel === 'field' && editingField && (activeField === 'values' || activeField === 'allowedComponents')) {
       return '[a] add  [e] edit  [r] remove  [↑↓] navigate  [Shift+↑/↓] reorder  [Esc] back';

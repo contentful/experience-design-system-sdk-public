@@ -9,10 +9,6 @@ export function mapContentfulTypeToCdfType(contentfulType: string): string {
       return 'string';
     case 'richtext':
       return 'richtext';
-    case 'media':
-      return 'media';
-    case 'link':
-      return 'link';
     case 'enum':
     case 'symbol':
       return 'string';

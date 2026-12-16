@@ -30,7 +30,9 @@ export function projectNativeSourceShape(graph: SourceTypeGraph): {
       const members = (node.alternatives ?? []).map((ref) => nodes.get(ref));
       const values = members.filter((member) => member && !['undefined', 'never'].includes(member.kind));
       const shapes = values.map((member) => visit(member!.id, required, depth + 1, next));
-      if (
+      if (shapes.length === 1 && (shapes[0]?.$type === 'record' || shapes[0]?.$type === 'array')) {
+        shape = shapes[0];
+      } else if (
         shapes.length &&
         shapes.every(
           (member) =>

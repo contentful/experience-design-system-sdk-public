@@ -14,6 +14,7 @@ import { extractSessionComponents } from './helpers/extract-session-components.j
 import { calculateSlotCycles } from './helpers/persist-slot-cycles.js';
 import { resolveComposition, type ResolveCompositionResult } from './helpers/resolve-composition.js';
 import { withoutComponentFacts } from './helpers/without-component-facts.js';
+import { withSourceShapes } from './helpers/with-source-shapes.js';
 import { parsePromptOverrides } from '../../agents/helpers/prompt-overrides/parse-prompt-overrides.js';
 import {
   type bindAnalyticsSessionId,
@@ -129,7 +130,7 @@ export async function runExtractAndComposeSessionCore(
 
     emitPreClassificationExclusions(extraction, onExclusion);
 
-    const classifiedComponents = extraction.components.map(preClassifyComponent);
+    const classifiedComponents = withSourceShapes(extraction.components).map(preClassifyComponent);
     onProgress?.({ kind: 'source', phase: 'validating', activity: 'Checking extracted component definitions…' });
     const { components: initialValidatedComponents, warnings: filterWarnings } = await profileImportAsync(
       'extraction.validate',

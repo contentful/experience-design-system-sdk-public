@@ -190,3 +190,33 @@ it('retains non-JSON kinds, discriminator provenance and complete ordered tuple 
   invalid.nodes[0]!.tupleElements![2]!.nodeId = 'missing';
   expect(validateSourceGraph(invalid).length).toBeGreaterThan(0);
 });
+
+it('keeps the record shape of an optional imported intersection alias under strict null checks', () => {
+  const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true } });
+  project.createSourceFile(
+    '/link.ts',
+    `export type SurfaceLink = { url: string; openInNewTab?: boolean }; export type LabeledLink = SurfaceLink & { label: string };`,
+  );
+  const file = project.createSourceFile(
+    '/card.ts',
+    `import type { LabeledLink } from './link'; type Props = { link?: LabeledLink; image?: { url: string } };`,
+  );
+  const [link, image] = observeTypeProps(
+    file.getTypeAliasOrThrow('Props').getType(),
+    [
+      { name: 'link', type: 'LabeledLink', required: false },
+      { name: 'image', type: '{ url: string }', required: false },
+    ],
+    '/card.ts',
+  );
+  expect(link!.fact!.advisoryShape).toMatchObject({
+    $type: 'record',
+    $required: false,
+    $fields: {
+      url: { $type: 'string', $required: true },
+      openInNewTab: { $type: 'boolean', $required: false },
+      label: { $type: 'string', $required: true },
+    },
+  });
+  expect(image!.fact!.advisoryShape).toMatchObject({ $type: 'record', $fields: { url: { $type: 'string' } } });
+});

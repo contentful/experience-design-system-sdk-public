@@ -29,15 +29,16 @@ The category decides where the property appears in the editor, so correct the ra
 
 ## Types
 
-Exactly five `cdf_type` values. There is no `enum`, `number` or `link` type.
+Exactly six `cdf_type` values. There is no `enum`, `number`, media or link type: the target platform has no such property.
 
 | cdf_type | Use |
 |---|---|
-| `string` | text, URLs and `href`, numbers (default written as a string, e.g. `"0"`), any string-shaped value; with `values` for a fixed set of choices |
-| `richtext` | formatted text, HTML, `ReactNode` used as inline markup |
-| `media` | images, videos, media assets (`ImageProps`, `MediaSource`) |
+| `string` | text, URLs and `href`, image, video and asset URLs, numbers (default written as a string, e.g. `"0"`), any string-shaped value; with `values` for a fixed set of choices |
+| `richtext` | content only: formatted text, HTML, `ReactNode` used as inline markup |
 | `token` | design-token-bound prop; needs `token_kind` |
 | `boolean` | boolean toggles, with a native `default` (`true`/`false`) |
+| `record` | content only: an object whose every field is a `string` or `boolean`, carried in `fields` (see Nested object props) |
+| `array` | content only: a list of such objects, carried in `items` as a `record` (see Nested object props) |
 
 ## Source evidence and uncertainty
 
@@ -93,14 +94,14 @@ For each prop, in order:
    - theming escape hatches: PrimeVue `dt`/`pt`/`ptOptions`/`unstyled`, `sx`, anything typed as a developer override or passthrough object.
    
    Compound names (`fileName`, `displayName`, `dataset`, `dataSource`, `roleDescription`, `idLabel`) are not pass-through, and neither is an inherited name the component redeclares (its own `title: string` documented as "card heading").
-2. **Semantic props that sound internal — classify, do not exclude.** `icon`/`leftIcon`/`rightIcon`/`prefixIcon`/`suffixIcon` (slot or `string` icon name); `items`/`options`/`actions`/`links` (simple elements → `string` of names or IDs, noted in `description`; exclude only deep objects with no flat form); bare `value` (`string`, with `values` from a fixed set); `name` (content `string`); `form` when not the HTML attribute (`string` unless a config object); `inputId`/`componentId` (`string`; content when marketer-set, excluded only when clearly generated); `accessibleNameRef`/`accessibleDescriptionRef` (`string`, `state`); telemetry such as `eventDetails` (`state`). Vue's `modelValue`/`modelModifiers` are already excluded upstream.
+2. **Semantic props that sound internal — classify, do not exclude.** `icon`/`leftIcon`/`rightIcon`/`prefixIcon`/`suffixIcon` (slot or `string` icon name); `items`/`options`/`actions`/`links` (a list of objects whose fields are all strings or booleans → `array` of `record`; a list of plain names or IDs → `string`, noted in `description`; exclude only deep objects with no flat form); bare `value` (`string`, with `values` from a fixed set); `name` (content `string`); `form` when not the HTML attribute (`string` unless a config object); `inputId`/`componentId` (`string`; content when marketer-set, excluded only when clearly generated); `accessibleNameRef`/`accessibleDescriptionRef` (`string`, `state`); telemetry such as `eventDetails` (`state`). Vue's `modelValue`/`modelModifiers` are already excluded upstream.
 3. **Positional or geometric design props** (`top`, `bottom`, `left`, `right`, `rotation`, `offset`, `zIndex`) → `string`, `design`.
 4. **Value-carrying design props → Q1–Q3 above,** before any type rule.
 5. **Union of string literals** → `string` with the literals as `values`, even when the source maps each literal to a token internally.
 6. **`href`, `url` or a clearly URL string** → `string`, `content`.
 7. **`string` / `number` / `boolean`** → `string`, `string` with the number as a string `default`, or `boolean` with a native `default`. A design prop reaches this rule only after leaving rule 4 at Q2 or Q3; a Q3-yes prop is already `token`.
-8. **Media** → `media`, `content`: an asset type (`ImageProps`, `MediaSource`) or a string the component uses as an image or video source (`<img src={src}>`, a `poster` or `backgroundImage` URL).
-9. **Rich text or markup** (`ReactNode` used as content, an HTML string) → `richtext`.
+8. **Images and media** → a string the component uses as an image or video source (`<img src={src}>`, a `poster` or `backgroundImage` URL) is `string`, `content`. An image or media object whose fields are all strings or booleans (`{ url, alt }`) is a `record`, `content`; see Nested object props.
+9. **Rich text or markup** (`ReactNode` used as content, an HTML string) → `richtext`, `content`.
 10. **Anything else** → resolve the complex type before excluding.
 
 Exclude only callbacks and event handlers, refs, state setters (`Dispatch`), deep personalization/A-B configuration generics (`ExperienceConfiguration<T>`), arrays of rich objects with no flat form, and pass-through. An excluded prop is one the marketer can never configure, so prefer a reasoned classification. A prop whose type cannot be resolved (an opaque generic or intersection) is kept as `string` with the unknown stated in `reason`.
@@ -139,7 +140,7 @@ Open domains and falsy defaults stay as declared:
 ## Before emitting, check
 
 1. Each prop has exactly one `classify_prop` or `exclude_prop`; each slot one `classify_slot`; `classify_component` once, with its description and all three rationale fields. Even with zero props left, emit `classify_component`.
-2. Only the five types; `required` is a JSON boolean.
+2. Only the six types; `richtext`, `record` and `array` only in `content`; `required` is a JSON boolean.
 3. Every `values` array is non-empty and copied from evidence of the complete set; no open union was narrowed; no prop was dropped for lack of values.
 4. Every `token` prop cites Q2 and Q3, has `token_kind` (or the warning) and no `values`; every friendly-name prop is `string` with `values`; only genuinely unanswerable props were called ambiguous.
 5. Pass-through props are excluded by inheritance, not by name; redeclared names, positional props and the semantic props in rule 2 are classified.
@@ -156,7 +157,7 @@ A complex type is not automatically excluded. Ask whether a marketer could set t
 | Raw type | Resolution |
 |---|---|
 | named finite type (`HeadingSize`, `ButtonVariant`), `variant` | `string` with values copied from the declaration shown, `design`; without the declaration, `string` without `values` |
-| `Section[]` or custom item arrays | simple items (title, label, id) → `string` of IDs or keys; exclude only rich objects with no flat form |
+| `Section[]` or custom item arrays | items whose fields are all strings or booleans (title, label, href) → `array` of `record`; items referenced only by ID or key → `string`; exclude only rich objects with no flat form |
 | `ExperienceConfiguration<Variant>`, deep generics | exclude: `"personalization configuration — framework internal"` |
 | `React.Dispatch<…>` | exclude: `"React state setter — framework internal"` |
 | `React.RefObject<…>` | exclude: `"ref — framework internal"` |
@@ -167,13 +168,23 @@ A complex type is not automatically excluded. Ask whether a marketer could set t
 <!-- when: nested-objects -->
 ## Nested object props
 
-Flatten an inline object type into one `classify_prop` per field, named `parent_field` with underscores (not dots), to a maximum depth of 2 (`item_nested_deep`). Apply the normal rules to each leaf. Above 10 fields, classify the 10 most important and exclude the rest. An object whose fields are not visible (opaque generic, imported interface) is excluded as `"opaque nested type"`.
+An inline object prop whose every field is a `string`, a number or a `boolean` (literal unions included) is one `record` prop, never one prop per field. Keep the source field names exactly. Each field is `{"$type":"string"}` or `{"$type":"boolean"}` with `"$required"` from the declaration (`?` → `false`); a number field is `string`; a closed literal union adds `"$values"`. A list of such objects is one `array` prop whose `items` is that `record`. Both are `content`.
 
 ```
-{"name":"item","type":"{ url?: string; alt?: string; target?: string }","required":true}
-{"tool":"classify_prop","prop":"item_url","cdf_type":"string","cdf_category":"content","required":false,"description":"Image source URL","reason":"Optional URL field of item."}
-{"tool":"classify_prop","prop":"item_target","cdf_type":"string","cdf_category":"design","required":false,"values":["_blank","_self","_parent","_top"],"description":"Link open behavior","reason":"Link target attribute values."}
+{"name":"image","type":"{ url: string; alt: string }","required":false}
+{"tool":"classify_prop","prop":"image","cdf_type":"record","cdf_category":"content","required":false,"fields":{"url":{"$type":"string","$required":true},"alt":{"$type":"string","$required":true}},"description":"Card image","reason":"Every field of the inline object is a string, so it is kept whole as a record."}
+{"name":"links","type":"{ label: string; href: string; target?: '_blank' | '_self' }[]","required":false}
+{"tool":"classify_prop","prop":"links","cdf_type":"array","cdf_category":"content","required":false,"items":{"$type":"record","$fields":{"label":{"$type":"string","$required":true},"href":{"$type":"string","$required":true},"target":{"$type":"string","$required":false,"$values":["_blank","_self"]}}},"description":"Footer links","reason":"Each item is an object of strings, so the list is an array of records."}
 ```
+
+A named type (`link?: LabeledLink`) hides its fields in the `type` text. When the prop carries `sourceShape`, that is the compiler-resolved structure of the type, including imported and intersected aliases; apply the same rules to its `$fields` (or `$items.$fields`), keeping its field names and `$required`. Field `$description` is guidance only and is not emitted.
+
+```
+{"name":"link","type":"LabeledLink","required":false,"sourceShape":{"$type":"record","$required":false,"$fields":{"url":{"$type":"string","$required":true},"openInNewTab":{"$type":"boolean","$required":false},"label":{"$type":"string","$required":true}}}}
+{"tool":"classify_prop","prop":"link","cdf_type":"record","cdf_category":"content","required":false,"fields":{"url":{"$type":"string","$required":true},"openInNewTab":{"$type":"boolean","$required":false},"label":{"$type":"string","$required":true}},"description":"Call-to-action link","reason":"sourceShape resolves LabeledLink to string and boolean fields, so it is a record."}
+```
+
+An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`; resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is excluded as `"opaque nested type"`.
 <!-- end when -->
 
 <!-- when: slots -->
