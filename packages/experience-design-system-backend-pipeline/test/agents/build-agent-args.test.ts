@@ -25,4 +25,39 @@ describe('buildArgs', () => {
     expect(args.slice(0, 3)).toEqual(['--print', '--tools=Read,Grep,Glob', '--strict-mcp-config']);
     expect(args.at(-1)).toBe('Generate Card');
   });
+
+  it('starts Codex without its optional features or the project AGENTS.md, as config overrides', () => {
+    const args = buildArgs('codex', 'Generate Card', 'gpt-6-luna', false, false, { id: undefined });
+
+    const overrides = args.flatMap((arg, index) => (args[index - 1] === '-c' ? [arg] : []));
+    expect(overrides).toEqual(
+      expect.arrayContaining([
+        'features.plugins=false',
+        'features.apps=false',
+        'features.memories=false',
+        'features.image_generation=false',
+        'features.browser_use=false',
+        'features.computer_use=false',
+        'features.in_app_browser=false',
+        'features.tool_suggest=false',
+        'features.skill_search=false',
+        'features.goals=false',
+        'project_doc_max_bytes=0',
+      ]),
+    );
+    expect(args).not.toContain('--disable');
+    expect(args.slice(-2)).toEqual(['--json', 'Generate Card']);
+  });
+
+  it('keeps the setup overrides when Codex resumes a conversation', () => {
+    const args = buildArgs('codex', 'Continue', undefined, true, false, { id: 'thread-1' });
+
+    expect(args.slice(0, 2)).toEqual(['exec', 'resume']);
+    expect(args).toContain('project_doc_max_bytes=0');
+    expect(args.slice(-2)).toEqual(['thread-1', '-']);
+  });
+
+  it('leaves the other agents without Codex config overrides', () => {
+    expect(buildArgs('claude', 'Generate Card', undefined, false, false)).not.toContain('project_doc_max_bytes=0');
+  });
 });

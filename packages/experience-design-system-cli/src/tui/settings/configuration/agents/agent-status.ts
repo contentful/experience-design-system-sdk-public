@@ -147,6 +147,7 @@ export async function testAgent(name: AgentName, binary: string, model: string):
       ...(model.trim() ? { model: model.trim() } : {}),
       prompt: TEST_PROMPT,
       timeoutMs: PROMPT_TIMEOUT_MS,
+      purpose: 'agent test',
     }),
   );
 

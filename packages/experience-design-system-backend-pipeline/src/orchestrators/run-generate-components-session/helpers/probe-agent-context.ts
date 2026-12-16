@@ -22,6 +22,7 @@ export async function probeAgentContext(
     tools?: readonly string[];
     strictMcpConfig?: boolean;
     env?: Readonly<Record<string, string>>;
+    purpose?: string;
   },
 ): Promise<ContextProbe> {
   try {
@@ -35,8 +36,14 @@ export async function probeAgentContext(
 
 export async function compactAndContinue(
   invoke: (options: Omit<InvokeAgentOptions, 'onOutput'>) => Promise<AgentRunResult>,
-  options: Omit<InvokeAgentOptions, 'onOutput' | 'prompt' | 'conversation'> & { conversation: AgentConversation },
+  {
+    subject,
+    ...options
+  }: Omit<InvokeAgentOptions, 'onOutput' | 'prompt' | 'conversation'> & {
+    conversation: AgentConversation;
+    subject: string;
+  },
 ): Promise<AgentRunResult> {
-  await invoke({ ...options, prompt: '/compact', timeoutMs: COMPACT_TIMEOUT_MS });
-  return invoke({ ...options, prompt: CONTINUE_PROMPT });
+  await invoke({ ...options, prompt: '/compact', timeoutMs: COMPACT_TIMEOUT_MS, purpose: `compact ${subject}` });
+  return invoke({ ...options, prompt: CONTINUE_PROMPT, purpose: `continue ${subject} after compact` });
 }

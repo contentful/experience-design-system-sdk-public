@@ -120,6 +120,7 @@ export async function runGenerateTokensSession(
         prompt,
         timeoutMs: TOKENS_TIMEOUT_MS,
         bedrock,
+        purpose: 'token definitions',
       },
       false,
     );

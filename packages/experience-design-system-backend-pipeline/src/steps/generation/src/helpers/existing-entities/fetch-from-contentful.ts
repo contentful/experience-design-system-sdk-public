@@ -6,6 +6,26 @@ export interface FetchExistingEntitiesParams {
   environmentId: string;
 }
 
+export type ExistingEntitiesRequest = 'components' | 'design tokens';
+
+export class ExistingEntitiesRequestError extends Error {
+  constructor(
+    readonly request: ExistingEntitiesRequest,
+    readonly failure: unknown,
+  ) {
+    super(failure instanceof Error ? failure.message : String(failure));
+    this.name = 'ExistingEntitiesRequestError';
+  }
+}
+
+async function fetchEach<T>(request: ExistingEntitiesRequest, fetch: () => Promise<T>): Promise<T> {
+  try {
+    return await fetch();
+  } catch (error) {
+    throw new ExistingEntitiesRequestError(request, error);
+  }
+}
+
 /** Pulls every Component + DesignToken from a space/env using cursor pagination. */
 export async function fetchExistingContentfulEntitiesFromContentful(
   client: PlainClientAPI,
@@ -21,7 +41,7 @@ export async function fetchExistingContentfulEntitiesFromContentful(
     environmentId: params.environmentId,
     query: { cursor: true, limit: 1000 } as unknown as Parameters<PlainClientAPI['designToken']['getMany']>[0]['query'],
   };
-  const components = await fetchAll(client.component.getMany, componentScope);
-  const tokens = await fetchAll(client.designToken.getMany, tokenScope);
+  const components = await fetchEach('components', () => fetchAll(client.component.getMany, componentScope));
+  const tokens = await fetchEach('design tokens', () => fetchAll(client.designToken.getMany, tokenScope));
   return { components, tokens };
 }

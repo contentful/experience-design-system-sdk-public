@@ -15,7 +15,8 @@ import { CONTINUE_PROMPT } from '../../src/orchestrators/run-generate-components
 import type { AgentInvoker } from '../../src/agents/types/invoker.js';
 import type { GenerateComponentsProgress } from '../../src/orchestrators/run-generate-components-session/types.js';
 
-vi.mock('../../src/agents/prompts/build-prompt.js', () => ({ buildPrompt: async () => 'Generate Card' }));
+const buildPrompt = vi.hoisted(() => vi.fn(async (_options: { rawComponentsInline?: string }) => 'Generate Card'));
+vi.mock('../../src/agents/prompts/build-prompt.js', () => ({ buildPrompt }));
 
 const databases: DatabaseSync[] = [];
 afterEach(() => {
@@ -158,6 +159,15 @@ describe('generation agent preflight', () => {
     });
   });
 
+  it('gives the agent the component as compact JSON', async () => {
+    buildPrompt.mockClear();
+    const { run } = setup([output(propCall())]);
+    await run();
+
+    const inline = buildPrompt.mock.calls[0]![0].rawComponentsInline!;
+    expect(inline).toBe(JSON.stringify(JSON.parse(inline)));
+  });
+
   it('reports the prompt size when the agent call fails', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     const failure = { exitCode: 1, stdout: '', stderr: 'Prompt is too long', timedOut: false };
@@ -195,6 +205,12 @@ describe('generation agent preflight', () => {
       '/compact',
       CONTINUE_PROMPT,
     ]);
+    expect(invoke.mock.calls.map(([options]) => options.purpose)).toEqual([
+      'generate Card',
+      'context probe for Card',
+      'compact Card',
+      'continue Card after compact',
+    ]);
     const isolated = {
       tools: ['Read', 'Grep', 'Glob'],
       strictMcpConfig: true,
@@ -219,6 +235,10 @@ describe('generation agent preflight', () => {
     const result = await run();
 
     expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke.mock.calls.map(([options]) => options.purpose)).toEqual([
+      'generate Card',
+      'generate Card (attempt 2)',
+    ]);
     expect(invoke.mock.calls[1]![0].prompt).toContain('Generation preflight');
     expect(invoke.mock.calls[1]![0].prompt).toContain('$token.kind');
     expect(invoke.mock.calls[1]![0].prompt).toContain('Token kind requires token representation');

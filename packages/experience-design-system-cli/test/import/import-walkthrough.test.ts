@@ -56,7 +56,12 @@ describe('an import, from extraction to the hand-off to the review', () => {
   // same, so the scope gate has something real to read.
   const extractionDeps = (): ExtractionDeps => ({
     checkAgentAuth: vi.fn().mockResolvedValue('authenticated'),
-    fetchEntities: vi.fn(async () => join(dir, '.existing-entities.json')),
+    fetchEntities: vi.fn(async () => ({
+      ok: true as const,
+      path: join(dir, '.existing-entities.json'),
+      durationMs: 1,
+      entities: { components: [], tokens: [] },
+    })),
     runExtractAndComposeSession: vi.fn(async (request) => {
       const db = openPipelineDb();
       try {

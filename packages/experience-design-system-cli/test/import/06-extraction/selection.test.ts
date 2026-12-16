@@ -136,6 +136,16 @@ describe('runSelection', () => {
     expect(withFacts).toBe(withoutFacts);
   });
 
+  it('gives the agent the components as compact JSON', async () => {
+    seed(['Card']);
+
+    await runSelection(options());
+
+    const prompt = agent.invocations[0]?.prompt ?? '';
+    expect(prompt).toContain('"name":"Card"');
+    expect(prompt).not.toContain('"name": "Card"');
+  });
+
   it('leaves a component alone when the agent says nothing about it', async () => {
     seed(['Card', 'Hero']);
     const before = statuses();

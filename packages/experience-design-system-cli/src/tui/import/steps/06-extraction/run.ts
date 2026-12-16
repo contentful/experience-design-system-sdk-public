@@ -11,6 +11,8 @@ import {
   runCompactExtractAndComposeSession,
   runGenerateTokensSession,
   type AgentName,
+  type FetchAndPersistFailure,
+  type FetchAndPersistResult,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
 import { readImportBreakdown } from './import-breakdown.js';
@@ -30,7 +32,10 @@ type TokenGenerationResult =
 /** The outside world the stage talks to, so the order of events can be tested without a network, an agent or a CLI. */
 export interface ExtractionDeps {
   checkAgentAuth: typeof checkAgentAuth;
-  fetchEntities: (credentials: NonNullable<ExtractionInput['credentials']>, outDir: string) => Promise<string | null>;
+  fetchEntities: (
+    credentials: NonNullable<ExtractionInput['credentials']>,
+    outDir: string,
+  ) => Promise<FetchAndPersistResult>;
   runExtractAndComposeSession: (
     request: Parameters<typeof runExtractAndComposeSession>[0],
   ) => Promise<
@@ -127,11 +132,13 @@ export async function runExtraction(
 
   // The entities fetch starts before extraction, and selection waits for it.
   let existingEntitiesPath: string | null = null;
+  let existingEntitiesFailure: FetchAndPersistFailure | undefined;
   const entities: Promise<boolean> | null = input.credentials
-    ? deps.fetchEntities(input.credentials, outDir).then((path) => {
-        existingEntitiesPath = path;
-        update({ existingEntities: path ? 'complete' : 'failed' });
-        return path !== null;
+    ? deps.fetchEntities(input.credentials, outDir).then((fetched) => {
+        if (fetched.ok) existingEntitiesPath = fetched.path;
+        else existingEntitiesFailure = fetched;
+        update({ existingEntities: fetched.ok ? 'complete' : 'failed' });
+        return fetched.ok;
       })
     : null;
 
@@ -203,7 +210,15 @@ export async function runExtraction(
     components: 'components' in extracted ? extracted.components : savedComponents(extracted.sessionId),
     existingEntitiesPath,
   });
-  return { ok: true, extraction, diagnostics: { imported, ...(selectionStats ? { selection: selectionStats } : {}) } };
+  return {
+    ok: true,
+    extraction,
+    diagnostics: {
+      imported,
+      ...(selectionStats ? { selection: selectionStats } : {}),
+      ...(existingEntitiesFailure ? { existingEntities: existingEntitiesFailure } : {}),
+    },
+  };
 }
 
 function savedComponents(sessionId: string) {
@@ -218,20 +233,26 @@ function savedComponents(sessionId: string) {
 async function fetchEntities(
   credentials: NonNullable<ExtractionInput['credentials']>,
   outDir: string,
-): Promise<string | null> {
+): Promise<FetchAndPersistResult> {
   try {
     await mkdir(outDir, { recursive: true });
-    const result = await fetchAndPersistExistingContentfulEntities({
-      spaceId: credentials.spaceId,
-      environmentId: credentials.environmentId,
-      cmaToken: credentials.cmaToken,
-      ...(credentials.host ? { host: credentials.host } : {}),
-      outDir,
-    });
-    return result.ok ? result.path : null;
-  } catch {
-    return null;
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    return {
+      ok: false,
+      durationMs: 0,
+      stage: 'write',
+      error: errorMessage(error),
+      ...(typeof code === 'string' ? { code } : {}),
+    };
   }
+  return fetchAndPersistExistingContentfulEntities({
+    spaceId: credentials.spaceId,
+    environmentId: credentials.environmentId,
+    cmaToken: credentials.cmaToken,
+    ...(credentials.host ? { host: credentials.host } : {}),
+    outDir,
+  });
 }
 
 /** The `--prompt select=…` override, as text or as a path, exactly as the wizard resolved it. */

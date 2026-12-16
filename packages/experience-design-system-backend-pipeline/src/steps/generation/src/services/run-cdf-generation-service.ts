@@ -93,7 +93,13 @@ async function generateOne(
   const invoker = createLocalCliAgentInvoker();
   let agentResult;
   try {
-    agentResult = await invoker.invoke({ agent, model, prompt, timeoutMs: AGENT_TIMEOUT_MS });
+    agentResult = await invoker.invoke({
+      agent,
+      model,
+      prompt,
+      timeoutMs: AGENT_TIMEOUT_MS,
+      purpose: `generate ${component.name}`,
+    });
   } catch (error) {
     return {
       failure: { componentName: component.name, error: error instanceof Error ? error.message : String(error) },

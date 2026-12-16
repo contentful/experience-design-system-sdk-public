@@ -98,7 +98,7 @@ export async function runSelection(options: SelectionOptions): Promise<Selection
     const prompt = await buildPrompt({
       skill: 'select',
       mode: 'autonomous',
-      rawComponentsInline: JSON.stringify(componentsToRun.map(toPromptComponent), null, 2),
+      rawComponentsInline: JSON.stringify(componentsToRun.map(toPromptComponent)),
       outDir: process.cwd(),
       ...(options.promptText !== undefined
         ? { skillContentOverride: options.promptText }
@@ -106,7 +106,7 @@ export async function runSelection(options: SelectionOptions): Promise<Selection
     });
     const { result } = await invokeAgentWithOutput(
       invoker,
-      { agent: options.agent, model: options.model, prompt, timeoutMs: DEFAULT_TIMEOUT_MS },
+      { agent: options.agent, model: options.model, prompt, timeoutMs: DEFAULT_TIMEOUT_MS, purpose: 'selection' },
       false,
     );
     if (result.timedOut) throw new Error('selection agent timed out');

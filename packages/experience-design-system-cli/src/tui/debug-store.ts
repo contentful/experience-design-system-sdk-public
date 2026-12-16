@@ -1,7 +1,12 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import {
+  onAgentDispatch,
+  type AgentDispatchContext,
+} from '@contentful/experience-design-system-backend-pipeline/agent-dispatch';
 import { readSettings } from '@contentful/experience-design-system-types/config';
+import { agentDispatchLines } from './debug-agent-dispatches.js';
 import { readPackageVersion } from './home/version.js';
 import { readDebugModeSetting } from './settings/debug-mode/debug-mode-store.js';
 import { pruneExpiredLogs } from './debug-prune.js';
@@ -16,12 +21,15 @@ type PendingRun = {
   // What a long run has found so far. A crash or Ctrl+C writes this instead of an empty log.
   progress?: Record<string, unknown>;
   progressSummary?: string[];
+  agentDispatches: AgentDispatchContext[];
 };
 
 type Status = 'success' | 'error';
 type ExitMethod = 'saved' | 'discarded' | 'crashed';
 
 let pendingRun: PendingRun | undefined;
+
+onAgentDispatch((dispatch) => pendingRun?.agentDispatches.push(dispatch));
 
 // What the user chose to import at the Preflight, in the words they saw. It decides which steps run and is held until the
 // import ends, so every import log says it in its header instead of each step being told.
@@ -222,7 +230,7 @@ export function startDebugRun({
   // logged as itself: if it were registered late, its finish would be dropped and the next step's finish would land on it,
   // mixing the two logs. When Debug Mode turns out to be off the run is withdrawn here, and finishDebugRun checks again
   // before it writes.
-  const run: PendingRun = { flow, step, menuOption, inputs: redactedInputs, startedAt };
+  const run: PendingRun = { flow, step, menuOption, inputs: redactedInputs, startedAt, agentDispatches: [] };
   pendingRun = run;
   void isDebugModeEnabled().then((enabled) => {
     if (!enabled && pendingRun === run) pendingRun = undefined;
@@ -278,10 +286,17 @@ async function finishRun({ outputs, summary, status, exitMethod }: FinishArgs): 
   if (!(await isDebugModeEnabled())) return;
 
   const durationMs = Date.now() - run.startedAt;
+  const dispatches = run.agentDispatches;
   const log: FinishedLog = {
     folder: logFolder(run.flow, run.step),
     menuOption: run.menuOption,
-    content: renderMarkdown(run, { outputs: redact(outputs), summary, status, exitMethod, durationMs }),
+    content: renderMarkdown(run, {
+      outputs: redact(dispatches.length > 0 ? { ...outputs, agent_dispatches: dispatches } : outputs),
+      summary: summary && [...summary, ...agentDispatchLines(dispatches)],
+      status,
+      exitMethod,
+      durationMs,
+    }),
   };
 
   // Without a session folder yet (no base directory is configured and the import has not started) the log waits.
