@@ -26,11 +26,38 @@ const add = (counts: Record<string, number>, key: string, by = 1): void => {
   counts[key] = (counts[key] ?? 0) + by;
 };
 
+const isQuote = (char: string | undefined): char is string => char === '"' || char === "'" || char === '`';
+
+/**
+ * True for `'a' | "b" | \`c\``: nothing but quoted literals joined by `|`. It scans once instead of using a regex, because
+ * a regex with nested `.*` backtracks exponentially on a union that does not match as a whole, such as thirty literals
+ * followed by `| undefined`, and that froze the import at 100% CPU.
+ */
+function isLiteralUnion(type: string): boolean {
+  let i = 0;
+  const skipSpaces = (): void => {
+    while (i < type.length && /\s/.test(type[i]!)) i += 1;
+  };
+  for (;;) {
+    skipSpaces();
+    const quote = type[i];
+    if (!isQuote(quote)) return false;
+    i += 1;
+    while (i < type.length && type[i] !== quote) i += type[i] === '\\' ? 2 : 1;
+    if (i >= type.length) return false;
+    i += 1;
+    skipSpaces();
+    if (i === type.length) return true;
+    if (type[i] !== '|') return false;
+    i += 1;
+  }
+}
+
 function propKind(type: string): string {
   const t = type.trim();
   if (/=>/.test(t)) return 'function';
   if (/ReactNode|ReactElement|JSX\.Element|Snippet|TemplateRef/.test(t)) return 'node';
-  if (/^(['"`]).*\1(\s*\|\s*(['"`]).*\3)*$/.test(t)) return 'literal union';
+  if (isLiteralUnion(t)) return 'literal union';
   if (/^(string|number|boolean)$/.test(t)) return t;
   if (/\[\]$|^Array</.test(t)) return 'array';
   if (/^\{|^Record</.test(t)) return 'object';
