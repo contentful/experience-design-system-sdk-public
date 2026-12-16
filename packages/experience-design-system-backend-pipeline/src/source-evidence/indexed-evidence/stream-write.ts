@@ -258,21 +258,36 @@ export class StreamingEvidenceWriter {
     const parent = ++this.sequence;
     let count = 0,
       lastInteger = -1,
-      namedKey = false;
+      namedKey = false,
+      pendingBytes = 0,
+      spilled = false;
+    const pending: Array<{ key: string; value: string }> = [];
+    const keys = new Set<string>();
     try {
       for (const entry of entries) {
         this.signal?.throwIfAborted();
         if (typeof entry.key !== 'string' || entry.key.length > 32768)
           throw new Error('Encoded evidence key exceeds bounded metadata');
         if (kind !== 'object' && entry.key !== String(count)) throw new Error('Expected contiguous encoded array keys');
+        if (!spilled && (pending.length === 64 || pendingBytes > 65536)) {
+          pending.forEach((row, ordinal) => {
+            const key = JSON.stringify(row.key);
+            if (kind === 'object') this.producerKeys.run(parent, key);
+            this.producerInsert.run(parent, ordinal, key, row.value);
+          });
+          pending.length = 0;
+          keys.clear();
+          spilled = true;
+        }
         if (kind === 'object') {
           const integer = /^(0|[1-9][0-9]*)$/.test(entry.key) && Number(entry.key) < 4294967295;
           if (integer && (namedKey || Number(entry.key) <= lastInteger))
             throw new Error('Expected JavaScript JSON encounter order');
           if (integer) lastInteger = Number(entry.key);
           else namedKey = true;
-          if (!this.producerKeys.run(parent, JSON.stringify(entry.key)).changes)
+          if (spilled ? !this.producerKeys.run(parent, JSON.stringify(entry.key)).changes : keys.has(entry.key))
             throw new Error('Duplicate encoded evidence key');
+          keys.add(entry.key);
         }
         const value = entry.value;
         if (typeof value === 'string' && value.length > 8192) throw new Error('Large encoded text requires encodeText');
@@ -293,20 +308,30 @@ export class StreamingEvidenceWriter {
           throw new Error('Expected an encoded evidence scalar');
         }
         if (kind === 'text' && typeof value !== 'string') throw new Error('Expected encoded text chunk');
-        this.producerInsert.run(parent, count++, JSON.stringify(entry.key), JSON.stringify(value));
+        const encoded = JSON.stringify(value);
+        if (spilled) this.producerInsert.run(parent, count, JSON.stringify(entry.key), encoded);
+        else {
+          pending.push({ key: entry.key, value: encoded });
+          pendingBytes += entry.key.length + encoded.length;
+        }
+        count++;
       }
       if (kind === 'text' && count < 2) {
+        if (!spilled) return pending.length ? (JSON.parse(pending[0]!.value) as string) : '';
         const row = this.producerFirst.get(parent);
         return row ? (JSON.parse(String(row.value)) as string) : '';
       }
+      if (!spilled) return this.store(kind, count, pending);
       const rows = this.rows(parent);
       function* decodedKeys(): Generator<{ key: string; value: string }> {
         for (const row of rows) yield { key: JSON.parse(String(row.key)) as string, value: String(row.value) };
       }
       return this.store(kind, count, decodedKeys());
     } finally {
-      this.removeFragments.run(parent);
-      this.removeProducerKeys.run(parent);
+      if (spilled) {
+        this.removeFragments.run(parent);
+        this.removeProducerKeys.run(parent);
+      }
     }
   }
   private store(
@@ -332,8 +357,11 @@ export class StreamingEvidenceWriter {
     const length = this.bytes - start;
     if (this.measure('indexLookupMs', () => this.index.get(id))) {
       this.work?.count('duplicateRecords');
-      this.flushOutput();
-      this.measure('fileWriteMs', () => ftruncateSync(this.fd, start));
+      if (length <= this.pendingOutput) this.pendingOutput -= length;
+      else {
+        this.flushOutput();
+        this.measure('fileWriteMs', () => ftruncateSync(this.fd, start));
+      }
       this.bytes = start;
     } else {
       this.measure('sqliteWriteMs', () => this.index.add(id, { offset: start, bytes: length, kind, count }));
