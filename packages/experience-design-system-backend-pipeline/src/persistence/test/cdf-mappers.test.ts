@@ -7,6 +7,10 @@ describe('mapContentfulTypeToCdfType', () => {
     expect(mapContentfulTypeToCdfType(type)).toBe('string');
   });
 
+  it.each(['Media', 'Link'])('reads a published %s property as a string, which is what the platform stores', (type) => {
+    expect(mapContentfulTypeToCdfType(type)).toBe('string');
+  });
+
   it.each(['String', 'Text', 'RichText', 'Media', 'Link', 'Token', 'Boolean', 'Location'])(
     'never produces a type outside the CDF vocabulary for %s',
     (type) => {

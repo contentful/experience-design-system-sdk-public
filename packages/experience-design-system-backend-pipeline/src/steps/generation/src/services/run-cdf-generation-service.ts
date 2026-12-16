@@ -36,6 +36,8 @@ function toolCallsToEntry(component: RawComponentDefinition, calls: ToolCall[]):
       if (call.description) prop.$description = call.description;
       if (call.required !== undefined) prop.$required = call.required;
       if (call.default !== undefined) prop.$default = call.default;
+      if (call.items) prop.$items = call.items;
+      if (call.fields) prop.$fields = call.fields;
       if (call.cdf_type === 'token') {
         if (call.token_kind) prop['$token.kind'] = call.token_kind;
       } else if (call.values && call.values.length > 0) {

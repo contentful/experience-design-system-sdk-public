@@ -37,6 +37,21 @@ export function validateGenerationCalls(
       if (call.cdf_type === 'token' && call.token_kind && !tokenKinds.has(call.token_kind)) {
         errors.push(`Property "${call.prop}": unknown token kind "${call.token_kind}".`);
       }
+      if (call.cdf_type === 'media' || call.cdf_type === 'link') {
+        errors.push(
+          `Property "${call.prop}": cdf_type "${call.cdf_type}" has no target property type. Use "string" for a URL or asset reference, or "record" with fields for an object such as { url, alt }.`,
+        );
+      }
+      if ((call.cdf_type === 'record' || call.cdf_type === 'array') && call.cdf_category !== 'content') {
+        errors.push(
+          `Property "${call.prop}": cdf_type "${call.cdf_type}" is only a content property; classify it in the content category.`,
+        );
+      }
+      if (call.cdf_type === 'richtext' && call.cdf_category !== 'content') {
+        errors.push(
+          `Property "${call.prop}": cdf_type "richtext" is only a content property; use "string" in the ${call.cdf_category} category.`,
+        );
+      }
     }
     if ((call.tool === 'classify_prop' || call.tool === 'exclude_prop') && !props.has(call.prop)) {
       errors.push(`Property "${call.prop}" does not exist in the extracted component.`);

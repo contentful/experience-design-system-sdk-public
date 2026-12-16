@@ -17,8 +17,6 @@ const EDITABLE_PROPERTY_TYPES: readonly string[] = [
   'string',
   'richtext',
   'number',
-  'media',
-  'link',
   'token',
   'boolean',
 ] satisfies CDFPropertyDefinition['$type'][];
@@ -77,6 +75,7 @@ type PropState = {
   description: string;
   values: string[];
   preservedValues?: { type: string; values: NonNullable<CDFPropertyDefinition['$values']> };
+  preservedStructure?: { type: string } & Pick<CDFPropertyDefinition, '$items' | '$fields'>;
   tokenKind: string;
   allowed: string[];
   default: string | boolean | null;
@@ -187,6 +186,15 @@ function parseToState(json: string): {
       ...(type !== 'string' && Array.isArray(p.$values)
         ? { preservedValues: { type, values: p.$values as NonNullable<CDFPropertyDefinition['$values']> } }
         : {}),
+      ...(p.$items || p.$fields
+        ? {
+            preservedStructure: {
+              type,
+              ...(p.$items ? { $items: p.$items as NonNullable<CDFPropertyDefinition['$items']> } : {}),
+              ...(p.$fields ? { $fields: p.$fields as NonNullable<CDFPropertyDefinition['$fields']> } : {}),
+            },
+          }
+        : {}),
       tokenKind: typeof p['$token.kind'] === 'string' ? p['$token.kind'] : '',
       allowed: Array.isArray(p['$token.allowed'])
         ? (p['$token.allowed'] as unknown[]).filter((v): v is string => typeof v === 'string')
@@ -236,6 +244,10 @@ function serializeState(state: EditorState, originalJson: string): string {
     if (p.description) def.$description = p.description;
     if (p.type === 'string' && p.values.length > 0) def.$values = p.values;
     else if (p.preservedValues?.type === p.type) def.$values = p.preservedValues.values;
+    if (p.preservedStructure?.type === p.type) {
+      if (p.preservedStructure.$items) def.$items = p.preservedStructure.$items;
+      if (p.preservedStructure.$fields) def.$fields = p.preservedStructure.$fields;
+    }
     if (p.type === 'token' && p.tokenKind) def['$token.kind'] = p.tokenKind;
     if (p.type === 'token' && p.allowed.length > 0) def['$token.allowed'] = p.allowed;
     if (p.category !== 'content' && p.default !== null) {
@@ -482,7 +494,7 @@ function DefaultSubRow({
   cursorVisible: boolean;
 }): React.ReactElement {
   const cursor = cursorVisible ? '█' : ' ';
-  if (prop.type === 'richtext' || prop.type === 'media' || prop.type === 'link') {
+  if (prop.type === 'richtext' || prop.type === 'record' || prop.type === 'array') {
     return (
       <Box gap={1} flexShrink={0}>
         <Text color={focused ? PALETTE.warning : PALETTE.muted} bold={focused}>
@@ -897,7 +909,7 @@ function propFields(prop: PropState): PropField[] {
     fields.push('tokenKind');
   }
   if (prop.type === 'string') fields.push('values');
-  if (prop.category !== 'content' && prop.type !== 'richtext' && prop.type !== 'media' && prop.type !== 'link') {
+  if (prop.category !== 'content' && prop.type !== 'richtext' && prop.type !== 'record' && prop.type !== 'array') {
     fields.push('default');
   }
   if (prop.type === 'token' && prop.category === 'design') fields.push('allowed');
