@@ -1,4 +1,4 @@
-import type { SourceCandidate, SourceCandidateSource } from '../candidates/types.js';
+import type { NativeSourceShape, SourceCandidate, SourceCandidateSource } from '../candidates/types.js';
 import type { ComponentFacts, ComponentEvidenceReadStatus } from './component-facts.js';
 
 export type RawPropCategory = 'content' | 'design' | 'state';
@@ -35,6 +35,8 @@ export interface RawPropDefinition {
   allowedValues?: string[];
   description?: string;
   tokenReference?: string;
+  /** Compiler-resolved record or array structure of the prop's type, when its fields are not in `type`. */
+  sourceShape?: NativeSourceShape;
   /** 1-indexed source line where this prop's declaration begins; relative to RawComponentDefinition.source. */
   sourceStartLine?: number;
   /** 1-indexed inclusive source line where this prop's declaration ends; relative to RawComponentDefinition.source. */

@@ -177,7 +177,14 @@ An inline object prop whose every field is a `string`, a number or a `boolean` (
 {"tool":"classify_prop","prop":"links","cdf_type":"array","cdf_category":"content","required":false,"items":{"$type":"record","$fields":{"label":{"$type":"string","$required":true},"href":{"$type":"string","$required":true},"target":{"$type":"string","$required":false,"$values":["_blank","_self"]}}},"description":"Footer links","reason":"Each item is an object of strings, so the list is an array of records."}
 ```
 
-An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`; resolve it with the complex-type rules. An object whose fields are not visible (opaque generic, imported interface) is excluded as `"opaque nested type"`.
+A named type (`link?: LabeledLink`) hides its fields in the `type` text. When the prop carries `sourceShape`, that is the compiler-resolved structure of the type, including imported and intersected aliases; apply the same rules to its `$fields` (or `$items.$fields`), keeping its field names and `$required`. Field `$description` is guidance only and is not emitted.
+
+```
+{"name":"link","type":"LabeledLink","required":false,"sourceShape":{"$type":"record","$required":false,"$fields":{"url":{"$type":"string","$required":true},"openInNewTab":{"$type":"boolean","$required":false},"label":{"$type":"string","$required":true}}}}
+{"tool":"classify_prop","prop":"link","cdf_type":"record","cdf_category":"content","required":false,"fields":{"url":{"$type":"string","$required":true},"openInNewTab":{"$type":"boolean","$required":false},"label":{"$type":"string","$required":true}},"description":"Call-to-action link","reason":"sourceShape resolves LabeledLink to string and boolean fields, so it is a record."}
+```
+
+An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`; resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is excluded as `"opaque nested type"`.
 <!-- end when -->
 
 <!-- when: slots -->

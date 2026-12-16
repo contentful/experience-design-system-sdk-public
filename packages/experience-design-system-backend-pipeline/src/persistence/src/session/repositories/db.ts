@@ -413,6 +413,9 @@ function applyDbMigrations(db: DatabaseSync): void {
   if (!rebuiltPropCols.some((c) => c.name === 'cdf_structure')) {
     db.exec('ALTER TABLE raw_props ADD COLUMN cdf_structure TEXT');
   }
+  if (!rebuiltPropCols.some((c) => c.name === 'source_shape')) {
+    db.exec('ALTER TABLE raw_props ADD COLUMN source_shape TEXT');
+  }
 
   const tokenPathCols = db.prepare('PRAGMA table_info(raw_prop_token_paths)').all() as Array<{ name: string }>;
   if (tokenPathCols.length > 0 && !tokenPathCols.some((c) => c.name === 'source')) {
@@ -1015,8 +1018,8 @@ export function storeRawComponents(
   );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1154,6 +1157,7 @@ export function storeRawComponents(
           i,
           prop.sourceStartLine ?? null,
           prop.sourceEndLine ?? null,
+          prop.sourceShape ? JSON.stringify(prop.sourceShape) : null,
         );
         if (prop.allowedValues) {
           prop.allowedValues.forEach((v, j) => insertAllowedValue.run(sessionId, componentId, prop.name, j, v));
@@ -1334,9 +1338,10 @@ function loadRawComponentsCore(
       rationale: string | null;
       source_start_line: number | null;
       source_end_line: number | null;
+      source_shape: string | null;
     }>(
       `SELECT component_id, name, type, required, category, default_value, description, token_reference, position,
-            rationale, source_start_line, source_end_line
+            rationale, source_start_line, source_end_line, source_shape
      FROM raw_props WHERE ${admission.where} ORDER BY component_id, position`,
     );
     const allowedValues = rows<{
@@ -1604,6 +1609,8 @@ function loadRawComponentsCore(
             if (av && av.length > 0) prop.allowedValues = av.map((v) => v.value);
             if (p.source_start_line !== null) prop.sourceStartLine = p.source_start_line;
             if (p.source_end_line !== null) prop.sourceEndLine = p.source_end_line;
+            if (p.source_shape !== null)
+              prop.sourceShape = JSON.parse(p.source_shape) as RawPropDefinition['sourceShape'];
             return prop;
           }),
           slots: (slotsByComponent.get(c.component_id) ?? []).map((s): RawSlotDefinition => {

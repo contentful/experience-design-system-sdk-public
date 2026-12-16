@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { buildPrompt } from '../../../src/agents/prompts/build-prompt.js';
 import { buildComponentsPreamble } from '../../../src/agents/prompts/preambles/build-components-preamble.js';
 import { parseToolCalls } from '../../../src/agents/parsers/parse-tool-calls.js';
+import { toPromptComponent } from '../../../src/agents/prompts/helpers/to-prompt-component.js';
+import type { RawComponentDefinition } from '../../../src/steps/extraction/src/types/component.js';
+import { withSourceShapes } from '../../../src/orchestrators/run-extract-and-compose-session/helpers/with-source-shapes.js';
+import {
+  getOrCreateSession,
+  loadRawComponents,
+  openPipelineDb,
+  storeRawComponents,
+} from '../../../src/persistence/src/session/repositories/db.js';
 
 const nestedComponent = JSON.stringify([
   {
@@ -46,5 +55,39 @@ describe('generation type guidance', () => {
     const parsed = parseToolCalls(examples.join('\n'));
     expect(parsed.warnings).toEqual([]);
     expect(parsed.calls).toHaveLength(2);
+  });
+});
+
+describe('source shapes in the generation prompt', () => {
+  it('saves the resolved shape of a named type with its prop and hands it to generation', () => {
+    const shape = { $type: 'record', $required: false, $fields: { url: { $type: 'string', $required: true } } };
+    const [component] = withSourceShapes([
+      {
+        name: 'PromoCard',
+        source: 'src/PromoCard.tsx',
+        framework: 'react',
+        props: [
+          { name: 'link', type: 'LabeledLink', required: false },
+          { name: 'title', type: 'string', required: true },
+        ],
+        slots: [],
+        sourceCandidates: [
+          { name: 'link', facts: { advisoryShape: shape } },
+          { name: 'title', facts: { advisoryShape: { $type: 'string', $required: true } } },
+        ],
+      } as unknown as RawComponentDefinition,
+    ]);
+    const db = openPipelineDb(':memory:');
+    try {
+      const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+      const { sourceCandidates: _candidates, ...withoutCandidates } = component!;
+      storeRawComponents(db, sessionId, [withoutCandidates]);
+      expect(toPromptComponent(loadRawComponents(db, sessionId)[0]!).props).toEqual([
+        { name: 'link', type: 'LabeledLink', required: false, sourceShape: shape },
+        { name: 'title', type: 'string', required: true },
+      ]);
+    } finally {
+      db.close();
+    }
   });
 });
