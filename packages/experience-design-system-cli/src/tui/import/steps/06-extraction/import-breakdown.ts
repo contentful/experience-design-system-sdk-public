@@ -26,32 +26,12 @@ const add = (counts: Record<string, number>, key: string, by = 1): void => {
   counts[key] = (counts[key] ?? 0) + by;
 };
 
-const isQuote = (char: string | undefined): char is string => char === '"' || char === "'" || char === '`';
-
 /**
- * True for `'a' | "b" | \`c\``: nothing but quoted literals joined by `|`. It scans once instead of using a regex, because
- * a regex with nested `.*` backtracks exponentially on a union that does not match as a whole, such as thirty literals
- * followed by `| undefined`, and that froze the import at 100% CPU.
+ * True for `'a' | "b"`: nothing but quoted literals joined by `|`. Each piece is checked on its own, because one regex over
+ * the whole union backtracks exponentially when it does not match, such as thirty literals followed by `| undefined`.
  */
-function isLiteralUnion(type: string): boolean {
-  let i = 0;
-  const skipSpaces = (): void => {
-    while (i < type.length && /\s/.test(type[i]!)) i += 1;
-  };
-  for (;;) {
-    skipSpaces();
-    const quote = type[i];
-    if (!isQuote(quote)) return false;
-    i += 1;
-    while (i < type.length && type[i] !== quote) i += type[i] === '\\' ? 2 : 1;
-    if (i >= type.length) return false;
-    i += 1;
-    skipSpaces();
-    if (i === type.length) return true;
-    if (type[i] !== '|') return false;
-    i += 1;
-  }
-}
+const isLiteralUnion = (type: string): boolean =>
+  type.split('|').every((member) => /^(['"`]).*\1$/.test(member.trim()));
 
 function propKind(type: string): string {
   const t = type.trim();

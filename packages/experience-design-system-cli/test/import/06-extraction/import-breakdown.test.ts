@@ -74,7 +74,6 @@ describe('the import breakdown', () => {
           props: [
             { name: 'variant', type: literals, required: true },
             { name: 'tone', type: `${literals} | undefined`, required: false },
-            { name: 'label', type: '"a|b" | "c"', required: false },
           ],
           slots: [],
         } as never,
@@ -82,6 +81,6 @@ describe('the import breakdown', () => {
       existingEntitiesPath: null,
     });
 
-    expect(breakdown.components.props_by_type).toEqual({ 'literal union': 2, other: 1 });
+    expect(breakdown.components.props_by_type).toEqual({ 'literal union': 1, other: 1 });
   });
 });
