@@ -359,7 +359,9 @@ function buildCompilerContexts(
 ): CompilerContextResult {
   const projectRoot = canonicalCompilerPath(options.projectRoot ?? commonDirectory(filePaths));
   const limits = DEFAULT_LIMITS;
-  const sourceInventory = discoverCompilerSourceInventory(projectRoot, filePaths, options);
+  const sourceInventory = profileImportSync('compiler.source-inventory', () =>
+    discoverCompilerSourceInventory(projectRoot, filePaths, options),
+  );
   const selectedFiles = new Set(filePaths.map(canonicalCompilerPath));
   const eligibleFiles = [...selectedFiles]
     .sort()
@@ -388,66 +390,72 @@ function buildCompilerContexts(
   const referenceDiagnostics: CompilerReferenceDiagnostic[] = [];
   const projectDiagnostics: CompilerProjectDiagnostic[] = [];
 
-  for (const rootPath of rootPaths) {
-    if (options.signal?.aborted) {
+  profileImportSync('compiler.config-selection', () => {
+    for (const rootPath of rootPaths) {
+      if (options.signal?.aborted) {
+        projectDiagnostics.push({
+          root: rootPath,
+          configPath: null,
+          configHash: null,
+          status: 'invalid',
+          options: {},
+          diagnostics: ['compiler-analysis-aborted'],
+        });
+        referenceDiagnostics.push({ root: rootPath, configPath: null, outcome: 'budget-exhausted' });
+        continue;
+      }
+      const readerDiagnosticStart = reader.diagnostics.length;
+      reader.selectedConfigPaths.clear();
+      const selection = selectCompilerConfiguration(rootPath, projectRoot, reader, existsSync, limits.maxConfigReads);
+      const selectedConfig = selection.config;
+      const { status, referenceOutcome } = selection;
+      const diagnostics = [...new Set([...selection.diagnostics, ...reader.diagnostics.slice(readerDiagnosticStart)])];
+
+      const key = selectedConfig?.path ?? `fallback:${projectRoot}`;
+      const group: NonNullable<ReturnType<typeof groups.get>> = groups.get(key) ?? {
+        config: selectedConfig,
+        status,
+        roots: [],
+        files: [],
+        diagnostics: [],
+        configSources: new Map(),
+      };
+      for (const path of reader.selectedConfigPaths) {
+        const content = reader.reads.get(path);
+        const textHash = reader.hashByPath.get(path);
+        if (content !== null && content !== undefined && textHash)
+          group.configSources.set(path, {
+            path,
+            content,
+            textHash,
+            configPath: selectedConfig?.path ?? null,
+            kind: 'config',
+          });
+      }
+      group.roots.push(rootPath);
+      group.files.push(rootPath);
+      group.diagnostics.push(...diagnostics);
+      if (status === 'invalid' || status === 'ambiguous') group.status = status;
+      groups.set(key, group);
+      referenceDiagnostics.push({
+        root: rootPath,
+        configPath: selectedConfig?.path ?? null,
+        outcome: referenceOutcome,
+      });
       projectDiagnostics.push({
         root: rootPath,
-        configPath: null,
-        configHash: null,
-        status: 'invalid',
-        options: {},
-        diagnostics: ['compiler-analysis-aborted'],
+        configPath: selectedConfig?.path ?? null,
+        configHash: selectedConfig
+          ? createHash('sha256')
+              .update(`${selectedConfig.text}\n${JSON.stringify(toPlainOptions(selectedConfig.parsed.options))}`)
+              .digest('hex')
+          : null,
+        status,
+        options: toPlainOptions(selectedConfig?.parsed.options ?? {}),
+        diagnostics,
       });
-      referenceDiagnostics.push({ root: rootPath, configPath: null, outcome: 'budget-exhausted' });
-      continue;
     }
-    const readerDiagnosticStart = reader.diagnostics.length;
-    reader.selectedConfigPaths.clear();
-    const selection = selectCompilerConfiguration(rootPath, projectRoot, reader, existsSync, limits.maxConfigReads);
-    const selectedConfig = selection.config;
-    const { status, referenceOutcome } = selection;
-    const diagnostics = [...new Set([...selection.diagnostics, ...reader.diagnostics.slice(readerDiagnosticStart)])];
-
-    const key = selectedConfig?.path ?? `fallback:${projectRoot}`;
-    const group: NonNullable<ReturnType<typeof groups.get>> = groups.get(key) ?? {
-      config: selectedConfig,
-      status,
-      roots: [],
-      files: [],
-      diagnostics: [],
-      configSources: new Map(),
-    };
-    for (const path of reader.selectedConfigPaths) {
-      const content = reader.reads.get(path);
-      const textHash = reader.hashByPath.get(path);
-      if (content !== null && content !== undefined && textHash)
-        group.configSources.set(path, {
-          path,
-          content,
-          textHash,
-          configPath: selectedConfig?.path ?? null,
-          kind: 'config',
-        });
-    }
-    group.roots.push(rootPath);
-    group.files.push(rootPath);
-    group.diagnostics.push(...diagnostics);
-    if (status === 'invalid' || status === 'ambiguous') group.status = status;
-    groups.set(key, group);
-    referenceDiagnostics.push({ root: rootPath, configPath: selectedConfig?.path ?? null, outcome: referenceOutcome });
-    projectDiagnostics.push({
-      root: rootPath,
-      configPath: selectedConfig?.path ?? null,
-      configHash: selectedConfig
-        ? createHash('sha256')
-            .update(`${selectedConfig.text}\n${JSON.stringify(toPlainOptions(selectedConfig.parsed.options))}`)
-            .digest('hex')
-        : null,
-      status,
-      options: toPlainOptions(selectedConfig?.parsed.options ?? {}),
-      diagnostics,
-    });
-  }
+  });
 
   for (const rootPath of eligibleFiles.slice(limits.maxRoots)) {
     projectDiagnostics.push({

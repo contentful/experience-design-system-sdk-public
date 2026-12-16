@@ -9,6 +9,7 @@ import {
   type MeasuredCapturedText,
 } from '../../../persistence/src/session/repositories/captured-file-lookup.js';
 import { SOURCE_UNIT_BYTES } from '../../../persistence/src/session/repositories/source-evidence-store/types.js';
+import { currentImportWorkTiming } from '../../../profiling/work-timing.js';
 import { ImportMemoryCapacityError } from '../../../memory/evidence-memory-errors.js';
 import { assertRecordedCaptureActive, type RecordedCaptureResult } from './capture-records.js';
 
@@ -39,6 +40,8 @@ export function createRecordedExtractionBindings(
     fileCount: hashes.fileCount,
     bindLocation(location) {
       assertActive();
+      const work = currentImportWorkTiming();
+      work?.count('lookupCount');
       const path = location.canonicalPath ? hashes.canonicalObservedPath(location.canonicalPath) : undefined;
       const admittedHash = path ? hashes.firstCapturedHash(path) : undefined;
       const file = admittedHash === undefined ? undefined : recorded.evidence.firstFileByCanonicalPath(path!);
@@ -50,7 +53,8 @@ export function createRecordedExtractionBindings(
         if (captured?.kind !== 'full') throw new Error('Expected full recorded capture text');
         const key = JSON.stringify([path, captured.text.textId, captured.text.textHash]);
         let text = measured.get(key);
-        if (!text) {
+        if (text) work?.count('recordCacheHits');
+        else {
           if (captured.text.utf8Bytes > maximumFileBytes)
             throw new ImportMemoryCapacityError(
               'measurement-limit',
@@ -62,6 +66,8 @@ export function createRecordedExtractionBindings(
           try {
             const content = lease.readAll(maximumFileBytes);
             text = { length: content.length, starts: indexLines(content) };
+            work?.count('readCalls');
+            work?.count('readBytes', captured.text.utf8Bytes);
           } finally {
             lease.close();
           }
