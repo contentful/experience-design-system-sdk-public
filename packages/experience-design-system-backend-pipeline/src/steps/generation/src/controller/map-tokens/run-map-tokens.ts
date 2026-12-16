@@ -191,7 +191,7 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     const stepId = createStep(db, sessionId, 'map tokens', { agent, model: request.model ?? '' });
     const prompt = await buildMapPrompt();
     const invoker = createLocalCliAgentInvoker();
-    const result = await invoker.invoke({ agent, model: request.model, prompt, timeoutMs });
+    const result = await invoker.invoke({ agent, model: request.model, prompt, timeoutMs, purpose: 'map tokens' });
 
     if (result.timedOut || result.exitCode !== 0) {
       const error = result.timedOut ? `timed out after ${timeoutMs / 60000} minutes` : describeAgentFailure(result);

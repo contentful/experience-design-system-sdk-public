@@ -241,9 +241,11 @@ export async function runOneGenerateComponent(
     onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
     const call = async (options: Omit<InvokeAgentOptions, 'onOutput'>) =>
       (await invokeAgentWithOutput(invoker, options, verbose)).result;
+    const purpose = attempt > 1 ? `generate ${component.name} (attempt ${attempt})` : `generate ${component.name}`;
     const callOptions = {
       agent,
       model,
+      purpose,
       timeoutMs: DEFAULT_TIMEOUT_MS,
       tools: GENERATION_TOOLS,
       strictMcpConfig: true,
@@ -257,13 +259,18 @@ export async function runOneGenerateComponent(
       contextProbe ??= await probeAgentContext(invoker, {
         agent,
         model,
+        purpose: `context probe for ${component.name}`,
         tools: GENERATION_TOOLS,
         strictMcpConfig: true,
         env: GENERATION_ENV,
         ...(readableDirectories ? { readableDirectories } : {}),
       });
       if (result.conversation) {
-        result = await compactAndContinue(call, { ...callOptions, conversation: result.conversation });
+        result = await compactAndContinue(call, {
+          ...callOptions,
+          conversation: result.conversation,
+          subject: component.name,
+        });
         attempts.push(summarizeAttempt(attempt, result));
       }
     }

@@ -18,7 +18,7 @@ export function agentDispatchLines(dispatches: readonly AgentDispatchContext[]):
     `Agent dispatches: ${dispatches.length}`,
     ...dispatches.map((dispatch, index) => {
       const parts = [
-        `${index + 1}. ${dispatch.agent}`,
+        `${index + 1}. ${dispatch.purpose ? `${dispatch.purpose} · ` : ''}${dispatch.agent}`,
         ...(dispatch.model ? [dispatch.model] : []),
         ...contextParts(dispatch),
         ...(dispatch.turns !== undefined ? [`${dispatch.turns} ${dispatch.turns === 1 ? 'turn' : 'turns'}`] : []),

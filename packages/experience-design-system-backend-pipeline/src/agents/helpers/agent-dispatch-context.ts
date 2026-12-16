@@ -2,6 +2,7 @@ import type { AgentName } from '../types/agent-name.js';
 import type { AgentRunResult } from '../types/agent-run.js';
 
 export interface AgentDispatchContext {
+  purpose?: string;
   agent: AgentName;
   model?: string;
   exit_code: number;
@@ -29,11 +30,13 @@ export function readAgentDispatchContext(
   agent: AgentName,
   requestedModel: string | undefined,
   result: AgentRunResult,
+  purpose?: string,
 ): AgentDispatchContext {
   const { trace } = result;
   const inputTokens = trace?.requests.map((request) => request.input_tokens) ?? [];
   const model = trace?.model ?? requestedModel;
   return {
+    ...(purpose ? { purpose } : {}),
     agent,
     ...(model ? { model } : {}),
     exit_code: result.exitCode,

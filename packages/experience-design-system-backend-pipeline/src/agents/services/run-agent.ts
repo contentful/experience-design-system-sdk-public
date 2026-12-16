@@ -40,6 +40,7 @@ export interface RunAgentOptions {
   tools?: readonly string[];
   strictMcpConfig?: boolean;
   env?: Readonly<Record<string, string>>;
+  purpose?: string;
 }
 
 export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult> {
@@ -150,7 +151,7 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
       });
     const measured: AgentRunResult = { ...decoded, measurements: runtime.finish() };
     onDebugEvent?.('run.measurements', { ...measured.measurements, nativeUsage: measured.nativeUsage });
-    reportAgentDispatch(readAgentDispatchContext(agent, model, measured));
+    reportAgentDispatch(readAgentDispatchContext(agent, model, measured, options.purpose));
     return measured;
   } catch (error) {
     profileStatus = signal?.aborted ? 'cancelled' : 'error';

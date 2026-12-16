@@ -195,6 +195,12 @@ describe('generation agent preflight', () => {
       '/compact',
       CONTINUE_PROMPT,
     ]);
+    expect(invoke.mock.calls.map(([options]) => options.purpose)).toEqual([
+      'generate Card',
+      'context probe for Card',
+      'compact Card',
+      'continue Card after compact',
+    ]);
     const isolated = {
       tools: ['Read', 'Grep', 'Glob'],
       strictMcpConfig: true,
@@ -219,6 +225,10 @@ describe('generation agent preflight', () => {
     const result = await run();
 
     expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke.mock.calls.map(([options]) => options.purpose)).toEqual([
+      'generate Card',
+      'generate Card (attempt 2)',
+    ]);
     expect(invoke.mock.calls[1]![0].prompt).toContain('Generation preflight');
     expect(invoke.mock.calls[1]![0].prompt).toContain('$token.kind');
     expect(invoke.mock.calls[1]![0].prompt).toContain('Token kind requires token representation');

@@ -104,6 +104,25 @@ describe('agent dispatch context', () => {
     expect(dispatches[0]!.duration_ms).toBeGreaterThanOrEqual(0);
   });
 
+  it('labels a dispatch with the purpose its caller gave', async () => {
+    await runAgent({
+      agent: 'claude',
+      prompt: 'p',
+      timeoutMs: 20_000,
+      preserveConversation: true,
+      purpose: 'selection',
+    });
+
+    expect(dispatches[0]).toMatchObject({ purpose: 'selection' });
+  });
+
+  it('leaves the purpose out when the caller gave none', async () => {
+    await runAgent({ agent: 'claude', prompt: 'p', timeoutMs: 20_000, preserveConversation: true });
+
+    expect(dispatches).toHaveLength(1);
+    expect(dispatches[0]).not.toHaveProperty('purpose');
+  });
+
   it('keeps prompts, tool output and answers out of the report', async () => {
     await runAgent({ agent: 'claude', prompt: 'private prompt', timeoutMs: 20_000, preserveConversation: true });
 

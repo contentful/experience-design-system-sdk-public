@@ -103,6 +103,17 @@ describe('agent dispatches in the debug log', () => {
     });
   });
 
+  it('starts a dispatch line with its purpose', async () => {
+    const store = await load();
+    store.startDebugRun({ flow: 'import/extraction', step: '06-extraction', menuOption: 'Extraction' });
+    dispatchListener.current!({ ...claudeDispatch, purpose: 'token definitions' });
+    await store.finishDebugRun({ summary: ['Selected 0'], outputs: {}, status: 'success', exitMethod: 'saved' });
+
+    expect(await readLog(store, '06-extraction')).toContain(
+      '  - 1. token definitions · claude · claude-sonnet-5-5 · 3 requests',
+    );
+  });
+
   it('says so when the agent does not report its context size', async () => {
     const store = await load();
     store.startDebugRun({ flow: 'import/extraction', step: '06-extraction', menuOption: 'Extraction' });

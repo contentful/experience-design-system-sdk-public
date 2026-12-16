@@ -20,7 +20,7 @@ export async function runSelectionService(options: RunSelectionServiceOptions): 
     ...(options.promptText !== undefined ? { skillContentOverride: options.promptText } : {}),
   });
 
-  const agentRun = await invoker.invoke({ agent, model, prompt, timeoutMs: DEFAULT_TIMEOUT_MS });
+  const agentRun = await invoker.invoke({ agent, model, prompt, timeoutMs: DEFAULT_TIMEOUT_MS, purpose: 'selection' });
   if (agentRun.timedOut) throw new Error('selection agent timed out');
   if (agentRun.exitCode !== 0) throw new Error(`selection agent exited with code ${agentRun.exitCode}`);
 
