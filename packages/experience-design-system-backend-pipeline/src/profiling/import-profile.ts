@@ -78,6 +78,13 @@ export const importWorkMetrics = [
   'hashedBytes',
   'hashUpdates',
   'encodedValues',
+  'propCount',
+  'sourceTypeTextMs',
+  'sourceLocationMs',
+  'sourceGraphMs',
+  'sourceDomainMs',
+  'graphNodes',
+  'locationCount',
 ] as const;
 export type ImportWorkMetric = (typeof importWorkMetrics)[number];
 export type ImportWorkMeasurements = Partial<Record<ImportWorkMetric, number>>;

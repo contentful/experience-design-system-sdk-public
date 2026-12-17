@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import type { Node } from 'ts-morph';
+import type { Node, SourceFile } from 'ts-morph';
 import type { SourceFactLocation } from './types.js';
 
 export function sourceTextLocation(
@@ -17,12 +17,36 @@ export function sourceTextLocation(
   };
 }
 
+const textHashes = new WeakMap<object, string>();
+const lineRanges = new WeakMap<object, { startLine: number; endLine: number }>();
+
+export function sourceFileTextHash(sourceFile: SourceFile): string {
+  let hash = textHashes.get(sourceFile.compilerNode);
+  if (!hash) {
+    hash = createHash('sha256').update(sourceFile.getFullText()).digest('hex');
+    textHashes.set(sourceFile.compilerNode, hash);
+  }
+  return hash;
+}
+
+export function nodeLineRange(node: Node): { startLine: number; endLine: number } {
+  let range = lineRanges.get(node.compilerNode);
+  if (!range) {
+    range = { startLine: node.getStartLineNumber(), endLine: node.getEndLineNumber() };
+    lineRanges.set(node.compilerNode, range);
+  }
+  return range;
+}
+
 export function sourceLocation(declaration: Node): SourceFactLocation {
   const sourceFile = declaration.getSourceFile();
-  return sourceTextLocation(sourceFile.getFilePath(), sourceFile.getFullText(), {
-    startLine: declaration.getStartLineNumber(),
-    endLine: declaration.getEndLineNumber(),
+  return {
+    fileId: null,
+    canonicalPath: resolve(sourceFile.getFilePath()),
+    textHash: sourceFileTextHash(sourceFile),
+    ...nodeLineRange(declaration),
     startOffset: declaration.getStart(),
     endOffset: declaration.getEnd(),
-  });
+    binding: 'unverified',
+  };
 }
