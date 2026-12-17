@@ -28,6 +28,13 @@ const positivePage = (request: { limit?: number }): void => {
   if (!request.limit) throw new Error('Page size must be positive');
 };
 
+const sourceInputName = { type: 'string', nonEmpty: 'Expected exact source input name' } as const;
+const includeStories = { type: 'boolean', default: false } as const;
+const storyPage = (request: { includeStories?: boolean; limit?: number }): void => {
+  if (request.includeStories !== true) throw new Error('Story evidence requires includeStories true');
+  positivePage(request);
+};
+
 export const EVIDENCE_OPERATIONS: { [K in EvidenceReadOperation['op']]: EvidenceOperationSpec<K> } = {
   component: {
     params: { pointer },
@@ -83,10 +90,51 @@ export const EVIDENCE_OPERATIONS: { [K in EvidenceReadOperation['op']]: Evidence
     run: (reader, request) => reader.source(request.pointer, request.start, request.end, request.offset),
   },
   candidates: {
-    params: { pointer, name: { type: 'string', nonEmpty: 'Expected exact source input name' } },
+    params: { pointer, name: sourceInputName },
     argv: ['pointer', 'name'],
     doc: 'derive canonical representation alternatives for one source input on demand.',
     run: (reader, request) => reader.candidates(request.pointer, request.name),
+  },
+  component_usages: {
+    params: { pointer, ...page },
+    argv: ['pointer', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'page captured usage locations of one component; each entry has an evidenceOrdinal for read_location.',
+    run: (reader, request) => reader.componentUsages(request.pointer, request.offset, request.limit),
+  },
+  component_stories: {
+    params: { pointer, includeStories, ...page },
+    argv: ['pointer', 'includeStories', 'offset', 'limit'],
+    check: storyPage,
+    doc: 'page story declarations and story usages of one component; requires includeStories true.',
+    run: (reader, request) => reader.componentStories(request.pointer, request.offset, request.limit),
+  },
+  component_files: {
+    params: { pointer, ...page },
+    argv: ['pointer', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'page captured files that reference one component.',
+    run: (reader, request) => reader.componentFiles(request.pointer, request.offset, request.limit),
+  },
+  read_location: {
+    params: { ordinal: { type: 'integer' } },
+    argv: ['ordinal'],
+    doc: 'resolve one evidenceOrdinal to path, lines and a bounded source snippet.',
+    run: (reader, request) => reader.readLocation(request.ordinal),
+  },
+  prop_evidence: {
+    params: { pointer, name: sourceInputName, includeStories, ...page },
+    argv: ['pointer', 'name', 'includeStories', 'offset', 'limit'],
+    check: storyPage,
+    doc: 'page story args and story usage values for one input of one component; requires includeStories true.',
+    run: (reader, request) => reader.propEvidence(request.pointer, request.name, request.offset, request.limit),
+  },
+  find_symbol: {
+    params: { name: { type: 'string', nonEmpty: 'Expected symbol name' }, ...page },
+    argv: ['name', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'page components declared or referenced under one exact name, with their role and captured file.',
+    run: (reader, request) => reader.findSymbol(request.name, request.offset, request.limit),
   },
 };
 
@@ -143,7 +191,8 @@ export function parseEvidenceReadArguments(operation: string | undefined, values
   const spec = specFor(operation);
   if (values.length > (spec ? spec.argv.length : 3))
     throw new Error('Unexpected trailing arguments; use one operation or explicit batch');
-  const request: Record<string, unknown> = { op: operation, pointer: values[0] ?? '' };
+  const request: Record<string, unknown> = { op: operation };
+  if (!spec || 'pointer' in spec.params) request.pointer = '';
   spec?.argv.forEach((key, index) => {
     const value = values[index];
     const type = (spec.params[key] as EvidenceParameter).type;

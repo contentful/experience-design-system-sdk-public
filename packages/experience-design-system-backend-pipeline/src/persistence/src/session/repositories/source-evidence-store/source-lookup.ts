@@ -25,7 +25,7 @@ import { StagedTextDigest } from './staged-text.js';
 import { SOURCE_UNIT_BYTES } from './types.js';
 import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
 
-export const SOURCE_LOOKUP_VERSION = 4;
+export const SOURCE_LOOKUP_VERSION = 5;
 const MIGRATION_LOCK_FILE = '.lookup-migration.sqlite';
 export const lookupKey = (value: string): string => JSON.stringify(value);
 export const lookupString = (value: unknown): string => JSON.parse(String(value)) as string;
@@ -417,7 +417,7 @@ function writeMetadata(
         insertEvidence.run(
           ordinal++,
           'usage',
-          null,
+          lookupKey(index.componentDeclarationId),
           reference.location.canonicalPath ? lookupKey(reference.location.canonicalPath) : null,
           JSON.stringify(reference.location),
         );

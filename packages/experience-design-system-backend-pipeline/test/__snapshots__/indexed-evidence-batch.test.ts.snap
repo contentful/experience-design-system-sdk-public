@@ -345,7 +345,7 @@ six",
       "error": "Expected exact source input name",
     },
     {
-      "error": "Expected component, read, exact, list, catalog, inputs, source or candidates",
+      "error": "Expected component, read, exact, list, catalog, inputs, source, candidates, component_usages, component_stories, component_files, read_location, prop_evidence or find_symbol",
     },
     {
       "error": "Unexpected trailing arguments; use one operation or explicit batch",
@@ -1166,7 +1166,7 @@ six",
       "error": "Expected evidence pointer string",
     },
     {
-      "error": "Expected component, read, exact, list, catalog, inputs, source or candidates",
+      "error": "Expected component, read, exact, list, catalog, inputs, source, candidates, component_usages, component_stories, component_files, read_location, prop_evidence or find_symbol",
     },
     {
       "error": "Expected nonnegative integer",

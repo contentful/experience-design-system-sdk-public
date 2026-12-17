@@ -413,29 +413,29 @@ export class CapturedSourceReader {
       nextOffset: offset + entries.length < total ? offset + entries.length : null,
     });
   }
-  ownerEvidence(
-    componentId: string,
-    offset = 0,
-    limit = 20,
-    options: { includeStories?: boolean } = {},
-  ): CapturedPage<{ evidenceKind: string } & Record<string, unknown>> {
+  private pageRows<T>(
+    from: string,
+    bindings: Array<string | number>,
+    select: string,
+    offset: number,
+    limit: number,
+    map: (row: Record<string, unknown>) => T,
+  ): CapturedPage<T> {
     this.assertCurrent();
     limits(offset, limit);
-    const kinds = JSON.stringify(options.includeStories ? ['story'] : []);
-    const where = 'FROM evidence WHERE kind IN (SELECT value FROM json_each(?)) AND owner=?';
-    const total = Number(this.lookupStatement(`SELECT count(*) AS n ${where}`).get(kinds, lookupKey(componentId))!.n);
-    const entries: Array<{ evidenceKind: string } & Record<string, unknown>> = [];
+    const total = Number(this.lookupStatement(`SELECT count(*) AS n ${from}`).get(...bindings)!.n);
+    const entries: T[] = [];
     let bytes = 0;
-    for (const row of this.lookupStatement(
-      `SELECT kind,payload_json ${where} ORDER BY ordinal LIMIT ? OFFSET ?`,
-    ).iterate(kinds, lookupKey(componentId), limit, offset)) {
-      const size = Buffer.byteLength(String(row.payload_json));
+    for (const row of this.lookupStatement(`SELECT ${select} ${from} ORDER BY ordinal LIMIT ? OFFSET ?`).iterate(
+      ...bindings,
+      limit,
+      offset,
+    )) {
+      const entry = map(row);
+      const size = Buffer.byteLength(JSON.stringify(entry));
       if (bytes + size > SOURCE_PAGE_BYTES - 4096 && entries.length > 0) break;
       if (size > SOURCE_PAGE_BYTES - 4096) throw new Error('Captured evidence row exceeds page budget');
-      entries.push({
-        ...(JSON.parse(String(row.payload_json)) as Record<string, unknown>),
-        evidenceKind: String(row.kind),
-      });
+      entries.push(entry);
       bytes += size;
     }
     return this.currentResult({
@@ -444,6 +444,67 @@ export class CapturedSourceReader {
       total,
       nextOffset: offset + entries.length < total ? offset + entries.length : null,
     });
+  }
+  private static evidenceEntry(
+    row: Record<string, unknown>,
+  ): { evidenceKind: string; evidenceOrdinal: number } & Record<string, unknown> {
+    return {
+      ...(JSON.parse(String(row.payload_json)) as Record<string, unknown>),
+      evidenceKind: String(row.kind),
+      evidenceOrdinal: Number(row.ordinal),
+    };
+  }
+  ownerEvidence(
+    owner: string,
+    offset = 0,
+    limit = 20,
+    options: { includeStories?: boolean; includeUsages?: boolean } = {},
+  ): CapturedPage<{ evidenceKind: string; evidenceOrdinal: number } & Record<string, unknown>> {
+    const kinds = JSON.stringify([
+      ...(options.includeUsages ? ['usage'] : []),
+      ...(options.includeStories ? ['story'] : []),
+    ]);
+    return this.pageRows(
+      'FROM evidence WHERE kind IN (SELECT value FROM json_each(?)) AND owner=?',
+      [kinds, lookupKey(owner)],
+      'ordinal,kind,payload_json',
+      offset,
+      limit,
+      CapturedSourceReader.evidenceEntry,
+    );
+  }
+  storyPropEvidence(componentId: string, name: string, offset = 0, limit = 20) {
+    return this.pageRows(
+      "FROM evidence WHERE kind='story' AND owner=? AND (json_type(payload_json,'$.props.'||?) IS NOT NULL OR json_type(payload_json,'$.args.'||?) IS NOT NULL)",
+      [lookupKey(componentId), lookupKey(name), lookupKey(name)],
+      'ordinal,kind,payload_json',
+      offset,
+      limit,
+      CapturedSourceReader.evidenceEntry,
+    );
+  }
+  evidenceAt(ordinal: number) {
+    this.assertCurrent();
+    const row = this.lookupStatement(
+      'SELECT e.kind AS evidence_kind,e.location_ref,e.payload_json,f.* FROM evidence e LEFT JOIN files f ON f.ordinal=e.file_ref WHERE e.ordinal=?',
+    ).get(ordinal);
+    if (!row) throw new Error('Unknown evidence ordinal');
+    return this.currentResult({
+      kind: String(row.evidence_kind),
+      payload: JSON.parse(String(row.payload_json)) as Record<string, unknown>,
+      locationRef: row.location_ref === null ? undefined : { ref: String(row.location_ref) },
+      file: row.ordinal === null ? undefined : this.lookup.file(row),
+    });
+  }
+  findSymbol(name: string, offset = 0, limit = 20) {
+    return this.pageRows(
+      'FROM owners o JOIN files f ON f.ordinal=o.file_ordinal WHERE o.name=?',
+      [lookupKey(name)],
+      'o.owner,o.role,f.*',
+      offset,
+      limit,
+      (row) => ({ componentId: lookupString(row.owner), role: lookupString(row.role), file: this.lookup.file(row) }),
+    );
   }
   section(value: EvidenceValue, offset = 0, limit = 20) {
     this.assertCurrent();
