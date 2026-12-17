@@ -208,7 +208,7 @@ it('replays exact paired field claims and rejects fabricated comparisons without
   const opened = openCapturedSource(db, sessionId, descriptor.handle);
   if (opened.readiness !== 'ready') throw new Error(opened.reason);
   const source = new GenerationCapturedSource(opened.authority),
-    disk = createGenerationHashBindings(opened.authority, { storageDirectory: directory });
+    disk = createGenerationHashBindings(opened.authority);
   const lookup = (canonicalPath: string | null) => source.replayFile(canonicalPath, 8 * 1024 * 1024);
   try {
     writeFileSync(path, 'example live edit');

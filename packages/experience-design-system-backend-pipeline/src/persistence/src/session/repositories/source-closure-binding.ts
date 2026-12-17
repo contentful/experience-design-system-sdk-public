@@ -54,7 +54,7 @@ export function createCapturedClosureSource(
     sessionId: authority.handle.sessionId,
     extractionStepId: authority.handle.extractionStepId,
   });
-  const indexes = createGenerationHashBindings(authority, { storageDirectory: options.storageDirectory, signal });
+  const indexes = createGenerationHashBindings(authority, { signal });
   let closed = false;
   const source: CapturedClosureSource = Object.freeze({
     readiness: 'ready',

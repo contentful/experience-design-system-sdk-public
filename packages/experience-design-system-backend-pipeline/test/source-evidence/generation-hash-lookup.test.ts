@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -172,34 +172,29 @@ it.each(['exact', 'changed', null])(
 );
 
 it.each([130, 1300])(
-  'consumes all %i authenticated metadata entries in bounded pages and removes its disk cache',
+  'consumes all %i authenticated metadata entries in bounded pages without a disk cache',
   (count) => {
-    const directory = root(),
-      source = authority(
-        Array.from({ length: count }, (_, index) => ({
-          canonicalPath: `/example/file-${index}.ts`,
-          textHash: String(index),
-        })),
-      );
-    const disk = open(source, { storageDirectory: directory });
+    const source = authority(
+      Array.from({ length: count }, (_, index) => ({
+        canonicalPath: `/example/file-${index}.ts`,
+        textHash: String(index),
+      })),
+    );
+    const disk = open(source);
     expect(disk.fileCount).toBe(count);
     expect(disk.candidate.captured.get(`/example/file-${count - 1}.ts`)).toBe(String(count - 1));
     expect(source.pageFiles.mock.calls.every((call) => call[1] === 20)).toBe(true);
     expect(source.pageFiles.mock.calls).toHaveLength(Math.ceil(count / 20));
-    expect(readdirSync(directory)).toHaveLength(1);
     disk.close();
     disk.close();
-    expect(readdirSync(directory)).toEqual([]);
     expect(() => disk.candidate.captured.get('/example/file-0.ts')).toThrow(/closed/i);
   },
 );
 
 it('rejects incomplete metadata inventory or changed authority and cleans construction failures', () => {
-  const directory = root(),
-    source = authority([{ canonicalPath: '/example/component.ts', textHash: 'exact' }]);
+  const source = authority([{ canonicalPath: '/example/component.ts', textHash: 'exact' }]);
   source.pageFiles.mockImplementation(() => ({ entries: [], offset: 0, total: 1, nextOffset: null }));
-  expect(() => createGenerationHashBindings(source, { storageDirectory: directory })).toThrow(/incomplete/i);
-  expect(readdirSync(directory)).toEqual([]);
+  expect(() => createGenerationHashBindings(source)).toThrow(/incomplete/i);
   const valid = authority([{ canonicalPath: '/example/component.ts', textHash: 'exact' }]),
     disk = open(valid);
   valid.handle.rootRecordId = 'changed';
