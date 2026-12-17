@@ -116,6 +116,10 @@ export const importWorkMetrics = [
   'configOptionsMs',
   'configSourceMs',
   'rootCount',
+  'writeScanMs',
+  'witnessMs',
+  'evaluateMs',
+  'bindMs',
 ] as const;
 export type ImportWorkMetric = (typeof importWorkMetrics)[number];
 export type ImportWorkMeasurements = Partial<Record<ImportWorkMetric, number>>;
