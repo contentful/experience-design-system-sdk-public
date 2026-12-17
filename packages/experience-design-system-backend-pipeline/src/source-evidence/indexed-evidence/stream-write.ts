@@ -301,7 +301,7 @@ export class StreamingEvidenceWriter {
             fields !== 1 ||
             typeof value.ref !== 'string' ||
             !/^[a-f0-9]{64}$/.test(value.ref) ||
-            (!this.index.get(value.ref) && !this.external?.accepts(value.ref))
+            (!this.index.has(value.ref) && !this.external?.accepts(value.ref))
           )
             throw new Error('Unknown encoded evidence reference');
         } else if (value !== null && !['string', 'boolean', 'number'].includes(typeof value)) {
@@ -341,7 +341,14 @@ export class StreamingEvidenceWriter {
   ): EvidenceValue {
     const start = this.bytes;
     const hash = createHash('sha256');
-    const emit = (part: string) => this.append(part, hash);
+    let batch = '';
+    const emit = (part: string) => {
+      batch += part;
+      if (batch.length >= 32768) {
+        this.append(batch, hash);
+        batch = '';
+      }
+    };
     emit(`{"kind":"${kind}","entries":${kind === 'object' ? '{' : '['}`);
     let ordinal = 0;
     for (const row of entries) {
@@ -353,9 +360,10 @@ export class StreamingEvidenceWriter {
       emit(String(row.value));
     }
     emit(kind === 'object' ? '}}' : ']}');
+    this.append(batch, hash);
     const id = this.measure('recordHashMs', () => hash.digest('hex'));
     const length = this.bytes - start;
-    if (this.measure('indexLookupMs', () => this.index.get(id))) {
+    if (this.measure('indexLookupMs', () => this.index.has(id))) {
       this.work?.count('duplicateRecords');
       if (length <= this.pendingOutput) this.pendingOutput -= length;
       else {
