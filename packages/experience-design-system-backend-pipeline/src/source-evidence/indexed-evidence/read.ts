@@ -20,6 +20,7 @@ import { readPromptCatalog } from './prompt-catalog.js';
 import {
   dispatchEvidenceReadBatch,
   dispatchEvidenceReadOperation,
+  parseEvidenceReadArguments,
   validateEvidenceReadBatch,
   validateEvidenceReadOperation,
 } from './operations.js';
@@ -614,30 +615,13 @@ export function runEvidenceReader(
   args: readonly string[],
   readInput: () => string = () => readFileSync(0, 'utf8'),
 ): unknown {
-  const [directory, operation, pointer = '', first, second] = args;
+  const [directory, operation, ...values] = args;
   if (!directory) throw new Error('Missing immutable evidence directory');
   if (operation === 'batch') {
     if (args.length !== 2) throw new Error('Unexpected trailing arguments; batch takes one JSON envelope on stdin');
     return readEvidenceBatch(directory, JSON.parse(readInput()) as unknown);
   }
-  const maximum = ['component', 'exact'].includes(operation ?? '')
-    ? 3
-    : ['read', 'candidates'].includes(operation ?? '')
-      ? 4
-      : 5;
-  if (args.length > maximum) throw new Error('Unexpected trailing arguments; use one operation or explicit batch');
-  const number = (value: string | undefined): number | undefined => (value === undefined ? undefined : Number(value));
-  const named =
-    operation === 'read'
-      ? { depth: number(first) }
-      : operation === 'list' || operation === 'inputs' || operation === 'catalog'
-        ? { offset: number(first), limit: number(second) }
-        : operation === 'source'
-          ? { start: number(first), end: number(second) }
-          : operation === 'candidates'
-            ? { name: first }
-            : {};
-  const request = validateEvidenceReadOperation({ op: operation, pointer, ...named });
+  const request = validateEvidenceReadOperation(parseEvidenceReadArguments(operation, values));
   const reader = new IndexedEvidenceReader(directory);
   try {
     return dispatchEvidenceReadOperation(reader, request);

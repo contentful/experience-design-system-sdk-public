@@ -444,3 +444,76 @@ describe('reader command boundary', () => {
     expect(batchApi.runEvidenceReader([directory, 'exact', `@${id}`])).toEqual([1, 2, 3]);
   });
 });
+
+describe('reader operation identity', () => {
+  const capture = (action: () => unknown) => {
+    try {
+      return { ok: action() };
+    } catch (error) {
+      return { error: (error as Error).message };
+    }
+  };
+  const argv = [
+    ['component', '/components/0'],
+    ['component'],
+    ['read', '/components/0'],
+    ['read', '/components/0', '2'],
+    ['read', '', 'x'],
+    ['exact', '/items'],
+    ['list', '/items'],
+    ['list', '/items', '1', '1'],
+    ['list', '/items', '0', '0'],
+    ['catalog', '/components', '0', '1'],
+    ['inputs', '/components/0', '1'],
+    ['source', '/sourceInput/files/0', '1', '7'],
+    ['source', '/sourceInput/files/0', '2'],
+    ['source', '/sourceInput/files/0', '3', '1'],
+    ['candidates', '/components/0', 'label'],
+    ['candidates', '/components/0'],
+    ['unknown', '', '1', '2'],
+    ['unknown', '', '1', '2', '3'],
+    ['component', '', 'extra'],
+  ];
+  const requests = [
+    { op: 'component', pointer: '/components/0' },
+    { op: 'read', pointer: '/components/0' },
+    { op: 'read', pointer: '/components/0', depth: 2 },
+    { op: 'exact', pointer: '/components/0/sourceCandidates/0' },
+    { op: 'list', pointer: '/text', offset: 1 },
+    { op: 'catalog', pointer: '/components' },
+    { op: 'inputs', pointer: '/components/0', limit: 1 },
+    { op: 'source', pointer: '/sourceInput/files/0', start: 1, end: 7, offset: 3 },
+    { op: 'source', pointer: '/sourceInput/files/0', start: 0, end: 7 },
+    { op: 'source', pointer: '/sourceInput/files/0', start: 1 },
+    { op: 'candidates', pointer: '/components/0', name: 'count' },
+    { op: 'candidates', pointer: '/components/0', name: 1 },
+    { op: 'list', pointer: '', limit: 0, extra: 1 },
+    { op: 'list', extra: 1 },
+    { op: 'unknown' },
+    { op: 'unknown', pointer: '' },
+    { op: 'read', pointer: '', depth: -1 },
+    { op: 'inputs', pointer: '', offset: 0.5 },
+    null,
+  ];
+  it('keeps argv, single and batch outputs and errors unchanged', () => {
+    const { directory } = fixture();
+    expect({
+      argv: argv.map((args) => capture(() => batchApi.runEvidenceReader([directory, ...args]))),
+      single: requests.map((request) =>
+        capture(() =>
+          batchApi.runEvidenceReader([directory, 'batch'], () =>
+            JSON.stringify({ operations: [{ id: 'x', ...(request ?? {}) }] }),
+          ),
+        ),
+      ),
+      batch: capture(() =>
+        batchApi.readEvidenceBatch(directory, {
+          operations: requests
+            .slice(0, 8)
+            .concat(requests.slice(10, 11))
+            .map((request, index) => ({ id: String(index), ...request })),
+        }),
+      ),
+    }).toMatchSnapshot();
+  });
+});

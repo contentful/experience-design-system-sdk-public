@@ -1,0 +1,1182 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`reader operation identity > keeps argv, single and batch outputs and errors unchanged 1`] = `
+{
+  "argv": [
+    {
+      "ok": {
+        "componentFacts": {
+          "status": "withheld-or-unavailable",
+        },
+        "definitionStatus": "indexed",
+        "definitions": [
+          {
+            "file": {
+              "componentRefs": [
+                {
+                  "componentId": "surface",
+                  "roles": [
+                    "definition",
+                  ],
+                },
+              ],
+              "coverage": "partial",
+              "fileId": "surface-file",
+              "partial": true,
+              "path": "/example/Surface.tsx",
+              "ranges": [
+                {
+                  "endLine": 2,
+                  "startLine": 1,
+                  "text": "one
+two",
+                },
+                {
+                  "endLine": 6,
+                  "startLine": 5,
+                  "text": "five
+six",
+                },
+              ],
+            },
+            "pointer": "/sourceInput/files/0",
+          },
+        ],
+        "identity": {
+          "componentId": "surface",
+          "name": "Surface",
+          "source": "/example/Surface.tsx",
+        },
+        "props": [
+          {
+            "name": "label",
+            "type": "string",
+          },
+        ],
+        "slots": [],
+        "sourceInputs": {
+          "count": 2,
+          "evidenceId": "@7ac6deb256a73a5bd02e1cc65c48a33353d70b3d3b1dbcc221f9bf7bee852a0f",
+          "kind": "array",
+          "unread": true,
+        },
+      },
+    },
+    {
+      "ok": {
+        "componentFacts": {
+          "status": "withheld-or-unavailable",
+        },
+        "definitionStatus": "not-captured",
+        "definitions": [],
+        "identity": {
+          "componentId": undefined,
+          "name": undefined,
+          "source": undefined,
+        },
+        "props": undefined,
+        "slots": undefined,
+        "sourceInputs": {
+          "status": "withheld-or-unavailable",
+        },
+      },
+    },
+    {
+      "ok": {
+        "component_id": "surface",
+        "name": "Surface",
+        "props": {
+          "count": 1,
+          "evidenceId": "@8814d961d6d5ad511f4504df1a3faf030e3a5f17c1a2b396bea5bf4bf4e40979",
+          "kind": "array",
+          "unread": true,
+        },
+        "slots": {
+          "count": 0,
+          "evidenceId": "@ce0e20da987b79764523111f89dc88adb85b38eab3713be46492861dfb16813b",
+          "kind": "array",
+          "unread": true,
+        },
+        "source": "/example/Surface.tsx",
+        "sourceCandidates": {
+          "count": 2,
+          "evidenceId": "@7ac6deb256a73a5bd02e1cc65c48a33353d70b3d3b1dbcc221f9bf7bee852a0f",
+          "kind": "array",
+          "unread": true,
+        },
+      },
+    },
+    {
+      "ok": {
+        "component_id": "surface",
+        "name": "Surface",
+        "props": [
+          {
+            "count": 2,
+            "evidenceId": "@063501fa526804eea28edc9a3236cc273c91790d2ca45b602df95650933b4beb",
+            "kind": "object",
+            "unread": true,
+          },
+        ],
+        "slots": [],
+        "source": "/example/Surface.tsx",
+        "sourceCandidates": [
+          {
+            "count": 6,
+            "evidenceId": "@3ef7da75f5cc7947c64682f07b8b69aefc03a9a5fdc732f7f7979214b161d6ce",
+            "kind": "object",
+            "unread": true,
+          },
+          {
+            "count": 6,
+            "evidenceId": "@f7af6cd26be0817dbfa2431115dbfd56202b82faaa176dd9077ff57963b0c563",
+            "kind": "object",
+            "unread": true,
+          },
+        ],
+      },
+    },
+    {
+      "error": "Expected nonnegative integer",
+    },
+    {
+      "ok": [
+        1,
+        2,
+        3,
+      ],
+    },
+    {
+      "ok": {
+        "complete": true,
+        "entries": [
+          {
+            "key": "0",
+            "value": 1,
+          },
+          {
+            "key": "1",
+            "value": 2,
+          },
+          {
+            "key": "2",
+            "value": 3,
+          },
+        ],
+        "kind": "array",
+        "nextOffset": null,
+        "offset": 0,
+        "pointer": "/items",
+        "total": 3,
+      },
+    },
+    {
+      "ok": {
+        "complete": false,
+        "entries": [
+          {
+            "key": "1",
+            "value": 2,
+          },
+        ],
+        "kind": "array",
+        "nextOffset": 2,
+        "offset": 1,
+        "pointer": "/items",
+        "total": 3,
+      },
+    },
+    {
+      "error": "Page size must be positive",
+    },
+    {
+      "ok": {
+        "complete": true,
+        "entries": [
+          {
+            "componentId": "surface",
+            "definitionStatus": "indexed",
+            "definitions": {
+              "complete": false,
+              "entries": [],
+              "nextOffset": 0,
+              "offset": 0,
+              "operation": "catalog",
+              "pointer": "/components/0/definitions",
+              "total": 1,
+              "unread": 1,
+            },
+            "evidence": "/componentEvidence/0",
+            "inputCount": 2,
+            "name": "Surface",
+            "pointer": "/components/0",
+            "propCount": 1,
+            "slotCount": 0,
+            "source": "/example/Surface.tsx",
+          },
+        ],
+        "nextOffset": null,
+        "offset": 0,
+        "operation": "catalog",
+        "pointer": "/components",
+        "total": 1,
+        "unread": 0,
+      },
+    },
+    {
+      "ok": {
+        "inputs": [
+          {
+            "declaredRequired": true,
+            "facts": {
+              "certainty": "certain",
+              "declarations": [],
+              "declaredRequired": true,
+              "origin": "own",
+              "sourceTypeText": "string",
+            },
+            "graph": {
+              "coverage": "complete-within-declared-bound",
+              "rootId": "node:count",
+            },
+            "keyPath": [
+              "count",
+            ],
+            "name": "count",
+            "pointer": "/components/0/sourceCandidates/1",
+            "rootNode": {
+              "coverage": "complete-within-declared-bound",
+              "declarations": [],
+              "domain": {
+                "declaredValues": {
+                  "count": 0,
+                  "evidenceId": "@ce0e20da987b79764523111f89dc88adb85b38eab3713be46492861dfb16813b",
+                  "kind": "array",
+                  "unread": true,
+                },
+                "openness": "open",
+                "provenance": "compiler",
+              },
+              "id": "node:count",
+              "keyPath": [
+                "count",
+              ],
+              "kind": "string",
+              "reason": null,
+              "required": true,
+              "typeText": "string",
+            },
+            "sourceDefault": {
+              "expression": ""initial"",
+              "state": "value",
+              "value": "initial",
+            },
+            "type": "string",
+          },
+        ],
+        "nextOffset": null,
+        "offset": 1,
+        "total": 2,
+      },
+    },
+    {
+      "ok": {
+        "complete": false,
+        "coverage": "partial",
+        "fileId": "surface-file",
+        "gaps": [
+          {
+            "endLine": 4,
+            "startLine": 3,
+          },
+          {
+            "endLine": 7,
+            "startLine": 7,
+          },
+        ],
+        "partial": true,
+        "path": "/example/Surface.tsx",
+        "ranges": [
+          {
+            "endLine": 2,
+            "startLine": 1,
+            "text": "one
+two",
+          },
+          {
+            "endLine": 6,
+            "startLine": 5,
+            "text": "five
+six",
+          },
+        ],
+        "requested": {
+          "end": 7,
+          "start": 1,
+        },
+      },
+    },
+    {
+      "error": "Expected nonnegative integer",
+    },
+    {
+      "error": "Expected an inclusive positive source line range",
+    },
+    {
+      "ok": {
+        "candidateSetHash": "997f1096bd3af434796b7bac54b8c19578794c2e3806965653c033d3d6136abd",
+        "candidates": [],
+        "diagnostics": [
+          "Logical source root owner is incomplete or mismatched",
+        ],
+        "identity": {
+          "componentId": "surface",
+          "key": "label",
+          "nodeId": "node:label",
+          "propertyId": "["surface","label"]",
+          "sourceRevision": "",
+        },
+        "profileDigest": "2dc2e6a5d61e718bf6ed9013e51423ad907bd0f9e8b3d763424d1bdb6b87040d",
+        "selectedCandidateId": null,
+        "status": "invalid",
+      },
+    },
+    {
+      "error": "Expected exact source input name",
+    },
+    {
+      "error": "Expected component, read, exact, list, catalog, inputs, source or candidates",
+    },
+    {
+      "error": "Unexpected trailing arguments; use one operation or explicit batch",
+    },
+    {
+      "error": "Unexpected trailing arguments; use one operation or explicit batch",
+    },
+  ],
+  "batch": {
+    "ok": {
+      "results": [
+        {
+          "id": "0",
+          "ok": true,
+          "op": "component",
+          "result": {
+            "componentFacts": {
+              "status": "withheld-or-unavailable",
+            },
+            "definitionStatus": "indexed",
+            "definitions": [
+              {
+                "file": {
+                  "componentRefs": [
+                    {
+                      "componentId": "surface",
+                      "roles": [
+                        "definition",
+                      ],
+                    },
+                  ],
+                  "coverage": "partial",
+                  "fileId": "surface-file",
+                  "partial": true,
+                  "path": "/example/Surface.tsx",
+                  "ranges": [
+                    {
+                      "endLine": 2,
+                      "startLine": 1,
+                      "text": "one
+two",
+                    },
+                    {
+                      "endLine": 6,
+                      "startLine": 5,
+                      "text": "five
+six",
+                    },
+                  ],
+                },
+                "pointer": "/sourceInput/files/0",
+              },
+            ],
+            "identity": {
+              "componentId": "surface",
+              "name": "Surface",
+              "source": "/example/Surface.tsx",
+            },
+            "props": [
+              {
+                "name": "label",
+                "type": "string",
+              },
+            ],
+            "slots": [],
+            "sourceInputs": {
+              "count": 2,
+              "evidenceId": "@7ac6deb256a73a5bd02e1cc65c48a33353d70b3d3b1dbcc221f9bf7bee852a0f",
+              "kind": "array",
+              "unread": true,
+            },
+          },
+        },
+        {
+          "id": "1",
+          "ok": true,
+          "op": "read",
+          "result": {
+            "component_id": "surface",
+            "name": "Surface",
+            "props": {
+              "count": 1,
+              "evidenceId": "@8814d961d6d5ad511f4504df1a3faf030e3a5f17c1a2b396bea5bf4bf4e40979",
+              "kind": "array",
+              "unread": true,
+            },
+            "slots": {
+              "count": 0,
+              "evidenceId": "@ce0e20da987b79764523111f89dc88adb85b38eab3713be46492861dfb16813b",
+              "kind": "array",
+              "unread": true,
+            },
+            "source": "/example/Surface.tsx",
+            "sourceCandidates": {
+              "count": 2,
+              "evidenceId": "@7ac6deb256a73a5bd02e1cc65c48a33353d70b3d3b1dbcc221f9bf7bee852a0f",
+              "kind": "array",
+              "unread": true,
+            },
+          },
+        },
+        {
+          "id": "2",
+          "ok": true,
+          "op": "read",
+          "result": {
+            "component_id": "surface",
+            "name": "Surface",
+            "props": [
+              {
+                "count": 2,
+                "evidenceId": "@063501fa526804eea28edc9a3236cc273c91790d2ca45b602df95650933b4beb",
+                "kind": "object",
+                "unread": true,
+              },
+            ],
+            "slots": [],
+            "source": "/example/Surface.tsx",
+            "sourceCandidates": [
+              {
+                "count": 6,
+                "evidenceId": "@3ef7da75f5cc7947c64682f07b8b69aefc03a9a5fdc732f7f7979214b161d6ce",
+                "kind": "object",
+                "unread": true,
+              },
+              {
+                "count": 6,
+                "evidenceId": "@f7af6cd26be0817dbfa2431115dbfd56202b82faaa176dd9077ff57963b0c563",
+                "kind": "object",
+                "unread": true,
+              },
+            ],
+          },
+        },
+        {
+          "id": "3",
+          "ok": true,
+          "op": "exact",
+          "result": {
+            "declaredRequired": true,
+            "facts": {
+              "advisoryShape": {
+                "$required": true,
+                "$type": "string",
+              },
+              "certainty": "certain",
+              "declarations": [],
+              "declaredRequired": true,
+              "origin": "own",
+              "sourceGraph": {
+                "coverage": "complete-within-declared-bound",
+                "limits": {
+                  "maxDepth": 5,
+                  "maxFields": 10,
+                  "maxNodes": 10,
+                },
+                "nodes": [
+                  {
+                    "coverage": "complete-within-declared-bound",
+                    "declarations": [],
+                    "domain": {
+                      "declaredValues": [],
+                      "openness": "open",
+                      "provenance": "compiler",
+                    },
+                    "id": "node:label",
+                    "keyPath": [
+                      "label",
+                    ],
+                    "kind": "string",
+                    "reason": null,
+                    "required": true,
+                    "typeText": "string",
+                  },
+                ],
+                "omittedCount": 0,
+                "rootId": "node:label",
+                "schemaVersion": 1,
+              },
+              "sourceTypeText": "string",
+            },
+            "keyPath": [
+              "label",
+            ],
+            "name": "label",
+            "sourceDefault": {
+              "expression": ""initial"",
+              "state": "value",
+              "value": "initial",
+            },
+            "type": "string",
+          },
+        },
+        {
+          "id": "4",
+          "ok": true,
+          "op": "list",
+          "result": {
+            "complete": false,
+            "entries": [
+              {
+                "key": "1",
+                "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              },
+              {
+                "key": "2",
+                "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              },
+            ],
+            "kind": "text",
+            "nextOffset": null,
+            "offset": 1,
+            "pointer": "/text",
+            "total": 3,
+          },
+        },
+        {
+          "id": "5",
+          "ok": true,
+          "op": "catalog",
+          "result": {
+            "complete": true,
+            "entries": [
+              {
+                "componentId": "surface",
+                "definitionStatus": "indexed",
+                "definitions": {
+                  "complete": false,
+                  "entries": [],
+                  "nextOffset": 0,
+                  "offset": 0,
+                  "operation": "catalog",
+                  "pointer": "/components/0/definitions",
+                  "total": 1,
+                  "unread": 1,
+                },
+                "evidence": "/componentEvidence/0",
+                "inputCount": 2,
+                "name": "Surface",
+                "pointer": "/components/0",
+                "propCount": 1,
+                "slotCount": 0,
+                "source": "/example/Surface.tsx",
+              },
+            ],
+            "nextOffset": null,
+            "offset": 0,
+            "operation": "catalog",
+            "pointer": "/components",
+            "total": 1,
+            "unread": 0,
+          },
+        },
+        {
+          "id": "6",
+          "ok": true,
+          "op": "inputs",
+          "result": {
+            "inputs": [
+              {
+                "declaredRequired": true,
+                "facts": {
+                  "certainty": "certain",
+                  "declarations": [],
+                  "declaredRequired": true,
+                  "origin": "own",
+                  "sourceTypeText": "string",
+                },
+                "graph": {
+                  "coverage": "complete-within-declared-bound",
+                  "rootId": "node:label",
+                },
+                "keyPath": [
+                  "label",
+                ],
+                "name": "label",
+                "pointer": "/components/0/sourceCandidates/0",
+                "rootNode": {
+                  "coverage": "complete-within-declared-bound",
+                  "declarations": [],
+                  "domain": {
+                    "declaredValues": {
+                      "count": 0,
+                      "evidenceId": "@ce0e20da987b79764523111f89dc88adb85b38eab3713be46492861dfb16813b",
+                      "kind": "array",
+                      "unread": true,
+                    },
+                    "openness": "open",
+                    "provenance": "compiler",
+                  },
+                  "id": "node:label",
+                  "keyPath": [
+                    "label",
+                  ],
+                  "kind": "string",
+                  "reason": null,
+                  "required": true,
+                  "typeText": "string",
+                },
+                "sourceDefault": {
+                  "expression": ""initial"",
+                  "state": "value",
+                  "value": "initial",
+                },
+                "type": "string",
+              },
+            ],
+            "nextOffset": 1,
+            "offset": 0,
+            "total": 2,
+          },
+        },
+        {
+          "id": "7",
+          "ok": true,
+          "op": "source",
+          "result": {
+            "complete": false,
+            "coverage": "partial",
+            "coverageComplete": false,
+            "fileId": "surface-file",
+            "gaps": [
+              {
+                "endLine": 4,
+                "startLine": 3,
+              },
+              {
+                "endLine": 7,
+                "startLine": 7,
+              },
+            ],
+            "nextOffset": null,
+            "offset": 3,
+            "partial": true,
+            "path": "/example/Surface.tsx",
+            "ranges": [
+              {
+                "endLine": 2,
+                "startLine": 1,
+                "text": "
+two",
+              },
+              {
+                "endLine": 6,
+                "startLine": 5,
+                "text": "five
+six",
+              },
+            ],
+            "requested": {
+              "end": 7,
+              "start": 1,
+            },
+          },
+        },
+        {
+          "id": "8",
+          "ok": true,
+          "op": "candidates",
+          "result": {
+            "candidateSetHash": "925b6d0b4ca71d28930f9fcb6015b72f42e2332e625e79b6fa88930b816ae0c1",
+            "candidates": [],
+            "diagnostics": [
+              "Logical source root owner is incomplete or mismatched",
+            ],
+            "identity": {
+              "componentId": "surface",
+              "key": "count",
+              "nodeId": "node:count",
+              "propertyId": "["surface","count"]",
+              "sourceRevision": "",
+            },
+            "profileDigest": "2dc2e6a5d61e718bf6ed9013e51423ad907bd0f9e8b3d763424d1bdb6b87040d",
+            "selectedCandidateId": null,
+            "status": "invalid",
+          },
+        },
+      ],
+    },
+  },
+  "single": [
+    {
+      "ok": {
+        "results": [
+          {
+            "id": "x",
+            "ok": true,
+            "op": "component",
+            "result": {
+              "componentFacts": {
+                "status": "withheld-or-unavailable",
+              },
+              "definitionStatus": "indexed",
+              "definitions": [
+                {
+                  "file": {
+                    "componentRefs": [
+                      {
+                        "componentId": "surface",
+                        "roles": [
+                          "definition",
+                        ],
+                      },
+                    ],
+                    "coverage": "partial",
+                    "fileId": "surface-file",
+                    "partial": true,
+                    "path": "/example/Surface.tsx",
+                    "ranges": [
+                      {
+                        "endLine": 2,
+                        "startLine": 1,
+                        "text": "one
+two",
+                      },
+                      {
+                        "endLine": 6,
+                        "startLine": 5,
+                        "text": "five
+six",
+                      },
+                    ],
+                  },
+                  "pointer": "/sourceInput/files/0",
+                },
+              ],
+              "identity": {
+                "componentId": "surface",
+                "name": "Surface",
+                "source": "/example/Surface.tsx",
+              },
+              "props": [
+                {
+                  "name": "label",
+                  "type": "string",
+                },
+              ],
+              "slots": [],
+              "sourceInputs": {
+                "count": 2,
+                "evidenceId": "@7ac6deb256a73a5bd02e1cc65c48a33353d70b3d3b1dbcc221f9bf7bee852a0f",
+                "kind": "array",
+                "unread": true,
+              },
+            },
+          },
+        ],
+      },
+    },
+    {
+      "ok": {
+        "results": [
+          {
+            "id": "x",
+            "ok": true,
+            "op": "read",
+            "result": {
+              "component_id": "surface",
+              "name": "Surface",
+              "props": {
+                "count": 1,
+                "evidenceId": "@8814d961d6d5ad511f4504df1a3faf030e3a5f17c1a2b396bea5bf4bf4e40979",
+                "kind": "array",
+                "unread": true,
+              },
+              "slots": {
+                "count": 0,
+                "evidenceId": "@ce0e20da987b79764523111f89dc88adb85b38eab3713be46492861dfb16813b",
+                "kind": "array",
+                "unread": true,
+              },
+              "source": "/example/Surface.tsx",
+              "sourceCandidates": {
+                "count": 2,
+                "evidenceId": "@7ac6deb256a73a5bd02e1cc65c48a33353d70b3d3b1dbcc221f9bf7bee852a0f",
+                "kind": "array",
+                "unread": true,
+              },
+            },
+          },
+        ],
+      },
+    },
+    {
+      "ok": {
+        "results": [
+          {
+            "id": "x",
+            "ok": true,
+            "op": "read",
+            "result": {
+              "component_id": "surface",
+              "name": "Surface",
+              "props": [
+                {
+                  "count": 2,
+                  "evidenceId": "@063501fa526804eea28edc9a3236cc273c91790d2ca45b602df95650933b4beb",
+                  "kind": "object",
+                  "unread": true,
+                },
+              ],
+              "slots": [],
+              "source": "/example/Surface.tsx",
+              "sourceCandidates": [
+                {
+                  "count": 6,
+                  "evidenceId": "@3ef7da75f5cc7947c64682f07b8b69aefc03a9a5fdc732f7f7979214b161d6ce",
+                  "kind": "object",
+                  "unread": true,
+                },
+                {
+                  "count": 6,
+                  "evidenceId": "@f7af6cd26be0817dbfa2431115dbfd56202b82faaa176dd9077ff57963b0c563",
+                  "kind": "object",
+                  "unread": true,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      "ok": {
+        "results": [
+          {
+            "id": "x",
+            "ok": true,
+            "op": "exact",
+            "result": {
+              "declaredRequired": true,
+              "facts": {
+                "advisoryShape": {
+                  "$required": true,
+                  "$type": "string",
+                },
+                "certainty": "certain",
+                "declarations": [],
+                "declaredRequired": true,
+                "origin": "own",
+                "sourceGraph": {
+                  "coverage": "complete-within-declared-bound",
+                  "limits": {
+                    "maxDepth": 5,
+                    "maxFields": 10,
+                    "maxNodes": 10,
+                  },
+                  "nodes": [
+                    {
+                      "coverage": "complete-within-declared-bound",
+                      "declarations": [],
+                      "domain": {
+                        "declaredValues": [],
+                        "openness": "open",
+                        "provenance": "compiler",
+                      },
+                      "id": "node:label",
+                      "keyPath": [
+                        "label",
+                      ],
+                      "kind": "string",
+                      "reason": null,
+                      "required": true,
+                      "typeText": "string",
+                    },
+                  ],
+                  "omittedCount": 0,
+                  "rootId": "node:label",
+                  "schemaVersion": 1,
+                },
+                "sourceTypeText": "string",
+              },
+              "keyPath": [
+                "label",
+              ],
+              "name": "label",
+              "sourceDefault": {
+                "expression": ""initial"",
+                "state": "value",
+                "value": "initial",
+              },
+              "type": "string",
+            },
+          },
+        ],
+      },
+    },
+    {
+      "ok": {
+        "results": [
+          {
+            "id": "x",
+            "ok": true,
+            "op": "list",
+            "result": {
+              "complete": false,
+              "entries": [
+                {
+                  "key": "1",
+                  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                },
+                {
+                  "key": "2",
+                  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                },
+              ],
+              "kind": "text",
+              "nextOffset": null,
+              "offset": 1,
+              "pointer": "/text",
+              "total": 3,
+            },
+          },
+        ],
+      },
+    },
+    {
+      "ok": {
+        "results": [
+          {
+            "id": "x",
+            "ok": true,
+            "op": "catalog",
+            "result": {
+              "complete": true,
+              "entries": [
+                {
+                  "componentId": "surface",
+                  "definitionStatus": "indexed",
+                  "definitions": {
+                    "complete": false,
+                    "entries": [],
+                    "nextOffset": 0,
+                    "offset": 0,
+                    "operation": "catalog",
+                    "pointer": "/components/0/definitions",
+                    "total": 1,
+                    "unread": 1,
+                  },
+                  "evidence": "/componentEvidence/0",
+                  "inputCount": 2,
+                  "name": "Surface",
+                  "pointer": "/components/0",
+                  "propCount": 1,
+                  "slotCount": 0,
+                  "source": "/example/Surface.tsx",
+                },
+              ],
+              "nextOffset": null,
+              "offset": 0,
+              "operation": "catalog",
+              "pointer": "/components",
+              "total": 1,
+              "unread": 0,
+            },
+          },
+        ],
+      },
+    },
+    {
+      "ok": {
+        "results": [
+          {
+            "id": "x",
+            "ok": true,
+            "op": "inputs",
+            "result": {
+              "inputs": [
+                {
+                  "declaredRequired": true,
+                  "facts": {
+                    "certainty": "certain",
+                    "declarations": [],
+                    "declaredRequired": true,
+                    "origin": "own",
+                    "sourceTypeText": "string",
+                  },
+                  "graph": {
+                    "coverage": "complete-within-declared-bound",
+                    "rootId": "node:label",
+                  },
+                  "keyPath": [
+                    "label",
+                  ],
+                  "name": "label",
+                  "pointer": "/components/0/sourceCandidates/0",
+                  "rootNode": {
+                    "coverage": "complete-within-declared-bound",
+                    "declarations": [],
+                    "domain": {
+                      "declaredValues": {
+                        "count": 0,
+                        "evidenceId": "@ce0e20da987b79764523111f89dc88adb85b38eab3713be46492861dfb16813b",
+                        "kind": "array",
+                        "unread": true,
+                      },
+                      "openness": "open",
+                      "provenance": "compiler",
+                    },
+                    "id": "node:label",
+                    "keyPath": [
+                      "label",
+                    ],
+                    "kind": "string",
+                    "reason": null,
+                    "required": true,
+                    "typeText": "string",
+                  },
+                  "sourceDefault": {
+                    "expression": ""initial"",
+                    "state": "value",
+                    "value": "initial",
+                  },
+                  "type": "string",
+                },
+              ],
+              "nextOffset": 1,
+              "offset": 0,
+              "total": 2,
+            },
+          },
+        ],
+      },
+    },
+    {
+      "ok": {
+        "results": [
+          {
+            "id": "x",
+            "ok": true,
+            "op": "source",
+            "result": {
+              "complete": false,
+              "coverage": "partial",
+              "coverageComplete": false,
+              "fileId": "surface-file",
+              "gaps": [
+                {
+                  "endLine": 4,
+                  "startLine": 3,
+                },
+                {
+                  "endLine": 7,
+                  "startLine": 7,
+                },
+              ],
+              "nextOffset": null,
+              "offset": 3,
+              "partial": true,
+              "path": "/example/Surface.tsx",
+              "ranges": [
+                {
+                  "endLine": 2,
+                  "startLine": 1,
+                  "text": "
+two",
+                },
+                {
+                  "endLine": 6,
+                  "startLine": 5,
+                  "text": "five
+six",
+                },
+              ],
+              "requested": {
+                "end": 7,
+                "start": 1,
+              },
+            },
+          },
+        ],
+      },
+    },
+    {
+      "error": "Expected an inclusive positive source line range",
+    },
+    {
+      "error": "Expected nonnegative integer",
+    },
+    {
+      "ok": {
+        "results": [
+          {
+            "id": "x",
+            "ok": true,
+            "op": "candidates",
+            "result": {
+              "candidateSetHash": "925b6d0b4ca71d28930f9fcb6015b72f42e2332e625e79b6fa88930b816ae0c1",
+              "candidates": [],
+              "diagnostics": [
+                "Logical source root owner is incomplete or mismatched",
+              ],
+              "identity": {
+                "componentId": "surface",
+                "key": "count",
+                "nodeId": "node:count",
+                "propertyId": "["surface","count"]",
+                "sourceRevision": "",
+              },
+              "profileDigest": "2dc2e6a5d61e718bf6ed9013e51423ad907bd0f9e8b3d763424d1bdb6b87040d",
+              "selectedCandidateId": null,
+              "status": "invalid",
+            },
+          },
+        ],
+      },
+    },
+    {
+      "error": "Expected exact source input name",
+    },
+    {
+      "error": "Unexpected request field: extra",
+    },
+    {
+      "error": "Expected evidence pointer string",
+    },
+    {
+      "error": "Expected evidence pointer string",
+    },
+    {
+      "error": "Expected component, read, exact, list, catalog, inputs, source or candidates",
+    },
+    {
+      "error": "Expected nonnegative integer",
+    },
+    {
+      "error": "Expected nonnegative integer",
+    },
+    {
+      "error": "Expected evidence pointer string",
+    },
+  ],
+}
+`;

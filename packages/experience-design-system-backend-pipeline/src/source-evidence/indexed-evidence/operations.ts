@@ -8,14 +8,98 @@ import type {
 
 export const MAX_EVIDENCE_BATCH_OPERATIONS = 100;
 
+type EvidenceParameter =
+  | { type: 'integer'; default?: number; optional?: true }
+  | { type: 'string'; nonEmpty: string }
+  | { type: 'boolean'; default: boolean };
+type OperationOf<K extends EvidenceReadOperation['op']> = Extract<EvidenceReadOperation, { op: K }>;
+interface EvidenceOperationSpec<K extends EvidenceReadOperation['op']> {
+  params: Partial<Record<Exclude<keyof OperationOf<K>, 'op'>, EvidenceParameter>>;
+  argv: ReadonlyArray<Exclude<keyof OperationOf<K>, 'op'>>;
+  check?: (request: OperationOf<K>) => void;
+  doc: string;
+  run: (reader: IndexedEvidenceReader, request: OperationOf<K>) => unknown;
+}
+
+const pointer = { type: 'string', nonEmpty: '' } as const;
+const page = { offset: { type: 'integer', default: 0 }, limit: { type: 'integer', default: 20 } } as const;
+const positivePage = (request: { limit?: number }): void => {
+  if (!request.limit) throw new Error('Page size must be positive');
+};
+
+export const EVIDENCE_OPERATIONS: { [K in EvidenceReadOperation['op']]: EvidenceOperationSpec<K> } = {
+  component: {
+    params: { pointer },
+    argv: ['pointer'],
+    doc: 'read one component identity, its captured definition text, extracted props/slots and references to detailed input evidence.',
+    run: (reader, request) => reader.component(request.pointer),
+  },
+  read: {
+    params: { pointer, depth: { type: 'integer', default: 1 } },
+    argv: ['pointer', 'depth'],
+    doc: 'inspect structure; default depth 1. Unexpanded records return evidenceId, kind, count and unread:true, never absence.',
+    run: (reader, request) => reader.read(request.pointer, request.depth),
+  },
+  exact: {
+    params: { pointer },
+    argv: ['pointer'],
+    doc: 'reconstruct the complete original value, resolving all storage references; this can allocate the complete expanded graph.',
+    run: (reader, request) => reader.exact(request.pointer),
+  },
+  list: {
+    params: { pointer, ...page },
+    argv: ['pointer', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'page an object, array or text chunks; default offset 0 and limit 20. Follow nextOffset until null.',
+    run: (reader, request) => reader.list(request.pointer, request.offset, request.limit),
+  },
+  catalog: {
+    params: { pointer, ...page },
+    argv: ['pointer', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'page complete component/file/section/omission inventories or /components/N/definitions; follow nextOffset until null.',
+    run: (reader, request) => reader.catalog(request.pointer, request.offset, request.limit),
+  },
+  inputs: {
+    params: { pointer, ...page },
+    argv: ['pointer', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'inspect exact source input names/types, requiredness, defaults, constraints, graph roots and gaps for one component.',
+    run: (reader, request) => reader.inputs(request.pointer, request.offset, request.limit),
+  },
+  source: {
+    params: {
+      pointer,
+      start: { type: 'integer' },
+      end: { type: 'integer' },
+      offset: { type: 'integer', optional: true },
+    },
+    argv: ['pointer', 'start', 'end'],
+    check: ({ start, end }) => {
+      if (!start || end < start) throw new Error('Expected an inclusive positive source line range');
+    },
+    doc: 'read original inclusive source lines with covered ranges and explicit gaps; continue with offset:nextOffset in a batch.',
+    run: (reader, request) => reader.source(request.pointer, request.start, request.end, request.offset),
+  },
+  candidates: {
+    params: { pointer, name: { type: 'string', nonEmpty: 'Expected exact source input name' } },
+    argv: ['pointer', 'name'],
+    doc: 'derive canonical representation alternatives for one source input on demand.',
+    run: (reader, request) => reader.candidates(request.pointer, request.name),
+  },
+};
+
+const OPERATION_NAMES = Object.keys(EVIDENCE_OPERATIONS) as Array<EvidenceReadOperation['op']>;
+const specFor = (op: unknown) =>
+  typeof op === 'string' && Object.hasOwn(EVIDENCE_OPERATIONS, op)
+    ? (EVIDENCE_OPERATIONS[op as EvidenceReadOperation['op']] as unknown as EvidenceOperationSpec<
+        EvidenceReadOperation['op']
+      >)
+    : undefined;
+
 function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected request object');
   return value as Record<string, unknown>;
-}
-
-function fields(value: Record<string, unknown>, allowed: readonly string[]): void {
-  const unexpected = Object.keys(value).find((key) => !allowed.includes(key));
-  if (unexpected !== undefined) throw new Error(`Unexpected request field: ${unexpected}`);
 }
 
 export function evidenceInteger(value: unknown, fallback?: number): number {
@@ -25,52 +109,67 @@ export function evidenceInteger(value: unknown, fallback?: number): number {
   return parsed;
 }
 
+function parameter(spec: EvidenceParameter, value: unknown): unknown {
+  if (spec.type === 'integer')
+    return spec.optional && value === undefined ? undefined : evidenceInteger(value, spec.default);
+  if (spec.type === 'boolean') {
+    if (value === undefined) return spec.default;
+    if (typeof value !== 'boolean') throw new Error('Expected boolean');
+    return value;
+  }
+  if (typeof value !== 'string' || (spec.nonEmpty && !value)) throw new Error(spec.nonEmpty || 'Expected string');
+  return value;
+}
+
 export function validateEvidenceReadOperation(value: unknown): EvidenceReadOperation {
   const request = object(value);
-  const { op, pointer } = request;
-  if (typeof pointer !== 'string') throw new Error('Expected evidence pointer string');
-  switch (op) {
-    case 'component':
-    case 'exact':
-      fields(request, ['op', 'pointer']);
-      return { op, pointer };
-    case 'read':
-      fields(request, ['op', 'pointer', 'depth']);
-      return { op, pointer, depth: evidenceInteger(request.depth, 1) };
-    case 'list':
-    case 'catalog':
-    case 'inputs': {
-      fields(request, ['op', 'pointer', 'offset', 'limit']);
-      const offset = evidenceInteger(request.offset, 0);
-      const limit = evidenceInteger(request.limit, 20);
-      if (!limit) throw new Error('Page size must be positive');
-      return { op, pointer, offset, limit };
-    }
-    case 'source': {
-      fields(request, ['op', 'pointer', 'start', 'end', 'offset']);
-      const start = evidenceInteger(request.start);
-      const end = evidenceInteger(request.end);
-      if (!start || end < start) throw new Error('Expected an inclusive positive source line range');
-      return {
-        op,
-        pointer,
-        start,
-        end,
-        ...(request.offset === undefined ? {} : { offset: evidenceInteger(request.offset) }),
-      };
-    }
-    case 'candidates':
-      fields(request, ['op', 'pointer', 'name']);
-      if (typeof request.name !== 'string' || !request.name) throw new Error('Expected exact source input name');
-      return { op, pointer, name: request.name };
-    default:
-      throw new Error('Expected component, read, exact, list, catalog, inputs, source or candidates');
+  const spec = specFor(request.op);
+  if ((!spec || 'pointer' in spec.params) && typeof request.pointer !== 'string')
+    throw new Error('Expected evidence pointer string');
+  if (!spec) throw new Error(`Expected ${OPERATION_NAMES.slice(0, -1).join(', ')} or ${OPERATION_NAMES.at(-1)}`);
+  const unexpected = Object.keys(request).find((key) => key !== 'op' && !Object.hasOwn(spec.params, key));
+  if (unexpected !== undefined) throw new Error(`Unexpected request field: ${unexpected}`);
+  const operation: Record<string, unknown> = { op: request.op };
+  for (const [key, param] of Object.entries(spec.params) as Array<[string, EvidenceParameter]>) {
+    const parsed = parameter(param, request[key]);
+    if (parsed !== undefined) operation[key] = parsed;
   }
+  spec.check?.(operation as EvidenceReadOperation);
+  return operation as EvidenceReadOperation;
+}
+
+export function parseEvidenceReadArguments(operation: string | undefined, values: readonly string[]): unknown {
+  const spec = specFor(operation);
+  if (values.length > (spec ? spec.argv.length : 3))
+    throw new Error('Unexpected trailing arguments; use one operation or explicit batch');
+  const request: Record<string, unknown> = { op: operation, pointer: values[0] ?? '' };
+  spec?.argv.forEach((key, index) => {
+    const value = values[index];
+    const type = (spec.params[key] as EvidenceParameter).type;
+    if (value === undefined) return;
+    request[key] =
+      type === 'integer'
+        ? Number(value)
+        : type === 'boolean' && /^(true|false)$/.test(value)
+          ? value === 'true'
+          : value;
+  });
+  return request;
+}
+
+export function evidenceOperationDocs(): string[] {
+  return OPERATION_NAMES.map((name) => {
+    const spec = EVIDENCE_OPERATIONS[name];
+    return (
+      [name, ...spec.argv.map((key) => String(key).replace(/[A-Z]/g, '_$&').toUpperCase())].join(' ') + `: ${spec.doc}`
+    );
+  });
 }
 
 export function validateEvidenceReadBatch(value: unknown): EvidenceReadBatch {
   const request = object(value);
-  fields(request, ['operations']);
+  const unexpected = Object.keys(request).find((key) => key !== 'operations');
+  if (unexpected !== undefined) throw new Error(`Unexpected request field: ${unexpected}`);
   if (!Array.isArray(request.operations)) throw new Error('Expected operations array');
   if (request.operations.length > MAX_EVIDENCE_BATCH_OPERATIONS)
     throw new Error(`Expected at most ${MAX_EVIDENCE_BATCH_OPERATIONS} batch operations`);
@@ -88,24 +187,7 @@ export function validateEvidenceReadBatch(value: unknown): EvidenceReadBatch {
 
 export function dispatchEvidenceReadOperation(reader: IndexedEvidenceReader, value: unknown): unknown {
   const request = validateEvidenceReadOperation(value);
-  switch (request.op) {
-    case 'component':
-      return reader.component(request.pointer);
-    case 'read':
-      return reader.read(request.pointer, request.depth);
-    case 'exact':
-      return reader.exact(request.pointer);
-    case 'catalog':
-      return reader.catalog(request.pointer, request.offset, request.limit);
-    case 'list':
-      return reader.list(request.pointer, request.offset, request.limit);
-    case 'inputs':
-      return reader.inputs(request.pointer, request.offset, request.limit);
-    case 'source':
-      return reader.source(request.pointer, request.start, request.end, request.offset);
-    case 'candidates':
-      return reader.candidates(request.pointer, request.name);
-  }
+  return specFor(request.op)!.run(reader, request);
 }
 
 export function dispatchEvidenceReadBatch(reader: IndexedEvidenceReader, value: unknown): EvidenceReadBatchResult {
