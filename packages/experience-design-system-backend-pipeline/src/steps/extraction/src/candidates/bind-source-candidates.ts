@@ -31,8 +31,12 @@ function bindLocation(location: SourceFactLocation | null, binding: SourceBindin
   return location ? { ...location, binding: bindingFor(location, binding) } : null;
 }
 
-function stampLocation<T extends SourceFactLocation | null>(location: T, binding: SourceBinding): T {
-  if (location) location.binding = bindingFor(location, binding);
+function stampLocation(
+  location: SourceFactLocation | null | undefined,
+  binding: SourceBinding,
+): SourceFactLocation | null {
+  if (!location) return null;
+  location.binding = bindingFor(location, binding);
   return location;
 }
 
@@ -195,7 +199,7 @@ function bindComponentFacts(facts: ComponentFacts, binding: SourceBinding): Comp
 function stampGraph(graph: SourceTypeGraph, binding: SourceBinding): void {
   for (const node of graph.nodes) {
     for (const declaration of node.declarations) stampLocation(declaration, binding);
-    if (node.renderContract) stampLocation(node.renderContract.declaration, binding);
+    if (node.renderContract) node.renderContract.declaration = stampLocation(node.renderContract.declaration, binding)!;
     for (const field of node.fields ?? [])
       for (const declaration of field.declarations ?? []) stampLocation(declaration, binding);
   }
@@ -205,16 +209,18 @@ function stampFacts(facts: NonNullable<SourceCandidate['facts']> | undefined, bi
   if (!facts) return;
   if (facts.sourceGraph) stampGraph(facts.sourceGraph, binding);
   for (const location of facts.declarations) stampLocation(location, binding);
-  if (facts.sourceDefault) {
-    stampLocation(facts.sourceDefault.location, binding);
+  if (!facts.sourceDefault) facts.sourceDefault = null;
+  else {
+    facts.sourceDefault.location = stampLocation(facts.sourceDefault.location, binding);
     for (const location of facts.sourceDefault.dependencies ?? []) stampLocation(location, binding);
   }
 }
 
 function stampCandidate(candidate: SourceCandidate, binding: SourceBinding): SourceCandidate {
+  if (!candidate.facts) candidate.facts = null;
   stampFacts(candidate.facts ?? undefined, binding);
   for (const observation of candidate.observations) {
-    stampLocation(observation.location, binding);
+    observation.location = stampLocation(observation.location, binding);
     if (observation.syntax) {
       for (const location of observation.syntax.default.locations) stampLocation(location, binding);
       for (const location of observation.syntax.typeLocations) stampLocation(location, binding);
@@ -225,10 +231,13 @@ function stampCandidate(candidate: SourceCandidate, binding: SourceBinding): Sou
 }
 
 function stampComponentFacts(facts: ComponentFacts, binding: SourceBinding): ComponentFacts {
-  const stamp = (observation: { location: SourceFactLocation | null }) => stampLocation(observation.location, binding);
+  const stamp = (observation: { location: SourceFactLocation | null }) => {
+    observation.location = stampLocation(observation.location, binding);
+  };
   if (facts.sourceObservations)
-    facts.sourceObservations = mapSourceObservationLocations(facts.sourceObservations, (location) =>
-      stampLocation(location, binding),
+    facts.sourceObservations = mapSourceObservationLocations(
+      facts.sourceObservations,
+      (location) => stampLocation(location, binding)!,
     );
   for (const list of [facts.renderables, facts.members, facts.childFilters, facts.requiresParent, facts.nonStatic])
     list?.forEach(stamp);
@@ -411,9 +420,10 @@ export function stampSourceCandidatesWithBindings<T extends RawComponentDefiniti
     profileImportSync(
       'extraction.bind.alternate-candidates',
       () =>
-        component.sourceCandidateSources?.forEach((item) =>
-          item.candidates?.forEach((candidate) => stampCandidate(candidate, bindings.candidate)),
-        ),
+        component.sourceCandidateSources?.forEach((item) => {
+          item.candidates ??= null;
+          item.candidates?.forEach((candidate) => stampCandidate(candidate, bindings.candidate));
+        }),
       { component: component.name },
     );
     return component;
