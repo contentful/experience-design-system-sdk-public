@@ -27,6 +27,7 @@ export function sourceRealPath(path: string): string | null {
 }
 
 const fileLocations = new WeakMap<ts.SourceFile, SourceFactLocation>();
+const typeTexts = new WeakMap<ts.TypeChecker, [Map<object, string>, Map<object, string>]>();
 
 export class SourceObservationReader {
   private readonly locations = fileLocations;
@@ -37,7 +38,21 @@ export class SourceObservationReader {
     readonly checker: ts.TypeChecker,
     readonly program: ts.Program,
     readonly collection: ComponentSourceObservationCollection,
-  ) {}
+  ) {
+    let texts = typeTexts.get(checker);
+    if (!texts) typeTexts.set(checker, (texts = [new Map(), new Map()]));
+    this.texts = texts;
+  }
+  private readonly texts: [Map<object, string>, Map<object, string>];
+  private typeText(key: object, read: () => string, result = false): string {
+    const texts = this.texts[result ? 1 : 0];
+    let text = texts.get(key);
+    if (text === undefined) {
+      text = measure('typeTextMs', read);
+      texts.set(key, text);
+    }
+    return text;
+  }
 
   location(node: ts.Node): SourceFactLocation {
     count('locationCalls');
@@ -260,9 +275,13 @@ export class SourceObservationReader {
       if (!decl) this.omit('signature-parameter-declaration-unavailable', node);
       parameters.push({
         name: parameter.getName(),
-        typeText: measure('typeTextMs', () =>
-          this.checker.typeToString(this.checker.getTypeOfSymbolAtLocation(parameter, decl ?? node)),
-        ),
+        typeText: decl
+          ? this.typeText(parameter, () =>
+              this.checker.typeToString(this.checker.getTypeOfSymbolAtLocation(parameter, decl)),
+            )
+          : measure('typeTextMs', () =>
+              this.checker.typeToString(this.checker.getTypeOfSymbolAtLocation(parameter, node)),
+            ),
         required:
           decl && ts.isParameter(decl) ? !decl.questionToken && !decl.initializer && !decl.dotDotDotToken : null,
         location: decl ? this.location(decl) : null,
@@ -271,7 +290,7 @@ export class SourceObservationReader {
     return {
       declaration: declaration ? this.location(declaration) : null,
       parameters,
-      returnTypeText: measure('typeTextMs', () => this.checker.typeToString(signature.getReturnType())),
+      returnTypeText: this.typeText(signature, () => this.checker.typeToString(signature.getReturnType())),
     };
   }
   type(node: ts.Node): SourceObservationType {
@@ -283,7 +302,7 @@ export class SourceObservationReader {
       signatures.push(this.signature(signature, node));
     }
     return {
-      typeText: measure('typeTextMs', () => this.checker.typeToString(type, node, ts.TypeFormatFlags.NoTruncation)),
+      typeText: this.typeText(node, () => this.checker.typeToString(type, node, ts.TypeFormatFlags.NoTruncation)),
       signatures,
     };
   }
@@ -293,7 +312,7 @@ export class SourceObservationReader {
     if (!signature) this.omit('call-signature-unavailable', node);
     return {
       ...result,
-      resultTypeText: measure('typeTextMs', () => this.checker.typeToString(this.checker.getTypeAtLocation(node))),
+      resultTypeText: this.typeText(node, () => this.checker.typeToString(this.checker.getTypeAtLocation(node)), true),
       resolvedSignature: signature && this.admit('maxSignatures', node) ? this.signature(signature, node) : null,
     };
   }
