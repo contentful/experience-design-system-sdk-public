@@ -289,7 +289,9 @@ jobs:
             npm pkg set publishConfig.registry=https://registry.npmjs.org \
               --prefix "packages/experience-design-system-$pkg"
           done
-          pnpm --filter @contentful/experience-design-system-types run build
-          pnpm --filter @contentful/experience-design-system-cli run build
+          # Build from the repo root: the CLI's compile target lists its entry files relative to it, so
+          # `pnpm --filter ... run build` (which runs from the package directory) cannot resolve them.
+          pnpm exec nx build experience-design-system-types
+          pnpm exec nx build experience-design-system-cli
           pnpm --filter @contentful/experience-design-system-types publish --access public --no-git-checks --@contentful:registry=https://registry.npmjs.org
           pnpm --filter @contentful/experience-design-system-cli publish --access public --no-git-checks --@contentful:registry=https://registry.npmjs.org
