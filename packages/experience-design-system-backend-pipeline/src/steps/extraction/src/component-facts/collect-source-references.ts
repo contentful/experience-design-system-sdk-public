@@ -51,6 +51,33 @@ function unwrap(node: ts.Node): ts.Node {
   return node;
 }
 
+const isNodeModulesPath = (path: string) => path.split(/[\\/]/).includes('node_modules');
+
+const containsPropertyAccess = (node: ts.Node): boolean =>
+  ts.isPropertyAccessExpression(node) ||
+  (!callable(node) && ts.forEachChild(node, (child) => containsPropertyAccess(child) || undefined) === true);
+
+export function unresolvedTargetCategory(node: ts.Node, checker: ts.TypeChecker): string | undefined {
+  let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration) return undefined;
+  const file = declaration.getSourceFile();
+  if (file.isDeclarationFile || isNodeModulesPath(file.fileName)) return 'target-external-module';
+  if (
+    ts.isParameter(declaration) ||
+    (ts.isBindingElement(declaration) &&
+      ts.isObjectBindingPattern(declaration.parent) &&
+      ts.isParameter(declaration.parent.parent))
+  )
+    return 'target-injected-or-dynamic';
+  if (ts.isBindingElement(declaration)) return 'target-polymorphic-local';
+  if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return undefined;
+  const initializer = unwrap(declaration.initializer);
+  if (ts.isCallExpression(initializer)) return 'target-factory-no-body';
+  return containsPropertyAccess(initializer) ? 'target-injected-or-dynamic' : 'target-polymorphic-local';
+}
+
 export function collectSourceReferences(
   component: ts.FunctionLikeDeclaration,
   reader: SourceObservationReader,
@@ -491,6 +518,10 @@ export function collectSourceReferences(
     const unresolvedOwned =
       !targets.length && (kind === 'jsx' || kind === 'call') && ancestors.some((owner) => componentOwners.has(owner));
     if (!incoming && !unresolvedOwned) return;
+    if (unresolvedOwned) {
+      const category = unresolvedTargetCategory(targetNode, reader.checker);
+      if (category) reasons.push(category);
+    }
     const item: SourceCompilerReference = {
       id: `${reader.identity(site)}:${kind}`,
       kind,

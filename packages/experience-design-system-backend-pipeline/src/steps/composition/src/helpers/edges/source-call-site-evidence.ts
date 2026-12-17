@@ -50,8 +50,15 @@ export type SourceCallSiteRejection = {
   startLine: number;
   endLine: number;
   excerpt: string;
-  reason: 'unknown-component' | 'unbound-component' | 'ambiguous-component';
+  reason: 'unknown-component' | 'unbound-component' | 'ambiguous-component' | SourceCallSiteRejectionCategory;
+  compilerReasons?: string[];
 };
+
+const rejectionCategories = ['external-module', 'injected-or-dynamic', 'factory-no-body', 'polymorphic-local'] as const;
+export type SourceCallSiteRejectionCategory = (typeof rejectionCategories)[number];
+
+const rejectionCategory = (reasons: readonly string[]) =>
+  rejectionCategories.find((category) => reasons.includes(`target-${category}`)) ?? 'unknown-component';
 
 export type SourceCallSiteEvidenceResult = {
   accepted: SourceCallSiteEvidence[];
@@ -336,7 +343,8 @@ export function collectSourceCallSiteEvidenceFromHashes(
           startLine: reference.location.startLine!,
           endLine: reference.location.endLine!,
           excerpt: reference.expression,
-          reason: sourceMatches ? 'unknown-component' : 'unbound-component',
+          reason: sourceMatches ? rejectionCategory(reference.reasons) : 'unbound-component',
+          compilerReasons: reference.reasons,
         });
         continue;
       }
