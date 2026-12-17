@@ -5,10 +5,7 @@ import {
   assertPendingExtractionStep,
   writePreparedExtractionCompletion,
 } from '../../../persistence/src/session/repositories/db.js';
-import {
-  prepareExtractionSourceCompletion,
-  bindPreparedExtractionRows,
-} from '../../../persistence/src/session/repositories/extraction-source-completion.js';
+import { prepareExtractionSourceCompletion } from '../../../persistence/src/session/repositories/extraction-source-completion.js';
 import { beginCapturedSource } from '../../../persistence/src/session/repositories/source-evidence-store/writer.js';
 import { openCapturedSource } from '../../../persistence/src/session/repositories/source-evidence-store/reader.js';
 import type { CapturedSourceHandle } from '../../../persistence/src/session/repositories/source-evidence-store/types.js';
@@ -109,6 +106,7 @@ export async function captureComposeAndPublishExtractionSource(
         { kind: 'producer', bindings: bindings! },
       ),
     );
+    prepared.components = withoutComponentFacts(prepared.components);
     bindings.close();
     bindings = undefined;
     throwIfAborted(signal);
@@ -137,16 +135,6 @@ export async function captureComposeAndPublishExtractionSource(
       }),
     );
     throwIfAborted(signal);
-    const rows = profileImportSync('extraction.bind.rows', () =>
-      bindPreparedExtractionRows(prepared, {
-        captureId: recorded.captureId,
-        captureDigest: recorded.digest,
-        envelopeId: descriptor.handle.envelopeId,
-        envelopeDigest: descriptor.handle.digest,
-        sessionId: descriptor.handle.sessionId,
-        extractionStepId: descriptor.handle.extractionStepId,
-      }),
-    );
     const sourceEvidenceHandle = await profileImportAsync('extraction.publish', () =>
       retryDatabaseWrite(
         () => {
@@ -155,7 +143,7 @@ export async function captureComposeAndPublishExtractionSource(
               writePreparedExtractionCompletion(db, {
                 sessionId: input.sessionId,
                 stepId: input.stepId,
-                components: withoutComponentFacts(rows),
+                components: prepared.components,
                 cycles,
                 scannedFiles: input.scannedFiles,
                 extractionDiagnostics: prepared.extractionDiagnostics,

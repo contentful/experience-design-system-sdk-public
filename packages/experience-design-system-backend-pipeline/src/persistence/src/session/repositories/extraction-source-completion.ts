@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import type { completeExtractionWithSourceEvidence } from './db.js';
 import type { RawComponentDefinition } from '../../../../steps/extraction/src/types/component.js';
 import type { SourceCapture } from '../../../../steps/extraction/source-evidence/types.js';
-import type { SourceClosureCaptureBinding } from '../../../../steps/extraction/source-closure/source-evidence.js';
 import type { SourceReferenceIndex } from '../../../../steps/extraction/src/types/source-references.js';
 import {
   bindCompilerReadsToCapture,
@@ -44,7 +43,6 @@ export interface PreparedExtractionSourceCompletion {
   candidateDigests: Record<string, string>;
   observations: ExtractionSourceCompletionInput['observations'];
   extractionDiagnostics: ExtractionSourceCompletionInput['extractionDiagnostics'];
-  closureComponentIndexes: readonly number[];
   referenceIndexes: SourceReferenceIndex[];
 }
 
@@ -126,9 +124,6 @@ export function prepareExtractionSourceCompletion(
       ]),
     ),
   );
-  const closureComponentIndexes = boundComponents.flatMap((component, index) =>
-    component.componentFacts?.sourceClosure ? [index] : [],
-  );
   return {
     components: boundComponents.map((component, index) =>
       unavailableComponentFacts.has(index)
@@ -145,33 +140,6 @@ export function prepareExtractionSourceCompletion(
         ? bindCompilerReadsToCapture(input.extractionDiagnostics, source.capture.files)
         : bindCompilerReadsToCapture(input.extractionDiagnostics, [], source.bindings.compiler),
     ),
-    closureComponentIndexes,
     referenceIndexes,
   };
-}
-
-export function bindPreparedExtractionRows(
-  prepared: PreparedExtractionSourceCompletion,
-  identity: SourceClosureCaptureBinding,
-): RawComponentDefinition[] {
-  const captureBinding: SourceClosureCaptureBinding = {
-    captureId: identity.captureId,
-    captureDigest: identity.captureDigest,
-    envelopeId: identity.envelopeId,
-    envelopeDigest: identity.envelopeDigest,
-    sessionId: identity.sessionId,
-    extractionStepId: identity.extractionStepId,
-  };
-  const closureIndexes = new Set(prepared.closureComponentIndexes);
-  return prepared.components.map((component, index) =>
-    closureIndexes.has(index)
-      ? {
-          ...component,
-          componentFacts: {
-            ...component.componentFacts!,
-            sourceClosure: { ...component.componentFacts!.sourceClosure!, captureBinding },
-          },
-        }
-      : component,
-  );
 }
