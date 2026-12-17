@@ -626,11 +626,7 @@ function buildCompilerContexts(
     }
   };
   let discoveredModules = 0;
-  for (const group of groups.values()) {
-    if (consume && options.signal?.aborted) {
-      markCancelled(group);
-      continue;
-    }
+  const prepareGroup = (group: CompilerGroup): void => {
     const create = () => {
       const context = profileImportSync('compiler.program.create', () => buildContext(group, true), {
         workerRole: 'compiler',
@@ -654,6 +650,10 @@ function buildCompilerContexts(
       discoveredModules += created.modules.length;
       contexts.push(created.context);
     }
+  };
+  for (const group of groups.values()) {
+    if (consume && options.signal?.aborted) markCancelled(group);
+    else prepareGroup(group);
   }
 
   diagnostics.modules = [...compilerModules, ...diagnostics.modules];
@@ -699,14 +699,23 @@ function buildCompilerContexts(
     const remaining = new Map<(typeof prepared)[number], number>();
     for (const item of plan) remaining.set(item.prepared, (remaining.get(item.prepared) ?? 0) + 1);
     const active = new Map<(typeof prepared)[number], CompilerProjectContext>();
+    const consumeContext = (context: CompilerProjectContext) =>
+      profileImportSync('compiler.context.consume', () => consume(context, diagnostics, sourceInventory), {
+        workerRole: 'compiler',
+        fileCount: context.componentFiles.length,
+      });
     try {
+      // Programs are built and released one group at a time to cap peak memory. Compiler objects
+      // (ts-morph nodes, ts.Type, ts.Symbol, the AST) must not leave or outlive their group, or the
+      // program cannot be freed. If a later step needs live compiler objects across groups, keep all
+      // programs in memory instead of running in series.
       for (const item of plan) {
         if (options.signal?.aborted) {
           active.clear();
           markCancelled(item.prepared.group);
           continue;
         }
-        const context =
+        let context: CompilerProjectContext | null =
           item.prepared.original ??
           active.get(item.prepared) ??
           profileImportSync(
@@ -720,16 +729,15 @@ function buildCompilerContexts(
             { workerRole: 'compiler', fileCount: item.prepared.group.files.length },
           );
         context.componentFiles = item.componentFiles;
-        profileImportSync('compiler.context.consume', () => consume(context, diagnostics, sourceInventory), {
-          workerRole: 'compiler',
-          fileCount: context.componentFiles.length,
-        });
+        consumeContext(context);
         const left = remaining.get(item.prepared)! - 1;
         remaining.set(item.prepared, left);
         if (left) active.set(item.prepared, context);
         else {
           active.delete(item.prepared);
           item.prepared.original = undefined;
+          item.prepared.snapshot = undefined;
+          context = null;
         }
       }
     } finally {

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { queryObjects } from 'node:v8';
 import { Project } from 'ts-morph';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -296,6 +297,16 @@ export function View(props: Shape & GlobalValue) { return props.label; }`,
       expect(source.textHash).toBe(createHash('sha256').update(source.content).digest('hex'));
     expect(sequential.diagnostics).toEqual(eager.diagnostics);
     expect(sequential.sourceInventory.files).toEqual(eager.sourceInventory.files);
+  });
+
+  it('releases each program before the next group is built', () => {
+    const { root, files } = fixture();
+    const projects = () => queryObjects(Project, { format: 'count' }) as number;
+    const before = projects();
+    const live: number[] = [];
+    forEachCompilerContext(files, /\.tsx$/, { projectRoot: root }, () => live.push(projects() - before));
+    expect(live).toEqual([1, 1]);
+    expect(projects()).toBe(before);
   });
 
   it('propagates consumer failure without reconstructing later programs', () => {
