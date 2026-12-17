@@ -62,36 +62,35 @@ function isDomPassThroughProp(name: string): boolean {
   return name.startsWith('data-');
 }
 
+export function isExcludedPropName(name: string): boolean {
+  return (
+    /^on[A-Z]/.test(name) ||
+    name === 'ref' ||
+    name === 'innerRef' ||
+    name === 'testId' ||
+    name === 'data-testid' ||
+    name === 'dataTestId' ||
+    name === 'key' ||
+    isDomPassThroughProp(name)
+  );
+}
+
 export function isExcludedProp(prop: Pick<RawPropDefinition, 'name' | 'type' | 'domAttribute'>): boolean {
   const { name, type } = prop;
+  if (isExcludedPropName(name)) return true;
 
   // Rule 1: Event handlers
-  if (/^on[A-Z]/.test(name) || type.includes('=> void') || type.includes('EventHandler')) {
+  if (type.includes('=> void') || type.includes('EventHandler')) {
     return true;
   }
 
   // Rule 2: Refs
-  if (name === 'ref' || name === 'innerRef' || type.includes('Ref<') || type.includes('RefObject<')) {
-    return true;
-  }
-
-  // Rule 3: Test IDs
-  if (name === 'testId' || name === 'data-testid' || name === 'dataTestId') {
-    return true;
-  }
-
-  // Rule 4: Key prop
-  if (name === 'key') {
+  if (type.includes('Ref<') || type.includes('RefObject<')) {
     return true;
   }
 
   // Rule 5: Dispatch/setter
   if (type.includes('Dispatch<') || type.includes('SetStateAction')) {
-    return true;
-  }
-
-  // Rule 6: DOM / a11y / framework pass-through props
-  if (isDomPassThroughProp(name)) {
     return true;
   }
 

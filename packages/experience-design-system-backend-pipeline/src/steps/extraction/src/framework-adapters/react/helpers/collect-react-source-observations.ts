@@ -4,6 +4,7 @@ import type { SourceCandidateObservation } from '../../../candidates/types.js';
 import { observeRawProps, observeTypeProps } from '../../../candidates/source-candidates.js';
 import { inferPrimitiveDomPropsFromImplementation } from './collect-react-impl-hints.js';
 import { extractDestructuredBindingFallbackProps } from './extract-react-binding-defaults.js';
+import { isExcludedPropName } from '../../../helpers/prop-exclusion.js';
 import type { FunctionLike } from './resolve-component-function.js';
 import { profileImportSync } from '../../../../../../profiling/import-profile.js';
 import { profileImportWork } from '../../../../../../profiling/work-timing.js';
@@ -31,6 +32,7 @@ export function collectReactSourceObservations(
       observeTypeProps(type, [...declared.values()], sourcePath, {
         sourceDefaults: options.sourceDefaults,
         sourceDefaultNodes: options.sourceDefaultNodes,
+        isExcludedName: isExcludedPropName,
       }),
     ),
     ...observeRawProps(options.syntheticDomProps, 'declaration', { origin: 'inherited-dom' }),
