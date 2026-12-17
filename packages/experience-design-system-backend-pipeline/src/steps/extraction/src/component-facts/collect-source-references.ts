@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import type { SourceCallerValue, SourceCompilerReference, SourceReferenceIndex } from '../types/source-references.js';
 import { isWithinSourceBoundary, SourceObservationReader } from './source-observation-reader.js';
+import { countImportWork, measureImportWork } from '../../../../profiling/work-timing.js';
 import { scanReferenceMutations } from './reference-mutation-scan.js';
 import { compareCodeUnits } from '../../source-closure/compare.js';
 
@@ -67,15 +68,17 @@ export function collectSourceReferences(
   const componentOwners = new Set<ts.Node>([component, ...bindings]);
   if (ts.isVariableDeclaration(component.parent)) componentOwners.add(component.parent);
   const selected = new Set(reader.collection.selectedSourcePaths);
-  const files = reader.program
-    .getSourceFiles()
-    .filter(
-      (file) =>
-        !reader.program.isSourceFileDefaultLibrary(file) &&
-        (!reader.collection.repositoryRoot ||
-          isWithinSourceBoundary(reader.collection.repositoryRoot, reader.location(file).canonicalPath!)),
-    )
-    .sort((a, b) => compareCodeUnits(a.fileName, b.fileName));
+  const files = measureImportWork('fileFilterMs', () =>
+    reader.program
+      .getSourceFiles()
+      .filter(
+        (file) =>
+          !reader.program.isSourceFileDefaultLibrary(file) &&
+          (!reader.collection.repositoryRoot ||
+            isWithinSourceBoundary(reader.collection.repositoryRoot, reader.location(file).canonicalPath!)),
+      )
+      .sort((a, b) => compareCodeUnits(a.fileName, b.fileName)),
+  );
   const admittedFiles = files.slice(0, index.limits.maxFiles);
   const nodesPerFile = Math.min(
     reader.collection.limits.maxNodes,
@@ -83,7 +86,9 @@ export function collectSourceReferences(
   );
   index.limits.maxNodes = nodesPerFile * 2 * Math.max(1, admittedFiles.length);
   if (files.length > index.limits.maxFiles) omit('max-reference-files');
-  const { values, incompleteFiles } = scanReferenceMutations(reader.program, admittedFiles, nodesPerFile, signal);
+  const { values, incompleteFiles } = measureImportWork('mutationScanMs', () =>
+    scanReferenceMutations(reader.program, admittedFiles, nodesPerFile, signal),
+  );
   const mutationComplete = files.length <= index.limits.maxFiles && incompleteFiles.length === 0;
   for (const file of admittedFiles) {
     if ((file as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics?.length)
@@ -444,8 +449,10 @@ export function collectSourceReferences(
       return;
     }
     if (kind === 'jsx' && ts.isIdentifier(targetNode) && /^[a-z]/.test(targetNode.text)) return;
+    countImportWork('emitCalls');
+    if (ts.isIdentifier(targetNode)) countImportWork('identifiersVisited');
     const reasons: string[] = [];
-    const targets = resolveTargets(targetNode, [], new Set(), reasons);
+    const targets = measureImportWork('referenceTargetMs', () => resolveTargets(targetNode, [], new Set(), reasons));
     const incoming = targets.some((target) => target.declarationId === index.componentDeclarationId);
     const unresolvedOwned =
       !targets.length && (kind === 'jsx' || kind === 'call') && ancestors.some((owner) => componentOwners.has(owner));
@@ -464,9 +471,16 @@ export function collectSourceReferences(
       arguments: [],
       reasons: [...new Set(reasons)].sort(),
     };
-    if (ts.isJsxOpeningElement(site) || ts.isJsxSelfClosingElement(site)) Object.assign(item, readInputs(site));
+    if (ts.isJsxOpeningElement(site) || ts.isJsxSelfClosingElement(site))
+      Object.assign(
+        item,
+        measureImportWork('referenceInputsMs', () => readInputs(site)),
+      );
     else if (ts.isCallExpression(site)) {
-      Object.assign(item, readInputs(site));
+      Object.assign(
+        item,
+        measureImportWork('referenceInputsMs', () => readInputs(site)),
+      );
       let shifted = false;
       for (const [position, arg] of site.arguments.entries()) {
         if (ts.isSpreadElement(arg)) {
@@ -552,6 +566,7 @@ export function collectSourceReferences(
       roles: [selected.has(reader.location(file).canonicalPath!) ? 'selected' : 'context'],
     });
     index.used.files += 1;
+    countImportWork('scannedFiles');
     visit(file, [], [], 0);
     if (fileNodes >= nodesPerFile) omit('max-reference-nodes', file);
   }
@@ -562,71 +577,79 @@ export function collectSourceReferences(
       compareCodeUnits(a.kind, b.kind),
   );
   index.used.references = index.references.length;
-  for (const [name, symbol] of declared) {
-    const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
-    const type = reader.checker.getTypeOfSymbolAtLocation(symbol, declaration ?? component);
-    const constituents = type.isUnion() ? type.types : [type];
-    const nativeAlternatives = constituents.flatMap<string | number | boolean | null>((part) =>
-      part.flags & ts.TypeFlags.StringLiteral
-        ? [(part as ts.StringLiteralType).value]
-        : part.flags & ts.TypeFlags.NumberLiteral
-          ? [(part as ts.NumberLiteralType).value]
-          : part.flags & ts.TypeFlags.BooleanLiteral
-            ? [(part as ts.Type & { intrinsicName: string }).intrinsicName === 'true']
-            : part.flags & ts.TypeFlags.Null
-              ? [null]
-              : [],
-    );
-    const alternatives = nativeAlternatives.filter(
-      (value) =>
-        typeof value !== 'number' ||
-        (Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value))),
-    );
-    const summary: SourceReferenceIndex['summaries'][number] = {
-      inputName: name,
-      inputDeclaration: declaration ? reader.location(declaration) : null,
-      constraint: {
-        kind:
-          alternatives.length === constituents.length
-            ? 'finite'
-            : type.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)
-              ? 'unknown'
-              : 'open',
-        alternatives,
-        typeText: reader.checker.typeToString(type),
-      },
-      counts: { provided: 0, omitted: 0, unknown: 0, fixed: 0, forwarded: 0 },
-      samples: [],
-      components: [],
-      reasons: alternatives.length !== nativeAlternatives.length ? ['unsafe-declared-number'] : [],
-    };
-    for (const reference of index.references.filter(
-      (item) =>
-        (item.kind === 'jsx' || item.kind === 'call') &&
-        item.targets.some((target) => target.declarationId === index.componentDeclarationId),
-    )) {
-      const input = reference.inputs.find((item) => item.name === name);
-      if (!input) continue;
-      summary.counts[input.state] += 1;
-      if (input.origin === 'fixed' || input.origin === 'forwarded') summary.counts[input.origin] += 1;
-      if (input.value !== undefined)
-        summary.samples.push({
-          value: input.value,
-          location: input.valueLocation ?? input.location,
-          referenceId: reference.id,
-          violation: summary.constraint.kind === 'finite' && !summary.constraint.alternatives.includes(input.value),
-        });
-      summary.reasons.push(...input.reasons, ...reference.reasons);
-      for (const component of input.components) {
-        const known = summary.components.find((item) => item.declarationId === component.declarationId);
-        if (known) known.count++;
-        else summary.components.push({ ...component, count: 1 });
-      }
-    }
-    summary.reasons = [...new Set([...summary.reasons, 'incoming-caller-coverage-open'])].sort();
-    summary.components.sort((a, b) => compareCodeUnits(a.declarationId, b.declarationId));
-    index.summaries.push(summary);
-  }
+  countImportWork('referenceCount', index.references.length);
+  countImportWork(
+    'uniqueDeclarations',
+    new Set(index.references.flatMap((reference) => reference.targets.map((target) => target.declarationId))).size,
+  );
+  measureImportWork('summaryMs', () => summarize());
   index.summaries.sort((a, b) => compareCodeUnits(a.inputName, b.inputName));
   return index;
+  function summarize(): void {
+    for (const [name, symbol] of declared) {
+      const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
+      const type = reader.checker.getTypeOfSymbolAtLocation(symbol, declaration ?? component);
+      const constituents = type.isUnion() ? type.types : [type];
+      const nativeAlternatives = constituents.flatMap<string | number | boolean | null>((part) =>
+        part.flags & ts.TypeFlags.StringLiteral
+          ? [(part as ts.StringLiteralType).value]
+          : part.flags & ts.TypeFlags.NumberLiteral
+            ? [(part as ts.NumberLiteralType).value]
+            : part.flags & ts.TypeFlags.BooleanLiteral
+              ? [(part as ts.Type & { intrinsicName: string }).intrinsicName === 'true']
+              : part.flags & ts.TypeFlags.Null
+                ? [null]
+                : [],
+      );
+      const alternatives = nativeAlternatives.filter(
+        (value) =>
+          typeof value !== 'number' ||
+          (Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value))),
+      );
+      const summary: SourceReferenceIndex['summaries'][number] = {
+        inputName: name,
+        inputDeclaration: declaration ? reader.location(declaration) : null,
+        constraint: {
+          kind:
+            alternatives.length === constituents.length
+              ? 'finite'
+              : type.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)
+                ? 'unknown'
+                : 'open',
+          alternatives,
+          typeText: reader.checker.typeToString(type),
+        },
+        counts: { provided: 0, omitted: 0, unknown: 0, fixed: 0, forwarded: 0 },
+        samples: [],
+        components: [],
+        reasons: alternatives.length !== nativeAlternatives.length ? ['unsafe-declared-number'] : [],
+      };
+      for (const reference of index.references.filter(
+        (item) =>
+          (item.kind === 'jsx' || item.kind === 'call') &&
+          item.targets.some((target) => target.declarationId === index.componentDeclarationId),
+      )) {
+        const input = reference.inputs.find((item) => item.name === name);
+        if (!input) continue;
+        summary.counts[input.state] += 1;
+        if (input.origin === 'fixed' || input.origin === 'forwarded') summary.counts[input.origin] += 1;
+        if (input.value !== undefined)
+          summary.samples.push({
+            value: input.value,
+            location: input.valueLocation ?? input.location,
+            referenceId: reference.id,
+            violation: summary.constraint.kind === 'finite' && !summary.constraint.alternatives.includes(input.value),
+          });
+        summary.reasons.push(...input.reasons, ...reference.reasons);
+        for (const component of input.components) {
+          const known = summary.components.find((item) => item.declarationId === component.declarationId);
+          if (known) known.count++;
+          else summary.components.push({ ...component, count: 1 });
+        }
+      }
+      summary.reasons = [...new Set([...summary.reasons, 'incoming-caller-coverage-open'])].sort();
+      summary.components.sort((a, b) => compareCodeUnits(a.declarationId, b.declarationId));
+      index.summaries.push(summary);
+    }
+  }
 }

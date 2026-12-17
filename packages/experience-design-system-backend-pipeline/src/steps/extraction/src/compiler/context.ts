@@ -4,6 +4,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { Project } from 'ts-morph';
 import ts from 'typescript';
 import { profileImportSync } from '../../../../profiling/import-profile.js';
+import { countImportWork, measureImportWork, profileImportWork } from '../../../../profiling/work-timing.js';
 import type {
   CompilerModuleDiagnostic,
   CompilerProjectDiagnostic,
@@ -392,8 +393,9 @@ function buildCompilerContexts(
   const referenceDiagnostics: CompilerReferenceDiagnostic[] = [];
   const projectDiagnostics: CompilerProjectDiagnostic[] = [];
 
-  profileImportSync('compiler.config-selection', () => {
+  profileImportWork('compiler.config-selection', () => {
     for (const rootPath of rootPaths) {
+      countImportWork('rootCount');
       if (options.signal?.aborted) {
         projectDiagnostics.push({
           root: rootPath,
@@ -422,18 +424,20 @@ function buildCompilerContexts(
         diagnostics: [],
         configSources: new Map(),
       };
-      for (const path of reader.selectedConfigPaths) {
-        const content = reader.reads.get(path);
-        const textHash = reader.hashByPath.get(path);
-        if (content !== null && content !== undefined && textHash)
-          group.configSources.set(path, {
-            path,
-            content,
-            textHash,
-            configPath: selectedConfig?.path ?? null,
-            kind: 'config',
-          });
-      }
+      measureImportWork('configSourceMs', () => {
+        for (const path of reader.selectedConfigPaths) {
+          const content = reader.reads.get(path);
+          const textHash = reader.hashByPath.get(path);
+          if (content !== null && content !== undefined && textHash)
+            group.configSources.set(path, {
+              path,
+              content,
+              textHash,
+              configPath: selectedConfig?.path ?? null,
+              kind: 'config',
+            });
+        }
+      });
       group.roots.push(rootPath);
       group.files.push(rootPath);
       group.diagnostics.push(...diagnostics);
@@ -448,12 +452,14 @@ function buildCompilerContexts(
         root: rootPath,
         configPath: selectedConfig?.path ?? null,
         configHash: selectedConfig
-          ? createHash('sha256')
-              .update(`${selectedConfig.text}\n${JSON.stringify(toPlainOptions(selectedConfig.parsed.options))}`)
-              .digest('hex')
+          ? measureImportWork('configHashMs', () =>
+              createHash('sha256')
+                .update(`${selectedConfig.text}\n${JSON.stringify(toPlainOptions(selectedConfig.parsed.options))}`)
+                .digest('hex'),
+            )
           : null,
         status,
-        options: toPlainOptions(selectedConfig?.parsed.options ?? {}),
+        options: measureImportWork('configOptionsMs', () => toPlainOptions(selectedConfig?.parsed.options ?? {})),
         diagnostics,
       });
     }

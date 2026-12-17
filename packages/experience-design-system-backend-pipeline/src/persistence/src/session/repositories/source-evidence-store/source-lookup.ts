@@ -1,4 +1,10 @@
-import { currentImportWorkTiming, startImportWorkTiming } from '../../../../../profiling/work-timing.js';
+import {
+  countImportWork,
+  currentImportWorkTiming,
+  measureImportWork,
+  profileImportWork,
+  startImportWorkTiming,
+} from '../../../../../profiling/work-timing.js';
 import { profileImportSync } from '../../../../../profiling/import-profile.js';
 import { createHash } from 'node:crypto';
 import { chmodSync, readdirSync, rmSync } from 'node:fs';
@@ -21,7 +27,7 @@ export const lookupString = (value: unknown): string => JSON.parse(String(value)
 
 function scalar(codec: ExactSourceCodec, root: EvidenceValue, key: string): unknown {
   const value = codec.field(root, key);
-  return value === undefined ? undefined : codec.materialize(value);
+  return value === undefined ? undefined : measureImportWork('materializeMs', () => codec.materialize(value));
 }
 export function requiredField(codec: ExactSourceCodec, root: EvidenceValue, key: string): EvidenceValue {
   const value = codec.field(root, key);
@@ -87,18 +93,26 @@ export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts)
         writeInputInventoryProof(db, source),
       );
       db.prepare('INSERT INTO input_inventory_proof VALUES(1,?)').run(JSON.stringify(proof));
-      profileImportSync('source.lookup.records', () => {
+      profileImportWork('source.lookup.records', () => {
         const reach = db.prepare('INSERT OR IGNORE INTO temp.reachable VALUES(?)');
         const visit = (value: EvidenceValue, depth: number): void => {
           countPreparation('lookupRecords');
+          countImportWork('recordVisits');
           if (value === null || typeof value !== 'object') return;
           if (depth > 128) throw new Error('Captured source exceeds supported nesting depth');
-          if (reach.run(recordId(value)).changes === 0) return;
-          for (const entry of source.codec.entries(value)) visit(entry.value, depth + 1);
+          if (measureImportWork('insertMs', () => reach.run(recordId(value)).changes) === 0) {
+            countImportWork('recordCacheHits');
+            return;
+          }
+          countImportWork('rowsWritten');
+          const entries = measureImportWork('traversalMs', () => [...source.codec.entries(value)]);
+          for (const entry of entries) visit(entry.value, depth + 1);
         };
         visit(source.root, 0);
-        db.exec(`INSERT INTO unreachable_records SELECT id FROM records WHERE id NOT IN (SELECT id FROM temp.reachable);
-          DROP TABLE temp.reachable;`);
+        measureImportWork('sqliteWriteMs', () =>
+          db.exec(`INSERT INTO unreachable_records SELECT id FROM records WHERE id NOT IN (SELECT id FROM temp.reachable);
+          DROP TABLE temp.reachable;`),
+        );
       });
       db.exec(`PRAGMA user_version=${SOURCE_LOOKUP_VERSION}`);
       countPreparation('lookupCompletions');
@@ -244,8 +258,9 @@ function writeMetadata(db: DatabaseSync, { codec, capture, observations }: Captu
   const insertFile = db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?)');
   const insertOwner = db.prepare('INSERT INTO owners VALUES(?,?,?,?,?)');
   const insertReference = db.prepare('INSERT INTO owner_refs VALUES(?,?,?,?)');
-  profileImportSync('source.lookup.files', () => {
+  profileImportWork('source.lookup.files', () => {
     for (const entry of codec.entries(files)) {
+      countImportWork('recordCount');
       const file = entry.value;
       const captured = requiredField(codec, file, 'captured');
       const kind = scalar(codec, captured, 'kind');
@@ -269,22 +284,29 @@ function writeMetadata(db: DatabaseSync, { codec, capture, observations }: Captu
       else if (typeof scalar(codec, captured, 'reason') !== 'string')
         throw new Error('Invalid unavailable source reason');
       const ordinal = Number(entry.key);
-      insertFile.run(
-        ordinal,
-        recordId(file),
-        lookupKey(fileId),
-        lookupKey(canonicalPath),
-        lookupKey(displayPath),
-        typeof scalar(codec, file, 'compilerContextId') === 'string'
-          ? lookupKey(String(scalar(codec, file, 'compilerContextId')))
-          : null,
-        textHash,
-        String(kind),
+      countImportWork('rowsWritten');
+      measureImportWork('insertMs', () =>
+        insertFile.run(
+          ordinal,
+          recordId(file),
+          lookupKey(fileId),
+          lookupKey(canonicalPath),
+          lookupKey(displayPath),
+          typeof scalar(codec, file, 'compilerContextId') === 'string'
+            ? lookupKey(String(scalar(codec, file, 'compilerContextId')))
+            : null,
+          textHash,
+          String(kind),
+        ),
       );
       const refs = requiredField(codec, file, 'componentRefs');
       array(codec, refs);
       for (const refEntry of codec.entries(refs)) {
-        const ref = codec.materialize(refEntry.value) as { componentId: string; name: string; roles: string[] };
+        const ref = measureImportWork('materializeMs', () => codec.materialize(refEntry.value)) as {
+          componentId: string;
+          name: string;
+          roles: string[];
+        };
         if (
           typeof ref.componentId !== 'string' ||
           typeof ref.name !== 'string' ||
@@ -292,15 +314,18 @@ function writeMetadata(db: DatabaseSync, { codec, capture, observations }: Captu
           ref.roles.some((role) => typeof role !== 'string')
         )
           throw new Error('Invalid captured owner reference');
-        insertReference.run(lookupKey(ref.componentId), ordinal, Number(refEntry.key), lookupKey(ref.name));
-        for (const role of ref.roles)
-          insertOwner.run(
-            lookupKey(ref.componentId),
-            ordinal,
-            Number(refEntry.key),
-            lookupKey(role),
-            lookupKey(ref.name),
-          );
+        countImportWork('rowsWritten', 1 + ref.roles.length);
+        measureImportWork('insertMs', () => {
+          insertReference.run(lookupKey(ref.componentId), ordinal, Number(refEntry.key), lookupKey(ref.name));
+          for (const role of ref.roles)
+            insertOwner.run(
+              lookupKey(ref.componentId),
+              ordinal,
+              Number(refEntry.key),
+              lookupKey(role),
+              lookupKey(ref.name),
+            );
+        });
       }
     }
   });
@@ -342,7 +367,7 @@ function writeMetadata(db: DatabaseSync, { codec, capture, observations }: Captu
       }
     }
   });
-  profileImportSync('source.lookup.references', () => {
+  profileImportWork('source.lookup.references', () => {
     const references = codec.field(observations, 'referenceIndexes');
     if (references !== undefined) {
       array(codec, references);
@@ -350,12 +375,18 @@ function writeMetadata(db: DatabaseSync, { codec, capture, observations }: Captu
       const addLocation = db.prepare('INSERT INTO reference_locations VALUES(?,?)');
       let ordinal = 0;
       for (const entry of codec.entries(references)) {
-        const checked = readSourceReferences(codec.materialize(entry.value));
+        countImportWork('recordCount');
+        const materialized = measureImportWork('materializeMs', () => codec.materialize(entry.value));
+        const checked = measureImportWork('recordValidationMs', () => readSourceReferences(materialized));
         if (checked.status !== 'available') throw new Error('Invalid completed source reference index');
-        for (const reference of checked.evidence.references) {
-          addLocation.run(ordinal++, JSON.stringify(reference.location));
-          if (reference.location.canonicalPath) addPath.run(lookupKey(reference.location.canonicalPath));
-        }
+        countImportWork('referenceCount', checked.evidence.references.length);
+        measureImportWork('insertMs', () => {
+          for (const reference of checked.evidence.references) {
+            addLocation.run(ordinal++, JSON.stringify(reference.location));
+            if (reference.location.canonicalPath) addPath.run(lookupKey(reference.location.canonicalPath));
+          }
+        });
+        countImportWork('rowsWritten', checked.evidence.references.length);
       }
     }
   });

@@ -3,6 +3,7 @@ import { SOURCE_UNIT_BYTES } from '../../../../persistence/src/session/repositor
 import type { EvidenceValue } from '../../../../source-evidence/indexed-evidence/types.js';
 import { captureJsonFragments } from '../json-fragments.js';
 import { assertPlainContainer, dataProperty, orderedMetadata } from './ordered-metadata.js';
+import { countImportWork, measureImportWork } from '../../../../profiling/work-timing.js';
 import type { CapturedSourceProducerInput } from './types.js';
 
 export const CAPTURED_TEXT_CHUNK_UNITS = 4096;
@@ -59,13 +60,14 @@ export function encodeCaptureValue(
   forceText = false,
 ): EvidenceValue {
   signal?.throwIfAborted();
+  countImportWork('encodedValues');
   if (value === null || value === undefined) return null;
   if (typeof value === 'number') return Number.isFinite(value) ? (Object.is(value, -0) ? 0 : value) : null;
   if (typeof value === 'boolean') return value;
   if (typeof value === 'string')
     return forceText || value.length > CAPTURED_TEXT_CHUNK_UNITS
-      ? writer.text(textChunks(value, signal))
-      : writer.encode(value);
+      ? measureImportWork('utf8EncodeMs', () => writer.text(textChunks(value, signal)))
+      : measureImportWork('jsonEncodeMs', () => writer.encode(value));
   if (typeof value !== 'object') throw new TypeError('Captured source producer contains an unsupported value');
   if (Array.isArray(value)) {
     const array = value;
@@ -73,14 +75,16 @@ export function encodeCaptureValue(
       for (let index = 0; index < array.length; index++)
         yield encodeCaptureValue(writer, dataProperty(array, String(index)), signal);
     }
-    return writer.array(entries());
+    countImportWork('encodedArrays');
+    return measureImportWork('insertMs', () => writer.array(entries()));
   }
   const object = value;
+  countImportWork('encodedObjects');
   function* entries() {
-    for (const entry of orderedMetadata(object))
+    for (const entry of measureImportWork('sortMs', () => orderedMetadata(object)))
       yield { key: entry.key, value: encodeCaptureValue(writer, entry.value, signal, entry.key === 'text') };
   }
-  return writer.object(entries());
+  return measureImportWork('insertMs', () => writer.object(entries()));
 }
 
 export function encodeCapturedSource(writer: CapturedSourceWriter, input: CapturedSourceProducerInput) {

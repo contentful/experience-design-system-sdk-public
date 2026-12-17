@@ -12,6 +12,7 @@ import type {
   SourceSymbolEvidence,
 } from '../types/component-source-observations.js';
 import { resolveSourceSymbolDeclarations } from '../../source-evidence/resolve-symbol-declarations.js';
+import { countImportWork as count, measureImportWork as measure } from '../../../../profiling/work-timing.js';
 
 export function isWithinSourceBoundary(root: string, path: string): boolean {
   const rel = relative(root, path);
@@ -37,28 +38,41 @@ export class SourceObservationReader {
   ) {}
 
   location(node: ts.Node): SourceFactLocation {
+    count('locationCalls');
     const source = node.getSourceFile();
     let base = this.locations.get(source);
     if (!base) {
-      base = sourceTextLocation(source.fileName, source.text, {
-        startLine: 1,
-        endLine: 1,
-        startOffset: 0,
-        endOffset: 0,
-      });
+      count('fileHashes');
+      count('hashedBytes', source.text.length);
+      base = measure('fileHashMs', () =>
+        sourceTextLocation(source.fileName, source.text, {
+          startLine: 1,
+          endLine: 1,
+          startOffset: 0,
+          endOffset: 0,
+        }),
+      );
       this.locations.set(source, base);
     }
     return this.range(source, node.getStart(source), node.getEnd());
   }
   range(source: ts.SourceFile, start: number, end: number): SourceFactLocation {
-    const base =
-      this.locations.get(source) ??
-      sourceTextLocation(source.fileName, source.text, { startLine: 1, endLine: 1, startOffset: 0, endOffset: 0 });
+    let base = this.locations.get(source);
+    if (!base) {
+      count('fileHashes');
+      count('hashedBytes', source.text.length);
+      base = measure('fileHashMs', () =>
+        sourceTextLocation(source.fileName, source.text, { startLine: 1, endLine: 1, startOffset: 0, endOffset: 0 }),
+      );
+    }
     this.locations.set(source, base);
-    return {
-      ...base,
+    const lines = measure('lineRangeMs', () => ({
       startLine: source.getLineAndCharacterOfPosition(start).line + 1,
       endLine: source.getLineAndCharacterOfPosition(end).line + 1,
+    }));
+    return {
+      ...base,
+      ...lines,
       startOffset: start,
       endOffset: end,
     };
@@ -88,6 +102,9 @@ export class SourceObservationReader {
     return true;
   }
   origin(node: ts.Node): SourceDeclarationOrigin {
+    return measure('originMs', () => this.resolveOrigin(node));
+  }
+  private resolveOrigin(node: ts.Node): SourceDeclarationOrigin {
     const path = resolve(node.getSourceFile().fileName);
     const cached = this.origins.get(path);
     if (cached) return cached;
@@ -175,6 +192,13 @@ export class SourceObservationReader {
     node: ts.Node,
     aliases: SourceSymbolEvidence['aliases'] = [],
   ): ts.Declaration[] {
+    return measure('declarationLookupMs', () => this.resolveDeclarations(symbol, node, aliases));
+  }
+  private resolveDeclarations(
+    symbol: ts.Symbol | undefined,
+    node: ts.Node,
+    aliases: SourceSymbolEvidence['aliases'],
+  ): ts.Declaration[] {
     return resolveSourceSymbolDeclarations(this.checker, symbol, {
       admit: () => this.admit('maxReferences', node),
       alias: (declaration, aliasSymbol) => {
@@ -186,9 +210,13 @@ export class SourceObservationReader {
   }
   symbol(node: ts.Node): SourceSymbolEvidence {
     const subject = ts.isPropertyAccessExpression(node) ? node.name : node;
-    const symbol = this.checker.getSymbolAtLocation(subject);
+    count('symbolCalls');
+    const symbol = measure('symbolResolveMs', () => this.checker.getSymbolAtLocation(subject));
     const cached = symbol && this.symbols.get(symbol);
-    if (cached) return cached;
+    if (cached) {
+      count('symbolCacheHits');
+      return cached;
+    }
     const aliases: SourceSymbolEvidence['aliases'] = [];
     const targets = this.declarations(symbol, node, aliases);
     const declarations: SourceSymbolEvidence['declarations'] = [];
@@ -230,7 +258,9 @@ export class SourceObservationReader {
       if (!decl) this.omit('signature-parameter-declaration-unavailable', node);
       parameters.push({
         name: parameter.getName(),
-        typeText: this.checker.typeToString(this.checker.getTypeOfSymbolAtLocation(parameter, decl ?? node)),
+        typeText: measure('typeTextMs', () =>
+          this.checker.typeToString(this.checker.getTypeOfSymbolAtLocation(parameter, decl ?? node)),
+        ),
         required:
           decl && ts.isParameter(decl) ? !decl.questionToken && !decl.initializer && !decl.dotDotDotToken : null,
         location: decl ? this.location(decl) : null,
@@ -239,25 +269,29 @@ export class SourceObservationReader {
     return {
       declaration: declaration ? this.location(declaration) : null,
       parameters,
-      returnTypeText: this.checker.typeToString(signature.getReturnType()),
+      returnTypeText: measure('typeTextMs', () => this.checker.typeToString(signature.getReturnType())),
     };
   }
   type(node: ts.Node): SourceObservationType {
-    const type = this.checker.getTypeAtLocation(node);
+    count('typeCalls');
+    const type = measure('typeTextMs', () => this.checker.getTypeAtLocation(node));
     const signatures: SourceObservationType['signatures'] = [];
     for (const signature of type.getCallSignatures()) {
       if (!this.admit('maxSignatures', node)) break;
       signatures.push(this.signature(signature, node));
     }
-    return { typeText: this.checker.typeToString(type, node, ts.TypeFormatFlags.NoTruncation), signatures };
+    return {
+      typeText: measure('typeTextMs', () => this.checker.typeToString(type, node, ts.TypeFormatFlags.NoTruncation)),
+      signatures,
+    };
   }
   callType(node: ts.CallExpression | ts.NewExpression): SourceObservationType {
     const result = this.type(node.expression);
-    const signature = this.checker.getResolvedSignature(node);
+    const signature = measure('typeTextMs', () => this.checker.getResolvedSignature(node));
     if (!signature) this.omit('call-signature-unavailable', node);
     return {
       ...result,
-      resultTypeText: this.checker.typeToString(this.checker.getTypeAtLocation(node)),
+      resultTypeText: measure('typeTextMs', () => this.checker.typeToString(this.checker.getTypeAtLocation(node))),
       resolvedSignature: signature && this.admit('maxSignatures', node) ? this.signature(signature, node) : null,
     };
   }
