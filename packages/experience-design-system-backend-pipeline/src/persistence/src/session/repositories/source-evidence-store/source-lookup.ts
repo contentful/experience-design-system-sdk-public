@@ -15,7 +15,10 @@ import { readSourceReferences } from '../../../../../steps/extraction/src/compon
 import { RECORD_INDEX_FILE } from '../../../../../source-evidence/indexed-evidence/record-index.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { CapturedFileHandle } from './types.js';
-import type { SourceReferenceIndex } from '../../../../../steps/extraction/src/types/source-references.js';
+import {
+  expandStoredReferenceIndex,
+  type SourceReferenceIndex,
+} from '../../../../../steps/extraction/src/types/source-references.js';
 import type { StoryEvidence } from '../../../../../steps/extraction/src/types/component-facts.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
 import { StagedTextDigest } from './staged-text.js';
@@ -270,7 +273,9 @@ function storedReferenceIndexes(codec: ExactSourceCodec, observations: EvidenceV
   if (references === undefined) return [];
   array(codec, references);
   return [...codec.entries(references)].map((entry) => {
-    const checked = readSourceReferences(codec.materialize(entry.value));
+    const checked = readSourceReferences(
+      expandStoredReferenceIndex(codec.materialize(entry.value) as SourceReferenceIndex),
+    );
     if (checked.status !== 'available') throw new Error('Invalid completed source reference index');
     return checked.evidence;
   });

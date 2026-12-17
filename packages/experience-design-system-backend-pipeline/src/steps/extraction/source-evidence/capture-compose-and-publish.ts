@@ -28,6 +28,7 @@ import { createRecordedExtractionBindings, type RecordedExtractionBindings } fro
 import { collectRecordedCompositionEvidence } from './recorded-composition-evidence.js';
 import { profileImportWork } from '../../../profiling/work-timing.js';
 import { encodeCaptureValue } from './captured-source-producer/encode-capture.js';
+import { compactStoredReferenceIndex } from '../src/types/source-references.js';
 
 export interface CaptureComposeAndPublishExtractionInput {
   sessionId: string;
@@ -117,7 +118,16 @@ export async function captureComposeAndPublishExtractionSource(
       writer.finalize({
         capture: recorded.capture,
         observations: profileImportWork('extraction.finalize.encode-observations', () =>
-          encodeCaptureValue(writer, prepared.observations, signal),
+          encodeCaptureValue(
+            writer,
+            prepared.referenceIndexes.length
+              ? {
+                  ...prepared.observations,
+                  referenceIndexes: prepared.referenceIndexes.map(compactStoredReferenceIndex),
+                }
+              : prepared.observations,
+            signal,
+          ),
         ),
         candidateDigests: profileImportSync('extraction.finalize.encode-candidate-digests', () =>
           encodeCaptureValue(writer, prepared.candidateDigests, signal),

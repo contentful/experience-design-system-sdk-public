@@ -4,6 +4,10 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { extractReactComponents } from '../../../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { readSourceReferences } from '../../../../../src/steps/extraction/src/component-facts/source-reference-validation.js';
+import {
+  compactStoredReferenceIndex,
+  expandStoredReferenceIndex,
+} from '../../../../../src/steps/extraction/src/types/source-references.js';
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -285,4 +289,18 @@ it('keeps type-only references, ordered repeated attributes and export-star edge
     index.summaries.find((summary) => summary.inputName === 'label')!.samples.map((sample) => sample.value),
   ).toEqual(['last']);
   expect(index.summaries.find((summary) => summary.inputName === 'label')!.counts.provided).toBe(1);
+});
+
+it('stores reference indexes without omitted or spread-provided filler and restores them exactly', async () => {
+  const { component } = await fixture(
+    `import { Surface } from './Surface'; export const A = (rest: Record<string, never>) => <><Surface label="x" mode="a" /><Surface {...rest} label="y" /><Surface label="z" /></>;`,
+  );
+  const index = component.componentFacts!.sourceObservations!.referenceIndex!;
+  const stored = compactStoredReferenceIndex(index);
+  const inputs = (value: typeof index) => value.references.flatMap((reference) => reference.inputs);
+  expect(inputs(stored).some((input) => input.reasons.includes('unknown-spread-may-provide'))).toBe(false);
+  expect(inputs(stored).some((input) => input.state === 'omitted')).toBe(false);
+  expect(stored.references.some((reference) => (reference as { unknownSpread?: boolean }).unknownSpread)).toBe(true);
+  expect(JSON.stringify(expandStoredReferenceIndex(stored))).toBe(JSON.stringify(index));
+  expect(expandStoredReferenceIndex(index)).toBe(index);
 });
