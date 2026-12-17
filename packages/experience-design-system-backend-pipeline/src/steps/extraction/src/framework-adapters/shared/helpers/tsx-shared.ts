@@ -8,8 +8,9 @@ import type { ExtractorOptions } from '../../../types/options.js';
 import {
   createCompilerContexts,
   createCompilerSourceCollector,
-  forEachCompilerContext,
+  type CompilerContextConsumer,
   type CompilerContextResult,
+  type CompilerPassOutput,
   type CompilerLoadedSource,
   type CompilerProjectContext,
 } from '../../../compiler/context.js';
@@ -35,21 +36,25 @@ export function getTsxExtractionContext(
   return createCompilerContexts(filePaths, componentFilePattern, options);
 }
 
-export function extractTsxComponents<T>(
+export interface TsxCompilerPass<T> {
+  consume: CompilerContextConsumer;
+  finish(compiler: CompilerPassOutput): {
+    components: T[];
+    warnings: string[];
+    exclusions: ExtractionExclusion[];
+    compilerSources: CompilerLoadedSource[];
+    extractionDiagnostics: CompilerContextResult['diagnostics'];
+    sourceInventory: CompilerContextResult['sourceInventory'];
+  };
+}
+
+export function createTsxCompilerPass<T>(
   filePaths: string[],
-  componentFilePattern: RegExp,
   extract: (sourceFile: SourceFile, exclusions: ExtractionExclusion[], diagnostics: ExtractionDiagnostics) => T[],
   options: ExtractorOptions = {},
   onProgress?: (progress: ExtractorProgress) => void,
   finishContext?: (components: T[], context: CompilerProjectContext) => void,
-): {
-  components: T[];
-  warnings: string[];
-  exclusions: ExtractionExclusion[];
-  compilerSources: CompilerLoadedSource[];
-  extractionDiagnostics: CompilerContextResult['diagnostics'];
-  sourceInventory: CompilerContextResult['sourceInventory'];
-} {
+): TsxCompilerPass<T> {
   onProgress?.({
     filesProcessed: 0,
     componentsFound: 0,
@@ -61,89 +66,87 @@ export function extractTsxComponents<T>(
   let filesProcessed = 0;
 
   let sources: ReturnType<typeof createCompilerSourceCollector> | undefined;
-  const extractionContext = forEachCompilerContext(
-    filePaths,
-    componentFilePattern,
-    options,
-    (context, diagnostics, inventory) => {
-      sources ??= createCompilerSourceCollector(inventory);
-      const firstComponent = components.length;
-      for (const filePath of context.componentFiles) {
-        if (options.signal?.aborted) {
+  const consume: CompilerContextConsumer = (context, diagnostics, inventory) => {
+    sources ??= createCompilerSourceCollector(inventory);
+    const firstComponent = components.length;
+    for (const filePath of context.componentFiles) {
+      if (options.signal?.aborted) {
+        diagnostics.coverage = 'partial';
+        diagnostics.modules.push({
+          specifier: 'compiler-analysis',
+          fromPath: filePath,
+          outcome: 'unavailable',
+          reason: 'compiler-analysis-cancelled',
+        });
+        continue;
+      }
+      onProgress?.({
+        filesProcessed,
+        componentsFound: components.length,
+        activity: `Inspecting ${basename(filePath)}…`,
+      });
+      try {
+        const sourceFile = context.project.getSourceFile(filePath);
+        if (!sourceFile) continue;
+        const parseDiagnostics = (sourceFile.compilerNode as unknown as { parseDiagnostics?: readonly unknown[] })
+          .parseDiagnostics;
+        if (parseDiagnostics?.length) {
           diagnostics.coverage = 'partial';
           diagnostics.modules.push({
             specifier: 'compiler-analysis',
             fromPath: filePath,
             outcome: 'unavailable',
-            reason: 'compiler-analysis-cancelled',
+            reason: 'compiler-source-parse-failed',
           });
+          warnings.push(`Failed to parse source ${filePath}`);
           continue;
         }
-        onProgress?.({
-          filesProcessed,
-          componentsFound: components.length,
-          activity: `Inspecting ${basename(filePath)}…`,
-        });
-        try {
-          const sourceFile = context.project.getSourceFile(filePath);
-          if (!sourceFile) continue;
-          const parseDiagnostics = (sourceFile.compilerNode as unknown as { parseDiagnostics?: readonly unknown[] })
-            .parseDiagnostics;
-          if (parseDiagnostics?.length) {
-            diagnostics.coverage = 'partial';
-            diagnostics.modules.push({
-              specifier: 'compiler-analysis',
-              fromPath: filePath,
-              outcome: 'unavailable',
-              reason: 'compiler-source-parse-failed',
-            });
-            warnings.push(`Failed to parse source ${filePath}`);
-            continue;
-          }
-          const extracted = profileImportSync(
-            'compiler.file.extract',
-            () => extract(sourceFile, exclusions, diagnostics),
-            { component: basename(filePath), fileCount: 1 },
-          );
-          const declaredPath = filePaths.find((path) => canonicalSourceFactPath(path) === sourceFile.getFilePath());
-          if (declaredPath)
-            for (const component of extracted) {
-              if (component && typeof component === 'object') {
-                const value = component as Record<string, unknown>;
-                for (const field of ['source', 'sourcePath'])
-                  if (value[field] === sourceFile.getFilePath()) value[field] = resolve(declaredPath);
-              }
+        const extracted = profileImportSync(
+          'compiler.file.extract',
+          () => extract(sourceFile, exclusions, diagnostics),
+          { component: basename(filePath), fileCount: 1 },
+        );
+        const declaredPath = filePaths.find((path) => canonicalSourceFactPath(path) === sourceFile.getFilePath());
+        if (declaredPath)
+          for (const component of extracted) {
+            if (component && typeof component === 'object') {
+              const value = component as Record<string, unknown>;
+              for (const field of ['source', 'sourcePath'])
+                if (value[field] === sourceFile.getFilePath()) value[field] = resolve(declaredPath);
             }
-          components.push(...extracted);
-        } catch (e) {
-          diagnostics.coverage = 'partial';
-          diagnostics.modules.push({
-            specifier: 'compiler-analysis',
-            fromPath: filePath,
-            outcome: 'unavailable',
-            reason: 'compiler-source-reader-throw',
-          });
-          warnings.push(`Failed to extract from ${filePath}: ${e instanceof Error ? e.message : String(e)}`);
-        } finally {
-          onProgress?.({
-            filesProcessed: ++filesProcessed,
-            componentsFound: components.length,
-            activity: `Inspected ${basename(filePath)}`,
-          });
-        }
+          }
+        components.push(...extracted);
+      } catch (e) {
+        diagnostics.coverage = 'partial';
+        diagnostics.modules.push({
+          specifier: 'compiler-analysis',
+          fromPath: filePath,
+          outcome: 'unavailable',
+          reason: 'compiler-source-reader-throw',
+        });
+        warnings.push(`Failed to extract from ${filePath}: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        onProgress?.({
+          filesProcessed: ++filesProcessed,
+          componentsFound: components.length,
+          activity: `Inspected ${basename(filePath)}`,
+        });
       }
-      if (finishContext)
-        profileImportSync('compiler.context.finish', () => finishContext(components.slice(firstComponent), context));
-      profileImportSync('compiler.sources.collect', () => sources!.add(context));
-    },
-  );
+    }
+    if (finishContext)
+      profileImportSync('compiler.context.finish', () => finishContext(components.slice(firstComponent), context));
+    profileImportSync('compiler.sources.collect', () => sources!.add(context));
+  };
 
   return {
-    components,
-    warnings,
-    exclusions,
-    compilerSources: sources?.sources() ?? [],
-    extractionDiagnostics: extractionContext.diagnostics,
-    sourceInventory: extractionContext.sourceInventory,
+    consume,
+    finish: (compiler) => ({
+      components,
+      warnings,
+      exclusions,
+      compilerSources: sources?.sources() ?? [],
+      extractionDiagnostics: compiler.diagnostics,
+      sourceInventory: compiler.sourceInventory,
+    }),
   };
 }

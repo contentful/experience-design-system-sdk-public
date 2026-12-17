@@ -1,9 +1,17 @@
 import type { ComponentExtractor } from '../../../types/component-extractor.js';
 import { extractAstroComponents } from '../../../framework-adapters/astro/extractor.js';
-import { extractReactComponents } from '../../../framework-adapters/react/extractor.js';
+import {
+  createReactCompilerPass,
+  extractReactComponents,
+  REACT_COMPONENT_FILE_PATTERN,
+} from '../../../framework-adapters/react/extractor.js';
 import { extractStencilComponents } from '../../../framework-adapters/stencil/extractor.js';
 import { extractSvelteComponents } from '../../../framework-adapters/svelte/extractor.js';
-import { extractVueTsxComponents } from '../../../framework-adapters/vue-tsx/extractor.js';
+import {
+  createVueTsxCompilerPass,
+  extractVueTsxComponents,
+  VUE_TSX_COMPONENT_FILE_PATTERN,
+} from '../../../framework-adapters/vue-tsx/extractor.js';
 import { extractVueComponents } from '../../../framework-adapters/vue/extractor.js';
 import { extractWebComponentDefinitions } from '../../../framework-adapters/web-components/extractor.js';
 import { extractAngularComponents } from '../../../framework-adapters/angular/extract-angular-components.js';
@@ -23,11 +31,14 @@ export const extractorRegistry: readonly ComponentExtractor[] = [
   {
     name: 'react',
     fileFilter: (filePath) => /\.[jt]sx?$/.test(filePath) && !filePath.endsWith('.d.ts'),
+    compilerPass: { componentFilePattern: REACT_COMPONENT_FILE_PATTERN, create: createReactCompilerPass },
     extract: extractReactComponents,
   },
   {
     name: 'vue-tsx',
     fileFilter: (filePath) => /\.[jt]sx?$/.test(filePath) && !filePath.endsWith('.d.ts'),
+    sourceGate: /\bvue\b/,
+    compilerPass: { componentFilePattern: VUE_TSX_COMPONENT_FILE_PATTERN, create: createVueTsxCompilerPass },
     extract: extractVueTsxComponents,
   },
   {
@@ -48,6 +59,7 @@ export const extractorRegistry: readonly ComponentExtractor[] = [
   {
     name: 'web-components',
     fileFilter: (filePath) => /\.[jt]s$/.test(filePath) && !/\.[jt]sx$/.test(filePath) && !filePath.endsWith('.d.ts'),
+    sourceGate: /\b(?:define|defineElement|defineCustomElement|compose|customElement)\b|@element\b/,
     extract: extractWebComponentDefinitions,
   },
   {
