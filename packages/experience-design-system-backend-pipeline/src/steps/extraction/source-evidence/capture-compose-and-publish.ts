@@ -123,6 +123,7 @@ export async function captureComposeAndPublishExtractionSource(
           encodeCaptureValue(writer, prepared.candidateDigests, signal),
         ),
         extractionByteBinding: recorded.extractionByteBinding,
+        referenceIndexes: prepared.referenceIndexes,
       }),
     );
     throwIfAborted(signal);

@@ -15,6 +15,7 @@ import { readSourceReferences } from '../../../../../steps/extraction/src/compon
 import { RECORD_INDEX_FILE } from '../../../../../source-evidence/indexed-evidence/record-index.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { CapturedFileHandle } from './types.js';
+import type { SourceReferenceIndex } from '../../../../../steps/extraction/src/types/source-references.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
 import { StagedTextDigest } from './staged-text.js';
 import { SOURCE_UNIT_BYTES } from './types.js';
@@ -50,6 +51,7 @@ export interface CapturedSourceParts {
   root: EvidenceValue;
   capture: EvidenceValue;
   observations: EvidenceValue;
+  referenceIndexes?: readonly SourceReferenceIndex[];
 }
 
 const LOOKUP_TABLES = [
@@ -245,7 +247,21 @@ function writeInputInventoryProof(
   }
 }
 
-function writeMetadata(db: DatabaseSync, { codec, capture, observations }: CapturedSourceParts): void {
+function storedReferenceIndexes(codec: ExactSourceCodec, observations: EvidenceValue): SourceReferenceIndex[] {
+  const references = codec.field(observations, 'referenceIndexes');
+  if (references === undefined) return [];
+  array(codec, references);
+  return [...codec.entries(references)].map((entry) => {
+    const checked = readSourceReferences(codec.materialize(entry.value));
+    if (checked.status !== 'available') throw new Error('Invalid completed source reference index');
+    return checked.evidence;
+  });
+}
+
+function writeMetadata(
+  db: DatabaseSync,
+  { codec, capture, observations, referenceIndexes }: CapturedSourceParts,
+): void {
   if (scalar(codec, capture, 'schemaVersion') !== 1 || typeof scalar(codec, capture, 'captureId') !== 'string')
     throw new Error('Invalid captured source identity');
   const captureDigest = scalar(codec, capture, 'digest');
@@ -368,25 +384,14 @@ function writeMetadata(db: DatabaseSync, { codec, capture, observations }: Captu
     }
   });
   profileImportWork('source.lookup.references', () => {
-    const references = codec.field(observations, 'referenceIndexes');
-    if (references !== undefined) {
-      array(codec, references);
-      const addPath = db.prepare('INSERT OR IGNORE INTO reference_paths VALUES(?)');
-      const addLocation = db.prepare('INSERT INTO reference_locations VALUES(?,?)');
-      let ordinal = 0;
-      for (const entry of codec.entries(references)) {
-        countImportWork('recordCount');
-        const materialized = measureImportWork('materializeMs', () => codec.materialize(entry.value));
-        const checked = measureImportWork('recordValidationMs', () => readSourceReferences(materialized));
-        if (checked.status !== 'available') throw new Error('Invalid completed source reference index');
-        countImportWork('referenceCount', checked.evidence.references.length);
-        measureImportWork('insertMs', () => {
-          for (const reference of checked.evidence.references) {
-            addLocation.run(ordinal++, JSON.stringify(reference.location));
-            if (reference.location.canonicalPath) addPath.run(lookupKey(reference.location.canonicalPath));
-          }
-        });
-        countImportWork('rowsWritten', checked.evidence.references.length);
+    const addPath = db.prepare('INSERT OR IGNORE INTO reference_paths VALUES(?)');
+    const addLocation = db.prepare('INSERT INTO reference_locations VALUES(?,?)');
+    let ordinal = 0;
+    for (const index of referenceIndexes ?? storedReferenceIndexes(codec, observations)) {
+      countImportWork('referenceCount', index.references.length);
+      for (const reference of index.references) {
+        addLocation.run(ordinal++, JSON.stringify(reference.location));
+        if (reference.location.canonicalPath) addPath.run(lookupKey(reference.location.canonicalPath));
       }
     }
   });

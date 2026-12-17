@@ -5,6 +5,7 @@ import type { completeExtractionWithSourceEvidence } from './db.js';
 import type { RawComponentDefinition } from '../../../../steps/extraction/src/types/component.js';
 import type { SourceCapture } from '../../../../steps/extraction/source-evidence/types.js';
 import type { SourceClosureCaptureBinding } from '../../../../steps/extraction/source-closure/source-evidence.js';
+import type { SourceReferenceIndex } from '../../../../steps/extraction/src/types/source-references.js';
 import {
   bindCompilerReadsToCapture,
   bindSourceCandidatesToCapture,
@@ -44,6 +45,7 @@ export interface PreparedExtractionSourceCompletion {
   observations: ExtractionSourceCompletionInput['observations'];
   extractionDiagnostics: ExtractionSourceCompletionInput['extractionDiagnostics'];
   closureComponentIndexes: readonly number[];
+  referenceIndexes: SourceReferenceIndex[];
 }
 
 export function candidateEvidenceDigest(
@@ -124,6 +126,7 @@ export function prepareExtractionSourceCompletion(
         : bindCompilerReadsToCapture(input.extractionDiagnostics, [], source.bindings.compiler),
     ),
     closureComponentIndexes,
+    referenceIndexes,
   };
 }
 

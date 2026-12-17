@@ -274,7 +274,13 @@ export class CapturedSourceWriter {
         const lookup = new DatabaseSync(join(this.directory, RECORD_INDEX_FILE));
         try {
           lookup.exec('PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA temp_store=FILE; BEGIN IMMEDIATE');
-          writeSourceLookup(lookup, { codec, root, capture: input.capture, observations: input.observations });
+          writeSourceLookup(lookup, {
+            codec,
+            root,
+            capture: input.capture,
+            observations: input.observations,
+            referenceIndexes: input.referenceIndexes,
+          });
           lookup.exec('COMMIT');
         } finally {
           lookup.close();
