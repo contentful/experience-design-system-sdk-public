@@ -12,6 +12,7 @@ import type {
   ExtractionDiagnostics,
 } from '../candidates/types.js';
 import type { ExtractorOptions } from '../types/options.js';
+import { STORY_FILE_PATTERN } from '../../../../persistence/src/constants/file-patterns.js';
 import {
   analysisOptions,
   formatDiagnostic,
@@ -53,6 +54,7 @@ export interface CompilerProjectContext {
   project: Project;
   componentFiles: string[];
   assignedFiles: string[];
+  stories?: { files: string[]; isolate: <T>(action: () => T) => T };
   configSources?: CompilerLoadedSource[];
 }
 
@@ -392,6 +394,7 @@ function buildCompilerContexts(
       configSources: Map<string, CompilerLoadedSource>;
       rootConfigs: Map<string, ParsedConfig | null>;
       configDiagnostics: Map<string | null, string[]>;
+      storyFiles: string[];
     }
   >();
   const referenceDiagnostics: CompilerReferenceDiagnostic[] = [];
@@ -429,6 +432,7 @@ function buildCompilerContexts(
         configSources: new Map(),
         rootConfigs: new Map(),
         configDiagnostics: new Map(),
+        storyFiles: [],
       };
       measureImportWork('configSourceMs', () => {
         for (const path of reader.selectedConfigPaths) {
@@ -492,11 +496,17 @@ function buildCompilerContexts(
       return selectedFiles.has(path) && componentFilePattern.test(path);
     });
   const optionGroups = new Map<string, NonNullable<ReturnType<typeof groups.get>>>();
-  for (const [configKey, group] of groups) {
-    if (!hasComponentFiles(group.files)) continue;
-    const key = group.config
+  const optionsKey = (configKey: string, group: NonNullable<ReturnType<typeof groups.get>>) =>
+    group.config
       ? JSON.stringify(Object.entries(analysisOptions(group.config)).sort(([a], [b]) => a.localeCompare(b)))
       : configKey;
+  const skipped: Array<[string, NonNullable<ReturnType<typeof groups.get>>]> = [];
+  for (const [configKey, group] of groups) {
+    if (!hasComponentFiles(group.files)) {
+      skipped.push([configKey, group]);
+      continue;
+    }
+    const key = optionsKey(configKey, group);
     const into = optionGroups.get(key);
     if (!into) {
       optionGroups.set(key, group);
@@ -509,6 +519,19 @@ function buildCompilerContexts(
     for (const [path, items] of group.configDiagnostics) into.configDiagnostics.set(path, items);
     if (group.status === 'invalid' || group.status === 'ambiguous') into.status = group.status;
   }
+  const storyModules: CompilerModuleDiagnostic[] = [];
+  for (const [configKey, group] of skipped) {
+    const into = optionGroups.get(optionsKey(configKey, group));
+    for (const path of group.files.filter((file) => STORY_FILE_PATTERN.test(file)))
+      if (into) into.storyFiles.push(path);
+      else
+        storyModules.push({
+          specifier: 'story-evidence',
+          fromPath: path,
+          outcome: 'unavailable',
+          reason: 'story-compiler-options-differ',
+        });
+  }
   groups.clear();
   for (const [key, group] of optionGroups) groups.set(key, group);
   const contexts: CompilerProjectContext[] = [];
@@ -516,7 +539,7 @@ function buildCompilerContexts(
     schemaVersion: 1,
     reads: observed.reads,
     projects: projectDiagnostics,
-    modules: [],
+    modules: storyModules,
     references: referenceDiagnostics,
     coverage: 'partial',
     limits: { ...limits, ...COMPILER_READ_LIMITS },
@@ -729,8 +752,9 @@ function buildCompilerContexts(
             { workerRole: 'compiler', fileCount: item.prepared.group.files.length },
           );
         context.componentFiles = item.componentFiles;
-        consumeContext(context);
         const left = remaining.get(item.prepared)! - 1;
+        if (!left) context.stories = { files: item.prepared.group.storyFiles, isolate: observed.withoutReceipts };
+        consumeContext(context);
         remaining.set(item.prepared, left);
         if (left) active.set(item.prepared, context);
         else {

@@ -13,6 +13,7 @@ import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   buildComponentEvidence,
+  withoutStoryFacts,
   countComponentObservations,
 } from '../../agents/prompts/helpers/build-component-evidence.js';
 import type { RawComponentDefinition } from '../../steps/extraction/src/types/component.js';
@@ -52,8 +53,9 @@ function bindSource(input: Record<string, unknown>, path: readonly string[], sou
 function prepareInput(request: IndexedEvidenceRequest, preprocessing: EvidencePreprocessing): Record<string, unknown> {
   const input = { ...request.input };
   if (request.rawComponentsInline !== undefined || request.rawComponents !== undefined) {
-    const raw: unknown = request.rawComponents ?? JSON.parse(request.rawComponentsInline!);
-    if (!Array.isArray(raw)) throw new Error('Exploration components must be an array');
+    const parsed: unknown = request.rawComponents ?? JSON.parse(request.rawComponentsInline!);
+    if (!Array.isArray(parsed)) throw new Error('Exploration components must be an array');
+    const raw = parsed.map(withoutStoryFacts);
     for (const component of raw) {
       if (!record(component) || typeof component.name !== 'string' || typeof component.source !== 'string')
         throw new Error('Assigned exploration component/source identity missing');

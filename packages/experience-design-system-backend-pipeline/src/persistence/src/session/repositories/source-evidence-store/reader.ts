@@ -413,6 +413,38 @@ export class CapturedSourceReader {
       nextOffset: offset + entries.length < total ? offset + entries.length : null,
     });
   }
+  ownerEvidence(
+    componentId: string,
+    offset = 0,
+    limit = 20,
+    options: { includeStories?: boolean } = {},
+  ): CapturedPage<{ evidenceKind: string } & Record<string, unknown>> {
+    this.assertCurrent();
+    limits(offset, limit);
+    const kinds = JSON.stringify(options.includeStories ? ['story'] : []);
+    const where = 'FROM evidence WHERE kind IN (SELECT value FROM json_each(?)) AND owner=?';
+    const total = Number(this.lookupStatement(`SELECT count(*) AS n ${where}`).get(kinds, lookupKey(componentId))!.n);
+    const entries: Array<{ evidenceKind: string } & Record<string, unknown>> = [];
+    let bytes = 0;
+    for (const row of this.lookupStatement(
+      `SELECT kind,payload_json ${where} ORDER BY ordinal LIMIT ? OFFSET ?`,
+    ).iterate(kinds, lookupKey(componentId), limit, offset)) {
+      const size = Buffer.byteLength(String(row.payload_json));
+      if (bytes + size > SOURCE_PAGE_BYTES - 4096 && entries.length > 0) break;
+      if (size > SOURCE_PAGE_BYTES - 4096) throw new Error('Captured evidence row exceeds page budget');
+      entries.push({
+        ...(JSON.parse(String(row.payload_json)) as Record<string, unknown>),
+        evidenceKind: String(row.kind),
+      });
+      bytes += size;
+    }
+    return this.currentResult({
+      entries,
+      offset,
+      total,
+      nextOffset: offset + entries.length < total ? offset + entries.length : null,
+    });
+  }
   section(value: EvidenceValue, offset = 0, limit = 20) {
     this.assertCurrent();
     limits(offset, limit);

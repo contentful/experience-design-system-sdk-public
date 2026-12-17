@@ -4,6 +4,7 @@ import { isWithinSourceBoundary, SourceObservationReader } from './source-observ
 import { countImportWork, measureImportWork } from '../../../../profiling/work-timing.js';
 import { scanReferenceMutations } from './reference-mutation-scan.js';
 import { compareCodeUnits } from '../../source-closure/compare.js';
+import { STORY_FILE_PATTERN } from '../../../../persistence/src/constants/file-patterns.js';
 
 type Conditions = SourceCompilerReference['conditions'];
 type Target = SourceCompilerReference['targets'][number];
@@ -55,6 +56,7 @@ export function collectSourceReferences(
   reader: SourceObservationReader,
   bindings: readonly ts.Node[],
   signal?: AbortSignal,
+  scope: 'program' | 'stories' = 'program',
 ): SourceReferenceIndex {
   const index: SourceReferenceIndex = {
     schemaVersion: 1,
@@ -88,7 +90,7 @@ export function collectSourceReferences(
   const componentOwners = new Set<ts.Node>([component, ...bindings]);
   if (ts.isVariableDeclaration(component.parent)) componentOwners.add(component.parent);
   const selected = new Set(reader.collection.selectedSourcePaths);
-  const scanKey = `${reader.collection.repositoryRoot ?? ''}\0${reader.collection.limits.maxNodes}\0${index.limits.maxDepth}`;
+  const scanKey = `${scope}\0${reader.collection.repositoryRoot ?? ''}\0${reader.collection.limits.maxNodes}\0${index.limits.maxDepth}`;
   let programScans = scans.get(reader.program);
   if (!programScans) scans.set(reader.program, (programScans = new Map()));
   const cached = programScans.get(scanKey);
@@ -100,6 +102,7 @@ export function collectSourceReferences(
         .filter(
           (file) =>
             !reader.program.isSourceFileDefaultLibrary(file) &&
+            (scope === 'program' || STORY_FILE_PATTERN.test(file.fileName)) &&
             (!reader.collection.repositoryRoot ||
               isWithinSourceBoundary(reader.collection.repositoryRoot, reader.location(file).canonicalPath!)),
         )

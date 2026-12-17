@@ -27,6 +27,8 @@ export const EXCLUDED_SUFFIXES = [
   '.harness.tsx',
 ];
 
+export const STORY_FILE_PATTERN = /(?:^|\.)stories?\.[^.]+$/;
+
 /** Directories skipped entirely during the walk. */
 export const IGNORED_DIRS = new Set([
   '.changeset',

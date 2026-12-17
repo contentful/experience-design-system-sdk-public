@@ -28,6 +28,16 @@ export interface ComponentEvidenceEntry {
   };
 }
 
+function withoutStoryEvidence({ storyEvidence: _stories, ...facts }: ComponentFacts): ComponentFacts {
+  return facts;
+}
+
+export function withoutStoryFacts<T>(component: T): T {
+  const facts = (component as { componentFacts?: unknown }).componentFacts;
+  if (!facts || typeof facts !== 'object' || !('storyEvidence' in facts)) return component;
+  return { ...component, componentFacts: withoutStoryEvidence(facts as ComponentFacts) };
+}
+
 export function buildComponentEvidence(
   components: readonly RawComponentDefinition[],
   readiness: 'ready' | 'caller-provided' | 'unavailable',
@@ -48,7 +58,7 @@ export function buildComponentEvidence(
       componentName: component.name,
       sourcePath: component.sourcePath ?? component.source,
       status,
-      facts: status === 'available' ? read.facts! : null,
+      facts: status === 'available' ? withoutStoryEvidence(read.facts!) : null,
       ...(status === 'available' && read.facts?.sourceClosure
         ? { closureFactProjection: projectClosureFacts(read.facts) }
         : {}),

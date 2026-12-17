@@ -5,6 +5,9 @@ import { basename, resolve } from 'node:path';
 import type { ExtractionExclusion, ExtractorProgress } from '../../../types/component.js';
 import type { ExtractionDiagnostics } from '../../../candidates/types.js';
 import type { ExtractorOptions } from '../../../types/options.js';
+import type ts from 'typescript';
+import type { ComponentFacts } from '../../../types/component-facts.js';
+import { collectStoryEvidence, type StoryEvidenceOwner } from '../../../component-facts/collect-story-evidence.js';
 import {
   createCompilerContexts,
   createCompilerSourceCollector,
@@ -66,6 +69,7 @@ export function createTsxCompilerPass<T>(
   let filesProcessed = 0;
 
   let sources: ReturnType<typeof createCompilerSourceCollector> | undefined;
+  const storyOwners = new Map<CompilerProjectContext['project'], StoryEvidenceOwner[]>();
   const consume: CompilerContextConsumer = (context, diagnostics, inventory) => {
     sources ??= createCompilerSourceCollector(inventory);
     for (const filePath of context.componentFiles) {
@@ -119,6 +123,13 @@ export function createTsxCompilerPass<T>(
                 if (value[field] === sourceFile.getFilePath()) value[field] = resolve(declaredPath);
             }
           }
+        const owners = storyOwners.get(context.project) ?? [];
+        for (const component of extracted as Array<T & { componentFacts?: ComponentFacts; _storyOwners?: ts.Node[] }>) {
+          if (component._storyOwners && component.componentFacts)
+            owners.push({ facts: component.componentFacts, owners: component._storyOwners });
+          delete component._storyOwners;
+        }
+        storyOwners.set(context.project, owners);
         components.push(...extracted);
       } catch (e) {
         diagnostics.coverage = 'partial';
@@ -138,17 +149,30 @@ export function createTsxCompilerPass<T>(
       }
     }
     profileImportSync('compiler.sources.collect', () => sources!.add(context));
+    const stories = context.stories;
+    if (stories) {
+      const owners = storyOwners.get(context.project) ?? [];
+      storyOwners.delete(context.project);
+      profileImportSync('compiler.stories.collect', () =>
+        stories.isolate(() =>
+          collectStoryEvidence(context.project, stories.files, owners, diagnostics, options.signal),
+        ),
+      );
+    }
   };
 
   return {
     consume,
-    finish: (compiler) => ({
-      components,
-      warnings,
-      exclusions,
-      compilerSources: sources?.sources() ?? [],
-      extractionDiagnostics: compiler.diagnostics,
-      sourceInventory: compiler.sourceInventory,
-    }),
+    finish: (compiler) => {
+      storyOwners.clear();
+      return {
+        components,
+        warnings,
+        exclusions,
+        compilerSources: sources?.sources() ?? [],
+        extractionDiagnostics: compiler.diagnostics,
+        sourceInventory: compiler.sourceInventory,
+      };
+    },
   };
 }

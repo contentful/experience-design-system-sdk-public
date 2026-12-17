@@ -62,6 +62,23 @@ export function candidateEvidenceDigest(
     .digest('hex');
 }
 
+export function withStoryEvidence<T extends object>(
+  observations: T,
+  components: readonly RawComponentDefinition[],
+): T & { storyEvidence?: unknown[] } {
+  const storyEvidence = components.flatMap((component) =>
+    component.componentFacts?.storyEvidence
+      ? [
+          {
+            componentId: deriveComponentId(component.name, component.source),
+            ...component.componentFacts.storyEvidence,
+          },
+        ]
+      : [],
+  );
+  return storyEvidence.length ? { ...observations, storyEvidence } : observations;
+}
+
 export function prepareExtractionSourceCompletion(
   input: ExtractionSourceCompletionInput,
   source: ExtractionSourceCompletionSource,
@@ -119,7 +136,10 @@ export function prepareExtractionSourceCompletion(
         : component,
     ),
     candidateDigests,
-    observations: { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
+    observations: withStoryEvidence(
+      { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
+      input.components,
+    ),
     extractionDiagnostics: profileImportSync('extraction.bind.compiler-reads', () =>
       source.kind === 'capture'
         ? bindCompilerReadsToCapture(input.extractionDiagnostics, source.capture.files)

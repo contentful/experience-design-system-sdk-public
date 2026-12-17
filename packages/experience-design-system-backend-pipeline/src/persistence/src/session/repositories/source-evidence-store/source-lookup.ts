@@ -16,12 +16,13 @@ import { RECORD_INDEX_FILE } from '../../../../../source-evidence/indexed-eviden
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { CapturedFileHandle } from './types.js';
 import type { SourceReferenceIndex } from '../../../../../steps/extraction/src/types/source-references.js';
+import type { StoryEvidence } from '../../../../../steps/extraction/src/types/component-facts.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
 import { StagedTextDigest } from './staged-text.js';
 import { SOURCE_UNIT_BYTES } from './types.js';
 import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
 
-export const SOURCE_LOOKUP_VERSION = 2;
+export const SOURCE_LOOKUP_VERSION = 3;
 const MIGRATION_LOCK_FILE = '.lookup-migration.sqlite';
 export const lookupKey = (value: string): string => JSON.stringify(value);
 export const lookupString = (value: unknown): string => JSON.parse(String(value)) as string;
@@ -41,6 +42,8 @@ function array(codec: ExactSourceCodec, value: EvidenceValue): void {
 function storeVersion(db: DatabaseSync): number {
   return Number(db.prepare('PRAGMA user_version').get()!.user_version);
 }
+
+type StoredStoryEvidence = StoryEvidence & { componentId: string };
 
 export type CapturedInputInventoryProof =
   | { status: 'ready'; fullFiles: number; fullTextBytes: number; partial: boolean }
@@ -66,6 +69,7 @@ const LOOKUP_TABLES = [
   'configs',
   'reference_paths',
   'reference_locations',
+  'evidence',
   'unreachable_records',
 ];
 
@@ -86,6 +90,8 @@ export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts)
     CREATE TABLE configs (context_id TEXT, file_id TEXT);
     CREATE TABLE reference_paths (path TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TABLE reference_locations (ordinal INTEGER PRIMARY KEY,payload_json TEXT);
+    CREATE TABLE evidence (ordinal INTEGER PRIMARY KEY, kind TEXT NOT NULL, owner TEXT NOT NULL, payload_json TEXT);
+    CREATE INDEX evidence_kind ON evidence(kind,owner,ordinal);
     CREATE TABLE unreachable_records (id TEXT PRIMARY KEY) WITHOUT ROWID;`);
   countPreparation('lookupBuilds');
   preparationOperation('source-lookup-build', () =>
@@ -405,6 +411,28 @@ function writeMetadata(
         addLocation.run(ordinal++, JSON.stringify(reference.location));
         if (reference.location.canonicalPath) addPath.run(lookupKey(reference.location.canonicalPath));
       }
+    }
+  });
+  profileImportWork('source.lookup.evidence', () => {
+    const stories = codec.field(observations, 'storyEvidence');
+    if (stories === undefined) return;
+    array(codec, stories);
+    const insert = db.prepare('INSERT INTO evidence VALUES(?,?,?,?)');
+    let ordinal = 0;
+    for (const entry of codec.entries(stories)) {
+      const evidence = measureImportWork('materializeMs', () => codec.materialize(entry.value)) as StoredStoryEvidence;
+      if (typeof evidence.componentId !== 'string' || !Array.isArray(evidence.files))
+        throw new Error('Invalid captured story evidence');
+      const owner = lookupKey(evidence.componentId);
+      const source = (file: number) => ({
+        path: evidence.files[file]?.path ?? null,
+        title: evidence.files[file]?.title ?? null,
+      });
+      for (const { file, ...story } of evidence.stories)
+        insert.run(ordinal++, 'story', owner, JSON.stringify({ entry: 'story', ...source(file), ...story }));
+      for (const { file, ...usage } of evidence.usages)
+        insert.run(ordinal++, 'story', owner, JSON.stringify({ entry: 'usage', ...source(file), ...usage }));
+      countImportWork('rowsWritten', evidence.stories.length + evidence.usages.length);
     }
   });
   const composition = codec.field(observations, 'composition');

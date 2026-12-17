@@ -353,11 +353,65 @@ const legacyFacts = z
   })
   .strict();
 
+const storyValue = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+  z.object({ expression: z.string() }).strict(),
+]);
+const storyCount = z.number().int().nonnegative();
+const storyEvidence = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal('story'),
+    files: z.array(
+      z
+        .object({
+          path: z.string(),
+          textHash: z.string(),
+          title: z.string().nullable(),
+          meta: z.boolean(),
+          args: z.record(z.string(), storyValue),
+          decorators: storyCount,
+        })
+        .strict(),
+    ),
+    stories: z.array(
+      z
+        .object({
+          file: storyCount,
+          exportName: z.string(),
+          name: z.string().nullable(),
+          line: storyCount,
+          args: z.record(z.string(), storyValue),
+          decorators: storyCount,
+        })
+        .strict(),
+    ),
+    usages: z.array(
+      z
+        .object({
+          file: storyCount,
+          kind: z.enum(['jsx', 'call']),
+          story: z.string().nullable(),
+          line: storyCount,
+          startOffset: storyCount,
+          endOffset: storyCount,
+          props: z.record(z.string(), storyValue),
+        })
+        .strict(),
+    ),
+    omissions: z.array(z.string()),
+  })
+  .strict();
+
 const facts = z.union([
   legacyFacts,
   legacyFacts
     .extend({
       schemaVersion: z.literal(COMPONENT_FACT_SCHEMA_VERSION),
+      storyEvidence: storyEvidence.optional(),
       sourceObservations: sourceObservations.optional(),
       sourceClosure: z
         .custom<SourceClosureEvidence>((value) => readSourceClosure(value).status === 'available')

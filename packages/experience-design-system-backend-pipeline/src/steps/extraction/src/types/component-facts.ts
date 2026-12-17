@@ -50,8 +50,40 @@ export interface ReferencedOriginFact extends ComponentFactObservation {
   symbolName?: string;
   origin: ComponentOriginFact;
 }
+export type StoryValue = string | number | boolean | null | { expression: string };
+export interface StoryEvidence {
+  schemaVersion: 1;
+  kind: 'story';
+  files: Array<{
+    path: string;
+    textHash: string;
+    title: string | null;
+    meta: boolean;
+    args: Record<string, StoryValue>;
+    decorators: number;
+  }>;
+  stories: Array<{
+    file: number;
+    exportName: string;
+    name: string | null;
+    line: number;
+    args: Record<string, StoryValue>;
+    decorators: number;
+  }>;
+  usages: Array<{
+    file: number;
+    kind: 'jsx' | 'call';
+    story: string | null;
+    line: number;
+    startOffset: number;
+    endOffset: number;
+    props: Record<string, StoryValue>;
+  }>;
+  omissions: string[];
+}
 export interface ComponentFacts {
   schemaVersion: 1 | typeof COMPONENT_FACT_SCHEMA_VERSION;
+  storyEvidence?: StoryEvidence;
   sourceObservations?: ComponentSourceObservationCollection;
   sourceClosure?: SourceClosureEvidence;
   renderables?: RenderableFact[];
@@ -75,7 +107,7 @@ export type ComponentFactInput = Omit<ComponentFactContext, 'declaration'> & {
   sourceRange?: { startLine: number; endLine: number; startOffset: number; endOffset: number };
 };
 export type ComponentFactCollectors = {
-  [Field in keyof Omit<ComponentFacts, 'schemaVersion'>]?: (
+  [Field in keyof Omit<ComponentFacts, 'schemaVersion' | 'storyEvidence'>]?: (
     context: Readonly<ComponentFactContext>,
   ) => ComponentFacts[Field];
 };
