@@ -32,8 +32,8 @@ export interface ImportProfileAttributes {
   compilerContextCount?: number;
 }
 export const importWorkMetrics = [
-  'catalogAdmissionMs',
-  'catalogAdmissionChecks',
+  'recordAdmissionMs',
+  'recordAdmissionChecks',
   'derivedDecodeMs',
   'derivedLookupMs',
   'derivedTreeReads',

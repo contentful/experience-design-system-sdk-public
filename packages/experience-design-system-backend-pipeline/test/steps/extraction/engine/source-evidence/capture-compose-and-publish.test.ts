@@ -11,7 +11,7 @@ import {
   CapturedSourceReader,
   openCapturedSource,
 } from '../../../../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
-import { requiredField } from '../../../../../src/persistence/src/session/repositories/source-evidence-store/catalog.js';
+import { requiredField } from '../../../../../src/persistence/src/session/repositories/source-evidence-store/source-lookup.js';
 import * as session from '../../../../../src/persistence/src/session/repositories/db.js';
 import { deriveComponentId } from '../../../../../src/persistence/src/session/helpers/components/derive-component-id.js';
 import { extractReactComponents } from '../../../../../src/steps/extraction/src/framework-adapters/react/extractor.js';

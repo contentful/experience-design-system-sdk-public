@@ -11,7 +11,7 @@ import {
 import { StreamingEvidenceWriter } from '../../../../../source-evidence/indexed-evidence/stream-write.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
-import { SourceCatalog, requiredField } from './catalog.js';
+import { requiredField, writeSourceLookup } from './source-lookup.js';
 import {
   capturedStorageDirectory,
   capturedStorePath,
@@ -266,7 +266,7 @@ export class CapturedSourceWriter {
       profileImportSync('source.finalize.seal-index', () => this.index.publish());
       profileImportSync('source.finalize.flush-and-close', () => this.closeResources());
       const codec = new ExactSourceCodec(this.directory, this.input.signal);
-      let digest: string, coverage: CapturedSourceHandle['coverage'], catalogProof: string;
+      let digest: string, coverage: CapturedSourceHandle['coverage'];
       try {
         digest = codec.digest(root);
         if (input.expectedLogicalDigest !== undefined && digest !== input.expectedLogicalDigest)
@@ -274,11 +274,13 @@ export class CapturedSourceWriter {
         coverage = codec.materialize(
           requiredField(codec, input.capture, 'coverage'),
         ) as CapturedSourceHandle['coverage'];
-        const catalog = new SourceCatalog(codec, input.capture, input.observations, root);
+        const lookup = new DatabaseSync(join(this.directory, RECORD_INDEX_FILE));
         try {
-          catalogProof = catalog.seal(this.directory);
+          lookup.exec('PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA temp_store=FILE; BEGIN IMMEDIATE');
+          writeSourceLookup(lookup, { codec, root, capture: input.capture, observations: input.observations });
+          lookup.exec('COMMIT');
         } finally {
-          catalog.close();
+          lookup.close();
         }
         const candidateDigests = input.candidateDigests;
         if (candidateDigests !== undefined)
@@ -324,7 +326,7 @@ export class CapturedSourceWriter {
         );
         this.sealed = {
           descriptor: JSON.stringify(descriptor),
-          receipt: { physicalIdentity: sealed.physicalIdentity(), catalogIdentity: catalogProof },
+          receipt: { physicalIdentity: sealed.physicalIdentity() },
         };
       } finally {
         sealed.close();

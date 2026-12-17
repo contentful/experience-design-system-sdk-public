@@ -7,7 +7,7 @@ import {
   assertRecordedCaptureActive,
   type RecordedCaptureResult,
 } from '../../steps/extraction/source-evidence/capture-records.js';
-import { catalogKey } from '../../persistence/src/session/repositories/source-evidence-store/catalog.js';
+import { lookupKey } from '../../persistence/src/session/repositories/source-evidence-store/source-lookup.js';
 import {
   canonicalSourceFactPath,
   type CapturedSourceHashBinding,
@@ -170,16 +170,16 @@ function createHashBindings(
       }
       const canonical = canonicalSourceFactPath(path);
       assertCurrent();
-      saveResolution.run(key, catalogKey(canonical));
+      saveResolution.run(key, lookupKey(canonical));
       assertCurrent();
       return canonical;
     });
     const canonicalPath = (path: string): string => {
       assertCurrent();
       const normalized = resolve(path);
-      return resolveCachedPath('hash:' + catalogKey(normalized), normalized);
+      return resolveCachedPath('hash:' + lookupKey(normalized), normalized);
     };
-    const canonicalObservedPath = (path: string): string => resolveCachedPath('observed:' + catalogKey(path), path);
+    const canonicalObservedPath = (path: string): string => resolveCachedPath('observed:' + lookupKey(path), path);
     const canonical = db.prepare(
       'INSERT INTO canonical_keys VALUES (?,?) ON CONFLICT(path) DO UPDATE SET hash=excluded.hash',
     );
@@ -193,9 +193,9 @@ function createHashBindings(
     for (const file of authority.files()) {
       assertCurrent();
       const hash = JSON.stringify(file.textHash);
-      capturedFirst.run(catalogKey(file.canonicalPath), hash);
-      canonical.run(catalogKey(canonicalPath(file.canonicalPath)), hash);
-      const normalized = catalogKey(resolve(file.canonicalPath));
+      capturedFirst.run(lookupKey(file.canonicalPath), hash);
+      canonical.run(lookupKey(canonicalPath(file.canonicalPath)), hash);
+      const normalized = lookupKey(resolve(file.canonicalPath));
       first.run(normalized, hash);
       last.run(normalized, hash);
       fileCount++;
@@ -210,7 +210,7 @@ function createHashBindings(
       assertCurrent();
       return value;
     });
-    const firstCapturedHash = (path: string): string | null | undefined => capturedHash(catalogKey(path), path);
+    const firstCapturedHash = (path: string): string | null | undefined => capturedHash(lookupKey(path), path);
     const canonicalLookup = db.prepare('SELECT hash FROM canonical_keys WHERE path=?');
     const firstLookup = db.prepare('SELECT hash FROM normalized_first WHERE path=?');
     const lastLookup = db.prepare('SELECT hash FROM normalized_last WHERE path=?');
@@ -222,7 +222,7 @@ function createHashBindings(
         assertCurrent();
         return value;
       });
-      return { canonicalPath, captured: { get: (path) => hash(catalogKey(path), path) } };
+      return { canonicalPath, captured: { get: (path) => hash(lookupKey(path), path) } };
     };
     return {
       candidate: binding(lastLookup),
