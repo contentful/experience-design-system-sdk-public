@@ -125,7 +125,6 @@ function publishManaged(context: ReturnType<typeof session>, candidateDigests: R
     observations: writer.encode(logical.observations),
     candidateDigests: writer.encode(candidateDigests),
     extractionByteBinding: source.extractionByteBinding,
-    expectedLogicalDigest: hash(JSON.stringify(logical)),
   });
   writer.publish(descriptor, (handle) =>
     updateStep(

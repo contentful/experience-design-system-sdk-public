@@ -113,8 +113,14 @@ export class ExactSourceCodec {
     const db = new DatabaseSync(join(this.directory, 'record-index.sqlite'), { readOnly: true });
     try {
       db.exec('PRAGMA cache_size=-2048; PRAGMA mmap_size=0');
-      if (db.prepare('SELECT count(*) AS n FROM records').get()!.n !== manifest.recordCount)
-        throw new Error('Changed captured source manifest count');
+      const row = db
+        .prepare(
+          'SELECT count(*) AS n,max(offset+bytes) AS end,EXISTS(SELECT 1 FROM records WHERE id=?) AS root FROM records',
+        )
+        .get(expectedRoot)!;
+      if (row.n !== manifest.recordCount) throw new Error('Changed captured source manifest count');
+      if (row.root !== 1 || Number(row.end) > fstatSync(this.fd).size)
+        throw new Error('Inconsistent captured source record index');
     } finally {
       db.close();
     }

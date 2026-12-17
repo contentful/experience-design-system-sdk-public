@@ -113,7 +113,6 @@ describe('detached captured source producer', () => {
     const context = setup();
     const source = capture('a'.repeat(3 * 1024 * 1024));
     const observations = { accepted: [], rejected: [] };
-    const expected = hash(JSON.stringify(logical(context, source, observations)));
     const encode = vi.spyOn(context.writer, 'encode');
     const originalText = context.writer.text.bind(context.writer);
     let largestChunk = 0;
@@ -132,9 +131,8 @@ describe('detached captured source producer', () => {
     const descriptor = encodeCapturedSource(context.writer, {
       capture: source,
       observations,
-      expectedLogicalDigest: expected,
     });
-    expect(descriptor.handle.digest).toBe(expected);
+    expect(descriptor.handle.digest).toBe(descriptor.handle.rootRecordId);
     expect(largestChunk).toBeLessThanOrEqual(4096);
     expect(chunkCount).toBeGreaterThan(1);
     expect(encode.mock.calls.some(([value]) => value === source || value === observations)).toBe(false);
@@ -195,14 +193,12 @@ describe('detached captured source producer', () => {
       rejected: [],
       metadata: { later: undefined, 10: 'ten', 2: 'two', values: [undefined, NaN, Infinity, -0] },
     };
-    const expected = hash(JSON.stringify(logical(context, source, observations, candidates)));
     const descriptor = encodeCapturedSource(context.writer, {
       capture: source,
       observations,
       candidateDigests: candidates,
-      expectedLogicalDigest: expected,
     });
-    expect(descriptor.handle.digest).toBe(expected);
+    expect(descriptor.handle.digest).toBe(descriptor.handle.rootRecordId);
     const codec = new ExactSourceCodec(context.writer.directory);
     try {
       const root = { ref: descriptor.handle.rootRecordId };
@@ -307,19 +303,6 @@ describe('detached captured source producer', () => {
     expect(context.db.prepare('SELECT status FROM steps WHERE id=?').get(context.extractionStepId)!.status).toBe(
       'pending',
     );
-  });
-
-  it('rejects a stale logical digest without publishing any source rows', () => {
-    const context = setup();
-    expect(() =>
-      encodeCapturedSource(context.writer, {
-        capture: capture('small'),
-        observations: { accepted: [], rejected: [] },
-        expectedLogicalDigest: hash('other'),
-      }),
-    ).toThrow(/logical digest mismatch/);
-    expect(existsSync(context.writer.directory)).toBe(false);
-    expect(context.db.prepare('SELECT count(*) AS n FROM session_source_envelopes').get()!.n).toBe(0);
   });
 
   it('keeps absent candidate digests absent and retains all global observations in sealed original order', () => {

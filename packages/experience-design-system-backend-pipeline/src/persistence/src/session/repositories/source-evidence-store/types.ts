@@ -43,7 +43,6 @@ export interface CapturedSourceFinalization {
   observations: EvidenceValue;
   candidateDigests?: EvidenceValue;
   extractionByteBinding: SourceCapture['extractionByteBinding'];
-  expectedLogicalDigest?: string;
 }
 export type CapturedSourceSectionPage = EvidenceEncodedPage;
 

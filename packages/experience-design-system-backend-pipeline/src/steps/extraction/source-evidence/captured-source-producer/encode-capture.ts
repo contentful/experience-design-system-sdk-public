@@ -97,7 +97,6 @@ export function encodeCapturedSource(writer: CapturedSourceWriter, input: Captur
         ? { candidateDigests: encodeCaptureValue(writer, input.candidateDigests, input.signal) }
         : {}),
       extractionByteBinding: input.capture.extractionByteBinding,
-      expectedLogicalDigest: input.expectedLogicalDigest,
     });
   } catch (error) {
     try {

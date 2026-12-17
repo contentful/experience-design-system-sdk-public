@@ -120,7 +120,6 @@ function publish(
     observations: writer.encode(observations),
     ...(candidates !== null ? { candidateDigests: writer.encode(candidates) } : {}),
     extractionByteBinding: source.extractionByteBinding,
-    expectedLogicalDigest: hash(JSON.stringify(logical)),
   });
   writer.publish(descriptor, (handle) =>
     updateStep(
@@ -411,6 +410,60 @@ describe('captured source record authority', () => {
       digest.mockRestore();
     }
   });
+  it('upgrades a store sealed with the expanded envelope digest to the capture hash once', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    fixture.authority.close();
+    const { handle } = fixture.descriptor;
+    const codec = new ExactSourceCodec(fixture.writer.directory);
+    const legacy = codec.digest({ ref: handle.rootRecordId });
+    codec.close();
+    expect(legacy).not.toBe(handle.rootRecordId);
+    const before = JSON.stringify(fixture.descriptor);
+    const old = JSON.stringify({ ...fixture.descriptor, handle: { ...handle, digest: legacy } });
+    const triggers = fixture.db
+      .prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE '%immutable'")
+      .all();
+    for (const { name } of triggers) fixture.db.exec(`DROP TRIGGER ${String(name)}`);
+    fixture.db.prepare('UPDATE session_source_envelopes SET digest=?,payload_json=?').run(legacy, old);
+    fixture.db.prepare('UPDATE session_captured_source_roots SET descriptor_json=?').run(old);
+    fixture.db.prepare('UPDATE session_source_validation_receipts SET descriptor_json=?').run(old);
+    fixture.db
+      .prepare(`UPDATE steps SET outputs=json_set(outputs,'$.sourceEnvelopeDigest',?) WHERE id=?`)
+      .run(legacy, fixture.extractionStepId);
+    for (const { sql } of triggers) fixture.db.exec(String(sql));
+    const rows = () => ({
+      envelope: fixture.db.prepare('SELECT digest,payload_json FROM session_source_envelopes').get(),
+      root: fixture.db.prepare('SELECT descriptor_json,current FROM session_captured_source_roots').get(),
+      receipts: fixture.db.prepare('SELECT descriptor_json FROM session_source_validation_receipts').all(),
+      outputs: fixture.db
+        .prepare(`SELECT json_extract(outputs,'$.sourceEnvelopeDigest') AS digest FROM steps WHERE id=?`)
+        .get(fixture.extractionStepId),
+    });
+    const opened = openCapturedSource(fixture.db, fixture.sessionId, { ...handle, digest: legacy });
+    expect(opened.readiness).toBe('ready');
+    if (opened.readiness === 'ready') {
+      expect(opened.authority.handle.digest).toBe(handle.rootRecordId);
+      expect(opened.authority.readOwner('owner-b').entries.map((entry) => entry.fileId)).toEqual(['two']);
+      opened.authority.close();
+    }
+    const upgraded = rows();
+    expect(upgraded).toEqual({
+      envelope: { digest: handle.rootRecordId, payload_json: before },
+      root: { descriptor_json: before, current: 1 },
+      receipts: [{ descriptor_json: before }],
+      outputs: { digest: handle.rootRecordId },
+    });
+    const changes = () => fixture.db.prepare('SELECT total_changes() AS n').get()!.n;
+    const counted = changes();
+    const again = openCapturedSource(fixture.db, fixture.sessionId, handle);
+    expect(again.readiness).toBe('ready');
+    if (again.readiness === 'ready') again.authority.close();
+    expect(changes()).toBe(counted);
+    expect(rows()).toEqual(upgraded);
+    expect(() => fixture.db.prepare('UPDATE session_captured_source_roots SET descriptor_json=?').run(old)).toThrow(
+      /immutable/,
+    );
+  });
   it('verifies and indexes once at sealing, then reuses the proof through three later opens', () => {
     const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
     let current: ReturnType<typeof publish> | undefined;
@@ -423,7 +476,7 @@ describe('captured source record authority', () => {
         expect(reopened.authority.readOwner('owner-b').entries.map((entry) => entry.fileId)).toEqual(['two']);
         reopened.authority.close();
       }
-      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(1);
+      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(0);
       expect(digest.mock.calls.filter(([, omit]) => omit === 'digest')).toHaveLength(1);
     } finally {
       current?.authority.close();

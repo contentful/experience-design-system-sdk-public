@@ -266,11 +266,8 @@ export class CapturedSourceWriter {
       profileImportSync('source.finalize.seal-index', () => this.index.publish());
       profileImportSync('source.finalize.flush-and-close', () => this.closeResources());
       const codec = new ExactSourceCodec(this.directory, this.input.signal);
-      let digest: string, coverage: CapturedSourceHandle['coverage'];
+      let coverage: CapturedSourceHandle['coverage'];
       try {
-        digest = codec.digest(root);
-        if (input.expectedLogicalDigest !== undefined && digest !== input.expectedLogicalDigest)
-          throw new Error('Captured source logical digest mismatch');
         coverage = codec.materialize(
           requiredField(codec, input.capture, 'coverage'),
         ) as CapturedSourceHandle['coverage'];
@@ -313,7 +310,7 @@ export class CapturedSourceWriter {
           storeId: this.storeId,
           rootRecordId: recordId(root),
           envelopeId: this.envelopeId,
-          digest,
+          digest: recordId(root),
           extractionStepId: this.input.extractionStepId,
           coverage,
           readiness: 'ready',
