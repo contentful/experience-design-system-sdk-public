@@ -68,7 +68,6 @@ export function createTsxCompilerPass<T>(
   let sources: ReturnType<typeof createCompilerSourceCollector> | undefined;
   const consume: CompilerContextConsumer = (context, diagnostics, inventory) => {
     sources ??= createCompilerSourceCollector(inventory);
-    const firstComponent = components.length;
     for (const filePath of context.componentFiles) {
       if (options.signal?.aborted) {
         diagnostics.coverage = 'partial';
@@ -103,7 +102,12 @@ export function createTsxCompilerPass<T>(
         }
         const extracted = profileImportSync(
           'compiler.file.extract',
-          () => extract(sourceFile, exclusions, diagnostics),
+          () =>
+            context.project.forgetNodesCreatedInBlock(() => {
+              const found = extract(sourceFile, exclusions, diagnostics);
+              if (finishContext) profileImportSync('compiler.context.finish', () => finishContext(found, context));
+              return found;
+            }),
           { component: basename(filePath), fileCount: 1 },
         );
         const declaredPath = filePaths.find((path) => canonicalSourceFactPath(path) === sourceFile.getFilePath());
@@ -133,8 +137,6 @@ export function createTsxCompilerPass<T>(
         });
       }
     }
-    if (finishContext)
-      profileImportSync('compiler.context.finish', () => finishContext(components.slice(firstComponent), context));
     profileImportSync('compiler.sources.collect', () => sources!.add(context));
   };
 
