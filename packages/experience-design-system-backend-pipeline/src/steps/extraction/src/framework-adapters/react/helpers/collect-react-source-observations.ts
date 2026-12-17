@@ -5,6 +5,8 @@ import { observeRawProps, observeTypeProps } from '../../../candidates/source-ca
 import { inferPrimitiveDomPropsFromImplementation } from './collect-react-impl-hints.js';
 import { extractDestructuredBindingFallbackProps } from './extract-react-binding-defaults.js';
 import type { FunctionLike } from './resolve-component-function.js';
+import { profileImportSync } from '../../../../../../profiling/import-profile.js';
+import { profileImportWork } from '../../../../../../profiling/work-timing.js';
 
 export function collectReactSourceObservations(
   type: Type,
@@ -21,6 +23,40 @@ export function collectReactSourceObservations(
     sourceDefaultNodes?: ReadonlyMap<string, Node>;
   },
 ): SourceCandidateObservation[] {
+  const declared = profileImportSync('compiler.react.candidates.declared-props', () =>
+    collectDeclaredProps(type, props),
+  );
+  return [
+    ...profileImportWork('compiler.react.candidates.type-props', () =>
+      observeTypeProps(type, [...declared.values()], sourcePath, {
+        sourceDefaults: options.sourceDefaults,
+        sourceDefaultNodes: options.sourceDefaultNodes,
+      }),
+    ),
+    ...observeRawProps(options.syntheticDomProps, 'declaration', { origin: 'inherited-dom' }),
+    ...profileImportSync('compiler.react.candidates.implementation-props', () =>
+      observeRawProps(
+        options.suppressProps ? [] : inferPrimitiveDomPropsFromImplementation(funcNode, parameter),
+        'implementation',
+      ),
+    ),
+    ...profileImportSync('compiler.react.candidates.binding-props', () =>
+      observeRawProps(
+        options.suppressProps
+          ? []
+          : extractDestructuredBindingFallbackProps(funcNode, parameter, options.renderPropSlotNames),
+        'binding',
+        { sourceDefaults: options.sourceDefaults, sourceDefaultNodes: options.sourceDefaultNodes },
+      ),
+    ),
+    ...observeRawProps(options.runtimeProps, 'runtime-object', {
+      sourceDefaults: options.sourceDefaults,
+      sourceDefaultNodes: options.sourceDefaultNodes,
+    }),
+  ];
+}
+
+function collectDeclaredProps(type: Type, props: readonly RawPropDefinition[]): Map<string, RawPropDefinition> {
   const declared = new Map(props.map((prop) => [prop.name, prop]));
   for (const property of type.getProperties()) {
     if (declared.has(property.getName())) continue;
@@ -32,26 +68,5 @@ export function collectReactSourceObservations(
       required: !property.isOptional(),
     });
   }
-  return [
-    ...observeTypeProps(type, [...declared.values()], sourcePath, {
-      sourceDefaults: options.sourceDefaults,
-      sourceDefaultNodes: options.sourceDefaultNodes,
-    }),
-    ...observeRawProps(options.syntheticDomProps, 'declaration', { origin: 'inherited-dom' }),
-    ...observeRawProps(
-      options.suppressProps ? [] : inferPrimitiveDomPropsFromImplementation(funcNode, parameter),
-      'implementation',
-    ),
-    ...observeRawProps(
-      options.suppressProps
-        ? []
-        : extractDestructuredBindingFallbackProps(funcNode, parameter, options.renderPropSlotNames),
-      'binding',
-      { sourceDefaults: options.sourceDefaults, sourceDefaultNodes: options.sourceDefaultNodes },
-    ),
-    ...observeRawProps(options.runtimeProps, 'runtime-object', {
-      sourceDefaults: options.sourceDefaults,
-      sourceDefaultNodes: options.sourceDefaultNodes,
-    }),
-  ];
+  return declared;
 }
