@@ -43,7 +43,7 @@ const index: SourceReferenceIndex = {
   summaries: [],
   omissions: [],
   coverage: 'partial',
-  limits: { maxNodes: 100, maxReferences: 100, maxFiles: 100, maxDepth: 10 },
+  limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
   used: { nodes: 1, references: 0, files: 0, depth: 0 },
 };
 const evidence: SourceInputOutputEvidence = {

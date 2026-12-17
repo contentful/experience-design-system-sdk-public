@@ -51,6 +51,8 @@ function unwrap(node: ts.Node): ts.Node {
   return node;
 }
 
+const isNodeModulesPath = (path: string) => path.split(/[\\/]/).includes('node_modules');
+
 export function collectSourceReferences(
   component: ts.FunctionLikeDeclaration,
   reader: SourceObservationReader,
@@ -70,7 +72,6 @@ export function collectSourceReferences(
     limits: {
       maxNodes: reader.collection.limits.maxNodes,
       maxReferences: reader.collection.limits.maxReferences,
-      maxFiles: 256,
       maxDepth: reader.collection.limits.maxDepth,
     },
     used: { nodes: 0, references: 0, files: 0, depth: 0 },
@@ -101,28 +102,27 @@ export function collectSourceReferences(
         .getSourceFiles()
         .filter(
           (file) =>
+            !file.isDeclarationFile &&
+            !isNodeModulesPath(file.fileName) &&
             !reader.program.isSourceFileDefaultLibrary(file) &&
             (scope === 'program' || STORY_FILE_PATTERN.test(file.fileName)) &&
             (!reader.collection.repositoryRoot ||
-              isWithinSourceBoundary(reader.collection.repositoryRoot, reader.location(file).canonicalPath!)),
+              isWithinSourceBoundary(reader.collection.repositoryRoot, reader.location(file).canonicalPath!)) &&
+            !isNodeModulesPath(reader.location(file).canonicalPath ?? file.fileName),
         )
         .sort((a, b) => compareCodeUnits(a.fileName, b.fileName)),
     );
-  const admittedFiles = files.slice(0, index.limits.maxFiles);
   const nodesPerFile = Math.min(
     reader.collection.limits.maxNodes,
-    Math.floor(Number.MAX_SAFE_INTEGER / (2 * Math.max(1, admittedFiles.length))),
+    Math.floor(Number.MAX_SAFE_INTEGER / (2 * Math.max(1, files.length))),
   );
-  index.limits.maxNodes = nodesPerFile * 2 * Math.max(1, admittedFiles.length);
-  if (files.length > index.limits.maxFiles) omit('max-reference-files');
+  index.limits.maxNodes = nodesPerFile * 2 * Math.max(1, files.length);
   const mutations =
     cached?.mutations ??
-    measureImportWork('mutationScanMs', () =>
-      scanReferenceMutations(reader.program, admittedFiles, nodesPerFile, signal),
-    );
+    measureImportWork('mutationScanMs', () => scanReferenceMutations(reader.program, files, nodesPerFile, signal));
   const { values, incompleteFiles } = mutations;
-  const mutationComplete = files.length <= index.limits.maxFiles && incompleteFiles.length === 0;
-  for (const file of admittedFiles) {
+  const mutationComplete = incompleteFiles.length === 0;
+  for (const file of files) {
     if ((file as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics?.length)
       omit('reference-source-parse-error', file);
   }
@@ -593,7 +593,7 @@ export function collectSourceReferences(
     });
   };
   const walk = () => {
-    for (const file of admittedFiles) {
+    for (const file of files) {
       fileNodes = 0;
       if (nodesPerFile === 0) {
         onOmit('max-reference-nodes', file);
@@ -607,7 +607,7 @@ export function collectSourceReferences(
   const scan = cached ?? scanProgram();
   if (scan.complete && !cached) programScans.set(scanKey, scan);
   const candidates = scan.complete ? componentSites(scan) : null;
-  for (const file of nodesPerFile === 0 ? [] : admittedFiles) {
+  for (const file of nodesPerFile === 0 ? [] : files) {
     index.files.push({
       location: reader.range(file, 0, file.text.length),
       selected: selected.has(reader.location(file).canonicalPath!),

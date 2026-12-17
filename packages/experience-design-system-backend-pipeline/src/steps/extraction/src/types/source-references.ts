@@ -60,7 +60,7 @@ export interface SourceReferenceIndex {
   references: SourceCompilerReference[];
   summaries: SourceCallerSummary[];
   coverage: CompilerCoverage;
-  limits: { maxNodes: number; maxReferences: number; maxFiles: number; maxDepth: number };
+  limits: { maxNodes: number; maxReferences: number; maxDepth: number };
   used: { nodes: number; references: number; files: number; depth: number };
   omissions: Array<{ reason: string; location: SourceFactLocation | null; count: number }>;
 }

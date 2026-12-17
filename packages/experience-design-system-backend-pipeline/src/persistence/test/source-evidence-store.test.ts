@@ -845,7 +845,7 @@ describe('captured source record authority', () => {
       summaries: [],
       omissions: [],
       coverage: 'partial',
-      limits: { maxNodes: 100, maxReferences: 100, maxFiles: 100, maxDepth: 10 },
+      limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
       used: { nodes: 1, references: 1, files: 0, depth: 0 },
     };
     const fixture = publish(capture([first, second]), { accepted: [], rejected: [], referenceIndexes: [index] });

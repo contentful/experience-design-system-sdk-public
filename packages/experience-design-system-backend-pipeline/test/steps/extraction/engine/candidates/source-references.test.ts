@@ -21,7 +21,10 @@ async function fixture(caller: string, files: Record<string, string> = {}) {
     `export function Surface(props: { label: string; mode: 'a' | 'b'; children?: unknown }) { return <section>{props.label}</section>; }`,
   );
   writeFileSync(evidence, caller);
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(root, name, '..'), { recursive: true });
+    writeFileSync(join(root, name), text);
+  }
   writeFileSync(
     join(root, 'tsconfig.json'),
     JSON.stringify({ compilerOptions: { jsx: 'preserve', baseUrl: '.', paths: { '@surface': ['./Surface'] } } }),
@@ -303,4 +306,34 @@ it('stores reference indexes without omitted or spread-provided filler and resto
   expect(stored.references.some((reference) => (reference as { unknownSpread?: boolean }).unknownSpread)).toBe(true);
   expect(JSON.stringify(expandStoredReferenceIndex(stored))).toBe(JSON.stringify(index));
   expect(expandStoredReferenceIndex(index)).toBe(index);
+});
+it('scans every project file and never visits node_modules or declaration files', async () => {
+  const libs = Array.from({ length: 300 }, (_, i) => `lib${i}`);
+  const project = Array.from({ length: 300 }, (_, i) => `p${String(i).padStart(3, '0')}`);
+  const files: Record<string, string> = Object.fromEntries([
+    ...libs.map((name) => [`node_modules/${name}/index.d.ts`, `export declare const ${name}: number;`]),
+    [
+      'node_modules/vendored/index.tsx',
+      `import { Surface } from '../../Surface'; export const v = <Surface label="lib" mode="a" />;`,
+    ],
+    ['types.d.ts', `declare const ambient: number;`],
+    ...project.map((name) => [`src/${name}.tsx`, `export const ${name} = 1;`]),
+    ['src/zz.tsx', `import { Surface } from '../Surface'; export const last = <Surface label="last" mode="a" />;`],
+  ]);
+  const { component, root } = await fixture(
+    [
+      ...libs.map((name) => `import { ${name} } from '${name}';`),
+      `import { v } from 'vendored';`,
+      ...project.map((name) => `import { ${name} } from './src/${name}';`),
+      `import { last } from './src/zz'; export const all = [${[...libs, ...project].join(',')}, v, last];`,
+    ].join('\n'),
+    files,
+  );
+  const index = component.componentFacts!.sourceObservations!.referenceIndex!;
+  const paths = index.files.map((item) => item.location.canonicalPath!);
+  expect(paths.some((path) => path.includes('node_modules') || path.endsWith('.d.ts'))).toBe(false);
+  expect(paths).toContain(realpathSync(join(root, 'src/zz.tsx')));
+  expect(index.omissions.map((item) => item.reason)).not.toContain('max-reference-files');
+  const callers = index.references.filter((item) => item.kind === 'jsx').map((item) => item.location.canonicalPath);
+  expect(callers).toEqual([realpathSync(join(root, 'src/zz.tsx'))]);
 });
