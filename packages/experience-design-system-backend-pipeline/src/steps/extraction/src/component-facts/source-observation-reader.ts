@@ -26,8 +26,10 @@ export function sourceRealPath(path: string): string | null {
   }
 }
 
+const fileLocations = new WeakMap<ts.SourceFile, SourceFactLocation>();
+
 export class SourceObservationReader {
-  private readonly locations = new Map<ts.SourceFile, SourceFactLocation>();
+  private readonly locations = fileLocations;
   private readonly symbols = new Map<ts.Symbol, SourceSymbolEvidence>();
   private readonly origins = new Map<string, SourceDeclarationOrigin>();
   private readonly manifests = new Map<string, SourceDeclarationOrigin['package'] | 'unavailable'>();
