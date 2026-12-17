@@ -1,3 +1,7 @@
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Project } from 'ts-morph';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   ComponentExtractionResult,
@@ -85,6 +89,50 @@ describe('extraction runner', () => {
       { filesProcessed: 1, componentsFound: 1 },
       { filesProcessed: 3, componentsFound: 2 },
     ]);
+  });
+});
+
+describe('shared compiler passes', () => {
+  it('builds one program for extractors sharing a file group and skips gated extractors', async () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'shared-pass-')));
+    try {
+      const file = join(root, 'View.tsx');
+      writeFileSync(file, 'export function View(props: { label: string }) { return props.label; }');
+      const programs = new Set<Project>();
+      const getProgram = Project.prototype.getProgram;
+      vi.spyOn(Project.prototype, 'getProgram').mockImplementation(function (this: Project) {
+        programs.add(this);
+        return getProgram.call(this);
+      });
+      const seen: string[] = [];
+      const shared = (name: string): ComponentExtractor => ({
+        name,
+        fileFilter: () => true,
+        compilerPass: {
+          componentFilePattern: /\.tsx$/,
+          create: () => ({
+            consume: (context) => seen.push(`${name}:${context.componentFiles.join()}`),
+            finish: (compiler) => ({ components: [], warnings: [name], extractionDiagnostics: compiler.diagnostics }),
+          }),
+        },
+        extract: vi.fn(),
+      });
+      const gated = { ...shared('gated'), sourceGate: /\bvue\b/ };
+
+      const results = await runExtractorBatches(
+        [shared('first'), shared('second'), gated].map((extractor) => ({ extractor, filePaths: [file] })),
+        undefined,
+        { projectRoot: root },
+      );
+
+      expect(programs.size).toBe(1);
+      expect(seen).toEqual([`first:${file}`, `second:${file}`]);
+      expect(results.map((item) => item.warnings)).toEqual([['first'], ['second'], []]);
+      expect(results[0]!.extractionDiagnostics).toBe(results[1]!.extractionDiagnostics);
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

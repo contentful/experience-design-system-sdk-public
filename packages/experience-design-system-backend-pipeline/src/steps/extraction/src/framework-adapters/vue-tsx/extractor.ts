@@ -1,7 +1,8 @@
 import { Node, type SourceFile } from 'ts-morph';
 import type { RawComponentDefinition, ComponentExtractionResult, ExtractionExclusion } from '../../types/component.js';
 import { getRenderableExports } from '../shared/helpers/tsx-shared.js';
-import { forEachCompilerContext } from '../../compiler/context.js';
+import { forEachCompilerContext, type CompilerContextConsumer } from '../../compiler/context.js';
+import type { ExtractorCompilerPass } from '../../types/component-extractor.js';
 import { readVueSlots } from '../vue/helpers/read-vue-slots.js';
 import {
   isVueImport,
@@ -14,49 +15,58 @@ import { mergeSourceCandidates } from '../../candidates/source-candidates.js';
 import { SOURCE_FACT_SCHEMA_VERSION, type ExtractionDiagnostics } from '../../candidates/types.js';
 import type { ExtractorOptions } from '../../types/options.js';
 
+export const VUE_TSX_COMPONENT_FILE_PATTERN = /\.[jt]sx$/;
+
 export async function extractVueTsxComponents(
   filePaths: string[],
   onProgress?: (progress: { filesProcessed: number; componentsFound: number }) => void,
   options: ExtractorOptions = {},
 ): Promise<ComponentExtractionResult> {
+  const pass = createVueTsxCompilerPass(filePaths, onProgress, options);
+  return pass.finish(forEachCompilerContext(filePaths, VUE_TSX_COMPONENT_FILE_PATTERN, options, pass.consume));
+}
+
+export function createVueTsxCompilerPass(
+  _filePaths: string[],
+  onProgress?: (progress: { filesProcessed: number; componentsFound: number }) => void,
+  options: ExtractorOptions = {},
+): ExtractorCompilerPass {
   const components: RawComponentDefinition[] = [];
   const warnings: string[] = [];
   const exclusions: ExtractionExclusion[] = [];
   let filesProcessed = 0;
-  const extractionContext = forEachCompilerContext(
-    filePaths,
-    /\.[jt]sx$/,
-    options,
-    (context, extractionDiagnostics) => {
-      for (const path of context.componentFiles) {
-        const sourceFile = context.project.getSourceFile(path);
-        if (!sourceFile) continue;
-        const reader: VueReaderContext = {
-          sourcePath: path,
-          source: sourceFile.getFullText(),
-          diagnostics: extractionDiagnostics,
-          occurrence: 0,
-        };
-        if (options.signal?.aborted) {
-          vueDiagnostic(reader, 'vue-analysis-cancelled');
-          continue;
-        }
-        try {
-          components.push(...extractFromSourceFile(sourceFile, exclusions, extractionDiagnostics));
-        } catch (error) {
-          vueDiagnostic(reader, 'vue-tsx-reader-throw');
-          warnings.push(`Failed to extract from ${path}: ${String(error)}`);
-        }
-        onProgress?.({ filesProcessed: ++filesProcessed, componentsFound: components.length });
+  const consume: CompilerContextConsumer = (context, extractionDiagnostics) => {
+    for (const path of context.componentFiles) {
+      const sourceFile = context.project.getSourceFile(path);
+      if (!sourceFile) continue;
+      const reader: VueReaderContext = {
+        sourcePath: path,
+        source: sourceFile.getFullText(),
+        diagnostics: extractionDiagnostics,
+        occurrence: 0,
+      };
+      if (options.signal?.aborted) {
+        vueDiagnostic(reader, 'vue-analysis-cancelled');
+        continue;
       }
-    },
-  );
+      try {
+        components.push(...extractFromSourceFile(sourceFile, exclusions, extractionDiagnostics));
+      } catch (error) {
+        vueDiagnostic(reader, 'vue-tsx-reader-throw');
+        warnings.push(`Failed to extract from ${path}: ${String(error)}`);
+      }
+      onProgress?.({ filesProcessed: ++filesProcessed, componentsFound: components.length });
+    }
+  };
 
   return {
-    components: components.sort((a, b) => a.name.localeCompare(b.name)),
-    warnings,
-    exclusions,
-    extractionDiagnostics: extractionContext.diagnostics,
+    consume,
+    finish: (compiler) => ({
+      components: components.sort((a, b) => a.name.localeCompare(b.name)),
+      warnings,
+      exclusions,
+      extractionDiagnostics: compiler.diagnostics,
+    }),
   };
 }
 

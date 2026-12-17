@@ -315,7 +315,9 @@ function discoverCompilerSourceInventory(
   };
 }
 
-type CompilerContextConsumer = (
+export type CompilerPassOutput = Omit<CompilerContextResult, 'contexts'>;
+
+export type CompilerContextConsumer = (
   context: CompilerProjectContext,
   diagnostics: ExtractionDiagnostics,
   sourceInventory: SourceEvidenceInventory,
@@ -337,7 +339,7 @@ export function forEachCompilerContext(
   consume: CompilerContextConsumer,
   virtualSources: readonly VirtualCompilerSource[] = [],
   componentOrder?: readonly string[],
-): Omit<CompilerContextResult, 'contexts'> {
+): CompilerPassOutput {
   const { diagnostics, sourceInventory } = buildCompilerContexts(
     filePaths,
     componentFilePattern,
