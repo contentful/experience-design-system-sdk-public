@@ -46,7 +46,7 @@ function fixture(): { root: string; files: string[] } {
         compilerOptions: {
           module: 'ESNext',
           moduleResolution: 'Bundler',
-          strict: true,
+          strict: name === 'alpha',
           noLib: true,
         },
       }),
@@ -134,7 +134,7 @@ export function View(props: Shape & GlobalValue) { return props.label; }`,
     expect(sequential.sourceInventory.files).toEqual(eager.sourceInventory.files);
   });
 
-  it('keeps snapshot preflight when support roots select another referenced configuration', () => {
+  const referencedFixture = () => {
     const { root, files } = fixture();
     for (const file of files) rmSync(join(dirname(file), 'tsconfig.json'));
     writeFileSync(
@@ -144,19 +144,38 @@ export function View(props: Shape & GlobalValue) { return props.label; }`,
     const compilerOptions = { module: 'ESNext', moduleResolution: 'Bundler', noLib: true };
     writeFileSync(join(root, 'app.json'), JSON.stringify({ compilerOptions, include: ['alpha'] }));
     writeFileSync(join(root, 'support.json'), JSON.stringify({ compilerOptions, include: ['beta'] }));
-    const eager = createCompilerContexts([files[0]!], /\.tsx$/, { projectRoot: root });
-    expect(eager.contexts.map((context) => context.configPath)).toEqual([
+    return { root, files };
+  };
+
+  it('merges referenced configurations with identical options into one program', () => {
+    const { root, files } = referencedFixture();
+    const eager = createCompilerContexts(files, /\.tsx$/, { projectRoot: root });
+    expect(eager.contexts.map((context) => context.configPath)).toEqual([join(root, 'app.json')]);
+    expect(eager.diagnostics.projects.map((project) => project.configPath)).toEqual([
       join(root, 'app.json'),
       join(root, 'support.json'),
     ]);
+    const supportSource = compilerSourcesFromContexts(eager.contexts).find((source) => source.path === files[1]);
+    expect(supportSource?.configPath).toBe(join(root, 'support.json'));
     const programs = trackCreatedPrograms();
     const consumed: number[] = [];
-    const sequential = forEachCompilerContext([files[0]!], /\.tsx$/, { projectRoot: root }, () =>
+    const sequential = forEachCompilerContext(files, /\.tsx$/, { projectRoot: root }, () =>
       consumed.push(programs.size),
     );
-    expect(consumed).toEqual([3, 4]);
+    expect(consumed).toEqual([1]);
     expect(sequential.diagnostics).toEqual(eager.diagnostics);
     expect(sequential.sourceInventory.files).toEqual(eager.sourceInventory.files);
+  });
+
+  it('builds no program for a configuration without selected component files', () => {
+    const { root, files } = referencedFixture();
+    const eager = createCompilerContexts([files[0]!], /\.tsx$/, { projectRoot: root });
+    expect(eager.contexts.map((context) => context.configPath)).toEqual([join(root, 'app.json')]);
+    expect(compilerSourcesFromContexts(eager.contexts).some((source) => source.path === files[1])).toBe(false);
+    const programs = trackCreatedPrograms();
+    const consumed: number[] = [];
+    forEachCompilerContext([files[0]!], /\.tsx$/, { projectRoot: root }, () => consumed.push(programs.size));
+    expect(consumed).toEqual([1]);
   });
 
   it.each(['before-creation', 'after-creation'] as const)(

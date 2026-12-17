@@ -13,6 +13,7 @@ import type {
 } from '../candidates/types.js';
 import type { ExtractorOptions } from '../types/options.js';
 import {
+  analysisOptions,
   formatDiagnostic,
   isAdmittedCompilerConfig,
   selectCompilerConfiguration,
@@ -48,6 +49,7 @@ const DEFAULT_LIMITS = {
 export interface CompilerProjectContext {
   root: string;
   configPath: string | null;
+  configPathByRoot?: ReadonlyMap<string, string | null>;
   project: Project;
   componentFiles: string[];
   assignedFiles: string[];
@@ -98,7 +100,7 @@ export function createCompilerSourceCollector(inventory?: SourceEvidenceInventor
         path,
         content: file.text,
         textHash: createHash('sha256').update(file.text).digest('hex'),
-        configPath: context.configPath,
+        configPath: context.configPathByRoot?.get(path) ?? context.configPath,
       });
       bytes += size;
     }
@@ -388,6 +390,8 @@ function buildCompilerContexts(
       files: string[];
       diagnostics: string[];
       configSources: Map<string, CompilerLoadedSource>;
+      rootConfigs: Map<string, ParsedConfig | null>;
+      configDiagnostics: Map<string | null, string[]>;
     }
   >();
   const referenceDiagnostics: CompilerReferenceDiagnostic[] = [];
@@ -423,6 +427,8 @@ function buildCompilerContexts(
         files: [],
         diagnostics: [],
         configSources: new Map(),
+        rootConfigs: new Map(),
+        configDiagnostics: new Map(),
       };
       measureImportWork('configSourceMs', () => {
         for (const path of reader.selectedConfigPaths) {
@@ -440,7 +446,10 @@ function buildCompilerContexts(
       });
       group.roots.push(rootPath);
       group.files.push(rootPath);
-      group.diagnostics.push(...diagnostics);
+      group.rootConfigs.set(rootPath, selectedConfig);
+      const configDiagnostics = group.configDiagnostics.get(selectedConfig?.path ?? null) ?? [];
+      configDiagnostics.push(...diagnostics);
+      group.configDiagnostics.set(selectedConfig?.path ?? null, configDiagnostics);
       if (status === 'invalid' || status === 'ambiguous') group.status = status;
       groups.set(key, group);
       referenceDiagnostics.push({
@@ -477,6 +486,31 @@ function buildCompilerContexts(
     referenceDiagnostics.push({ root: rootPath, configPath: null, outcome: 'budget-exhausted' });
   }
 
+  const hasComponentFiles = (files: readonly string[]) =>
+    files.some((path) => {
+      componentFilePattern.lastIndex = 0;
+      return selectedFiles.has(path) && componentFilePattern.test(path);
+    });
+  const optionGroups = new Map<string, NonNullable<ReturnType<typeof groups.get>>>();
+  for (const [configKey, group] of groups) {
+    if (!hasComponentFiles(group.files)) continue;
+    const key = group.config
+      ? JSON.stringify(Object.entries(analysisOptions(group.config)).sort(([a], [b]) => a.localeCompare(b)))
+      : configKey;
+    const into = optionGroups.get(key);
+    if (!into) {
+      optionGroups.set(key, group);
+      continue;
+    }
+    into.roots.push(...group.roots);
+    into.files.push(...group.files);
+    for (const [path, source] of group.configSources) into.configSources.set(path, source);
+    for (const [root, config] of group.rootConfigs) into.rootConfigs.set(root, config);
+    for (const [path, items] of group.configDiagnostics) into.configDiagnostics.set(path, items);
+    if (group.status === 'invalid' || group.status === 'ambiguous') into.status = group.status;
+  }
+  groups.clear();
+  for (const [key, group] of optionGroups) groups.set(key, group);
   const contexts: CompilerProjectContext[] = [];
   const diagnostics: ExtractionDiagnostics = {
     schemaVersion: 1,
@@ -496,8 +530,10 @@ function buildCompilerContexts(
   };
   type CompilerGroup = NonNullable<ReturnType<typeof groups.get>>;
   const buildContext = (group: CompilerGroup, recordMetrics: boolean): CompilerProjectContext => {
+    const configOptions = (config: ParsedConfig) => ({ ...config.parsed.options, noEmit: true });
+    const configPaths = new Set([...group.rootConfigs.values()].map((config) => config?.path));
     const compilerOptions: ts.CompilerOptions = group.config
-      ? { ...group.config.parsed.options, noEmit: true }
+      ? { ...configOptions(group.config), ...(configPaths.size > 1 ? { rootDir: undefined } : {}) }
       : {
           jsx: ts.JsxEmit.ReactJSX,
           target: ts.ScriptTarget.Latest,
@@ -538,9 +574,16 @@ function buildCompilerContexts(
     if (recordMetrics) group.diagnostics.push(...optionDiagnostics);
     if (recordMetrics)
       for (const receipt of projectDiagnostics.filter((receipt) => group.roots.includes(receipt.root))) {
-        receipt.diagnostics = [...new Set([...receipt.diagnostics, ...group.diagnostics])];
+        const rootConfig = group.rootConfigs.get(receipt.root) ?? null;
+        receipt.diagnostics = [
+          ...new Set([
+            ...receipt.diagnostics,
+            ...(group.configDiagnostics.get(rootConfig?.path ?? null) ?? []),
+            ...group.diagnostics,
+          ]),
+        ];
         if (optionDiagnostics.length) receipt.status = 'invalid';
-        receipt.options = toPlainOptions(compilerOptions);
+        receipt.options = toPlainOptions(rootConfig ? configOptions(rootConfig) : compilerOptions);
       }
     const componentFiles = assignedFiles.filter((path) => {
       componentFilePattern.lastIndex = 0;
@@ -549,6 +592,10 @@ function buildCompilerContexts(
     return {
       root: group.roots[0] ?? projectRoot,
       configPath: group.config?.path ?? null,
+      configPathByRoot:
+        configPaths.size > 1
+          ? new Map([...group.rootConfigs].map(([root, config]) => [root, config?.path ?? null]))
+          : undefined,
       project,
       componentFiles,
       assignedFiles,
