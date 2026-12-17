@@ -1,3 +1,4 @@
+import { STDIN_COMMAND_RULES, stdinCommand } from '../../helpers/stdin-command.js';
 import type { IndexedEvidenceReader } from './read.js';
 import type {
   EvidenceReadBatch,
@@ -164,6 +165,15 @@ export function evidenceOperationDocs(): string[] {
       [name, ...spec.argv.map((key) => String(key).replace(/[A-Z]/g, '_$&').toUpperCase())].join(' ') + `: ${spec.doc}`
     );
   });
+}
+
+export function evidenceReaderUsage(command: string): string[] {
+  return [
+    ...evidenceOperationDocs().map((line) => `${command} ${line}`),
+    `batch: one JSON envelope {"operations":[{"id":"...","op":"...",...}]} on stdin with at most ${MAX_EVIDENCE_BATCH_OPERATIONS} operations and unique nonempty IDs:`,
+    stdinCommand(`${command} batch`),
+    STDIN_COMMAND_RULES,
+  ];
 }
 
 export function validateEvidenceReadBatch(value: unknown): EvidenceReadBatch {

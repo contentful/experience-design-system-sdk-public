@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as readerModule from '../src/source-evidence/indexed-evidence/read.js';
 import { writeIndexedEvidence } from '../src/source-evidence/indexed-evidence/write.js';
+import { EVIDENCE_OPERATIONS } from '../src/source-evidence/indexed-evidence/operations.js';
+import { shellArgument } from '../src/helpers/shell-argument.js';
 import type { EvidenceReadRequest } from '../src/source-evidence/indexed-evidence/types.js';
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -381,6 +383,19 @@ describe('structured batched evidence reads', () => {
 });
 
 describe('reader command boundary', () => {
+  it('prints one usage line per table operation and the quoted stdin batch form', () => {
+    const { directory } = fixture();
+    const { usage } = batchApi.runEvidenceReader([directory, 'help']) as { usage: string[] };
+    const command = `'${process.execPath}' '${process.argv[1]}' '${directory}'`;
+    expect(usage.slice(0, -3).map((line) => line.slice(command.length + 1).split(/[ :]/)[0])).toEqual(
+      Object.keys(EVIDENCE_OPERATIONS),
+    );
+    expect(usage.at(-2)).toBe(`printf '%s\\n' '<json>' | ${command} batch`);
+    expect(usage.at(-1)).toContain('\\u0027');
+    expect(shellArgument("it's")).toBe(`'it'"'"'s'`);
+    expect(() => batchApi.runEvidenceReader([directory, 'help', 'extra'])).toThrow('Unexpected trailing');
+  });
+
   it('reads exactly one stdin envelope through the batch command', () => {
     const { directory } = fixture();
     const stdin = vi.fn(() => JSON.stringify({ operations }));

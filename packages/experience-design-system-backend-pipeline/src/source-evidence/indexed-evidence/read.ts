@@ -2,6 +2,7 @@ import { CapturedEvidenceView, readCapturedFileCatalog } from './captured-source
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
+import { shellArgument } from '../../helpers/shell-argument.js';
 import { prepareAnalysisRepresentationCandidates } from '@contentful/experience-design-system-types';
 import { sourcePropertyModel } from '../../steps/generation/src/services/property/source-property-model.js';
 import type { RawComponentDefinition } from '../../steps/extraction/src/types/component.js';
@@ -20,6 +21,7 @@ import { readPromptCatalog } from './prompt-catalog.js';
 import {
   dispatchEvidenceReadBatch,
   dispatchEvidenceReadOperation,
+  evidenceReaderUsage,
   parseEvidenceReadArguments,
   validateEvidenceReadBatch,
   validateEvidenceReadOperation,
@@ -620,6 +622,14 @@ export function runEvidenceReader(
   if (operation === 'batch') {
     if (args.length !== 2) throw new Error('Unexpected trailing arguments; batch takes one JSON envelope on stdin');
     return readEvidenceBatch(directory, JSON.parse(readInput()) as unknown);
+  }
+  if (operation === 'help') {
+    if (args.length !== 2) throw new Error('Unexpected trailing arguments; help takes no arguments');
+    return {
+      usage: evidenceReaderUsage(
+        [process.execPath, process.argv[1] ?? 'read.mjs', directory].map(shellArgument).join(' '),
+      ),
+    };
   }
   const request = validateEvidenceReadOperation(parseEvidenceReadArguments(operation, values));
   const reader = new IndexedEvidenceReader(directory);
