@@ -47,4 +47,14 @@ describe('source call-site rejections', () => {
       result.rejected.every(({ compilerReasons }) => compilerReasons?.includes('target-unsupported-or-no-body')),
     ).toBe(true);
   });
+
+  it('drops a rejection whose location is accepted through another component index', async () => {
+    const result = await collect({
+      'Panel.tsx':
+        "import { forwardRef } from 'react';\nexport const Panel = forwardRef<HTMLDivElement, { id: string }>(function Panel(props, ref) { return <div ref={ref} />; });",
+      'Bar.tsx': 'import { Panel } from \'./Panel\';\nexport function Bar() { return <Panel id="a" />; }',
+    });
+    expect(result.accepted.map(({ parent, child }) => [parent, child])).toEqual([['Bar', 'Panel']]);
+    expect(result.rejected).toEqual([]);
+  });
 });

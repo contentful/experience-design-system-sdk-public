@@ -319,6 +319,7 @@ export function collectSourceCallSiteEvidenceFromHashes(
   });
   const accepted: SourceCallSiteEvidence[] = [];
   const rejections = new Map<string, SourceCallSiteRejection>();
+  const rejectedLocations = new Map<string, SourceReferenceIndex['declaration']>();
   let unowned = 0,
     unresolved = 0;
   for (const { component, index, bound } of indexes)
@@ -336,6 +337,7 @@ export function collectSourceCallSiteEvidenceFromHashes(
         !sourceMatches
       ) {
         unresolved++;
+        rejectedLocations.set(reference.id, reference.location);
         rejections.set(reference.id, {
           parent,
           candidate: reference.expression.match(/^<([^\s/>]+)/)?.[1] ?? reference.expression,
@@ -375,6 +377,9 @@ export function collectSourceCallSiteEvidenceFromHashes(
         })),
       });
     }
+  const acceptedLocations = new Set(accepted.map(({ sourcePath, startOffset }) => `${sourcePath}:${startOffset}`));
+  for (const [id, location] of rejectedLocations)
+    if (acceptedLocations.has(`${location.canonicalPath}:${location.startOffset}`)) rejections.delete(id);
   accepted.sort(
     (a, b) =>
       a.sourcePath.localeCompare(b.sourcePath) ||
