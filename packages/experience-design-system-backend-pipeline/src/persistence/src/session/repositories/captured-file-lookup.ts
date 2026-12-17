@@ -14,7 +14,7 @@ function createCapturedFileLookup(
   };
 }
 
-function indexLines(text: string): number[] {
+export function indexLines(text: string): number[] {
   const starts = [0];
   for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) starts.push(index + 1);
   return starts;
@@ -33,39 +33,36 @@ export function lineAtSourceOffset(starts: ArrayLike<number>, offset: number): n
 
 export type CapturedLocationBinder = (location: SourceFactLocation) => SourceFactLocation;
 
-type CapturedLocationFile = Pick<SourceCapture['files'][number], 'fileId' | 'textHash'> & {
-  captured: { kind: 'full'; text: string } | { kind: 'excerpts' | 'unavailable' };
+export interface MeasuredCapturedText {
+  length: number;
+  starts: ArrayLike<number>;
+}
+
+type MeasuredLocationFile = Pick<SourceCapture['files'][number], 'fileId' | 'textHash'> & {
+  captured: { kind: 'full' | 'excerpts' | 'unavailable' };
 };
 
-function mapCapturedFileLocation(
+export function bindMeasuredFileLocation(
   location: SourceFactLocation,
-  file: CapturedLocationFile | undefined,
-  getLines: (text: string) => number[] = indexLines,
+  file: MeasuredLocationFile | undefined,
+  measure: () => MeasuredCapturedText,
 ): SourceFactLocation {
   let binding: SourceFactLocation['binding'] = 'unavailable';
   if (file?.captured.kind === 'full' && file.textHash && location.textHash) {
-    const text = file.captured.text;
+    const text = measure();
     const start = location.startOffset;
     const end = location.endOffset;
-    const starts = getLines(text);
     const range =
       start != null &&
       end != null &&
       start >= 0 &&
       end >= start &&
       end <= text.length &&
-      location.startLine === lineAtSourceOffset(starts, start) &&
-      location.endLine === lineAtSourceOffset(starts, end);
+      location.startLine === lineAtSourceOffset(text.starts, start) &&
+      location.endLine === lineAtSourceOffset(text.starts, end);
     binding = file.textHash !== location.textHash ? 'changed' : range ? 'verified' : 'unavailable';
   }
   return { ...location, fileId: file?.fileId ?? null, binding };
-}
-
-export function bindCapturedFileLocation(
-  location: SourceFactLocation,
-  file: CapturedLocationFile | undefined,
-): SourceFactLocation {
-  return mapCapturedFileLocation(location, file);
 }
 
 export function createCapturedLocationBinder(
@@ -73,16 +70,17 @@ export function createCapturedLocationBinder(
 ): CapturedLocationBinder {
   if (typeof files === 'function') return files;
   const findFile = createCapturedFileLookup(files);
-  const lines = new Map<SourceCapture['files'][number], number[]>();
+  const measured = new Map<SourceCapture['files'][number], MeasuredCapturedText>();
   return (location) => {
     const file = findFile(location.canonicalPath);
-    return mapCapturedFileLocation(location, file, (text) => {
-      let starts = lines.get(file!);
-      if (!starts) {
-        starts = indexLines(text);
-        lines.set(file!, starts);
+    return bindMeasuredFileLocation(location, file, () => {
+      let text = measured.get(file!);
+      if (!text) {
+        const captured = file!.captured as { kind: 'full'; text: string };
+        text = { length: captured.text.length, starts: indexLines(captured.text) };
+        measured.set(file!, text);
       }
-      return starts;
+      return text;
     });
   };
 }

@@ -83,13 +83,15 @@ export async function captureComposeAndPublishExtractionSource(
           }),
       ),
     );
-    const cycles = calculateSlotCycles(composition.components);
+    const cycles = profileImportSync('extraction.slot-cycles', () => calculateSlotCycles(composition.components));
     throwIfAborted(signal);
-    bindings = createRecordedExtractionBindings(recorded, {
-      signal,
-      storageDirectory: options.storageDirectory,
-      maximumFileBytes: options.maximumCompilerFileBytes,
-    });
+    bindings = profileImportSync('extraction.bind.open', () =>
+      createRecordedExtractionBindings(recorded, {
+        signal,
+        storageDirectory: options.storageDirectory,
+        maximumFileBytes: options.maximumCompilerFileBytes,
+      }),
+    );
     const prepared = profileImportSync('extraction.prepare-completion', () =>
       prepareExtractionSourceCompletion(
         {
@@ -123,14 +125,16 @@ export async function captureComposeAndPublishExtractionSource(
       }),
     );
     throwIfAborted(signal);
-    const rows = bindPreparedExtractionRows(prepared, {
-      captureId: recorded.captureId,
-      captureDigest: recorded.digest,
-      envelopeId: descriptor.handle.envelopeId,
-      envelopeDigest: descriptor.handle.digest,
-      sessionId: descriptor.handle.sessionId,
-      extractionStepId: descriptor.handle.extractionStepId,
-    });
+    const rows = profileImportSync('extraction.bind.rows', () =>
+      bindPreparedExtractionRows(prepared, {
+        captureId: recorded.captureId,
+        captureDigest: recorded.digest,
+        envelopeId: descriptor.handle.envelopeId,
+        envelopeDigest: descriptor.handle.digest,
+        sessionId: descriptor.handle.sessionId,
+        extractionStepId: descriptor.handle.extractionStepId,
+      }),
+    );
     const sourceEvidenceHandle = await profileImportAsync('extraction.publish', () =>
       retryDatabaseWrite(
         () => {

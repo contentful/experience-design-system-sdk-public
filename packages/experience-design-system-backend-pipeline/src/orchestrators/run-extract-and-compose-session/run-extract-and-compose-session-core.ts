@@ -1,4 +1,4 @@
-import { profileImportAsync } from '../../profiling/import-profile.js';
+import { profileImportAsync, profileImportSync } from '../../profiling/import-profile.js';
 import { mkdir } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { evaluateExtractionQuality } from '../../steps/extraction/src/helpers/quality/evaluate-extraction-quality.js';
@@ -111,11 +111,13 @@ export async function runExtractAndComposeSessionCore(
     await mkdir(outDir, { recursive: true });
     throwIfAborted(request.signal);
 
-    const { sessionId } = getOrCreateSession(db, undefined, undefined, {
-      command: 'analyze extract',
-      inputPath: projectPath,
-      outDir,
-    });
+    const { sessionId } = profileImportSync('extraction.session.create', () =>
+      getOrCreateSession(db, undefined, undefined, {
+        command: 'analyze extract',
+        inputPath: projectPath,
+        outDir,
+      }),
+    );
     throwIfAborted(request.signal);
     await profileImportAsync('extraction.session-ack', async () => onSessionCreated?.(sessionId));
     throwIfAborted(request.signal);
@@ -126,7 +128,9 @@ export async function runExtractAndComposeSessionCore(
     throwIfAborted(request.signal);
 
     throwIfAborted(request.signal);
-    const stepId = createStep(db, sessionId, 'analyze extract', { project: projectPath });
+    const stepId = profileImportSync('extraction.step.create', () =>
+      createStep(db, sessionId, 'analyze extract', { project: projectPath }),
+    );
 
     emitPreClassificationExclusions(extraction, onExclusion);
 
@@ -155,7 +159,7 @@ export async function runExtractAndComposeSessionCore(
       ),
     );
     throwIfAborted(request.signal);
-    await onComponentsStored?.(sessionId);
+    await profileImportAsync('extraction.components-stored-ack', async () => onComponentsStored?.(sessionId));
     throwIfAborted(request.signal);
 
     onProgress?.({

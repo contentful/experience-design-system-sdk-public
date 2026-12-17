@@ -458,3 +458,15 @@ it('invalidates earlier producer bindings before replacement acquisition can mut
     await replacement;
   }
 });
+
+it('reads each admitted file once while binding many locations in it', async () => {
+  const context = await setup('first line\nsecond line\nthird line'),
+    bindings = open(context);
+  const reads = vi.spyOn(context.writer, 'openStagedText');
+  const nativeBind = createCapturedLocationBinder(context.native.files);
+  for (const offset of [0, 12, 24, 30]) {
+    const loc = location(context, offset);
+    expect(bindings.bindLocation(loc)).toEqual(nativeBind(loc));
+  }
+  expect(reads).toHaveBeenCalledTimes(1);
+});

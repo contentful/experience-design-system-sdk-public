@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 import {
   importProfileDirectory,
+  profileImportSync,
   startImportProfileSpan,
   type ImportProfileAttributes,
   type ImportProfileStatus,
@@ -49,4 +50,17 @@ export function withImportWorkTiming<T>(timing: ImportWorkTiming, action: () => 
 }
 export function currentImportWorkTiming(): ImportWorkTiming | undefined {
   return activeWork.getStore();
+}
+export function profileImportWork<T>(name: string, action: () => T, attributes?: ImportProfileAttributes): T {
+  const timing = startImportWorkTiming(name, attributes);
+  if (!timing) return profileImportSync(name, action, attributes);
+  let status: ImportProfileStatus = 'success';
+  try {
+    return withImportWorkTiming(timing, action);
+  } catch (error) {
+    status = error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'error';
+    throw error;
+  } finally {
+    timing.end(status);
+  }
 }

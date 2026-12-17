@@ -21,6 +21,7 @@ import { createRecordedReferenceStore } from './associate-recorded-references.js
 import { canonicalSelectedSourcePaths, discoverSourceEvidence } from './discovery.js';
 import { readSourceInventory } from './discovery-validation.js';
 import { canonicalSourceFactPath } from '../src/candidates/bind-source-candidates.js';
+import { profileImportSync } from '../../../profiling/import-profile.js';
 
 export type ReadResult = { text: string; canonicalPath: string } | { reason: string; canonicalPath: string };
 
@@ -727,26 +728,33 @@ export async function captureSourceEvidenceCore<T>(
   rootPaths.sort((a, b) => Number(componentPaths.has(b.path)) - Number(componentPaths.has(a.path)));
   const rootRole = (path: string): string =>
     componentPaths.has(path) ? 'definition' : selectedSourcePaths.includes(path) ? 'entrypoint' : 'evidence';
-  for (const root of rootPaths) {
-    if (root.excluded && !hasCompilerSnapshot(root.path)) continue;
-    if (!filesByPath.has(root.path) && limits.maxFiles !== null && used.files >= limits.maxFiles) {
-      diagnostics.push({ kind: 'budget', reason: 'max-files' });
-      incomplete = true;
-      break;
+  profileImportSync('source.capture.read-roots', () => {
+    for (const root of rootPaths) {
+      if (root.excluded && !hasCompilerSnapshot(root.path)) continue;
+      if (!filesByPath.has(root.path) && limits.maxFiles !== null && used.files >= limits.maxFiles) {
+        diagnostics.push({ kind: 'budget', reason: 'max-files' });
+        incomplete = true;
+        break;
+      }
+      addCapturedFile(root.path, rootRole(root.path));
     }
-    addCapturedFile(root.path, rootRole(root.path));
-  }
-  for (const root of rootPaths) {
-    if (root.excluded) {
-      if (hasCompilerSnapshot(root.path)) continue;
-      diagnostics.push({ kind: 'excluded', reason: `entry-outside-project-root:${relative(projectRoot, root.path)}` });
-      incomplete = true;
-      continue;
+  });
+  profileImportSync('source.capture.resolve-imports', () => {
+    for (const root of rootPaths) {
+      if (root.excluded) {
+        if (hasCompilerSnapshot(root.path)) continue;
+        diagnostics.push({
+          kind: 'excluded',
+          reason: `entry-outside-project-root:${relative(projectRoot, root.path)}`,
+        });
+        incomplete = true;
+        continue;
+      }
+      const captured = filesByPath.get(root.path);
+      if (captured?.captured.kind === 'full') contextFor(captured);
+      resolveFile(root.path, 0, rootRole(root.path));
     }
-    const captured = filesByPath.get(root.path);
-    if (captured?.captured.kind === 'full') contextFor(captured);
-    resolveFile(root.path, 0, rootRole(root.path));
-  }
+  });
 
   for (const component of request.components ?? []) {
     if (!component.sourcePath) continue;
@@ -775,18 +783,20 @@ export async function captureSourceEvidenceCore<T>(
   const byId = store.map<string>('fileIds');
   for (const file of files()) byId.set(file.fileId, file.canonicalPath);
   const diagnosticsBeforeAssociation = diagnostics.length;
-  associateCapturedReferencesFromStore({
-    store: createRecordedReferenceStore(filesByPath, files, byId),
-    onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
-    resolution: resolutions,
-    compilerContexts: contexts.values(),
-    componentPaths,
-    checkBudget: budgetCheck,
-    maxNodes: limits.maxReferenceNodes ?? 100_000,
-    recordNodes: (nodes) => {
-      used.referenceNodes = nodes;
-    },
-  });
+  profileImportSync('source.capture.associate-references', () =>
+    associateCapturedReferencesFromStore({
+      store: createRecordedReferenceStore(filesByPath, files, byId),
+      onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+      resolution: resolutions,
+      compilerContexts: contexts.values(),
+      componentPaths,
+      checkBudget: budgetCheck,
+      maxNodes: limits.maxReferenceNodes ?? 100_000,
+      recordNodes: (nodes) => {
+        used.referenceNodes = nodes;
+      },
+    }),
+  );
   if (diagnostics.length > diagnosticsBeforeAssociation) {
     incomplete = true;
   }
@@ -833,5 +843,5 @@ export async function captureSourceEvidenceCore<T>(
   };
   const captureId = `capture-${randomUUID()}`;
   const payload = { ...captureWithoutIdentity, captureId };
-  return store.complete(payload, files);
+  return profileImportSync('source.capture.encode', () => store.complete(payload, files));
 }

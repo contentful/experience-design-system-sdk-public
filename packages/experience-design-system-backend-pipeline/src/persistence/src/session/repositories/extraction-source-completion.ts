@@ -1,4 +1,5 @@
 import { profileImportSync } from '../../../../profiling/import-profile.js';
+import { currentImportWorkTiming, profileImportWork } from '../../../../profiling/work-timing.js';
 import { createHash } from 'node:crypto';
 import type { completeExtractionWithSourceEvidence } from './db.js';
 import type { RawComponentDefinition } from '../../../../steps/extraction/src/types/component.js';
@@ -79,7 +80,7 @@ export function prepareExtractionSourceCompletion(
     throw new Error('Invalid completed source inventory');
   }
   const capturedLocations = source.kind === 'capture' ? source.capture.files : source.bindings.bindLocation;
-  const referenceIndexes = profileImportSync('extraction.bind.references', () =>
+  const referenceIndexes = profileImportWork('extraction.bind.references', () =>
     input.components.flatMap((component) => {
       const index = component.componentFacts?.sourceObservations?.referenceIndex;
       if (!index) return [];
@@ -89,6 +90,7 @@ export function prepareExtractionSourceCompletion(
       ) {
         throw new Error('Invalid completed source reference index');
       }
+      currentImportWorkTiming()?.count('recordCount');
       return [bindSavedSourceReferences(index, capturedLocations)];
     }),
   );

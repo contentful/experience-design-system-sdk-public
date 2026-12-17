@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -21,12 +20,8 @@ import {
   openCapturedSource,
 } from '../src/session/repositories/source-evidence-store/index.js';
 import { ExactSourceCodec } from '../src/session/repositories/source-evidence-store/exact-codec.js';
-import { SourceCatalog } from '../src/session/repositories/source-evidence-store/catalog.js';
-import {
-  SOURCE_CATALOG_FILE,
-  SOURCE_VALIDATION_REVISION,
-  catalogIdentity,
-} from '../src/session/repositories/source-evidence-store/validation-receipt.js';
+import { migrateSourceLookup, SourceLookup } from '../src/session/repositories/source-evidence-store/source-lookup.js';
+import { SOURCE_VALIDATION_REVISION } from '../src/session/repositories/source-evidence-store/validation-receipt.js';
 import { StagedTextDigest } from '../src/session/repositories/source-evidence-store/staged-text.js';
 import { warmSourceValidation } from '../../source-analysis/warm-source-validation.js';
 import { createCapturedLocationBinder } from '../src/session/repositories/captured-file-lookup.js';
@@ -147,81 +142,128 @@ function publish(
 }
 
 describe('captured source record authority', () => {
-  it('warms an older saved capture once before later read-only opens', () => {
-    const fixture = publish(capture([file('one')]));
+  it('migrates a legacy store once, removes its catalog and keeps reader results', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b'), file('three', 'owner-a', 'excerpts')]));
+    const snapshot = (authority: typeof fixture.authority) => {
+      const files = authority.pageFiles(0, 100).entries;
+      return JSON.stringify([
+        authority.inputInventoryProof(),
+        files,
+        files.map((entry) => authority.fullFileBounds(entry)),
+        authority.selectedFiles(['owner-b']).entries,
+        authority.ownerFile('owner-a'),
+        authority.describeRecord(fixture.descriptor.handle.rootRecordId),
+      ]);
+    };
+    const expected = snapshot(fixture.authority);
     fixture.authority.close();
+    const index = join(fixture.writer.directory, 'record-index.sqlite');
+    chmodSync(index, 0o600);
+    const legacy = new DatabaseSync(index);
+    legacy.exec(`DROP TABLE input_inventory_proof; DROP TABLE input_file_bounds; DROP TABLE files; DROP TABLE owners;
+      DROP TABLE owner_refs; DROP TABLE edges; DROP TABLE contexts; DROP TABLE configs; DROP TABLE reference_paths;
+      DROP TABLE reference_locations; DROP TABLE unreachable_records; PRAGMA user_version=1;`);
+    legacy.close();
+    chmodSync(index, 0o400);
+    writeFileSync(join(fixture.writer.directory, 'validated-catalog-v2.sqlite'), '', { mode: 0o400 });
+    mkdirSync(join(fixture.writer.directory, '.catalog-interrupted'));
     fixture.db
       .prepare(
         `INSERT INTO session_source_validation_receipts
-      SELECT store_id,1,session_id,step_id,descriptor_json,physical_identity,catalog_identity
+      SELECT store_id,2,session_id,step_id,descriptor_json,physical_identity,'legacy-catalog'
       FROM session_source_validation_receipts WHERE revision=?`,
       )
       .run(SOURCE_VALIDATION_REVISION);
     fixture.db
       .prepare('DELETE FROM session_source_validation_receipts WHERE revision=?')
       .run(SOURCE_VALIDATION_REVISION);
-    renameSync(
-      join(fixture.writer.directory, SOURCE_CATALOG_FILE),
-      join(fixture.writer.directory, 'validated-catalog-v1.sqlite'),
-    );
     const textHashes = vi.spyOn(StagedTextDigest.prototype, 'update');
-    const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
     try {
-      const input = { dbPath: join(fixture.directory, 'pipeline.sqlite'), sessionId: fixture.sessionId };
-      warmSourceValidation(input);
+      warmSourceValidation({ dbPath: join(fixture.directory, 'pipeline.sqlite'), sessionId: fixture.sessionId });
       const once = textHashes.mock.calls.length;
       expect(once).toBeGreaterThan(0);
-      warmSourceValidation(input);
-      const readonly = new DatabaseSync(input.dbPath, { readOnly: true });
-      try {
-        const opened = openCapturedSource(readonly, fixture.sessionId);
-        expect(opened.readiness).toBe('ready');
-        if (opened.readiness === 'ready') {
-          expect(opened.authority.inputInventoryProof()).toMatchObject({ status: 'ready', fullFiles: 1 });
-          opened.authority.close();
-        }
-      } finally {
-        readonly.close();
-      }
-      expect(textHashes).toHaveBeenCalledTimes(once);
+      textHashes.mockClear();
+      warmSourceValidation({ dbPath: join(fixture.directory, 'pipeline.sqlite'), sessionId: fixture.sessionId });
+      const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
+      const shared = openCapturedSource(readonly, fixture.sessionId);
+      if (shared.readiness !== 'ready') throw new Error(shared.reason);
+      expect(snapshot(shared.authority)).toBe(expected);
+      shared.authority.close();
+      readonly.close();
+      const first = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+      if (first.readiness !== 'ready') throw new Error(first.reason);
+      expect(snapshot(first.authority)).toBe(expected);
+      first.authority.close();
+      expect(textHashes).not.toHaveBeenCalled();
+      expect(readdirSync(fixture.writer.directory).sort()).toEqual([
+        'manifest.json',
+        'record-index.sqlite',
+        'records.jsonl',
+      ]);
+      const second = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+      if (second.readiness !== 'ready') throw new Error(second.reason);
+      expect(snapshot(second.authority)).toBe(expected);
+      migrateSourceLookup(fixture.writer.directory, {
+        codec: second.authority.codec,
+        root: { ref: fixture.descriptor.handle.rootRecordId },
+        capture: second.authority.capture,
+        observations: second.authority.observations,
+      });
+      expect(() => second.authority.assertComplete()).not.toThrow();
+      second.authority.close();
+      expect(textHashes).not.toHaveBeenCalled();
       expect(
         fixture.db
           .prepare('SELECT revision FROM session_source_validation_receipts ORDER BY revision')
           .all()
           .map((row) => row.revision),
-      ).toEqual([1, SOURCE_VALIDATION_REVISION]);
-      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(1);
-      expect(digest.mock.calls.filter(([, omit]) => omit === 'digest')).toHaveLength(1);
+      ).toEqual([2, SOURCE_VALIDATION_REVISION]);
     } finally {
-      digest.mockRestore();
       textHashes.mockRestore();
     }
   });
-  it('shares immutable catalogs through read-only databases while isolating reader selections', () => {
+  it('rejects a legacy store whose records changed instead of migrating it', () => {
+    const fixture = publish(capture([file('one')]));
+    fixture.authority.close();
+    const index = join(fixture.writer.directory, 'record-index.sqlite');
+    chmodSync(index, 0o600);
+    const legacy = new DatabaseSync(index);
+    legacy.exec('DROP TABLE files; PRAGMA user_version=1;');
+    legacy.close();
+    chmodSync(index, 0o400);
+    const records = join(fixture.writer.directory, 'records.jsonl');
+    chmodSync(records, 0o600);
+    const bytes = readFileSync(records);
+    bytes[bytes.indexOf(Buffer.from('second'))] = 'S'.charCodeAt(0);
+    writeFileSync(records, bytes);
+    expect(openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle).readiness).toBe('unavailable');
+    const check = new DatabaseSync(index, { readOnly: true });
+    expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(1);
+    check.close();
+  });
+  it('shares the sealed lookup through read-only databases while isolating reader selections', () => {
     const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
     const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
     const other = openCapturedSource(readonly, fixture.sessionId, fixture.descriptor.handle);
     try {
       expect(other.readiness).toBe('ready');
       if (other.readiness !== 'ready') return;
-      const identity = catalogIdentity(fixture.writer.directory);
       expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
       expect(other.authority.selectedFiles(['owner-b']).entries.map((entry) => entry.fileId)).toEqual(['two']);
       expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
-      expect(catalogIdentity(fixture.writer.directory)).toBe(identity);
     } finally {
       if (other.readiness === 'ready') other.authority.close();
       readonly.close();
       fixture.authority.close();
     }
   });
-  it('rejects catalog mutation and makes persisted validation receipts immutable', () => {
+  it('rejects lookup mutation, rebuilds it on reopen and makes persisted validation receipts immutable', () => {
     const fixture = publish(capture([file('one')]));
     try {
       expect(() =>
         fixture.db.prepare('UPDATE session_source_validation_receipts SET physical_identity=?').run('fake'),
       ).toThrow('immutable');
-      const path = join(fixture.writer.directory, SOURCE_CATALOG_FILE);
+      const path = join(fixture.writer.directory, 'record-index.sqlite');
       chmodSync(path, 0o600);
       const mutable = new DatabaseSync(path);
       try {
@@ -229,13 +271,16 @@ describe('captured source record authority', () => {
       } finally {
         mutable.close();
       }
-      expect(() => fixture.authority.assertComplete()).toThrow('verified source catalog');
-      expect(openCapturedSource(fixture.db, fixture.sessionId).readiness).toBe('unavailable');
+      expect(() => fixture.authority.assertComplete()).toThrow('physical identity');
+      const reopened = openCapturedSource(fixture.db, fixture.sessionId);
+      if (reopened.readiness !== 'ready') throw new Error(reopened.reason);
+      expect(reopened.authority.pageFiles().entries.map((entry) => entry.fileId)).toEqual(['one']);
+      reopened.authority.close();
     } finally {
       fixture.authority.close();
     }
   });
-  it('deletes store and temporary catalog directories of deleted sessions before the next capture', () => {
+  it('deletes store directories of deleted sessions before the next capture', () => {
     const removed = publish(capture([file('one')]));
     removed.authority.close();
     mkdirSync(join(removed.writer.directory, '.catalog-interrupted'));
@@ -310,7 +355,7 @@ describe('captured source record authority', () => {
     }
   });
 
-  it('builds catalogs inside the store directory instead of the system temporary directory', () => {
+  it('reopens without a receipt without using the system temporary directory', () => {
     vi.stubEnv('TMPDIR', join(root, 'missing-temporary-directory'));
     try {
       const fixture = publish(capture([file('one')]));
@@ -321,7 +366,11 @@ describe('captured source record authority', () => {
       });
       expect(reopened.readiness).toBe('ready');
       if (reopened.readiness === 'ready') reopened.authority.close();
-      expect(readdirSync(fixture.writer.directory).filter((name) => name.startsWith('.catalog-'))).toEqual([]);
+      expect(readdirSync(fixture.writer.directory).sort()).toEqual([
+        'manifest.json',
+        'record-index.sqlite',
+        'records.jsonl',
+      ]);
       expect(fixture.db.prepare('SELECT count(*) AS n FROM session_source_validation_receipts').get()!.n).toBe(1);
     } finally {
       vi.unstubAllEnvs();
@@ -362,7 +411,7 @@ describe('captured source record authority', () => {
       digest.mockRestore();
     }
   });
-  it('verifies and catalogs once at sealing, then reuses the proof through three later opens', () => {
+  it('verifies and indexes once at sealing, then reuses the proof through three later opens', () => {
     const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
     let current: ReturnType<typeof publish> | undefined;
     try {
@@ -451,9 +500,9 @@ describe('captured source record authority', () => {
   it('fences unrequested data mutation during a page and rejects index/manifest metadata changes on reopen', () => {
     const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
     const records = join(fixture.writer.directory, 'records.jsonl');
-    const original = SourceCatalog.prototype.file;
+    const original = SourceLookup.prototype.file;
     let mutated = false;
-    const guard = vi.spyOn(SourceCatalog.prototype, 'file').mockImplementation(function (this: SourceCatalog, row) {
+    const guard = vi.spyOn(SourceLookup.prototype, 'file').mockImplementation(function (this: SourceLookup, row) {
       const saved = original.call(this, row);
       if (!mutated) {
         mutated = true;

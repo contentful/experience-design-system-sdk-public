@@ -7,7 +7,7 @@ import {
   assertRecordedCaptureActive,
   type RecordedCaptureResult,
 } from '../../steps/extraction/source-evidence/capture-records.js';
-import { catalogKey } from '../../persistence/src/session/repositories/source-evidence-store/catalog.js';
+import { lookupKey } from '../../persistence/src/session/repositories/source-evidence-store/source-lookup.js';
 import {
   canonicalSourceFactPath,
   type CapturedSourceHashBinding,
@@ -28,6 +28,23 @@ interface ProducerHashBindings extends GenerationHashBindings {
 }
 
 type HashFile = { canonicalPath: string; textHash: string | null };
+const MEMO_ENTRIES = 65536;
+
+function memoize<V>(
+  assertCurrent: () => void,
+  lookup: (key: string, path: string) => V,
+): (key: string, path: string) => V {
+  const values = new Map<string, V>();
+  return (key, path) => {
+    if (values.has(key)) {
+      assertCurrent();
+      return values.get(key)!;
+    }
+    const value = lookup(key, path);
+    if (values.size < MEMO_ENTRIES) values.set(key, value);
+    return value;
+  };
+}
 type BindingOptions = { storageDirectory?: string; signal?: AbortSignal };
 
 export function createGenerationHashBindings(
@@ -143,7 +160,7 @@ function createHashBindings(
       CREATE TABLE path_resolutions(path TEXT PRIMARY KEY, canonical_path TEXT NOT NULL) STRICT;`);
     const resolution = db.prepare('SELECT canonical_path FROM path_resolutions WHERE path=?');
     const saveResolution = db.prepare('INSERT INTO path_resolutions VALUES (?,?)');
-    const resolveCachedPath = (key: string, path: string): string => {
+    const resolveCachedPath = memoize(assertCurrent, (key: string, path: string): string => {
       assertCurrent();
       const row = resolution.get(key);
       if (row) {
@@ -153,16 +170,16 @@ function createHashBindings(
       }
       const canonical = canonicalSourceFactPath(path);
       assertCurrent();
-      saveResolution.run(key, catalogKey(canonical));
+      saveResolution.run(key, lookupKey(canonical));
       assertCurrent();
       return canonical;
-    };
+    });
     const canonicalPath = (path: string): string => {
       assertCurrent();
       const normalized = resolve(path);
-      return resolveCachedPath('hash:' + catalogKey(normalized), normalized);
+      return resolveCachedPath('hash:' + lookupKey(normalized), normalized);
     };
-    const canonicalObservedPath = (path: string): string => resolveCachedPath('observed:' + catalogKey(path), path);
+    const canonicalObservedPath = (path: string): string => resolveCachedPath('observed:' + lookupKey(path), path);
     const canonical = db.prepare(
       'INSERT INTO canonical_keys VALUES (?,?) ON CONFLICT(path) DO UPDATE SET hash=excluded.hash',
     );
@@ -176,9 +193,9 @@ function createHashBindings(
     for (const file of authority.files()) {
       assertCurrent();
       const hash = JSON.stringify(file.textHash);
-      capturedFirst.run(catalogKey(file.canonicalPath), hash);
-      canonical.run(catalogKey(canonicalPath(file.canonicalPath)), hash);
-      const normalized = catalogKey(resolve(file.canonicalPath));
+      capturedFirst.run(lookupKey(file.canonicalPath), hash);
+      canonical.run(lookupKey(canonicalPath(file.canonicalPath)), hash);
+      const normalized = lookupKey(resolve(file.canonicalPath));
       first.run(normalized, hash);
       last.run(normalized, hash);
       fileCount++;
@@ -186,29 +203,27 @@ function createHashBindings(
     assertCurrent();
     db.exec('COMMIT');
     const capturedLookup = db.prepare('SELECT hash FROM captured_first WHERE path=?');
-    const firstCapturedHash = (path: string): string | null | undefined => {
+    const capturedHash = memoize(assertCurrent, (key): string | null | undefined => {
       assertCurrent();
-      const row = capturedLookup.get(catalogKey(path));
+      const row = capturedLookup.get(key);
       const value = row ? (JSON.parse(String(row.hash)) as string | null) : undefined;
       assertCurrent();
       return value;
-    };
+    });
+    const firstCapturedHash = (path: string): string | null | undefined => capturedHash(lookupKey(path), path);
     const canonicalLookup = db.prepare('SELECT hash FROM canonical_keys WHERE path=?');
     const firstLookup = db.prepare('SELECT hash FROM normalized_first WHERE path=?');
     const lastLookup = db.prepare('SELECT hash FROM normalized_last WHERE path=?');
-    const binding = (fallback?: typeof firstLookup): CapturedSourceHashBinding => ({
-      canonicalPath,
-      captured: {
-        get(path) {
-          assertCurrent();
-          const key = catalogKey(path);
-          const row = canonicalLookup.get(key) ?? fallback?.get(key);
-          const value = row ? (JSON.parse(String(row.hash)) as string | null) : undefined;
-          assertCurrent();
-          return value;
-        },
-      },
-    });
+    const binding = (fallback?: typeof firstLookup): CapturedSourceHashBinding => {
+      const hash = memoize(assertCurrent, (key): string | null | undefined => {
+        assertCurrent();
+        const row = canonicalLookup.get(key) ?? fallback?.get(key);
+        const value = row ? (JSON.parse(String(row.hash)) as string | null) : undefined;
+        assertCurrent();
+        return value;
+      });
+      return { canonicalPath, captured: { get: (path) => hash(lookupKey(path), path) } };
+    };
     return {
       candidate: binding(lastLookup),
       closure: binding(firstLookup),
