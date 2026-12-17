@@ -384,11 +384,11 @@ export class CapturedSourceReader {
   referenceLocations(offset = 0, limit = 20): CapturedPage<SourceFactLocation> {
     this.assertCurrent();
     limits(offset, limit);
-    const total = Number(this.lookupStatement('SELECT count(*) AS n FROM reference_locations').get()!.n);
+    const total = Number(this.lookupStatement("SELECT count(*) AS n FROM evidence WHERE kind='usage'").get()!.n);
     const entries: SourceFactLocation[] = [];
     let bytes = 0;
     for (const row of this.lookupStatement(
-      'SELECT payload_json FROM reference_locations ORDER BY ordinal LIMIT ? OFFSET ?',
+      "SELECT payload_json FROM evidence WHERE kind='usage' ORDER BY ordinal LIMIT ? OFFSET ?",
     ).iterate(limit, offset)) {
       const size = Buffer.byteLength(String(row.payload_json));
       if (

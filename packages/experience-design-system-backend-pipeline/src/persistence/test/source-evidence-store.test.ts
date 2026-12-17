@@ -160,8 +160,8 @@ describe('captured source record authority', () => {
     chmodSync(index, 0o600);
     const legacy = new DatabaseSync(index);
     legacy.exec(`DROP TABLE input_inventory_proof; DROP TABLE input_file_bounds; DROP TABLE files; DROP TABLE owners;
-      DROP TABLE owner_refs; DROP TABLE edges; DROP TABLE contexts; DROP TABLE configs; DROP TABLE reference_paths;
-      DROP TABLE reference_locations; DROP TABLE unreachable_records; PRAGMA user_version=1;`);
+      DROP TABLE owner_refs; DROP TABLE edges; DROP TABLE contexts; DROP TABLE configs; DROP TABLE evidence;
+      DROP TABLE unreachable_records; PRAGMA user_version=1;`);
     legacy.close();
     chmodSync(index, 0o400);
     writeFileSync(join(fixture.writer.directory, 'validated-catalog-v2.sqlite'), '', { mode: 0o400 });
