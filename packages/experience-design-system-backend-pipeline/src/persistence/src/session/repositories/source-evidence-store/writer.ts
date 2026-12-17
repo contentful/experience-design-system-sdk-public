@@ -263,6 +263,7 @@ export class CapturedSourceWriter {
         { key: 'observations', value: input.observations },
       ];
       const root = profileImportSync('source.finalize.root', () => this.object(entries));
+      const reachability = { orphans: this.records.orphans(recordId(root)), references: this.records.references };
       profileImportSync('source.finalize.seal-index', () => this.index.publish());
       profileImportSync('source.finalize.flush-and-close', () => this.closeResources());
       const codec = new ExactSourceCodec(this.directory, this.input.signal);
@@ -280,6 +281,7 @@ export class CapturedSourceWriter {
             capture: input.capture,
             observations: input.observations,
             referenceIndexes: input.referenceIndexes,
+            reachability,
           });
           lookup.exec('COMMIT');
         } finally {

@@ -76,6 +76,12 @@ export class StreamingEvidenceWriter {
   }
   bytes = 0;
   recordCount = 0;
+  readonly references = new Map<string, number>();
+  orphans(root: string): string[] {
+    const orphans: string[] = [];
+    for (const [id, count] of this.references) if (count === 0 && id !== root) orphans.push(id);
+    return orphans;
+  }
   constructor(
     directory: string,
     private readonly index: EvidenceRecordIndex,
@@ -351,13 +357,16 @@ export class StreamingEvidenceWriter {
     };
     emit(`{"kind":"${kind}","entries":${kind === 'object' ? '{' : '['}`);
     let ordinal = 0;
+    const children: string[] = [];
     for (const row of entries) {
       if (ordinal++) emit(',');
       if (kind === 'object') {
         stringParts(String(row.key), emit);
         emit(':');
       }
-      emit(String(row.value));
+      const value = String(row.value);
+      if (value.startsWith('{"ref":"')) children.push(value.slice(8, 72));
+      emit(value);
     }
     emit(kind === 'object' ? '}}' : ']}');
     this.append(batch, hash);
@@ -375,6 +384,8 @@ export class StreamingEvidenceWriter {
       this.measure('sqliteWriteMs', () => this.index.add(id, { offset: start, bytes: length, kind, count }));
       this.recordCount++;
       this.append('\n');
+      this.references.set(id, 0);
+      for (const child of children) this.references.set(child, (this.references.get(child) ?? 0) + 1);
     }
     return { ref: id };
   }

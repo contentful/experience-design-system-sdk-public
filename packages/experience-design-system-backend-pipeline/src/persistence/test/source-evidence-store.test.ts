@@ -410,6 +410,57 @@ describe('captured source record authority', () => {
       digest.mockRestore();
     }
   });
+  it('marks orphaned records and records reachable only through them as unreachable', () => {
+    const context = setup();
+    const writer = beginCapturedSource(context.db, context);
+    const source = capture([file('one')]);
+    const shared = writer.encode({ shared: 'kept' });
+    const only = writer.encode({ only: 'orphan' });
+    const orphan = writer.object([
+      { key: 'shared', value: shared },
+      { key: 'only', value: only },
+    ]);
+    const observations = writer.object([
+      { key: 'accepted', value: writer.array([]) },
+      { key: 'rejected', value: writer.array([]) },
+      { key: 'kept', value: shared },
+    ]);
+    const descriptor = finalizeCapturedSource(writer, {
+      capture: writer.encode(source),
+      observations,
+      extractionByteBinding: source.extractionByteBinding,
+    });
+    const index = join(writer.directory, 'record-index.sqlite');
+    const unreachable = () => {
+      const db = new DatabaseSync(index, { readOnly: true });
+      try {
+        return db
+          .prepare('SELECT id FROM unreachable_records ORDER BY id')
+          .all()
+          .map((row) => row.id);
+      } finally {
+        db.close();
+      }
+    };
+    const sealed = unreachable();
+    expect(sealed).toEqual([orphan, only].map((value) => (value as { ref: string }).ref).sort());
+    const codec = new ExactSourceCodec(writer.directory);
+    const rootValue = { ref: descriptor.handle.rootRecordId };
+    const parts = {
+      codec,
+      root: rootValue,
+      capture: codec.field(rootValue, 'capture')!,
+      observations: codec.field(rootValue, 'observations')!,
+    };
+    chmodSync(index, 0o600);
+    const stale = new DatabaseSync(index);
+    stale.exec('PRAGMA user_version=1');
+    stale.close();
+    chmodSync(index, 0o400);
+    migrateSourceLookup(writer.directory, parts);
+    codec.close();
+    expect(unreachable()).toEqual(sealed);
+  });
   it('upgrades a store sealed with the expanded envelope digest to the capture hash once', () => {
     const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
     fixture.authority.close();

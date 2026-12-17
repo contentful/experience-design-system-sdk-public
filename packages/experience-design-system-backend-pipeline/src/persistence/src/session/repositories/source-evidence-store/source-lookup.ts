@@ -52,6 +52,7 @@ export interface CapturedSourceParts {
   capture: EvidenceValue;
   observations: EvidenceValue;
   referenceIndexes?: readonly SourceReferenceIndex[];
+  reachability?: { orphans: readonly string[]; references: Map<string, number> };
 }
 
 const LOOKUP_TABLES = [
@@ -85,8 +86,7 @@ export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts)
     CREATE TABLE configs (context_id TEXT, file_id TEXT);
     CREATE TABLE reference_paths (path TEXT PRIMARY KEY) WITHOUT ROWID;
     CREATE TABLE reference_locations (ordinal INTEGER PRIMARY KEY,payload_json TEXT);
-    CREATE TABLE unreachable_records (id TEXT PRIMARY KEY) WITHOUT ROWID;
-    CREATE TEMP TABLE reachable (id TEXT PRIMARY KEY) WITHOUT ROWID;`);
+    CREATE TABLE unreachable_records (id TEXT PRIMARY KEY) WITHOUT ROWID;`);
   countPreparation('lookupBuilds');
   preparationOperation('source-lookup-build', () =>
     profileImportSync('source.lookup.build', () => {
@@ -96,30 +96,40 @@ export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts)
       );
       db.prepare('INSERT INTO input_inventory_proof VALUES(1,?)').run(JSON.stringify(proof));
       profileImportWork('source.lookup.records', () => {
-        const reach = db.prepare('INSERT OR IGNORE INTO temp.reachable VALUES(?)');
-        const visit = (value: EvidenceValue, depth: number): void => {
-          countPreparation('lookupRecords');
-          countImportWork('recordVisits');
-          if (value === null || typeof value !== 'object') return;
-          if (depth > 128) throw new Error('Captured source exceeds supported nesting depth');
-          if (measureImportWork('insertMs', () => reach.run(recordId(value)).changes) === 0) {
-            countImportWork('recordCacheHits');
-            return;
-          }
+        const { orphans, references } = source.reachability ?? storedReachability(db, source);
+        const insert = db.prepare('INSERT INTO unreachable_records VALUES(?)');
+        const release = (id: string): void => {
           countImportWork('rowsWritten');
-          const entries = measureImportWork('traversalMs', () => [...source.codec.entries(value)]);
-          for (const entry of entries) visit(entry.value, depth + 1);
+          insert.run(id);
+          for (const entry of source.codec.entries({ ref: id })) {
+            if (entry.value === null || typeof entry.value !== 'object') continue;
+            const child = recordId(entry.value);
+            const count = references.get(child)! - 1;
+            references.set(child, count);
+            if (count === 0) release(child);
+          }
         };
-        visit(source.root, 0);
-        measureImportWork('sqliteWriteMs', () =>
-          db.exec(`INSERT INTO unreachable_records SELECT id FROM records WHERE id NOT IN (SELECT id FROM temp.reachable);
-          DROP TABLE temp.reachable;`),
-        );
+        for (const id of orphans) release(id);
       });
       db.exec(`PRAGMA user_version=${SOURCE_LOOKUP_VERSION}`);
       countPreparation('lookupCompletions');
     }),
   );
+}
+
+function storedReachability(db: DatabaseSync, { codec, root }: CapturedSourceParts) {
+  const references = new Map<string, number>();
+  for (const row of db.prepare('SELECT id FROM records').iterate()) {
+    const id = String(row.id);
+    if (!references.has(id)) references.set(id, 0);
+    for (const entry of codec.entries({ ref: id }))
+      if (entry.value !== null && typeof entry.value === 'object') {
+        const child = recordId(entry.value);
+        references.set(child, (references.get(child) ?? 0) + 1);
+      }
+  }
+  const orphans = [...references].flatMap(([id, count]) => (count === 0 && id !== recordId(root) ? [id] : []));
+  return { orphans, references };
 }
 
 export function withSourceLookupLock<T>(directory: string, action: () => T): T {
