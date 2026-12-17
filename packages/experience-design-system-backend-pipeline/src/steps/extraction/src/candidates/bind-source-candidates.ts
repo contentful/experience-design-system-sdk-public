@@ -19,14 +19,21 @@ export interface CapturedSourceHash {
   textHash: string | null;
 }
 
-function bindLocation(location: SourceFactLocation | null, binding: SourceBinding): SourceFactLocation | null {
-  if (!location?.canonicalPath || !location.textHash) {
-    return location ? { ...location, binding: 'unavailable' } : null;
-  }
+function bindingFor(location: SourceFactLocation, binding: SourceBinding): SourceFactLocation['binding'] {
+  if (!location.canonicalPath || !location.textHash) return 'unavailable';
   const capturedHash = binding.captured.get(binding.canonicalPath(location.canonicalPath));
-  if (capturedHash === undefined) return { ...location, binding: 'unavailable' };
-  if (capturedHash === null) return { ...location, binding: 'unverified' };
-  return { ...location, binding: capturedHash === location.textHash ? 'verified' : 'changed' };
+  if (capturedHash === undefined) return 'unavailable';
+  if (capturedHash === null) return 'unverified';
+  return capturedHash === location.textHash ? 'verified' : 'changed';
+}
+
+function bindLocation(location: SourceFactLocation | null, binding: SourceBinding): SourceFactLocation | null {
+  return location ? { ...location, binding: bindingFor(location, binding) } : null;
+}
+
+function stampLocation<T extends SourceFactLocation | null>(location: T, binding: SourceBinding): T {
+  if (location) location.binding = bindingFor(location, binding);
+  return location;
 }
 
 function canonicalPath(path: string): string {
@@ -185,6 +192,54 @@ function bindComponentFacts(facts: ComponentFacts, binding: SourceBinding): Comp
   };
 }
 
+function stampGraph(graph: SourceTypeGraph, binding: SourceBinding): void {
+  for (const node of graph.nodes) {
+    for (const declaration of node.declarations) stampLocation(declaration, binding);
+    if (node.renderContract) stampLocation(node.renderContract.declaration, binding);
+    for (const field of node.fields ?? [])
+      for (const declaration of field.declarations ?? []) stampLocation(declaration, binding);
+  }
+}
+
+function stampFacts(facts: NonNullable<SourceCandidate['facts']> | undefined, binding: SourceBinding): void {
+  if (!facts) return;
+  if (facts.sourceGraph) stampGraph(facts.sourceGraph, binding);
+  for (const location of facts.declarations) stampLocation(location, binding);
+  if (facts.sourceDefault) {
+    stampLocation(facts.sourceDefault.location, binding);
+    for (const location of facts.sourceDefault.dependencies ?? []) stampLocation(location, binding);
+  }
+}
+
+function stampCandidate(candidate: SourceCandidate, binding: SourceBinding): SourceCandidate {
+  stampFacts(candidate.facts ?? undefined, binding);
+  for (const observation of candidate.observations) {
+    stampLocation(observation.location, binding);
+    if (observation.syntax) {
+      for (const location of observation.syntax.default.locations) stampLocation(location, binding);
+      for (const location of observation.syntax.typeLocations) stampLocation(location, binding);
+    }
+    stampFacts(observation.fact, binding);
+  }
+  return candidate;
+}
+
+function stampComponentFacts(facts: ComponentFacts, binding: SourceBinding): ComponentFacts {
+  const stamp = (observation: { location: SourceFactLocation | null }) => stampLocation(observation.location, binding);
+  if (facts.sourceObservations)
+    facts.sourceObservations = mapSourceObservationLocations(facts.sourceObservations, (location) =>
+      stampLocation(location, binding),
+    );
+  for (const list of [facts.renderables, facts.members, facts.childFilters, facts.requiresParent, facts.nonStatic])
+    list?.forEach(stamp);
+  if (facts.origin) stamp(facts.origin);
+  for (const reference of facts.referencedOrigins ?? []) {
+    stamp(reference);
+    stamp(reference.origin);
+  }
+  return facts;
+}
+
 export interface CapturedSourceHashBinding {
   captured: Pick<ReadonlyMap<string, string | null>, 'get'>;
   canonicalPath: (path: string) => string;
@@ -328,4 +383,39 @@ export function bindCompilerReadsToCapture(
         }
       : {}),
   };
+}
+
+export function stampSourceCandidatesWithBindings<T extends RawComponentDefinition>(
+  components: readonly T[],
+  bindings: { candidate: CapturedSourceHashBinding; closure: CapturedSourceHashBinding },
+): T[] {
+  return components.map((component) => {
+    if (component.componentFacts) {
+      profileImportSync(
+        'extraction.bind.component-facts',
+        () => stampComponentFacts(component.componentFacts!, bindings.candidate),
+        { component: component.name },
+      );
+      if (component.componentFacts.sourceClosure)
+        component.componentFacts.sourceClosure = profileImportSync(
+          'extraction.bind.closure',
+          () => bindClosure(component.componentFacts!.sourceClosure!, bindings.closure, null),
+          { component: component.name },
+        );
+    }
+    profileImportSync(
+      'extraction.bind.own-candidates',
+      () => component.sourceCandidates?.forEach((candidate) => stampCandidate(candidate, bindings.candidate)),
+      { component: component.name },
+    );
+    profileImportSync(
+      'extraction.bind.alternate-candidates',
+      () =>
+        component.sourceCandidateSources?.forEach((item) =>
+          item.candidates?.forEach((candidate) => stampCandidate(candidate, bindings.candidate)),
+        ),
+      { component: component.name },
+    );
+    return component;
+  });
 }

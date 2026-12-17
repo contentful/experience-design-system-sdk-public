@@ -8,7 +8,7 @@ import type { SourceReferenceIndex } from '../../../../steps/extraction/src/type
 import {
   bindCompilerReadsToCapture,
   bindSourceCandidatesToCapture,
-  bindSourceCandidatesWithBindings,
+  stampSourceCandidatesWithBindings,
   type CapturedSourceHashBinding,
 } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readSourceInventory } from '../../../../steps/extraction/source-evidence/discovery-validation.js';
@@ -114,7 +114,7 @@ export function prepareExtractionSourceCompletion(
   const boundComponents = profileImportSync('extraction.bind.graphs', () =>
     source.kind === 'capture'
       ? bindSourceCandidatesToCapture(bindingComponents, source.capture.files)
-      : bindSourceCandidatesWithBindings(bindingComponents, source.bindings),
+      : stampSourceCandidatesWithBindings(bindingComponents, source.bindings),
   );
   const candidateDigests = profileImportSync('extraction.bind.candidate-digests', () =>
     Object.fromEntries(
