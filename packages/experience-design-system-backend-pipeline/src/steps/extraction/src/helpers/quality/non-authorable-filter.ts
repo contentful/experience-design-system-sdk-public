@@ -1,20 +1,9 @@
 import type { RawComponentDefinition, RawPropDefinition, RawSlotDefinition } from '../../types/component.js';
+import { isHandlerOrRefProp } from '../prop-exclusion.js';
 
 export interface AuthoringSurfaceCheck {
   skip: boolean;
   reason?: string;
-}
-
-const HANDLER_TYPE_PATTERN = /=>|EventHandler|Dispatch<|SetStateAction/;
-const REF_TYPE_PATTERN = /Ref<|RefObject<|MutableRefObject/;
-
-/** Returns true when the prop is an event-handler function or a React ref — not something a content editor configures. */
-export function isHandlerOrRefProp(prop: RawPropDefinition): boolean {
-  if (HANDLER_TYPE_PATTERN.test(prop.type)) return true;
-  if (REF_TYPE_PATTERN.test(prop.type)) return true;
-  if (/^on[A-Z]/.test(prop.name) || /^set[A-Z]/.test(prop.name)) return true;
-  if (prop.name === 'ref' || prop.name === 'innerRef') return true;
-  return false;
 }
 
 /** Rule 1: no props AND no slots — analytics scripts, GTM tags, layout fixers, security tokens, etc. */
