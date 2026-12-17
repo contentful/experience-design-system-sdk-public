@@ -242,3 +242,24 @@ it('refreshes symlink resolutions between operations while preserving each exist
   expect(bindSourceCandidatesWithBindings(input, disk)).toEqual(expected);
   expect(bindSourceCandidatesWithBindings(input, open(source))).toEqual(bindSourceCandidatesToCapture(input, files));
 });
+
+it('checks authority once around a current binding pass and again after it', () => {
+  const source = authority([{ canonicalPath: '/example/component.ts', textHash: 'exact' }]),
+    disk = open(source);
+  source.assertCurrent.mockClear();
+  const hashes = disk.withinCurrent(() =>
+    Array.from({ length: 50 }, () =>
+      disk.candidate.captured.get(disk.candidate.canonicalPath('/example/component.ts')),
+    ),
+  );
+  expect(hashes.every((hash) => hash === 'exact')).toBe(true);
+  expect(source.assertCurrent).toHaveBeenCalledTimes(2);
+  expect(() =>
+    disk.withinCurrent(() => {
+      source.assertCurrent.mockImplementation(() => {
+        throw new Error('Stale captured source authority');
+      });
+    }),
+  ).toThrow(/stale/i);
+  expect(() => disk.candidate.captured.get('/example/component.ts')).toThrow(/stale/i);
+});

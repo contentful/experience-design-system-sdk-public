@@ -15,6 +15,7 @@ export interface GenerationHashBindings {
   closure: CapturedSourceHashBinding;
   compiler: CapturedSourceHashBinding;
   fileCount: number;
+  withinCurrent<T>(work: () => T): T;
   close(): void;
 }
 
@@ -79,6 +80,7 @@ export function createGenerationHashBindings(
     closure: bindings.closure,
     compiler: bindings.compiler,
     fileCount: bindings.fileCount,
+    withinCurrent: bindings.withinCurrent,
     close: bindings.close,
   };
 }
@@ -112,8 +114,10 @@ function createHashBindings(
   options.signal?.throwIfAborted();
   authority.assertCurrent();
   let closed = false;
+  let current = false;
   const assertCurrent = () => {
     if (closed) throw new Error('Captured hash lookup is closed');
+    if (current) return;
     options.signal?.throwIfAborted();
     authority.assertCurrent();
     options.signal?.throwIfAborted();
@@ -161,6 +165,18 @@ function createHashBindings(
     canonicalPath,
     captured: { get: (path) => lookup(canonicalKeys, path, fallback) },
   });
+  const withinCurrent = <T>(work: () => T): T => {
+    assertCurrent();
+    current = true;
+    let result: T;
+    try {
+      result = work();
+    } finally {
+      current = false;
+    }
+    assertCurrent();
+    return result;
+  };
   const close = () => {
     closed = true;
     resolutions.clear();
@@ -170,6 +186,7 @@ function createHashBindings(
     closure: binding(normalizedFirst),
     compiler: binding(),
     fileCount,
+    withinCurrent,
     close,
     canonicalObservedPath,
     firstCapturedHash: (path) => lookup(capturedFirst, path),

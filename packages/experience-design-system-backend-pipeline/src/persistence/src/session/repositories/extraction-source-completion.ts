@@ -28,6 +28,7 @@ export interface ExtractionSourceCompletionBindings {
   closure: CapturedSourceHashBinding;
   compiler: CapturedSourceHashBinding;
   bindLocation: CapturedLocationBinder;
+  withinCurrent<T>(work: () => T): T;
 }
 
 export type ExtractionSourceCompletionSource =
@@ -97,24 +98,28 @@ export function prepareExtractionSourceCompletion(
     throw new Error('Invalid completed source inventory');
   }
   const capturedLocations = source.kind === 'capture' ? source.capture.files : source.bindings.bindLocation;
+  const withinCurrent = <T>(work: () => T): T =>
+    source.kind === 'capture' ? work() : source.bindings.withinCurrent(work);
   const referenceIndexes = profileImportWork('extraction.bind.references', () =>
-    input.components.flatMap((component) => {
-      const index = component.componentFacts?.sourceObservations?.referenceIndex;
-      if (!index) return [];
-      if (
-        readSourceReferences(index).status !== 'available' ||
-        index.componentDeclarationId !== component.componentFacts?.sourceObservations?.componentDeclarationId
-      ) {
-        throw new Error('Invalid completed source reference index');
-      }
-      currentImportWorkTiming()?.count('recordCount');
-      return [bindSavedSourceReferences(index, capturedLocations)];
-    }),
+    withinCurrent(() =>
+      input.components.flatMap((component) => {
+        const index = component.componentFacts?.sourceObservations?.referenceIndex;
+        if (!index) return [];
+        if (
+          readSourceReferences(index).status !== 'available' ||
+          index.componentDeclarationId !== component.componentFacts?.sourceObservations?.componentDeclarationId
+        ) {
+          throw new Error('Invalid completed source reference index');
+        }
+        currentImportWorkTiming()?.count('recordCount');
+        return [bindSavedSourceReferences(index, capturedLocations)];
+      }),
+    ),
   );
   const boundComponents = profileImportSync('extraction.bind.graphs', () =>
     source.kind === 'capture'
       ? bindSourceCandidatesToCapture(bindingComponents, source.capture.files)
-      : stampSourceCandidatesWithBindings(bindingComponents, source.bindings),
+      : withinCurrent(() => stampSourceCandidatesWithBindings(bindingComponents, source.bindings)),
   );
   const candidateDigests = profileImportSync('extraction.bind.candidate-digests', () =>
     Object.fromEntries(
@@ -138,7 +143,7 @@ export function prepareExtractionSourceCompletion(
     extractionDiagnostics: profileImportSync('extraction.bind.compiler-reads', () =>
       source.kind === 'capture'
         ? bindCompilerReadsToCapture(input.extractionDiagnostics, source.capture.files)
-        : bindCompilerReadsToCapture(input.extractionDiagnostics, [], source.bindings.compiler),
+        : withinCurrent(() => bindCompilerReadsToCapture(input.extractionDiagnostics, [], source.bindings.compiler)),
     ),
     referenceIndexes,
   };
