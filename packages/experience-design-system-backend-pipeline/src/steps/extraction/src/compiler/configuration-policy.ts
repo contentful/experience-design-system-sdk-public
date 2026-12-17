@@ -187,6 +187,23 @@ interface ReferencedConfigSelection {
   matches: boolean;
 }
 
+const fileCoverage = new WeakMap<CompilerConfigurationReader, WeakMap<ts.ParsedCommandLine, Set<string> | null>>();
+
+function coversFile(config: ParsedConfig, filePath: string, reader: CompilerConfigurationReader): boolean {
+  const canonical = (path: string) => reader.canonicalizeConfigPath?.(path) ?? resolve(path);
+  let byConfig = fileCoverage.get(reader);
+  if (!byConfig) fileCoverage.set(reader, (byConfig = new WeakMap()));
+  const names = byConfig.get(config.parsed);
+  if (names) return names.has(filePath);
+  if (names === undefined) {
+    byConfig.set(config.parsed, null);
+    return config.parsed.fileNames.some((path) => canonical(path) === filePath);
+  }
+  const built = new Set(config.parsed.fileNames.map(canonical));
+  byConfig.set(config.parsed, built);
+  return built.has(filePath);
+}
+
 function selectReferencedConfig(
   config: ParsedConfig,
   filePath: string,
@@ -225,9 +242,7 @@ function selectReferencedConfig(
       config,
       outcome: config.status === 'configured' ? 'selected' : 'invalid',
       details: config.diagnostics,
-      matches:
-        depth === 0 ||
-        config.parsed.fileNames.some((path) => (reader.canonicalizeConfigPath?.(path) ?? resolve(path)) === filePath),
+      matches: depth === 0 || coversFile(config, filePath, reader),
     };
   }
   const matching = references
