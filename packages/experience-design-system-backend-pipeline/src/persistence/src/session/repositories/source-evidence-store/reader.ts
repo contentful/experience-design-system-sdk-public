@@ -116,11 +116,11 @@ export class CapturedSourceReader {
       const parts =
         legacy || stale
           ? withSourceLookupLock(directory, () => {
-              const verified = this.verifyEnvelope(root, true);
+              const verified = this.verifyEnvelope(root);
               migrateSourceLookup(directory, verified, stale ? physicalProof : undefined);
               return verified;
             })
-          : this.verifyEnvelope(root, !receipt);
+          : this.verifyEnvelope(root);
       this.capture = parts.capture;
       this.observations = parts.observations;
       this.physicalProof = this.codec.physicalIdentity();
@@ -146,9 +146,8 @@ export class CapturedSourceReader {
       throw error;
     }
   }
-  private verifyEnvelope(root: EvidenceValue, digest: boolean): CapturedSourceParts {
+  private verifyEnvelope(root: EvidenceValue): CapturedSourceParts {
     this.codec.validateManifest(this.handle.rootRecordId);
-    if (digest && this.codec.digest(root) !== this.handle.digest) throw new Error('Changed logical source envelope');
     for (const [key, expected] of Object.entries({
       schemaVersion: 1,
       envelopeId: this.handle.envelopeId,
@@ -643,6 +642,47 @@ export class CapturedSourceReader {
   }
 }
 
+export function upgradeCaptureHash(db: DatabaseSync, descriptor: CapturedSourceDescriptor): CapturedSourceDescriptor {
+  const { handle } = descriptor;
+  if (handle.digest === handle.rootRecordId) return descriptor;
+  const previous = JSON.stringify(descriptor);
+  const upgraded: CapturedSourceDescriptor = { ...descriptor, handle: { ...handle, digest: handle.rootRecordId } };
+  const json = JSON.stringify(upgraded);
+  db.exec('SAVEPOINT capture_hash');
+  try {
+    const triggers = db
+      .prepare(
+        `SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name IN
+        ('session_source_envelopes_immutable','session_captured_source_roots_immutable','session_source_validation_receipts_immutable')`,
+      )
+      .all();
+    for (const { name } of triggers) db.exec(`DROP TRIGGER ${String(name)}`);
+    db.prepare('UPDATE session_source_envelopes SET digest=?,payload_json=? WHERE envelope_id=? AND digest=?').run(
+      upgraded.handle.digest,
+      json,
+      handle.envelopeId,
+      handle.digest,
+    );
+    db.prepare(
+      'UPDATE session_captured_source_roots SET descriptor_json=? WHERE envelope_id=? AND descriptor_json=?',
+    ).run(json, handle.envelopeId, previous);
+    db.prepare(
+      'UPDATE session_source_validation_receipts SET descriptor_json=? WHERE store_id=? AND descriptor_json=?',
+    ).run(json, handle.storeId, previous);
+    db.prepare(
+      `UPDATE steps SET outputs=json_set(outputs,'$.sourceEnvelopeDigest',?)
+      WHERE id=? AND json_valid(outputs) AND json_extract(outputs,'$.sourceEnvelopeDigest')=?`,
+    ).run(upgraded.handle.digest, handle.extractionStepId, handle.digest);
+    for (const { sql } of triggers) db.exec(String(sql));
+    db.exec('RELEASE capture_hash');
+  } catch (error) {
+    db.exec('ROLLBACK TO capture_hash; RELEASE capture_hash');
+    if ((error as { errcode?: number }).errcode === 8) return descriptor;
+    throw error;
+  }
+  return upgraded;
+}
+
 export function openCapturedSource(
   db: DatabaseSync,
   sessionId: string,
@@ -670,7 +710,7 @@ export function openCapturedSource(
       )
       .get(sessionId, step.id);
     if (!row) return { readiness: 'unavailable', reason: 'saved-source-envelope-unavailable' };
-    if (expected && (row.envelope_id !== expected.envelopeId || row.digest !== expected.digest))
+    if (expected && row.envelope_id !== expected.envelopeId)
       return { readiness: 'unavailable', reason: 'completed-step-source-identity-mismatch' };
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_captured_source_roots'").get())
       return { readiness: 'unavailable', reason: 'legacy-source-envelope-requires-admitted-expansion' };
@@ -692,8 +732,11 @@ export function openCapturedSource(
       descriptor.handle.extractionStepId !== step.id
     )
       return { readiness: 'unavailable', reason: 'saved-source-envelope-corrupt' };
+    if (expected && ![row.digest, descriptor.handle.rootRecordId].includes(expected.digest))
+      return { readiness: 'unavailable', reason: 'completed-step-source-identity-mismatch' };
+    const current = upgradeCaptureHash(db, descriptor);
     countPreparation('sourceOpens');
-    authority = preparationOperation('source-open', () => new CapturedSourceReader(db, descriptor, options));
+    authority = preparationOperation('source-open', () => new CapturedSourceReader(db, current, options));
     countPreparation('sourceOpenCompletions');
     authority.assertCurrent();
     return { readiness: 'ready', authority };

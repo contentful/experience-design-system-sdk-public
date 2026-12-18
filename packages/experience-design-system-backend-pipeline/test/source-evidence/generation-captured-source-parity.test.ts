@@ -99,7 +99,6 @@ function publish(
     observations: writer.encode(observations),
     candidateDigests: writer.encode(candidateDigests),
     extractionByteBinding: capture.extractionByteBinding,
-    expectedLogicalDigest: hash(JSON.stringify(logical)),
   });
   writer.publish(descriptor, (handle) =>
     updateStep(
@@ -156,8 +155,7 @@ it('matches canonical selected outgoing closure and configuration without follow
   );
   expect([...source.files('owner')].map((value) => value.fileId)).toEqual(['owner', 'dependency', 'config']);
   expect(source.candidateDigest('owner')).toBe(envelope.candidateDigests.owner);
-  const { digest: _digest, ...logical } = envelope;
-  expect(source.handle.digest).toBe(hash(JSON.stringify(logical)));
+  expect(source.handle.digest).toBe(source.handle.rootRecordId);
 });
 
 it('preserves first aliases, owner role precedence and exact canonical UTF16 binding', () => {

@@ -263,21 +263,26 @@ export class CapturedSourceWriter {
         { key: 'observations', value: input.observations },
       ];
       const root = profileImportSync('source.finalize.root', () => this.object(entries));
+      const reachability = { orphans: this.records.orphans(recordId(root)), references: this.records.references };
       profileImportSync('source.finalize.seal-index', () => this.index.publish());
       profileImportSync('source.finalize.flush-and-close', () => this.closeResources());
       const codec = new ExactSourceCodec(this.directory, this.input.signal);
-      let digest: string, coverage: CapturedSourceHandle['coverage'];
+      let coverage: CapturedSourceHandle['coverage'];
       try {
-        digest = codec.digest(root);
-        if (input.expectedLogicalDigest !== undefined && digest !== input.expectedLogicalDigest)
-          throw new Error('Captured source logical digest mismatch');
         coverage = codec.materialize(
           requiredField(codec, input.capture, 'coverage'),
         ) as CapturedSourceHandle['coverage'];
         const lookup = new DatabaseSync(join(this.directory, RECORD_INDEX_FILE));
         try {
           lookup.exec('PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA temp_store=FILE; BEGIN IMMEDIATE');
-          writeSourceLookup(lookup, { codec, root, capture: input.capture, observations: input.observations });
+          writeSourceLookup(lookup, {
+            codec,
+            root,
+            capture: input.capture,
+            observations: input.observations,
+            referenceIndexes: input.referenceIndexes,
+            reachability,
+          });
           lookup.exec('COMMIT');
         } finally {
           lookup.close();
@@ -313,7 +318,7 @@ export class CapturedSourceWriter {
           storeId: this.storeId,
           rootRecordId: recordId(root),
           envelopeId: this.envelopeId,
-          digest,
+          digest: recordId(root),
           extractionStepId: this.input.extractionStepId,
           coverage,
           readiness: 'ready',

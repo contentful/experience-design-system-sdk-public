@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isFullCacheHit, resolveAgentChoice } from '../../../src/tui/import/steps/06-extraction/logic.js';
+import { isFullCacheHit, progressRows, resolveAgentChoice } from '../../../src/tui/import/steps/06-extraction/logic.js';
 import type { ExtractionProgress } from '../../../src/tui/import/steps/06-extraction/types.js';
 
 const base = (overrides: Partial<ExtractionProgress> = {}): ExtractionProgress => ({
@@ -25,6 +25,15 @@ describe('isFullCacheHit', () => {
         }),
       ),
     ).toBe(false);
+  });
+});
+
+describe('progressRows scan row', () => {
+  it('stays running until every file is scanned', () => {
+    const [partial] = progressRows(base({ scan: { scanned: 3, total: 40 } }), 'claude');
+    expect(partial).toMatchObject({ text: 'Scanning 3 files', complete: false });
+    const [done] = progressRows(base({ scan: { scanned: 40, total: 40 } }), 'claude');
+    expect(done).toMatchObject({ text: 'Scanned 40 files', complete: true });
   });
 });
 

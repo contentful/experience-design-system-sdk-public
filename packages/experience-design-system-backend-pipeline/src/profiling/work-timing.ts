@@ -64,3 +64,10 @@ export function profileImportWork<T>(name: string, action: () => T, attributes?:
     timing.end(status);
   }
 }
+export function measureImportWork<T>(metric: ImportWorkMetric, action: () => T): T {
+  const timing = activeWork.getStore();
+  return timing ? timing.measure(metric, action) : action();
+}
+export function countImportWork(metric: ImportWorkMetric, amount = 1): void {
+  activeWork.getStore()?.count(metric, amount);
+}

@@ -26,6 +26,7 @@ import type { CaptureSourceEvidenceRequest } from './types.js';
 import { captureSourceEvidenceRecords } from './capture-records.js';
 import { createRecordedExtractionBindings, type RecordedExtractionBindings } from './recorded-capture-bindings.js';
 import { collectRecordedCompositionEvidence } from './recorded-composition-evidence.js';
+import { profileImportWork } from '../../../profiling/work-timing.js';
 import { encodeCaptureValue } from './captured-source-producer/encode-capture.js';
 
 export interface CaptureComposeAndPublishExtractionInput {
@@ -115,13 +116,14 @@ export async function captureComposeAndPublishExtractionSource(
     const descriptor = profileImportSync('extraction.capture-finalize', () =>
       writer.finalize({
         capture: recorded.capture,
-        observations: profileImportSync('extraction.finalize.encode-observations', () =>
+        observations: profileImportWork('extraction.finalize.encode-observations', () =>
           encodeCaptureValue(writer, prepared.observations, signal),
         ),
         candidateDigests: profileImportSync('extraction.finalize.encode-candidate-digests', () =>
           encodeCaptureValue(writer, prepared.candidateDigests, signal),
         ),
         extractionByteBinding: recorded.extractionByteBinding,
+        referenceIndexes: prepared.referenceIndexes,
       }),
     );
     throwIfAborted(signal);
