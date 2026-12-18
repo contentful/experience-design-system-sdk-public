@@ -98,18 +98,20 @@ export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts)
       profileImportWork('source.lookup.records', () => {
         const { orphans, references } = source.reachability ?? storedReachability(db, source);
         const insert = db.prepare('INSERT INTO unreachable_records VALUES(?)');
-        const release = (id: string): void => {
+        const release = (id: string, depth: number): void => {
           countImportWork('rowsWritten');
           insert.run(id);
+          if (depth >= 128) return;
           for (const entry of source.codec.entries({ ref: id })) {
             if (entry.value === null || typeof entry.value !== 'object') continue;
             const child = recordId(entry.value);
-            const count = references.get(child)! - 1;
-            references.set(child, count);
-            if (count === 0) release(child);
+            const current = references.get(child);
+            if (current === undefined) continue;
+            references.set(child, current - 1);
+            if (current === 1) release(child, depth + 1);
           }
         };
-        for (const id of orphans) release(id);
+        for (const id of orphans) release(id, 0);
       });
       db.exec(`PRAGMA user_version=${SOURCE_LOOKUP_VERSION}`);
       countPreparation('lookupCompletions');

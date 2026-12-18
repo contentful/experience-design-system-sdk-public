@@ -461,6 +461,40 @@ describe('captured source record authority', () => {
     codec.close();
     expect(unreachable()).toEqual(sealed);
   });
+  it('skips children missing from the reference counts when releasing orphans', () => {
+    const context = setup();
+    const writer = beginCapturedSource(context.db, context);
+    const source = capture([file('one')]);
+    const only = writer.encode({ only: 'orphan' });
+    const orphan = writer.object([{ key: 'only', value: only }]);
+    const descriptor = finalizeCapturedSource(writer, {
+      capture: writer.encode(source),
+      observations: writer.object([
+        { key: 'accepted', value: writer.array([]) },
+        { key: 'rejected', value: writer.array([]) },
+      ]),
+      extractionByteBinding: source.extractionByteBinding,
+    });
+    const index = join(writer.directory, 'record-index.sqlite');
+    const codec = new ExactSourceCodec(writer.directory);
+    const rootValue = { ref: descriptor.handle.rootRecordId };
+    const references = new Map<string, number>();
+    chmodSync(index, 0o600);
+    const stale = new DatabaseSync(index);
+    stale.exec('PRAGMA user_version=1');
+    stale.close();
+    chmodSync(index, 0o400);
+    migrateSourceLookup(writer.directory, {
+      codec,
+      root: rootValue,
+      capture: codec.field(rootValue, 'capture')!,
+      observations: codec.field(rootValue, 'observations')!,
+      reachability: { orphans: [(orphan as { ref: string }).ref], references },
+    });
+    codec.close();
+    expect([...references.values()].some(Number.isNaN)).toBe(false);
+    expect(references.has((only as { ref: string }).ref)).toBe(false);
+  });
   it('upgrades a store sealed with the expanded envelope digest to the capture hash once', () => {
     const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
     fixture.authority.close();
