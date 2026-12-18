@@ -194,7 +194,7 @@ export function projectClosureFacts(facts: ComponentFacts): ClosureFactProjectio
         {
           ...fact,
           provenance: [...fact.provenance],
-          context: structuredClone(observation.context),
+          context: observation.context,
           referencedSymbols,
         },
       ];

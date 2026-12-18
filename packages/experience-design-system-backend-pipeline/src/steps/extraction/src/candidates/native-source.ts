@@ -254,10 +254,18 @@ export function captureNativeSource(
   byNode.set(fallback.compilerNode, byKey);
   const key = JSON.stringify([required, keyPath]);
   const cached = byKey.get(key);
-  if (cached) return structuredClone(cached);
-  const captured = buildNativeSource(type, fallback, required, keyPath);
-  byKey.set(key, structuredClone(captured));
+  if (cached) return cached;
+  const captured = freeze(buildNativeSource(type, fallback, required, keyPath));
+  byKey.set(key, captured);
   return captured;
+}
+
+function freeze<T>(value: T): T {
+  if (value && typeof value === 'object') {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPath: string[]): NativeSourceCapture {
