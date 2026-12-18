@@ -196,18 +196,9 @@ function bindComponentFacts(facts: ComponentFacts, binding: SourceBinding): Comp
   };
 }
 
-function stampGraph(graph: SourceTypeGraph, binding: SourceBinding): void {
-  for (const node of graph.nodes) {
-    for (const declaration of node.declarations) stampLocation(declaration, binding);
-    if (node.renderContract) node.renderContract.declaration = stampLocation(node.renderContract.declaration, binding)!;
-    for (const field of node.fields ?? [])
-      for (const declaration of field.declarations ?? []) stampLocation(declaration, binding);
-  }
-}
-
 function stampFacts(facts: NonNullable<SourceCandidate['facts']> | undefined, binding: SourceBinding): void {
   if (!facts) return;
-  if (facts.sourceGraph) stampGraph(facts.sourceGraph, binding);
+  if (facts.sourceGraph) facts.sourceGraph = bindGraph(facts.sourceGraph, binding);
   for (const location of facts.declarations) stampLocation(location, binding);
   if (!facts.sourceDefault) facts.sourceDefault = null;
   else {

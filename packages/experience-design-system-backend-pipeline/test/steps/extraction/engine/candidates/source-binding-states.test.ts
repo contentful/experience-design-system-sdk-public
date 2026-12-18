@@ -47,3 +47,27 @@ describe('source binding states', () => {
     expect(bound).toBe(loc);
   });
 });
+
+describe('shared cached type graphs', () => {
+  it('stamps each component without mutating or leaking through the shared graph', () => {
+    const graph = Object.freeze({
+      nodes: Object.freeze([
+        Object.freeze({ id: 'root', declarations: Object.freeze([Object.freeze(location('/src/a.tsx', 'hash-a'))]) }),
+      ]),
+    }) as unknown as NonNullable<SourceCandidate['facts']>['sourceGraph'];
+    const component = (name: string) =>
+      ({
+        name,
+        source: '/src/a.tsx',
+        sourceCandidates: [{ observations: [], facts: { sourceGraph: graph, declarations: [], sourceDefault: null } }],
+      }) as unknown as RawComponentDefinition;
+    const declarationOf = (bound: RawComponentDefinition) =>
+      bound.sourceCandidates![0]!.facts!.sourceGraph!.nodes[0]!.declarations[0]!;
+    const [first] = stampSourceCandidatesWithBindings([component('A')], { candidate: binding, closure: binding });
+    const other = { captured: new Map([['/src/a.tsx', 'hash-b']]), canonicalPath: (path: string) => path };
+    const [second] = stampSourceCandidatesWithBindings([component('B')], { candidate: other, closure: other });
+    expect(declarationOf(first!).binding).toBe('verified');
+    expect(declarationOf(second!).binding).toBe('changed');
+    expect(graph!.nodes[0]!.declarations[0]!.binding).toBe('unverified');
+  });
+});
