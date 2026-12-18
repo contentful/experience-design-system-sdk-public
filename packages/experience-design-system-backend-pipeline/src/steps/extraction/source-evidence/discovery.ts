@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { sourceFileLimit, sourceLimit } from './plain-validation.js';
 import { profileImportSync } from '../../../profiling/import-profile.js';
-import { STORY_FILE_PATTERN } from '../../../persistence/src/constants/file-patterns.js';
+import { isExcludedTreePath, STORY_FILE_PATTERN } from '../../../persistence/src/constants/file-patterns.js';
 
 export interface SourceDiscoveryLimits {
   maxFiles: number | null;
@@ -176,11 +176,8 @@ function discoverSourceEvidenceWithinProfile(request: SourceDiscoveryRequest): S
       omit(path, 'import-output-excluded');
       return;
     }
-    if (
-      relative(projectRoot, real)
-        .split(sep)
-        .some((part) => part === 'node_modules' || part === '.pnpm' || part === '.git')
-    ) {
+    const scoped = relative(projectRoot, real);
+    if (isExcludedTreePath(scoped) || scoped.split(sep).some((part) => part.toLowerCase() === '.git')) {
       omit(path, 'dependency-or-git-tree-excluded');
       return;
     }

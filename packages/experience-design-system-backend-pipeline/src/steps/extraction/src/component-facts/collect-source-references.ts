@@ -4,7 +4,7 @@ import { isWithinSourceBoundary, SourceObservationReader } from './source-observ
 import { countImportWork, measureImportWork } from '../../../../profiling/work-timing.js';
 import { scanReferenceMutations } from './reference-mutation-scan.js';
 import { compareCodeUnits } from '../../source-closure/compare.js';
-import { STORY_FILE_PATTERN } from '../../../../persistence/src/constants/file-patterns.js';
+import { isExcludedTreePath, STORY_FILE_PATTERN } from '../../../../persistence/src/constants/file-patterns.js';
 
 type Conditions = SourceCompilerReference['conditions'];
 type Target = SourceCompilerReference['targets'][number];
@@ -50,8 +50,6 @@ function unwrap(node: ts.Node): ts.Node {
     node = node.expression;
   return node;
 }
-
-const isNodeModulesPath = (path: string) => path.split(/[\\/]/).includes('node_modules');
 
 export function collectSourceReferences(
   component: ts.FunctionLikeDeclaration,
@@ -103,12 +101,12 @@ export function collectSourceReferences(
         .filter(
           (file) =>
             !file.isDeclarationFile &&
-            !isNodeModulesPath(file.fileName) &&
+            !isExcludedTreePath(file.fileName, reader.collection.repositoryRoot) &&
             !reader.program.isSourceFileDefaultLibrary(file) &&
             (scope === 'program' || STORY_FILE_PATTERN.test(file.fileName)) &&
             (!reader.collection.repositoryRoot ||
               isWithinSourceBoundary(reader.collection.repositoryRoot, reader.location(file).canonicalPath!)) &&
-            !isNodeModulesPath(reader.location(file).canonicalPath ?? file.fileName),
+            !isExcludedTreePath(reader.location(file).canonicalPath ?? file.fileName, reader.collection.repositoryRoot),
         )
         .sort((a, b) => compareCodeUnits(a.fileName, b.fileName)),
     );
