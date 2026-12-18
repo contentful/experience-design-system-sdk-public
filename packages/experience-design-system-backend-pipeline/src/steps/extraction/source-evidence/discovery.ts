@@ -177,7 +177,7 @@ function discoverSourceEvidenceWithinProfile(request: SourceDiscoveryRequest): S
       return;
     }
     const scoped = relative(projectRoot, real);
-    if (isExcludedTreePath(scoped) || scoped.split(sep).some((part) => part.toLowerCase() === '.git')) {
+    if (isExcludedTreePath(scoped)) {
       omit(path, 'dependency-or-git-tree-excluded');
       return;
     }

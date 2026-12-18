@@ -83,5 +83,10 @@ export function isExcludedTreePath(path: string, root?: string | null): boolean 
     base && normalized.toLowerCase().startsWith(`${base.toLowerCase()}/`)
       ? normalized.slice(base.length + 1)
       : normalized;
-  return scoped.split('/').some((segment) => EXCLUDED_TREE_SEGMENTS.has(segment.toLowerCase()));
+  const segments = scoped.split('/');
+  return segments.some(
+    (segment, index) =>
+      EXCLUDED_TREE_SEGMENTS.has(segment.toLowerCase()) ||
+      (index < segments.length - 1 && segment.startsWith('.') && segment !== '.' && segment !== '..'),
+  );
 }

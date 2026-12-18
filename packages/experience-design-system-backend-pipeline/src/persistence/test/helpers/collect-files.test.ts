@@ -199,6 +199,8 @@ describe('collectFiles — excluded trees in non-standard casing', () => {
     write('Dist/A.ts');
     write('BUILD/B.ts');
     write('Node_Modules/pkg/C.ts');
+    write('.storybook/D.ts');
+    write('src/.generated/E.ts');
     expect(basenames(collectFiles(tmpDir))).toEqual(['Kept.ts']);
   });
 });

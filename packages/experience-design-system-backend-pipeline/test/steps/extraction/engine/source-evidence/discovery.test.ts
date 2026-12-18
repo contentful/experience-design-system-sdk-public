@@ -169,7 +169,15 @@ it('excludes dist, build and dependency trees in any case and through symlinks, 
   const root = join(parent, 'build', 'repo');
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'src', 'Kept.tsx'), 'export const Kept = () => null;');
-  for (const dir of ['dist', 'Build', 'NODE_MODULES', join('packages', 'ui', 'DIST'), join('x', '.pnpm')]) {
+  for (const dir of [
+    'dist',
+    'Build',
+    'NODE_MODULES',
+    join('packages', 'ui', 'DIST'),
+    join('x', '.pnpm'),
+    '.storybook',
+    join('src', '.cache'),
+  ]) {
     mkdirSync(join(root, dir), { recursive: true });
     writeFileSync(join(root, dir, 'Hidden.tsx'), 'export const Hidden = () => null;');
   }
