@@ -26,9 +26,11 @@ export function createRecordedExtractionBindings(
     throw new RangeError('Invalid captured binding file admission');
   const hashes = createUnpublishedCaptureHashBindings(recorded, options);
   let closed = false;
+  let current = false;
   const measured = new Map<string, MeasuredCapturedText>();
   const assertActive = () => {
     if (closed) throw new Error('Recorded capture bindings are closed');
+    if (current) return;
     options.signal?.throwIfAborted();
     assertRecordedCaptureActive(recorded);
     options.signal?.throwIfAborted();
@@ -38,6 +40,15 @@ export function createRecordedExtractionBindings(
     closure: hashes.closure,
     compiler: hashes.compiler,
     fileCount: hashes.fileCount,
+    withinCurrent: (work) =>
+      hashes.withinCurrent(() => {
+        current = true;
+        try {
+          return work();
+        } finally {
+          current = false;
+        }
+      }),
     bindLocation(location) {
       assertActive();
       const work = currentImportWorkTiming();

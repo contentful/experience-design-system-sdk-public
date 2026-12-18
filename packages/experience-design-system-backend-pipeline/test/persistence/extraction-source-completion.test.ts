@@ -163,6 +163,7 @@ function producer(files: SourceCapture['files']) {
           calls++;
           return location(value);
         },
+        withinCurrent: <T>(work: () => T) => work(),
       },
     },
     seal() {
@@ -349,7 +350,13 @@ describe('detached extraction source completion', () => {
     const compiler = { canonicalPath: canonicalSourceFactPath, captured: new Map<string, string | null>() };
     const source = {
       kind: 'producer' as const,
-      bindings: { candidate, closure, compiler, bindLocation: createCapturedLocationBinder(native.capture.files) },
+      bindings: {
+        candidate,
+        closure,
+        compiler,
+        bindLocation: createCapturedLocationBinder(native.capture.files),
+        withinCurrent: <T>(work: () => T) => work(),
+      },
     };
     const prepared = completion.prepareExtractionSourceCompletion(native, source);
     const normalized = native.components.map((component) => ({
