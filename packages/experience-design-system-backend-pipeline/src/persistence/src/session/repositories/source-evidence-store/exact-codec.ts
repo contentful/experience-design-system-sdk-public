@@ -104,7 +104,7 @@ export class ExactSourceCodec {
       recordCount: number;
     };
     if (
-      manifest.version !== 2 ||
+      (manifest.version !== 2 && manifest.version !== 3) ||
       manifest.root?.ref !== expectedRoot ||
       !Number.isSafeInteger(manifest.recordCount) ||
       manifest.recordCount < 1

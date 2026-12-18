@@ -294,6 +294,19 @@ export function createObservedCompilerFileSystem(projectRoot: string, signal?: A
     host,
     reads,
     used,
+    withoutReceipts<T>(action: () => T): T {
+      const length = reads.length;
+      const counters = { ...used };
+      const failed = [...failures];
+      try {
+        return action();
+      } finally {
+        reads.length = length;
+        Object.assign(used, counters);
+        failures.clear();
+        for (const key of failed) failures.add(key);
+      }
+    },
     captureSnapshot<T>(action: () => T): { value: T; snapshot: CompilerFileSystemSnapshot } {
       if (recording || replay) throw new CompilerSnapshotError('Compiler snapshot phases cannot overlap');
       recording = [];

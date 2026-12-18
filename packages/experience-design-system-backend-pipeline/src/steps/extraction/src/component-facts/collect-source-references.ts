@@ -4,6 +4,7 @@ import { isWithinSourceBoundary, SourceObservationReader } from './source-observ
 import { countImportWork, measureImportWork } from '../../../../profiling/work-timing.js';
 import { scanReferenceMutations } from './reference-mutation-scan.js';
 import { compareCodeUnits } from '../../source-closure/compare.js';
+import { isExcludedTreePath, STORY_FILE_PATTERN } from '../../../../persistence/src/constants/file-patterns.js';
 
 type Conditions = SourceCompilerReference['conditions'];
 type Target = SourceCompilerReference['targets'][number];
@@ -55,6 +56,7 @@ export function collectSourceReferences(
   reader: SourceObservationReader,
   bindings: readonly ts.Node[],
   signal?: AbortSignal,
+  scope: 'program' | 'stories' = 'program',
 ): SourceReferenceIndex {
   const index: SourceReferenceIndex = {
     schemaVersion: 1,
@@ -68,7 +70,6 @@ export function collectSourceReferences(
     limits: {
       maxNodes: reader.collection.limits.maxNodes,
       maxReferences: reader.collection.limits.maxReferences,
-      maxFiles: 256,
       maxDepth: reader.collection.limits.maxDepth,
     },
     used: { nodes: 0, references: 0, files: 0, depth: 0 },
@@ -88,7 +89,7 @@ export function collectSourceReferences(
   const componentOwners = new Set<ts.Node>([component, ...bindings]);
   if (ts.isVariableDeclaration(component.parent)) componentOwners.add(component.parent);
   const selected = new Set(reader.collection.selectedSourcePaths);
-  const scanKey = `${reader.collection.repositoryRoot ?? ''}\0${reader.collection.limits.maxNodes}\0${index.limits.maxDepth}`;
+  const scanKey = `${scope}\0${reader.collection.repositoryRoot ?? ''}\0${reader.collection.limits.maxNodes}\0${index.limits.maxDepth}`;
   let programScans = scans.get(reader.program);
   if (!programScans) scans.set(reader.program, (programScans = new Map()));
   const cached = programScans.get(scanKey);
@@ -99,27 +100,27 @@ export function collectSourceReferences(
         .getSourceFiles()
         .filter(
           (file) =>
+            !file.isDeclarationFile &&
+            !isExcludedTreePath(file.fileName, reader.collection.repositoryRoot) &&
             !reader.program.isSourceFileDefaultLibrary(file) &&
+            (scope === 'program' || STORY_FILE_PATTERN.test(file.fileName)) &&
             (!reader.collection.repositoryRoot ||
-              isWithinSourceBoundary(reader.collection.repositoryRoot, reader.location(file).canonicalPath!)),
+              isWithinSourceBoundary(reader.collection.repositoryRoot, reader.location(file).canonicalPath!)) &&
+            !isExcludedTreePath(reader.location(file).canonicalPath ?? file.fileName, reader.collection.repositoryRoot),
         )
         .sort((a, b) => compareCodeUnits(a.fileName, b.fileName)),
     );
-  const admittedFiles = files.slice(0, index.limits.maxFiles);
   const nodesPerFile = Math.min(
     reader.collection.limits.maxNodes,
-    Math.floor(Number.MAX_SAFE_INTEGER / (2 * Math.max(1, admittedFiles.length))),
+    Math.floor(Number.MAX_SAFE_INTEGER / (2 * Math.max(1, files.length))),
   );
-  index.limits.maxNodes = nodesPerFile * 2 * Math.max(1, admittedFiles.length);
-  if (files.length > index.limits.maxFiles) omit('max-reference-files');
+  index.limits.maxNodes = nodesPerFile * 2 * Math.max(1, files.length);
   const mutations =
     cached?.mutations ??
-    measureImportWork('mutationScanMs', () =>
-      scanReferenceMutations(reader.program, admittedFiles, nodesPerFile, signal),
-    );
+    measureImportWork('mutationScanMs', () => scanReferenceMutations(reader.program, files, nodesPerFile, signal));
   const { values, incompleteFiles } = mutations;
-  const mutationComplete = files.length <= index.limits.maxFiles && incompleteFiles.length === 0;
-  for (const file of admittedFiles) {
+  const mutationComplete = incompleteFiles.length === 0;
+  for (const file of files) {
     if ((file as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics?.length)
       omit('reference-source-parse-error', file);
   }
@@ -590,7 +591,7 @@ export function collectSourceReferences(
     });
   };
   const walk = () => {
-    for (const file of admittedFiles) {
+    for (const file of files) {
       fileNodes = 0;
       if (nodesPerFile === 0) {
         onOmit('max-reference-nodes', file);
@@ -604,7 +605,7 @@ export function collectSourceReferences(
   const scan = cached ?? scanProgram();
   if (scan.complete && !cached) programScans.set(scanKey, scan);
   const candidates = scan.complete ? componentSites(scan) : null;
-  for (const file of nodesPerFile === 0 ? [] : admittedFiles) {
+  for (const file of nodesPerFile === 0 ? [] : files) {
     index.files.push({
       location: reader.range(file, 0, file.text.length),
       selected: selected.has(reader.location(file).canonicalPath!),

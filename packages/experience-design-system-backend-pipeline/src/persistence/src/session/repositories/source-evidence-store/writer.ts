@@ -274,7 +274,9 @@ export class CapturedSourceWriter {
         ) as CapturedSourceHandle['coverage'];
         const lookup = new DatabaseSync(join(this.directory, RECORD_INDEX_FILE));
         try {
-          lookup.exec('PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA temp_store=FILE; BEGIN IMMEDIATE');
+          lookup.exec(
+            'PRAGMA cache_size=-2048; PRAGMA cache_spill=OFF; PRAGMA mmap_size=0; PRAGMA temp_store=FILE; BEGIN IMMEDIATE',
+          );
           writeSourceLookup(lookup, {
             codec,
             root,
@@ -302,7 +304,7 @@ export class CapturedSourceWriter {
       profileImportSync('source.finalize.write-manifest', () => {
         writeFileSync(
           join(this.directory, 'manifest.json'),
-          JSON.stringify({ version: 2, root, recordCount: this.records.recordCount }),
+          JSON.stringify({ version: 3, root, recordCount: this.records.recordCount }),
           { mode: 0o400 },
         );
         chmodSync(join(this.directory, 'records.jsonl'), 0o400);

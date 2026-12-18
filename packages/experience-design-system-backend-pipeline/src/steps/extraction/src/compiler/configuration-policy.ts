@@ -175,7 +175,7 @@ function parseConfig(path: string, reader: CompilerConfigurationReader): ParsedC
   return result;
 }
 
-function analysisOptions(config: ParsedConfig): ts.CompilerOptions {
+export function analysisOptions(config: ParsedConfig): ts.CompilerOptions {
   const { configFilePath: _configFilePath, rootDir: _rootDir, ...options } = config.parsed.options;
   return options;
 }

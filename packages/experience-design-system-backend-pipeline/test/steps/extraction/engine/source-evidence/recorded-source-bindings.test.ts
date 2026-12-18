@@ -229,7 +229,7 @@ it('retains exact native strict ranges and reference downgrades at every UTF16 b
     ],
     omissions: [{ reason: 'example', location: loc, count: 1 }],
     coverage: 'partial',
-    limits: { maxNodes: 100, maxReferences: 100, maxFiles: 100, maxDepth: 10 },
+    limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
     used: { nodes: 1, references: 0, files: 0, depth: 0 },
   };
   expect(bindSavedSourceReferences(index, bindings.bindLocation)).toEqual(

@@ -23,7 +23,8 @@ export function walkProjectTree(dir: string, result: CollectFilesResult, include
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (!IGNORED_DIRS.has(entry.name)) walkProjectTree(full, result, includeContent);
+      if (!entry.name.startsWith('.') && !IGNORED_DIRS.has(entry.name.toLowerCase()))
+        walkProjectTree(full, result, includeContent);
       continue;
     }
     if (!entry.isFile()) continue;

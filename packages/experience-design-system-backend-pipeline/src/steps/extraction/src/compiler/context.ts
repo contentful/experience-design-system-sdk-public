@@ -12,7 +12,9 @@ import type {
   ExtractionDiagnostics,
 } from '../candidates/types.js';
 import type { ExtractorOptions } from '../types/options.js';
+import { STORY_FILE_PATTERN } from '../../../../persistence/src/constants/file-patterns.js';
 import {
+  analysisOptions,
   formatDiagnostic,
   isAdmittedCompilerConfig,
   selectCompilerConfiguration,
@@ -48,9 +50,11 @@ const DEFAULT_LIMITS = {
 export interface CompilerProjectContext {
   root: string;
   configPath: string | null;
+  configPathByRoot?: ReadonlyMap<string, string | null>;
   project: Project;
   componentFiles: string[];
   assignedFiles: string[];
+  stories?: { files: string[]; isolate: <T>(action: () => T) => T };
   configSources?: CompilerLoadedSource[];
 }
 
@@ -98,7 +102,7 @@ export function createCompilerSourceCollector(inventory?: SourceEvidenceInventor
         path,
         content: file.text,
         textHash: createHash('sha256').update(file.text).digest('hex'),
-        configPath: context.configPath,
+        configPath: context.configPathByRoot?.get(path) ?? context.configPath,
       });
       bytes += size;
     }
@@ -388,6 +392,9 @@ function buildCompilerContexts(
       files: string[];
       diagnostics: string[];
       configSources: Map<string, CompilerLoadedSource>;
+      rootConfigs: Map<string, ParsedConfig | null>;
+      configDiagnostics: Map<string | null, string[]>;
+      storyFiles: string[];
     }
   >();
   const referenceDiagnostics: CompilerReferenceDiagnostic[] = [];
@@ -423,6 +430,9 @@ function buildCompilerContexts(
         files: [],
         diagnostics: [],
         configSources: new Map(),
+        rootConfigs: new Map(),
+        configDiagnostics: new Map(),
+        storyFiles: [],
       };
       measureImportWork('configSourceMs', () => {
         for (const path of reader.selectedConfigPaths) {
@@ -440,7 +450,10 @@ function buildCompilerContexts(
       });
       group.roots.push(rootPath);
       group.files.push(rootPath);
-      group.diagnostics.push(...diagnostics);
+      group.rootConfigs.set(rootPath, selectedConfig);
+      const configDiagnostics = group.configDiagnostics.get(selectedConfig?.path ?? null) ?? [];
+      configDiagnostics.push(...diagnostics);
+      group.configDiagnostics.set(selectedConfig?.path ?? null, configDiagnostics);
       if (status === 'invalid' || status === 'ambiguous') group.status = status;
       groups.set(key, group);
       referenceDiagnostics.push({
@@ -477,12 +490,56 @@ function buildCompilerContexts(
     referenceDiagnostics.push({ root: rootPath, configPath: null, outcome: 'budget-exhausted' });
   }
 
+  const hasComponentFiles = (files: readonly string[]) =>
+    files.some((path) => {
+      componentFilePattern.lastIndex = 0;
+      return selectedFiles.has(path) && componentFilePattern.test(path);
+    });
+  const optionGroups = new Map<string, NonNullable<ReturnType<typeof groups.get>>>();
+  const optionsKey = (configKey: string, group: NonNullable<ReturnType<typeof groups.get>>) =>
+    group.config
+      ? JSON.stringify(Object.entries(analysisOptions(group.config)).sort(([a], [b]) => a.localeCompare(b)))
+      : configKey;
+  const skipped: Array<[string, NonNullable<ReturnType<typeof groups.get>>]> = [];
+  for (const [configKey, group] of groups) {
+    if (!hasComponentFiles(group.files)) {
+      skipped.push([configKey, group]);
+      continue;
+    }
+    const key = optionsKey(configKey, group);
+    const into = optionGroups.get(key);
+    if (!into) {
+      optionGroups.set(key, group);
+      continue;
+    }
+    into.roots.push(...group.roots);
+    into.files.push(...group.files);
+    for (const [path, source] of group.configSources) into.configSources.set(path, source);
+    for (const [root, config] of group.rootConfigs) into.rootConfigs.set(root, config);
+    for (const [path, items] of group.configDiagnostics) into.configDiagnostics.set(path, items);
+    if (group.status === 'invalid' || group.status === 'ambiguous') into.status = group.status;
+  }
+  const storyModules: CompilerModuleDiagnostic[] = [];
+  for (const [configKey, group] of skipped) {
+    const into = optionGroups.get(optionsKey(configKey, group));
+    for (const path of group.files.filter((file) => STORY_FILE_PATTERN.test(file)))
+      if (into) into.storyFiles.push(path);
+      else
+        storyModules.push({
+          specifier: 'story-evidence',
+          fromPath: path,
+          outcome: 'unavailable',
+          reason: 'story-compiler-options-differ',
+        });
+  }
+  groups.clear();
+  for (const [key, group] of optionGroups) groups.set(key, group);
   const contexts: CompilerProjectContext[] = [];
   const diagnostics: ExtractionDiagnostics = {
     schemaVersion: 1,
     reads: observed.reads,
     projects: projectDiagnostics,
-    modules: [],
+    modules: storyModules,
     references: referenceDiagnostics,
     coverage: 'partial',
     limits: { ...limits, ...COMPILER_READ_LIMITS },
@@ -496,8 +553,10 @@ function buildCompilerContexts(
   };
   type CompilerGroup = NonNullable<ReturnType<typeof groups.get>>;
   const buildContext = (group: CompilerGroup, recordMetrics: boolean): CompilerProjectContext => {
+    const configOptions = (config: ParsedConfig) => ({ ...config.parsed.options, noEmit: true });
+    const configPaths = new Set([...group.rootConfigs.values()].map((config) => config?.path));
     const compilerOptions: ts.CompilerOptions = group.config
-      ? { ...group.config.parsed.options, noEmit: true }
+      ? { ...configOptions(group.config), ...(configPaths.size > 1 ? { rootDir: undefined } : {}) }
       : {
           jsx: ts.JsxEmit.ReactJSX,
           target: ts.ScriptTarget.Latest,
@@ -538,9 +597,16 @@ function buildCompilerContexts(
     if (recordMetrics) group.diagnostics.push(...optionDiagnostics);
     if (recordMetrics)
       for (const receipt of projectDiagnostics.filter((receipt) => group.roots.includes(receipt.root))) {
-        receipt.diagnostics = [...new Set([...receipt.diagnostics, ...group.diagnostics])];
+        const rootConfig = group.rootConfigs.get(receipt.root) ?? null;
+        receipt.diagnostics = [
+          ...new Set([
+            ...receipt.diagnostics,
+            ...(group.configDiagnostics.get(rootConfig?.path ?? null) ?? []),
+            ...group.diagnostics,
+          ]),
+        ];
         if (optionDiagnostics.length) receipt.status = 'invalid';
-        receipt.options = toPlainOptions(compilerOptions);
+        receipt.options = toPlainOptions(rootConfig ? configOptions(rootConfig) : compilerOptions);
       }
     const componentFiles = assignedFiles.filter((path) => {
       componentFilePattern.lastIndex = 0;
@@ -549,6 +615,10 @@ function buildCompilerContexts(
     return {
       root: group.roots[0] ?? projectRoot,
       configPath: group.config?.path ?? null,
+      configPathByRoot:
+        configPaths.size > 1
+          ? new Map([...group.rootConfigs].map(([root, config]) => [root, config?.path ?? null]))
+          : undefined,
       project,
       componentFiles,
       assignedFiles,
@@ -579,11 +649,7 @@ function buildCompilerContexts(
     }
   };
   let discoveredModules = 0;
-  for (const group of groups.values()) {
-    if (consume && options.signal?.aborted) {
-      markCancelled(group);
-      continue;
-    }
+  const prepareGroup = (group: CompilerGroup): void => {
     const create = () => {
       const context = profileImportSync('compiler.program.create', () => buildContext(group, true), {
         workerRole: 'compiler',
@@ -607,6 +673,10 @@ function buildCompilerContexts(
       discoveredModules += created.modules.length;
       contexts.push(created.context);
     }
+  };
+  for (const group of groups.values()) {
+    if (consume && options.signal?.aborted) markCancelled(group);
+    else prepareGroup(group);
   }
 
   diagnostics.modules = [...compilerModules, ...diagnostics.modules];
@@ -652,14 +722,23 @@ function buildCompilerContexts(
     const remaining = new Map<(typeof prepared)[number], number>();
     for (const item of plan) remaining.set(item.prepared, (remaining.get(item.prepared) ?? 0) + 1);
     const active = new Map<(typeof prepared)[number], CompilerProjectContext>();
+    const consumeContext = (context: CompilerProjectContext) =>
+      profileImportSync('compiler.context.consume', () => consume(context, diagnostics, sourceInventory), {
+        workerRole: 'compiler',
+        fileCount: context.componentFiles.length,
+      });
     try {
+      // Programs are built and released one group at a time to cap peak memory. Compiler objects
+      // (ts-morph nodes, ts.Type, ts.Symbol, the AST) must not leave or outlive their group, or the
+      // program cannot be freed. If a later step needs live compiler objects across groups, keep all
+      // programs in memory instead of running in series.
       for (const item of plan) {
         if (options.signal?.aborted) {
           active.clear();
           markCancelled(item.prepared.group);
           continue;
         }
-        const context =
+        let context: CompilerProjectContext | null =
           item.prepared.original ??
           active.get(item.prepared) ??
           profileImportSync(
@@ -673,16 +752,16 @@ function buildCompilerContexts(
             { workerRole: 'compiler', fileCount: item.prepared.group.files.length },
           );
         context.componentFiles = item.componentFiles;
-        profileImportSync('compiler.context.consume', () => consume(context, diagnostics, sourceInventory), {
-          workerRole: 'compiler',
-          fileCount: context.componentFiles.length,
-        });
         const left = remaining.get(item.prepared)! - 1;
+        if (!left) context.stories = { files: item.prepared.group.storyFiles, isolate: observed.withoutReceipts };
+        consumeContext(context);
         remaining.set(item.prepared, left);
         if (left) active.set(item.prepared, context);
         else {
           active.delete(item.prepared);
           item.prepared.original = undefined;
+          item.prepared.snapshot = undefined;
+          context = null;
         }
       }
     } finally {

@@ -5,11 +5,11 @@ import {
   assertPendingExtractionStep,
   writePreparedExtractionCompletion,
 } from '../../../persistence/src/session/repositories/db.js';
+import { prepareExtractionSourceCompletion } from '../../../persistence/src/session/repositories/extraction-source-completion.js';
 import {
-  prepareExtractionSourceCompletion,
-  bindPreparedExtractionRows,
-} from '../../../persistence/src/session/repositories/extraction-source-completion.js';
-import { beginCapturedSource } from '../../../persistence/src/session/repositories/source-evidence-store/writer.js';
+  beginCapturedSource,
+  type CapturedSourceWriter,
+} from '../../../persistence/src/session/repositories/source-evidence-store/writer.js';
 import { openCapturedSource } from '../../../persistence/src/session/repositories/source-evidence-store/reader.js';
 import type { CapturedSourceHandle } from '../../../persistence/src/session/repositories/source-evidence-store/types.js';
 import {
@@ -28,6 +28,7 @@ import { createRecordedExtractionBindings, type RecordedExtractionBindings } fro
 import { collectRecordedCompositionEvidence } from './recorded-composition-evidence.js';
 import { profileImportWork } from '../../../profiling/work-timing.js';
 import { encodeCaptureValue } from './captured-source-producer/encode-capture.js';
+import { compactStoredReferenceIndex } from '../src/types/source-references.js';
 
 export interface CaptureComposeAndPublishExtractionInput {
   sessionId: string;
@@ -93,50 +94,18 @@ export async function captureComposeAndPublishExtractionSource(
         maximumFileBytes: options.maximumCompilerFileBytes,
       }),
     );
-    const prepared = profileImportSync('extraction.prepare-completion', () =>
-      prepareExtractionSourceCompletion(
-        {
-          components: composition.components,
-          observations: {
-            composition: composition.sourceComposition,
-            accepted: composition.sourceCallSiteEvidence,
-            rejected: composition.sourceCallSiteRejections,
-            ...(composition.sourceCallSiteCoverage ? { callerCoverage: composition.sourceCallSiteCoverage } : {}),
-          },
-          extractionDiagnostics: input.extractionDiagnostics,
-        },
-        { kind: 'producer', bindings: bindings! },
-      ),
-    );
-    bindings.close();
-    bindings = undefined;
+    const { descriptor, components, extractionDiagnostics } = prepareAndFinalizeCapture(writer, recorded, {
+      composition,
+      extractionDiagnostics: input.extractionDiagnostics,
+      bindings,
+      signal,
+      onProgress: options.onProgress,
+      releaseBindings: () => {
+        bindings?.close();
+        bindings = undefined;
+      },
+    });
     throwIfAborted(signal);
-    options.onProgress?.({ kind: 'source', phase: 'publishing', activity: 'Publishing captured source evidence…' });
-    throwIfAborted(signal);
-    const descriptor = profileImportSync('extraction.capture-finalize', () =>
-      writer.finalize({
-        capture: recorded.capture,
-        observations: profileImportWork('extraction.finalize.encode-observations', () =>
-          encodeCaptureValue(writer, prepared.observations, signal),
-        ),
-        candidateDigests: profileImportSync('extraction.finalize.encode-candidate-digests', () =>
-          encodeCaptureValue(writer, prepared.candidateDigests, signal),
-        ),
-        extractionByteBinding: recorded.extractionByteBinding,
-        referenceIndexes: prepared.referenceIndexes,
-      }),
-    );
-    throwIfAborted(signal);
-    const rows = profileImportSync('extraction.bind.rows', () =>
-      bindPreparedExtractionRows(prepared, {
-        captureId: recorded.captureId,
-        captureDigest: recorded.digest,
-        envelopeId: descriptor.handle.envelopeId,
-        envelopeDigest: descriptor.handle.digest,
-        sessionId: descriptor.handle.sessionId,
-        extractionStepId: descriptor.handle.extractionStepId,
-      }),
-    );
     const sourceEvidenceHandle = await profileImportAsync('extraction.publish', () =>
       retryDatabaseWrite(
         () => {
@@ -145,10 +114,10 @@ export async function captureComposeAndPublishExtractionSource(
               writePreparedExtractionCompletion(db, {
                 sessionId: input.sessionId,
                 stepId: input.stepId,
-                components: withoutComponentFacts(rows),
+                components,
                 cycles,
                 scannedFiles: input.scannedFiles,
-                extractionDiagnostics: prepared.extractionDiagnostics,
+                extractionDiagnostics,
                 outputs: {
                   sessionId: input.sessionId,
                   sourceEnvelopeId: handle.envelopeId,
@@ -195,4 +164,62 @@ export async function captureComposeAndPublishExtractionSource(
   } finally {
     bindings?.close();
   }
+}
+
+function prepareAndFinalizeCapture(
+  writer: CapturedSourceWriter,
+  recorded: Awaited<ReturnType<typeof captureSourceEvidenceRecords>>,
+  input: {
+    composition: ResolveCompositionResult;
+    extractionDiagnostics: ExtractionDiagnostics | undefined;
+    bindings: RecordedExtractionBindings;
+    signal: AbortSignal | undefined;
+    onProgress: CaptureComposeAndPublishExtractionOptions['onProgress'];
+    releaseBindings: () => void;
+  },
+) {
+  const { composition, signal } = input;
+  const prepared = profileImportSync('extraction.prepare-completion', () =>
+    prepareExtractionSourceCompletion(
+      {
+        components: composition.components,
+        observations: {
+          composition: composition.sourceComposition,
+          accepted: composition.sourceCallSiteEvidence,
+          rejected: composition.sourceCallSiteRejections,
+          ...(composition.sourceCallSiteCoverage ? { callerCoverage: composition.sourceCallSiteCoverage } : {}),
+        },
+        extractionDiagnostics: input.extractionDiagnostics,
+      },
+      { kind: 'producer', bindings: input.bindings },
+    ),
+  );
+  prepared.components = withoutComponentFacts(prepared.components);
+  input.releaseBindings();
+  throwIfAborted(signal);
+  input.onProgress?.({ kind: 'source', phase: 'publishing', activity: 'Publishing captured source evidence…' });
+  throwIfAborted(signal);
+  const descriptor = profileImportSync('extraction.capture-finalize', () =>
+    writer.finalize({
+      capture: recorded.capture,
+      observations: profileImportWork('extraction.finalize.encode-observations', () =>
+        encodeCaptureValue(
+          writer,
+          prepared.referenceIndexes.length
+            ? {
+                ...prepared.observations,
+                referenceIndexes: prepared.referenceIndexes.map(compactStoredReferenceIndex),
+              }
+            : prepared.observations,
+          signal,
+        ),
+      ),
+      candidateDigests: profileImportSync('extraction.finalize.encode-candidate-digests', () =>
+        encodeCaptureValue(writer, prepared.candidateDigests, signal),
+      ),
+      extractionByteBinding: recorded.extractionByteBinding,
+      referenceIndexes: prepared.referenceIndexes,
+    }),
+  );
+  return { descriptor, components: prepared.components, extractionDiagnostics: prepared.extractionDiagnostics };
 }

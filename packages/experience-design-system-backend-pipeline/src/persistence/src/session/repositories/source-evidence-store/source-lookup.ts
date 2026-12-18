@@ -15,13 +15,17 @@ import { readSourceReferences } from '../../../../../steps/extraction/src/compon
 import { RECORD_INDEX_FILE } from '../../../../../source-evidence/indexed-evidence/record-index.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { CapturedFileHandle } from './types.js';
-import type { SourceReferenceIndex } from '../../../../../steps/extraction/src/types/source-references.js';
+import {
+  expandStoredReferenceIndex,
+  type SourceReferenceIndex,
+} from '../../../../../steps/extraction/src/types/source-references.js';
+import type { StoryEvidence } from '../../../../../steps/extraction/src/types/component-facts.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
 import { StagedTextDigest } from './staged-text.js';
 import { SOURCE_UNIT_BYTES } from './types.js';
 import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
 
-export const SOURCE_LOOKUP_VERSION = 2;
+export const SOURCE_LOOKUP_VERSION = 4;
 const MIGRATION_LOCK_FILE = '.lookup-migration.sqlite';
 export const lookupKey = (value: string): string => JSON.stringify(value);
 export const lookupString = (value: unknown): string => JSON.parse(String(value)) as string;
@@ -41,6 +45,8 @@ function array(codec: ExactSourceCodec, value: EvidenceValue): void {
 function storeVersion(db: DatabaseSync): number {
   return Number(db.prepare('PRAGMA user_version').get()!.user_version);
 }
+
+type StoredStoryEvidence = StoryEvidence & { componentId: string };
 
 export type CapturedInputInventoryProof =
   | { status: 'ready'; fullFiles: number; fullTextBytes: number; partial: boolean }
@@ -66,6 +72,7 @@ const LOOKUP_TABLES = [
   'configs',
   'reference_paths',
   'reference_locations',
+  'evidence',
   'unreachable_records',
 ];
 
@@ -84,8 +91,10 @@ export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts)
     CREATE INDEX outgoing ON edges(from_id,ordinal);
     CREATE TABLE contexts (ordinal INTEGER PRIMARY KEY, context_id TEXT, record_id TEXT);
     CREATE TABLE configs (context_id TEXT, file_id TEXT);
-    CREATE TABLE reference_paths (path TEXT PRIMARY KEY) WITHOUT ROWID;
-    CREATE TABLE reference_locations (ordinal INTEGER PRIMARY KEY,payload_json TEXT);
+    CREATE TABLE evidence (ordinal INTEGER PRIMARY KEY, kind TEXT NOT NULL, owner TEXT, file_ref INTEGER,
+      location_ref INTEGER, payload_json TEXT);
+    CREATE INDEX evidence_owner ON evidence(kind,owner,ordinal);
+    CREATE INDEX evidence_file ON evidence(kind,file_ref);
     CREATE TABLE unreachable_records (id TEXT PRIMARY KEY) WITHOUT ROWID;`);
   countPreparation('lookupBuilds');
   preparationOperation('source-lookup-build', () =>
@@ -264,7 +273,9 @@ function storedReferenceIndexes(codec: ExactSourceCodec, observations: EvidenceV
   if (references === undefined) return [];
   array(codec, references);
   return [...codec.entries(references)].map((entry) => {
-    const checked = readSourceReferences(codec.materialize(entry.value));
+    const checked = readSourceReferences(
+      expandStoredReferenceIndex(codec.materialize(entry.value) as SourceReferenceIndex),
+    );
     if (checked.status !== 'available') throw new Error('Invalid completed source reference index');
     return checked.evidence;
   });
@@ -395,16 +406,57 @@ function writeMetadata(
       }
     }
   });
+  const insertEvidence = db.prepare(
+    'INSERT INTO evidence VALUES(?,?,?,(SELECT min(ordinal) FROM files WHERE canonical_path=?),NULL,?)',
+  );
+  let ordinal = 0;
   profileImportWork('source.lookup.references', () => {
-    const addPath = db.prepare('INSERT OR IGNORE INTO reference_paths VALUES(?)');
-    const addLocation = db.prepare('INSERT INTO reference_locations VALUES(?,?)');
-    let ordinal = 0;
     for (const index of referenceIndexes ?? storedReferenceIndexes(codec, observations)) {
       countImportWork('referenceCount', index.references.length);
-      for (const reference of index.references) {
-        addLocation.run(ordinal++, JSON.stringify(reference.location));
-        if (reference.location.canonicalPath) addPath.run(lookupKey(reference.location.canonicalPath));
-      }
+      for (const reference of index.references)
+        insertEvidence.run(
+          ordinal++,
+          'usage',
+          null,
+          reference.location.canonicalPath ? lookupKey(reference.location.canonicalPath) : null,
+          JSON.stringify(reference.location),
+        );
+    }
+  });
+  profileImportWork('source.lookup.evidence', () => {
+    const stories = codec.field(observations, 'storyEvidence');
+    if (stories === undefined) return;
+    array(codec, stories);
+    for (const entry of codec.entries(stories)) {
+      const evidence = measureImportWork('materializeMs', () => codec.materialize(entry.value)) as StoredStoryEvidence;
+      if (typeof evidence.componentId !== 'string' || !Array.isArray(evidence.files))
+        throw new Error('Invalid captured story evidence');
+      const owner = lookupKey(evidence.componentId);
+      const source = (file: number) => ({
+        path: evidence.files[file]?.path ?? null,
+        title: evidence.files[file]?.title ?? null,
+      });
+      const path = (file: number) => {
+        const value = evidence.files[file]?.path;
+        return value ? lookupKey(value) : null;
+      };
+      for (const { file, ...story } of evidence.stories)
+        insertEvidence.run(
+          ordinal++,
+          'story',
+          owner,
+          path(file),
+          JSON.stringify({ entry: 'story', ...source(file), ...story }),
+        );
+      for (const { file, ...usage } of evidence.usages)
+        insertEvidence.run(
+          ordinal++,
+          'story',
+          owner,
+          path(file),
+          JSON.stringify({ entry: 'usage', ...source(file), ...usage }),
+        );
+      countImportWork('rowsWritten', evidence.stories.length + evidence.usages.length);
     }
   });
   const composition = codec.field(observations, 'composition');
@@ -485,8 +537,8 @@ export class SourceLookup {
         ON o.file_ordinal=f.ordinal WHERE o.owner=?`);
       for (const id of componentIds) add.run(lookupKey(id));
     }
-    db.exec(`INSERT OR IGNORE INTO selected SELECT f.file_id FROM files f JOIN reference_paths r
-      ON f.canonical_path=r.path`);
+    db.exec(`INSERT OR IGNORE INTO selected SELECT f.file_id FROM files f JOIN files r ON f.canonical_path=r.canonical_path
+      WHERE r.ordinal IN (SELECT DISTINCT file_ref FROM evidence WHERE kind='usage')`);
     const closure = db.prepare(`INSERT OR IGNORE INTO selected SELECT e.target_id FROM edges e
       JOIN selected s ON s.file_id=e.from_id WHERE e.target_id IS NOT NULL`);
     while (closure.run().changes > 0);
