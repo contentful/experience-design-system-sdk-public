@@ -2,6 +2,8 @@ import { CapturedEvidenceView, readCapturedFileCatalog } from './captured-source
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
+import { shellArgument } from '../../helpers/shell-argument.js';
+import { deriveComponentId } from '../../persistence/src/session/helpers/components/derive-component-id.js';
 import { prepareAnalysisRepresentationCandidates } from '@contentful/experience-design-system-types';
 import { sourcePropertyModel } from '../../steps/generation/src/services/property/source-property-model.js';
 import type { RawComponentDefinition } from '../../steps/extraction/src/types/component.js';
@@ -20,6 +22,8 @@ import { readPromptCatalog } from './prompt-catalog.js';
 import {
   dispatchEvidenceReadBatch,
   dispatchEvidenceReadOperation,
+  evidenceReaderUsage,
+  parseEvidenceReadArguments,
   validateEvidenceReadBatch,
   validateEvidenceReadOperation,
 } from './operations.js';
@@ -598,6 +602,102 @@ export class IndexedEvidenceReader {
     if (!model) throw new Error('Source graph unavailable for this input');
     return prepareAnalysisRepresentationCandidates(model);
   }
+  private capturedSource() {
+    if (!this.captured) throw new Error('Captured source evidence unavailable');
+    this.captured.assertCurrent();
+    return this.captured.reader;
+  }
+  private componentIdentity(pointer: string): string {
+    const fields = this.fields(this.value(pointer), ['component_id', 'componentId', 'name', 'source']);
+    const id = fields.component_id ?? fields.componentId;
+    if (typeof id === 'string') return id;
+    if (typeof fields.name !== 'string' || typeof fields.source !== 'string')
+      throw new Error('Expected component identity');
+    return deriveComponentId(fields.name, fields.source);
+  }
+  componentUsages(pointer: string, offset = 0, limit = 20): unknown {
+    const declaration = this.exact(`${pointer}/componentFacts/sourceObservations/componentDeclarationId`);
+    if (typeof declaration !== 'string') throw new Error('Component declaration unavailable');
+    return {
+      componentDeclarationId: declaration,
+      ...this.capturedSource().ownerEvidence(declaration, offset, limit, { includeUsages: true }),
+    };
+  }
+  componentStories(pointer: string, offset = 0, limit = 20): unknown {
+    return this.capturedSource().ownerEvidence(this.componentIdentity(pointer), offset, limit, {
+      includeStories: true,
+    });
+  }
+  componentFiles(pointer: string, offset = 0, limit = 20): unknown {
+    return this.capturedSource().readOwner(this.componentIdentity(pointer), offset, limit);
+  }
+  propEvidence(pointer: string, name: string, offset = 0, limit = 20): unknown {
+    const page = this.capturedSource().storyPropEvidence(this.componentIdentity(pointer), name, offset, limit);
+    return {
+      ...page,
+      entries: page.entries.map((entry) => {
+        const values = entry.entry === 'story' ? entry.args : entry.props;
+        return {
+          evidenceOrdinal: entry.evidenceOrdinal,
+          entry: entry.entry,
+          path: entry.path,
+          title: entry.title,
+          story: entry.entry === 'story' ? entry.exportName : entry.story,
+          line: entry.line,
+          value: (values as Record<string, unknown> | undefined)?.[name],
+        };
+      }),
+    };
+  }
+  findSymbol(name: string, offset = 0, limit = 20): unknown {
+    return this.capturedSource().findSymbol(name, offset, limit);
+  }
+  readLocation(ordinal: number): unknown {
+    const reader = this.capturedSource();
+    const row = reader.evidenceAt(ordinal);
+    const location = (
+      row.locationRef
+        ? reader.readBoundedRecord(row.locationRef, 65536)
+        : row.kind === 'usage'
+          ? row.payload
+          : { fileId: null, canonicalPath: row.payload.path, startLine: row.payload.line, endLine: row.payload.line }
+    ) as { fileId?: string | null; canonicalPath?: string | null; startLine?: number | null; endLine?: number | null };
+    const file = (location.fileId ? reader.fileById(location.fileId) : undefined) ?? row.file;
+    const start = location.startLine ?? undefined;
+    const result = {
+      evidenceOrdinal: ordinal,
+      evidenceKind: row.kind,
+      path: file?.displayPath ?? location.canonicalPath ?? null,
+      startLine: start ?? null,
+      endLine: location.endLine ?? start ?? null,
+      location,
+    };
+    if (!file || start === undefined || file.kind === 'unavailable')
+      return { ...result, snippet: { status: 'unavailable' } };
+    const last = Math.min(Math.max(location.endLine ?? start, start), start + 39);
+    let text = '',
+      truncated = false;
+    for (let offset: number | null = 0; offset !== null && !truncated; ) {
+      const page = reader.readFileChunks(file, offset, 20);
+      for (const chunk of page.entries) {
+        if (chunk.startLine > last) {
+          offset = null;
+          break;
+        }
+        chunk.text.split('\n').forEach((segment, index, parts) => {
+          const line = chunk.startLine + index;
+          if (line < start || line > last || truncated) return;
+          text += segment + (index < parts.length - 1 && line < last ? '\n' : '');
+          if (text.length > 16384) {
+            text = text.slice(0, 16384);
+            truncated = true;
+          }
+        });
+      }
+      if (offset !== null) offset = page.nextOffset;
+    }
+    return { ...result, snippet: { startLine: start, endLine: last, text, truncated } };
+  }
 }
 
 export function readEvidenceBatch(directory: string, value: unknown): EvidenceReadBatchResult {
@@ -614,30 +714,21 @@ export function runEvidenceReader(
   args: readonly string[],
   readInput: () => string = () => readFileSync(0, 'utf8'),
 ): unknown {
-  const [directory, operation, pointer = '', first, second] = args;
+  const [directory, operation, ...values] = args;
   if (!directory) throw new Error('Missing immutable evidence directory');
   if (operation === 'batch') {
     if (args.length !== 2) throw new Error('Unexpected trailing arguments; batch takes one JSON envelope on stdin');
     return readEvidenceBatch(directory, JSON.parse(readInput()) as unknown);
   }
-  const maximum = ['component', 'exact'].includes(operation ?? '')
-    ? 3
-    : ['read', 'candidates'].includes(operation ?? '')
-      ? 4
-      : 5;
-  if (args.length > maximum) throw new Error('Unexpected trailing arguments; use one operation or explicit batch');
-  const number = (value: string | undefined): number | undefined => (value === undefined ? undefined : Number(value));
-  const named =
-    operation === 'read'
-      ? { depth: number(first) }
-      : operation === 'list' || operation === 'inputs' || operation === 'catalog'
-        ? { offset: number(first), limit: number(second) }
-        : operation === 'source'
-          ? { start: number(first), end: number(second) }
-          : operation === 'candidates'
-            ? { name: first }
-            : {};
-  const request = validateEvidenceReadOperation({ op: operation, pointer, ...named });
+  if (operation === 'help') {
+    if (args.length !== 2) throw new Error('Unexpected trailing arguments; help takes no arguments');
+    return {
+      usage: evidenceReaderUsage(
+        [process.execPath, process.argv[1] ?? 'read.mjs', directory].map(shellArgument).join(' '),
+      ),
+    };
+  }
+  const request = validateEvidenceReadOperation(parseEvidenceReadArguments(operation, values));
   const reader = new IndexedEvidenceReader(directory);
   try {
     return dispatchEvidenceReadOperation(reader, request);
