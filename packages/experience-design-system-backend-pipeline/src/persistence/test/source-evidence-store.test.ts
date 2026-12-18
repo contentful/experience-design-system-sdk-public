@@ -857,6 +857,63 @@ describe('captured source record authority', () => {
       fixture.authority.close();
     }
   });
+  it('finalizes reference lookups larger than the record index page cache', () => {
+    const owner = file('one');
+    const location = {
+      fileId: owner.fileId,
+      canonicalPath: owner.canonicalPath,
+      textHash: owner.textHash,
+      startLine: 1,
+      endLine: 1,
+      startOffset: 0,
+      endOffset: 1,
+      binding: 'verified' as const,
+      padding: 'x'.repeat(300),
+    };
+    const identity = `${location.canonicalPath}:${location.textHash}:0:1`;
+    const references = Array.from({ length: 20000 }, (_, ordinal) => ({
+      id: `${identity}:value-${ordinal}`,
+      kind: 'value',
+      location,
+      expression: 'example',
+      owner: null,
+      ancestors: [],
+      conditions: [],
+      targets: [],
+      inputs: [],
+      history: [],
+      arguments: [],
+      reasons: ['unresolved'],
+    }));
+    const index = {
+      schemaVersion: 1,
+      semantics: 'lexical-reference-observations',
+      componentDeclarationId: identity,
+      declaration: location,
+      files: [],
+      references,
+      summaries: [],
+      omissions: [],
+      coverage: 'partial',
+      limits: { maxNodes: 100, maxReferences: 100000, maxDepth: 10 },
+      used: { nodes: 1, references: references.length, files: 0, depth: 0 },
+    };
+    const source = capture([owner]),
+      context = setup(),
+      writer = beginCapturedSource(context.db, context);
+    try {
+      expect(
+        finalizeCapturedSource(writer, {
+          capture: writer.encode(source),
+          observations: writer.encode({ accepted: [], rejected: [] }),
+          referenceIndexes: [index] as never,
+          extractionByteBinding: source.extractionByteBinding,
+        }).handle.readiness,
+      ).toBe('ready');
+    } finally {
+      writer.abort();
+    }
+  });
   it('retains original provisional ordinals across second-pass replacements', () => {
     const context = setup(),
       writer = beginCapturedSource(context.db, context);
