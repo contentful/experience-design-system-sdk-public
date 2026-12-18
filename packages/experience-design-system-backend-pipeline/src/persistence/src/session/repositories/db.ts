@@ -5,7 +5,7 @@ import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-c
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
 import { validateSavedSourceClosure } from './source-closure-binding.js';
 import { validateSavedFieldReplay } from './field-replay-binding.js';
-import { candidateEvidenceDigest } from './extraction-source-completion.js';
+import { candidateEvidenceDigest, withStoryEvidence } from './extraction-source-completion.js';
 import { validateSavedInputOutput } from './input-output-binding.js';
 import { createCapturedLocationBinder } from './captured-file-lookup.js';
 import { mapSourceObservationLocations } from '../../../../steps/extraction/src/component-facts/map-source-observation-locations.js';
@@ -2993,7 +2993,10 @@ export function completeExtractionWithSourceEvidence(
     readiness: 'ready',
     extractionByteBinding: input.capture.extractionByteBinding,
     capture: input.capture,
-    observations: { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
+    observations: withStoryEvidence(
+      { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
+      input.components,
+    ),
   };
   const digest = sourceEnvelopeDigest(payload);
   const envelope: SessionSourceEnvelope = { ...payload, digest };
@@ -3118,6 +3121,7 @@ export function loadCompletedSourceEvidence(
           envelope.observations.referenceIndexes.some(
             (index) => readSourceReferences(index).status !== 'available',
           ))) ||
+      (envelope.observations.storyEvidence !== undefined && !Array.isArray(envelope.observations.storyEvidence)) ||
       (envelope.observations.composition !== undefined &&
         (!Array.isArray(envelope.observations.composition.claims) ||
           !Array.isArray(envelope.observations.composition.conflicts))) ||

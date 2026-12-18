@@ -7,7 +7,7 @@ export function applyCompositionEdges(
   edges: CompositionEdge[],
 ): ApplyCompositionEdgesResult {
   const warnings: string[] = [];
-  const cloned = structuredClone(components);
+  const cloned = cloneWithSharedStrings(components);
   const byName = new Map(cloned.map((component) => [component.name, component]));
   const claims: CompositionClaim[] = edges.map((edge) => {
     const parent = byName.get(edge.parent);
@@ -29,3 +29,36 @@ export function applyCompositionEdges(
 }
 
 export { applyCompositionEdges as applyMapping };
+
+export function cloneWithSharedStrings<T>(value: T): T {
+  const strings = new Map<string, string>();
+  const copies = new Map<object, unknown>();
+  const copy = (item: unknown): unknown => {
+    if (typeof item === 'string') {
+      let shared = strings.get(item);
+      if (shared === undefined) {
+        shared = structuredClone(item);
+        strings.set(shared, shared);
+      }
+      return shared;
+    }
+    if (item === null || typeof item !== 'object') return item;
+    const seen = copies.get(item);
+    if (seen !== undefined) return seen;
+    if (Array.isArray(item)) {
+      const result: unknown[] = [];
+      copies.set(item, result);
+      for (const element of item) result.push(copy(element));
+      return result;
+    }
+    if (Object.getPrototypeOf(item) !== Object.prototype) {
+      const result = structuredClone(item);
+      copies.set(item, result);
+      return result;
+    }
+    const result = Object.fromEntries(Object.entries(item).map(([key, entry]) => [key, copy(entry)]));
+    copies.set(item, result);
+    return result;
+  };
+  return copy(value) as T;
+}

@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as readerModule from '../src/source-evidence/indexed-evidence/read.js';
 import { writeIndexedEvidence } from '../src/source-evidence/indexed-evidence/write.js';
+import { EVIDENCE_OPERATIONS } from '../src/source-evidence/indexed-evidence/operations.js';
+import { shellArgument } from '../src/helpers/shell-argument.js';
 import type { EvidenceReadRequest } from '../src/source-evidence/indexed-evidence/types.js';
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -381,6 +383,19 @@ describe('structured batched evidence reads', () => {
 });
 
 describe('reader command boundary', () => {
+  it('prints one usage line per table operation and the quoted stdin batch form', () => {
+    const { directory } = fixture();
+    const { usage } = batchApi.runEvidenceReader([directory, 'help']) as { usage: string[] };
+    const command = `'${process.execPath}' '${process.argv[1]}' '${directory}'`;
+    expect(usage.slice(0, -3).map((line) => line.slice(command.length + 1).split(/[ :]/)[0])).toEqual(
+      Object.keys(EVIDENCE_OPERATIONS),
+    );
+    expect(usage.at(-2)).toBe(`printf '%s\\n' '<json>' | ${command} batch`);
+    expect(usage.at(-1)).toContain('\\u0027');
+    expect(shellArgument("it's")).toBe(`'it'"'"'s'`);
+    expect(() => batchApi.runEvidenceReader([directory, 'help', 'extra'])).toThrow('Unexpected trailing');
+  });
+
   it('reads exactly one stdin envelope through the batch command', () => {
     const { directory } = fixture();
     const stdin = vi.fn(() => JSON.stringify({ operations }));
@@ -442,5 +457,78 @@ describe('reader command boundary', () => {
       .update(JSON.stringify({ kind: 'array', entries: [1, 2, 3] }))
       .digest('hex');
     expect(batchApi.runEvidenceReader([directory, 'exact', `@${id}`])).toEqual([1, 2, 3]);
+  });
+});
+
+describe('reader operation identity', () => {
+  const capture = (action: () => unknown) => {
+    try {
+      return { ok: action() };
+    } catch (error) {
+      return { error: (error as Error).message };
+    }
+  };
+  const argv = [
+    ['component', '/components/0'],
+    ['component'],
+    ['read', '/components/0'],
+    ['read', '/components/0', '2'],
+    ['read', '', 'x'],
+    ['exact', '/items'],
+    ['list', '/items'],
+    ['list', '/items', '1', '1'],
+    ['list', '/items', '0', '0'],
+    ['catalog', '/components', '0', '1'],
+    ['inputs', '/components/0', '1'],
+    ['source', '/sourceInput/files/0', '1', '7'],
+    ['source', '/sourceInput/files/0', '2'],
+    ['source', '/sourceInput/files/0', '3', '1'],
+    ['candidates', '/components/0', 'label'],
+    ['candidates', '/components/0'],
+    ['unknown', '', '1', '2'],
+    ['unknown', '', '1', '2', '3'],
+    ['component', '', 'extra'],
+  ];
+  const requests = [
+    { op: 'component', pointer: '/components/0' },
+    { op: 'read', pointer: '/components/0' },
+    { op: 'read', pointer: '/components/0', depth: 2 },
+    { op: 'exact', pointer: '/components/0/sourceCandidates/0' },
+    { op: 'list', pointer: '/text', offset: 1 },
+    { op: 'catalog', pointer: '/components' },
+    { op: 'inputs', pointer: '/components/0', limit: 1 },
+    { op: 'source', pointer: '/sourceInput/files/0', start: 1, end: 7, offset: 3 },
+    { op: 'source', pointer: '/sourceInput/files/0', start: 0, end: 7 },
+    { op: 'source', pointer: '/sourceInput/files/0', start: 1 },
+    { op: 'candidates', pointer: '/components/0', name: 'count' },
+    { op: 'candidates', pointer: '/components/0', name: 1 },
+    { op: 'list', pointer: '', limit: 0, extra: 1 },
+    { op: 'list', extra: 1 },
+    { op: 'unknown' },
+    { op: 'unknown', pointer: '' },
+    { op: 'read', pointer: '', depth: -1 },
+    { op: 'inputs', pointer: '', offset: 0.5 },
+    null,
+  ];
+  it('keeps argv, single and batch outputs and errors unchanged', () => {
+    const { directory } = fixture();
+    expect({
+      argv: argv.map((args) => capture(() => batchApi.runEvidenceReader([directory, ...args]))),
+      single: requests.map((request) =>
+        capture(() =>
+          batchApi.runEvidenceReader([directory, 'batch'], () =>
+            JSON.stringify({ operations: [{ id: 'x', ...(request ?? {}) }] }),
+          ),
+        ),
+      ),
+      batch: capture(() =>
+        batchApi.readEvidenceBatch(directory, {
+          operations: requests
+            .slice(0, 8)
+            .concat(requests.slice(10, 11))
+            .map((request, index) => ({ id: String(index), ...request })),
+        }),
+      ),
+    }).toMatchSnapshot();
   });
 });

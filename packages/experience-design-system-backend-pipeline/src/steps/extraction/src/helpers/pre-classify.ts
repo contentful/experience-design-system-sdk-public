@@ -1,4 +1,5 @@
 import type { RawPropDefinition, RawComponentDefinition } from '../types/component.js';
+import { isExcludedProp } from './prop-exclusion.js';
 
 export interface PreClassification {
   category: 'content' | 'design' | 'state' | 'exclude';
@@ -31,68 +32,6 @@ function isComplexType(type: string): boolean {
   return !isSimpleType(type);
 }
 
-const DOM_PASS_THROUGH_PROPS = new Set([
-  // Bare HTML / framework styling pass-through
-  'className',
-  'class',
-  'classes',
-  'classNames',
-  'rootClassName',
-  'prefixCls',
-  'style',
-  'styles',
-  // Bare HTML attributes
-  'id',
-  'role',
-  'tabIndex',
-  'tabindex',
-  'htmlFor',
-  'for',
-  'slot',
-  'is',
-  'lang',
-  'dir',
-  'hidden',
-  'draggable',
-  'spellCheck',
-  'spellcheck',
-  'contentEditable',
-  'contenteditable',
-  'inputMode',
-  'inputmode',
-  'autoComplete',
-  'autocomplete',
-  'autoFocus',
-  'autofocus',
-  'translate',
-  'part',
-  'exportparts',
-  'aria',
-  // Framework theming / pass-through escape hatches — dev-facing, never marketer-configurable
-  'dt',
-  'pt',
-  'ptOptions',
-  'unstyled',
-  'sx',
-  // Polymorphic component props — change rendered HTML/component, not marketer-visible behavior
-  'as',
-  'element',
-  'component',
-  // QA / vendor test attributes
-  'dataQa',
-  'data-qa',
-  // Vue v-model internals — framework wiring, never marketer-configurable
-  'modelValue',
-  'modelModifiers',
-]);
-
-function isDomPassThroughProp(name: string): boolean {
-  if (DOM_PASS_THROUGH_PROPS.has(name)) return true;
-  // aria-label, aria-hidden, ariaLabel, ariaHidden — both kebab and camel forms
-  if (/^aria[-A-Z]/.test(name)) return true;
-  return name.startsWith('data-');
-}
-
 /**
  * Deterministic pre-classification rule engine.
  * Applies rules in priority order and returns on the first match.
@@ -100,40 +39,7 @@ function isDomPassThroughProp(name: string): boolean {
 export function preClassifyProp(prop: RawPropDefinition): PreClassification | undefined {
   const { name, type } = prop;
 
-  // Rule 1: Event handlers
-  if (/^on[A-Z]/.test(name) || type.includes('=> void') || type.includes('EventHandler')) {
-    return { category: 'exclude' };
-  }
-
-  // Rule 2: Refs
-  if (name === 'ref' || name === 'innerRef' || type.includes('Ref<') || type.includes('RefObject<')) {
-    return { category: 'exclude' };
-  }
-
-  // Rule 3: Test IDs
-  if (name === 'testId' || name === 'data-testid' || name === 'dataTestId') {
-    return { category: 'exclude' };
-  }
-
-  // Rule 4: Key prop
-  if (name === 'key') {
-    return { category: 'exclude' };
-  }
-
-  // Rule 5: Dispatch/setter
-  if (type.includes('Dispatch<') || type.includes('SetStateAction')) {
-    return { category: 'exclude' };
-  }
-
-  // Rule 6: DOM / a11y / framework pass-through props
-  if (isDomPassThroughProp(name)) {
-    return { category: 'exclude' };
-  }
-
-  // `name` is overloaded: form controls forward it to the DOM, while icons,
-  // flags, and animations often use it as an authorable semantic selector.
-  // Exclude only when the extractor retained concrete DOM provenance.
-  if (name === 'name' && prop.domAttribute) {
+  if (isExcludedProp(prop)) {
     return { category: 'exclude' };
   }
 

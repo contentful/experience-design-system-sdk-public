@@ -51,7 +51,7 @@ export function progressRows(
 ): RunningLine[] {
   const { scan, composition, selection, existingEntities, tokens } = progress;
   const scanned = scan?.scanned ?? 0;
-  const scanComplete = (scan?.total ?? 0) > 0;
+  const scanComplete = scan !== null && scan.total !== null && scan.total > 0 && scan.scanned >= scan.total;
 
   const rows: RunningLine[] = [
     {

@@ -76,6 +76,12 @@ export class StreamingEvidenceWriter {
   }
   bytes = 0;
   recordCount = 0;
+  readonly references = new Map<string, number>();
+  orphans(root: string): string[] {
+    const orphans: string[] = [];
+    for (const [id, count] of this.references) if (count === 0 && id !== root) orphans.push(id);
+    return orphans;
+  }
   constructor(
     directory: string,
     private readonly index: EvidenceRecordIndex,
@@ -258,21 +264,36 @@ export class StreamingEvidenceWriter {
     const parent = ++this.sequence;
     let count = 0,
       lastInteger = -1,
-      namedKey = false;
+      namedKey = false,
+      pendingBytes = 0,
+      spilled = false;
+    const pending: Array<{ key: string; value: string }> = [];
+    const keys = new Set<string>();
     try {
       for (const entry of entries) {
         this.signal?.throwIfAborted();
         if (typeof entry.key !== 'string' || entry.key.length > 32768)
           throw new Error('Encoded evidence key exceeds bounded metadata');
         if (kind !== 'object' && entry.key !== String(count)) throw new Error('Expected contiguous encoded array keys');
+        if (!spilled && (pending.length === 64 || pendingBytes > 65536)) {
+          pending.forEach((row, ordinal) => {
+            const key = JSON.stringify(row.key);
+            if (kind === 'object') this.producerKeys.run(parent, key);
+            this.producerInsert.run(parent, ordinal, key, row.value);
+          });
+          pending.length = 0;
+          keys.clear();
+          spilled = true;
+        }
         if (kind === 'object') {
           const integer = /^(0|[1-9][0-9]*)$/.test(entry.key) && Number(entry.key) < 4294967295;
           if (integer && (namedKey || Number(entry.key) <= lastInteger))
             throw new Error('Expected JavaScript JSON encounter order');
           if (integer) lastInteger = Number(entry.key);
           else namedKey = true;
-          if (!this.producerKeys.run(parent, JSON.stringify(entry.key)).changes)
+          if (spilled ? !this.producerKeys.run(parent, JSON.stringify(entry.key)).changes : keys.has(entry.key))
             throw new Error('Duplicate encoded evidence key');
+          keys.add(entry.key);
         }
         const value = entry.value;
         if (typeof value === 'string' && value.length > 8192) throw new Error('Large encoded text requires encodeText');
@@ -286,27 +307,37 @@ export class StreamingEvidenceWriter {
             fields !== 1 ||
             typeof value.ref !== 'string' ||
             !/^[a-f0-9]{64}$/.test(value.ref) ||
-            (!this.index.get(value.ref) && !this.external?.accepts(value.ref))
+            (!this.index.has(value.ref) && !this.external?.accepts(value.ref))
           )
             throw new Error('Unknown encoded evidence reference');
         } else if (value !== null && !['string', 'boolean', 'number'].includes(typeof value)) {
           throw new Error('Expected an encoded evidence scalar');
         }
         if (kind === 'text' && typeof value !== 'string') throw new Error('Expected encoded text chunk');
-        this.producerInsert.run(parent, count++, JSON.stringify(entry.key), JSON.stringify(value));
+        const encoded = JSON.stringify(value);
+        if (spilled) this.producerInsert.run(parent, count, JSON.stringify(entry.key), encoded);
+        else {
+          pending.push({ key: entry.key, value: encoded });
+          pendingBytes += entry.key.length + encoded.length;
+        }
+        count++;
       }
       if (kind === 'text' && count < 2) {
+        if (!spilled) return pending.length ? (JSON.parse(pending[0]!.value) as string) : '';
         const row = this.producerFirst.get(parent);
         return row ? (JSON.parse(String(row.value)) as string) : '';
       }
+      if (!spilled) return this.store(kind, count, pending);
       const rows = this.rows(parent);
       function* decodedKeys(): Generator<{ key: string; value: string }> {
         for (const row of rows) yield { key: JSON.parse(String(row.key)) as string, value: String(row.value) };
       }
       return this.store(kind, count, decodedKeys());
     } finally {
-      this.removeFragments.run(parent);
-      this.removeProducerKeys.run(parent);
+      if (spilled) {
+        this.removeFragments.run(parent);
+        this.removeProducerKeys.run(parent);
+      }
     }
   }
   private store(
@@ -316,29 +347,45 @@ export class StreamingEvidenceWriter {
   ): EvidenceValue {
     const start = this.bytes;
     const hash = createHash('sha256');
-    const emit = (part: string) => this.append(part, hash);
+    let batch = '';
+    const emit = (part: string) => {
+      batch += part;
+      if (batch.length >= 32768) {
+        this.append(batch, hash);
+        batch = '';
+      }
+    };
     emit(`{"kind":"${kind}","entries":${kind === 'object' ? '{' : '['}`);
     let ordinal = 0;
+    const children: string[] = [];
     for (const row of entries) {
       if (ordinal++) emit(',');
       if (kind === 'object') {
         stringParts(String(row.key), emit);
         emit(':');
       }
-      emit(String(row.value));
+      const value = String(row.value);
+      if (value.startsWith('{"ref":"')) children.push(value.slice(8, 72));
+      emit(value);
     }
     emit(kind === 'object' ? '}}' : ']}');
+    this.append(batch, hash);
     const id = this.measure('recordHashMs', () => hash.digest('hex'));
     const length = this.bytes - start;
-    if (this.measure('indexLookupMs', () => this.index.get(id))) {
+    if (this.measure('indexLookupMs', () => this.index.has(id))) {
       this.work?.count('duplicateRecords');
-      this.flushOutput();
-      this.measure('fileWriteMs', () => ftruncateSync(this.fd, start));
+      if (length <= this.pendingOutput) this.pendingOutput -= length;
+      else {
+        this.flushOutput();
+        this.measure('fileWriteMs', () => ftruncateSync(this.fd, start));
+      }
       this.bytes = start;
     } else {
       this.measure('sqliteWriteMs', () => this.index.add(id, { offset: start, bytes: length, kind, count }));
       this.recordCount++;
       this.append('\n');
+      this.references.set(id, 0);
+      for (const child of children) this.references.set(child, (this.references.get(child) ?? 0) + 1);
     }
     return { ref: id };
   }

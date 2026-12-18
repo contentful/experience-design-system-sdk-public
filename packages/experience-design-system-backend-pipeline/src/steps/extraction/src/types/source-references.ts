@@ -60,7 +60,7 @@ export interface SourceReferenceIndex {
   references: SourceCompilerReference[];
   summaries: SourceCallerSummary[];
   coverage: CompilerCoverage;
-  limits: { maxNodes: number; maxReferences: number; maxFiles: number; maxDepth: number };
+  limits: { maxNodes: number; maxReferences: number; maxDepth: number };
   used: { nodes: number; references: number; files: number; depth: number };
   omissions: Array<{ reason: string; location: SourceFactLocation | null; count: number }>;
 }
@@ -105,5 +105,117 @@ export function mapReferenceIndexLocations(
       components: item.components.map((component) => ({ ...component, location: map(component.location) })),
     })),
     omissions: index.omissions.map((item) => ({ ...item, location: nullable(item.location) })),
+  };
+}
+
+type StoredReference = SourceCompilerReference & { unknownSpread?: boolean; fillerLocation?: SourceFactLocation };
+type StoredReferenceIndex = SourceReferenceIndex & { declaredInputs?: string[] };
+
+function filler(name: string, location: SourceFactLocation, unknown: boolean): SourceCallerValue {
+  return {
+    name,
+    parameterIndex: null,
+    state: unknown ? 'unknown' : 'omitted',
+    origin: 'unknown',
+    representation: 'expression',
+    expression: null,
+    location,
+    valueLocation: null,
+    components: [],
+    reasons: unknown ? ['unknown-spread-may-provide'] : [],
+    parts: [],
+  };
+}
+
+function expandReference(reference: StoredReference, declared: readonly string[]): SourceCompilerReference {
+  if (reference.unknownSpread === undefined) return reference;
+  const { unknownSpread, fillerLocation, ...rest } = reference;
+  const present = new Set(rest.inputs.map((input) => input.name));
+  const location = fillerLocation ?? rest.location;
+  return {
+    ...rest,
+    inputs: [
+      ...rest.inputs,
+      ...declared.filter((name) => !present.has(name)).map((name) => filler(name, location, unknownSpread)),
+    ],
+  };
+}
+
+function fillerStart(reference: SourceCompilerReference): number {
+  const last = reference.inputs.at(-1);
+  if (!last || (last.state !== 'omitted' && last.state !== 'unknown')) return reference.inputs.length;
+  let start = reference.inputs.length;
+  while (
+    start > 0 &&
+    JSON.stringify(reference.inputs[start - 1]) ===
+      JSON.stringify(filler(reference.inputs[start - 1]!.name, last.location, last.state === 'unknown'))
+  )
+    start--;
+  return start;
+}
+
+function declarationOrder(sequences: readonly string[][]): string[] {
+  const after = new Map<string, Set<string>>();
+  const blockers = new Map<string, number>();
+  const first = new Map<string, number>();
+  for (const sequence of sequences)
+    sequence.forEach((name, index) => {
+      if (!first.has(name)) first.set(name, first.size);
+      if (!blockers.has(name)) blockers.set(name, 0);
+      const next = sequence[index + 1];
+      if (next === undefined) return;
+      const edges = after.get(name) ?? new Set<string>();
+      if (!edges.has(next)) {
+        edges.add(next);
+        blockers.set(next, (blockers.get(next) ?? 0) + 1);
+      }
+      after.set(name, edges);
+    });
+  const order: string[] = [];
+  const ready = [...blockers].flatMap(([name, count]) => (count === 0 ? [name] : []));
+  while (ready.length) {
+    ready.sort((left, right) => first.get(left)! - first.get(right)!);
+    const name = ready.shift()!;
+    order.push(name);
+    for (const next of after.get(name) ?? []) {
+      const count = blockers.get(next)! - 1;
+      blockers.set(next, count);
+      if (count === 0) ready.push(next);
+    }
+  }
+  return order.length === blockers.size ? order : [];
+}
+
+export function compactStoredReferenceIndex(index: SourceReferenceIndex): SourceReferenceIndex {
+  const starts = index.references.map(fillerStart);
+  const declaredInputs = declarationOrder(
+    index.references.map((reference, position) => reference.inputs.slice(starts[position]).map((input) => input.name)),
+  );
+  let compacted = false;
+  const references = index.references.map((reference, position): StoredReference => {
+    const start = starts[position]!;
+    const last = reference.inputs.at(-1);
+    if (!last || start === reference.inputs.length) return reference;
+    const stored: StoredReference = {
+      ...reference,
+      inputs: reference.inputs.slice(0, start),
+      unknownSpread: last.state === 'unknown',
+      ...(JSON.stringify(last.location) === JSON.stringify(reference.location)
+        ? {}
+        : { fillerLocation: last.location }),
+    };
+    if (JSON.stringify(expandReference(stored, declaredInputs)) !== JSON.stringify(reference)) return reference;
+    compacted = true;
+    return stored;
+  });
+  return compacted ? ({ ...index, declaredInputs, references } as StoredReferenceIndex) : index;
+}
+
+export function expandStoredReferenceIndex(index: SourceReferenceIndex): SourceReferenceIndex {
+  const { declaredInputs, ...rest } = index as StoredReferenceIndex;
+  if (!declaredInputs) return index;
+  return {
+    ...rest,
+    references: rest.references.map((reference) => expandReference(reference, declaredInputs)),
   };
 }

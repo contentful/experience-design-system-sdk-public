@@ -79,7 +79,7 @@ describe('referenced compiler project membership', () => {
     expect(result.diagnostics.used.references).toBe(2);
   });
 
-  it('retains cached configuration dependencies when subsequent roots use a different project', () => {
+  it('merges projects with identical options and retains cached configuration dependencies per root', () => {
     const root = fixture({
       'tsconfig.json': { files: [], references: [{ path: './app.json' }, { path: './stories.json' }] },
       'base.json': { compilerOptions: options },
@@ -91,8 +91,12 @@ describe('referenced compiler project membership', () => {
     const result = createCompilerContexts([join(root, 'src/A.tsx'), join(root, 'src/Z.stories.tsx')], /\.tsx$/, {
       projectRoot: root,
     });
-    expect(result.contexts.find((context) => context.configPath === join(root, 'stories.json'))?.configSources).toEqual(
-      expect.arrayContaining([expect.objectContaining({ path: join(root, 'base.json') })]),
+    expect(result.contexts).toHaveLength(1);
+    expect(result.contexts[0]!.configSources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: join(root, 'base.json'), configPath: join(root, 'stories.json') }),
+        expect.objectContaining({ path: join(root, 'stories.json') }),
+      ]),
     );
   });
 });

@@ -11,7 +11,7 @@ import {
 import { StreamingEvidenceWriter } from '../../../../../source-evidence/indexed-evidence/stream-write.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
-import { SourceCatalog, requiredField } from './catalog.js';
+import { requiredField, writeSourceLookup } from './source-lookup.js';
 import {
   capturedStorageDirectory,
   capturedStorePath,
@@ -263,40 +263,53 @@ export class CapturedSourceWriter {
         { key: 'observations', value: input.observations },
       ];
       const root = profileImportSync('source.finalize.root', () => this.object(entries));
+      const reachability = { orphans: this.records.orphans(recordId(root)), references: this.records.references };
       profileImportSync('source.finalize.seal-index', () => this.index.publish());
       profileImportSync('source.finalize.flush-and-close', () => this.closeResources());
       const codec = new ExactSourceCodec(this.directory, this.input.signal);
-      let digest: string, coverage: CapturedSourceHandle['coverage'], catalogProof: string;
+      let coverage: CapturedSourceHandle['coverage'];
       try {
-        digest = codec.digest(root);
-        if (input.expectedLogicalDigest !== undefined && digest !== input.expectedLogicalDigest)
-          throw new Error('Captured source logical digest mismatch');
         coverage = codec.materialize(
           requiredField(codec, input.capture, 'coverage'),
         ) as CapturedSourceHandle['coverage'];
-        const catalog = new SourceCatalog(codec, input.capture, input.observations, root);
+        const lookup = new DatabaseSync(join(this.directory, RECORD_INDEX_FILE));
         try {
-          catalogProof = catalog.seal(this.directory);
+          lookup.exec(
+            'PRAGMA cache_size=-2048; PRAGMA cache_spill=OFF; PRAGMA mmap_size=0; PRAGMA temp_store=FILE; BEGIN IMMEDIATE',
+          );
+          writeSourceLookup(lookup, {
+            codec,
+            root,
+            capture: input.capture,
+            observations: input.observations,
+            referenceIndexes: input.referenceIndexes,
+            reachability,
+          });
+          lookup.exec('COMMIT');
         } finally {
-          catalog.close();
+          lookup.close();
         }
-        if (input.candidateDigests !== undefined) {
-          if (codec.descriptor(input.candidateDigests).kind !== 'object')
-            throw new Error('Invalid candidate digest dictionary');
-          for (const entry of codec.entries(input.candidateDigests))
-            if (typeof entry.value !== 'string' || !/^[a-f0-9]{64}$/.test(entry.value))
-              throw new Error('Invalid owner candidate digest');
-        }
+        const candidateDigests = input.candidateDigests;
+        if (candidateDigests !== undefined)
+          profileImportSync('source.finalize.check-candidate-digests', () => {
+            if (codec.descriptor(candidateDigests).kind !== 'object')
+              throw new Error('Invalid candidate digest dictionary');
+            for (const entry of codec.entries(candidateDigests))
+              if (typeof entry.value !== 'string' || !/^[a-f0-9]{64}$/.test(entry.value))
+                throw new Error('Invalid owner candidate digest');
+          });
       } finally {
         codec.close();
       }
-      writeFileSync(
-        join(this.directory, 'manifest.json'),
-        JSON.stringify({ version: 2, root, recordCount: this.records.recordCount }),
-        { mode: 0o400 },
-      );
-      chmodSync(join(this.directory, 'records.jsonl'), 0o400);
-      chmodSync(join(this.directory, RECORD_INDEX_FILE), 0o400);
+      profileImportSync('source.finalize.write-manifest', () => {
+        writeFileSync(
+          join(this.directory, 'manifest.json'),
+          JSON.stringify({ version: 3, root, recordCount: this.records.recordCount }),
+          { mode: 0o400 },
+        );
+        chmodSync(join(this.directory, 'records.jsonl'), 0o400);
+        chmodSync(join(this.directory, RECORD_INDEX_FILE), 0o400);
+      });
       this.state = 'sealed';
       const descriptor: CapturedSourceDescriptor = {
         format: 'captured-source-records',
@@ -307,7 +320,7 @@ export class CapturedSourceWriter {
           storeId: this.storeId,
           rootRecordId: recordId(root),
           envelopeId: this.envelopeId,
-          digest,
+          digest: recordId(root),
           extractionStepId: this.input.extractionStepId,
           coverage,
           readiness: 'ready',
@@ -315,10 +328,12 @@ export class CapturedSourceWriter {
       };
       const sealed = new ExactSourceCodec(this.directory, this.input.signal);
       try {
-        sealed.validateManifest(descriptor.handle.rootRecordId);
+        profileImportSync('source.finalize.validate-manifest', () =>
+          sealed.validateManifest(descriptor.handle.rootRecordId),
+        );
         this.sealed = {
           descriptor: JSON.stringify(descriptor),
-          receipt: { physicalIdentity: sealed.physicalIdentity(), catalogIdentity: catalogProof },
+          receipt: { physicalIdentity: sealed.physicalIdentity() },
         };
       } finally {
         sealed.close();
@@ -362,23 +377,25 @@ export class CapturedSourceWriter {
         step.command !== 'analyze extract'
       )
         throw new Error('Extraction step changed before source publication');
-      writeSourceValidationReceipt(this.db, descriptor, sealed.receipt);
-      this.db
-        .prepare(
-          `INSERT INTO session_source_envelopes(envelope_id,session_id,step_id,digest,payload_json,created_at)
+      profileImportSync('extraction.publish.envelope-writes', () => {
+        writeSourceValidationReceipt(this.db, descriptor, sealed.receipt);
+        this.db
+          .prepare(
+            `INSERT INTO session_source_envelopes(envelope_id,session_id,step_id,digest,payload_json,created_at)
         VALUES(?,?,?,?,?,?)`,
-        )
-        .run(
-          descriptor.handle.envelopeId,
-          this.input.sessionId,
-          this.input.extractionStepId,
-          descriptor.handle.digest,
-          JSON.stringify(descriptor),
-          new Date().toISOString(),
-        );
-      this.db
-        .prepare('INSERT INTO session_captured_source_roots(envelope_id,descriptor_json) VALUES(?,?)')
-        .run(descriptor.handle.envelopeId, JSON.stringify(descriptor));
+          )
+          .run(
+            descriptor.handle.envelopeId,
+            this.input.sessionId,
+            this.input.extractionStepId,
+            descriptor.handle.digest,
+            JSON.stringify(descriptor),
+            new Date().toISOString(),
+          );
+        this.db
+          .prepare('INSERT INTO session_captured_source_roots(envelope_id,descriptor_json) VALUES(?,?)')
+          .run(descriptor.handle.envelopeId, JSON.stringify(descriptor));
+      });
       profileImportSync('extraction.publish.completion-writes', () => complete(descriptor.handle));
       const row = this.db
         .prepare(

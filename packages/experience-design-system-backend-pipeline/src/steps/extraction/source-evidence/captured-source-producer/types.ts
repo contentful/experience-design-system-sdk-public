@@ -5,6 +5,5 @@ export interface CapturedSourceProducerInput {
   capture: SourceCapture;
   observations: SessionSourceEnvelope['observations'];
   candidateDigests?: Record<string, string>;
-  expectedLogicalDigest?: string;
   signal?: AbortSignal;
 }

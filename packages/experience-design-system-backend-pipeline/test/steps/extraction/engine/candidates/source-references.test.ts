@@ -4,6 +4,10 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { extractReactComponents } from '../../../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { readSourceReferences } from '../../../../../src/steps/extraction/src/component-facts/source-reference-validation.js';
+import {
+  compactStoredReferenceIndex,
+  expandStoredReferenceIndex,
+} from '../../../../../src/steps/extraction/src/types/source-references.js';
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -17,7 +21,10 @@ async function fixture(caller: string, files: Record<string, string> = {}) {
     `export function Surface(props: { label: string; mode: 'a' | 'b'; children?: unknown }) { return <section>{props.label}</section>; }`,
   );
   writeFileSync(evidence, caller);
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(root, name, '..'), { recursive: true });
+    writeFileSync(join(root, name), text);
+  }
   writeFileSync(
     join(root, 'tsconfig.json'),
     JSON.stringify({ compilerOptions: { jsx: 'preserve', baseUrl: '.', paths: { '@surface': ['./Surface'] } } }),
@@ -285,4 +292,48 @@ it('keeps type-only references, ordered repeated attributes and export-star edge
     index.summaries.find((summary) => summary.inputName === 'label')!.samples.map((sample) => sample.value),
   ).toEqual(['last']);
   expect(index.summaries.find((summary) => summary.inputName === 'label')!.counts.provided).toBe(1);
+});
+
+it('stores reference indexes without omitted or spread-provided filler and restores them exactly', async () => {
+  const { component } = await fixture(
+    `import { Surface } from './Surface'; export const A = (rest: Record<string, never>) => <><Surface label="x" mode="a" /><Surface {...rest} label="y" /><Surface label="z" /></>;`,
+  );
+  const index = component.componentFacts!.sourceObservations!.referenceIndex!;
+  const stored = compactStoredReferenceIndex(index);
+  const inputs = (value: typeof index) => value.references.flatMap((reference) => reference.inputs);
+  expect(inputs(stored).some((input) => input.reasons.includes('unknown-spread-may-provide'))).toBe(false);
+  expect(inputs(stored).some((input) => input.state === 'omitted')).toBe(false);
+  expect(stored.references.some((reference) => (reference as { unknownSpread?: boolean }).unknownSpread)).toBe(true);
+  expect(JSON.stringify(expandStoredReferenceIndex(stored))).toBe(JSON.stringify(index));
+  expect(expandStoredReferenceIndex(index)).toBe(index);
+});
+it('scans every project file and never visits node_modules or declaration files', async () => {
+  const libs = Array.from({ length: 300 }, (_, i) => `lib${i}`);
+  const project = Array.from({ length: 300 }, (_, i) => `p${String(i).padStart(3, '0')}`);
+  const files: Record<string, string> = Object.fromEntries([
+    ...libs.map((name) => [`node_modules/${name}/index.d.ts`, `export declare const ${name}: number;`]),
+    [
+      'node_modules/vendored/index.tsx',
+      `import { Surface } from '../../Surface'; export const v = <Surface label="lib" mode="a" />;`,
+    ],
+    ['types.d.ts', `declare const ambient: number;`],
+    ...project.map((name) => [`src/${name}.tsx`, `export const ${name} = 1;`]),
+    ['src/zz.tsx', `import { Surface } from '../Surface'; export const last = <Surface label="last" mode="a" />;`],
+  ]);
+  const { component, root } = await fixture(
+    [
+      ...libs.map((name) => `import { ${name} } from '${name}';`),
+      `import { v } from 'vendored';`,
+      ...project.map((name) => `import { ${name} } from './src/${name}';`),
+      `import { last } from './src/zz'; export const all = [${[...libs, ...project].join(',')}, v, last];`,
+    ].join('\n'),
+    files,
+  );
+  const index = component.componentFacts!.sourceObservations!.referenceIndex!;
+  const paths = index.files.map((item) => item.location.canonicalPath!);
+  expect(paths.some((path) => path.includes('node_modules') || path.endsWith('.d.ts'))).toBe(false);
+  expect(paths).toContain(realpathSync(join(root, 'src/zz.tsx')));
+  expect(index.omissions.map((item) => item.reason)).not.toContain('max-reference-files');
+  const callers = index.references.filter((item) => item.kind === 'jsx').map((item) => item.location.canonicalPath);
+  expect(callers).toEqual([realpathSync(join(root, 'src/zz.tsx'))]);
 });

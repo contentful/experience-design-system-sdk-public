@@ -1,13 +1,9 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import type { CapturedSourceReader } from '../../persistence/src/session/repositories/source-evidence-store/reader.js';
 import {
   assertRecordedCaptureActive,
   type RecordedCaptureResult,
 } from '../../steps/extraction/source-evidence/capture-records.js';
-import { catalogKey } from '../../persistence/src/session/repositories/source-evidence-store/catalog.js';
 import {
   canonicalSourceFactPath,
   type CapturedSourceHashBinding,
@@ -19,6 +15,7 @@ export interface GenerationHashBindings {
   closure: CapturedSourceHashBinding;
   compiler: CapturedSourceHashBinding;
   fileCount: number;
+  withinCurrent<T>(work: () => T): T;
   close(): void;
 }
 
@@ -28,7 +25,7 @@ interface ProducerHashBindings extends GenerationHashBindings {
 }
 
 type HashFile = { canonicalPath: string; textHash: string | null };
-type BindingOptions = { storageDirectory?: string; signal?: AbortSignal };
+type BindingOptions = { signal?: AbortSignal };
 
 export function createGenerationHashBindings(
   authority: SourceAuthority,
@@ -83,6 +80,7 @@ export function createGenerationHashBindings(
     closure: bindings.closure,
     compiler: bindings.compiler,
     fileCount: bindings.fileCount,
+    withinCurrent: bindings.withinCurrent,
     close: bindings.close,
   };
 }
@@ -111,115 +109,86 @@ export function createUnpublishedCaptureHashBindings(
 
 function createHashBindings(
   authority: { assertCurrent(): void; files(): Iterable<HashFile> },
-  options: { storageDirectory?: string; signal?: AbortSignal } = {},
+  options: BindingOptions = {},
 ): ProducerHashBindings {
   options.signal?.throwIfAborted();
   authority.assertCurrent();
-  const directory = mkdtempSync(join(options.storageDirectory ?? tmpdir(), 'captured-hash-lookup-'));
-  let db: DatabaseSync | undefined;
   let closed = false;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    try {
-      db?.close();
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  };
+  let current = false;
   const assertCurrent = () => {
     if (closed) throw new Error('Captured hash lookup is closed');
+    if (current) return;
     options.signal?.throwIfAborted();
     authority.assertCurrent();
     options.signal?.throwIfAborted();
   };
-  try {
-    db = new DatabaseSync(join(directory, 'bindings.sqlite'));
-    db.exec(`PRAGMA cache_size=-512; PRAGMA temp_store=FILE;
-      CREATE TABLE canonical_keys(path TEXT PRIMARY KEY, hash TEXT NOT NULL) STRICT;
-      CREATE TABLE captured_first(path TEXT PRIMARY KEY, hash TEXT NOT NULL) STRICT;
-      CREATE TABLE normalized_first(path TEXT PRIMARY KEY, hash TEXT NOT NULL) STRICT;
-      CREATE TABLE normalized_last(path TEXT PRIMARY KEY, hash TEXT NOT NULL) STRICT;
-      CREATE TABLE path_resolutions(path TEXT PRIMARY KEY, canonical_path TEXT NOT NULL) STRICT;`);
-    const resolution = db.prepare('SELECT canonical_path FROM path_resolutions WHERE path=?');
-    const saveResolution = db.prepare('INSERT INTO path_resolutions VALUES (?,?)');
-    const resolveCachedPath = (key: string, path: string): string => {
+  const resolutions = new Map<string, string>();
+  const resolveCachedPath = (key: string, path: string): string => {
+    assertCurrent();
+    let canonical = resolutions.get(key);
+    if (canonical === undefined) {
+      canonical = canonicalSourceFactPath(path);
       assertCurrent();
-      const row = resolution.get(key);
-      if (row) {
-        const saved = JSON.parse(String(row.canonical_path)) as string;
-        assertCurrent();
-        return saved;
-      }
-      const canonical = canonicalSourceFactPath(path);
-      assertCurrent();
-      saveResolution.run(key, catalogKey(canonical));
-      assertCurrent();
-      return canonical;
-    };
-    const canonicalPath = (path: string): string => {
-      assertCurrent();
-      const normalized = resolve(path);
-      return resolveCachedPath('hash:' + catalogKey(normalized), normalized);
-    };
-    const canonicalObservedPath = (path: string): string => resolveCachedPath('observed:' + catalogKey(path), path);
-    const canonical = db.prepare(
-      'INSERT INTO canonical_keys VALUES (?,?) ON CONFLICT(path) DO UPDATE SET hash=excluded.hash',
-    );
-    const capturedFirst = db.prepare('INSERT OR IGNORE INTO captured_first VALUES (?,?)');
-    const first = db.prepare('INSERT OR IGNORE INTO normalized_first VALUES (?,?)');
-    const last = db.prepare(
-      'INSERT INTO normalized_last VALUES (?,?) ON CONFLICT(path) DO UPDATE SET hash=excluded.hash',
-    );
-    let fileCount = 0;
-    db.exec('BEGIN');
-    for (const file of authority.files()) {
-      assertCurrent();
-      const hash = JSON.stringify(file.textHash);
-      capturedFirst.run(catalogKey(file.canonicalPath), hash);
-      canonical.run(catalogKey(canonicalPath(file.canonicalPath)), hash);
-      const normalized = catalogKey(resolve(file.canonicalPath));
-      first.run(normalized, hash);
-      last.run(normalized, hash);
-      fileCount++;
+      resolutions.set(key, canonical);
+    }
+    return canonical;
+  };
+  const canonicalPath = (path: string): string => {
+    assertCurrent();
+    return resolveCachedPath('hash:' + path, resolve(path));
+  };
+  const canonicalObservedPath = (path: string): string => resolveCachedPath('observed:' + path, path);
+  const canonicalKeys = new Map<string, string | null>();
+  const capturedFirst = new Map<string, string | null>();
+  const normalizedFirst = new Map<string, string | null>();
+  const normalizedLast = new Map<string, string | null>();
+  let fileCount = 0;
+  for (const file of authority.files()) {
+    assertCurrent();
+    if (!capturedFirst.has(file.canonicalPath)) capturedFirst.set(file.canonicalPath, file.textHash);
+    canonicalKeys.set(canonicalPath(file.canonicalPath), file.textHash);
+    const normalized = resolve(file.canonicalPath);
+    if (!normalizedFirst.has(normalized)) normalizedFirst.set(normalized, file.textHash);
+    normalizedLast.set(normalized, file.textHash);
+    fileCount++;
+  }
+  assertCurrent();
+  const lookup = (
+    map: ReadonlyMap<string, string | null>,
+    path: string,
+    fallback?: ReadonlyMap<string, string | null>,
+  ) => {
+    assertCurrent();
+    return map.has(path) ? map.get(path) : fallback?.get(path);
+  };
+  const binding = (fallback?: ReadonlyMap<string, string | null>): CapturedSourceHashBinding => ({
+    canonicalPath,
+    captured: { get: (path) => lookup(canonicalKeys, path, fallback) },
+  });
+  const withinCurrent = <T>(work: () => T): T => {
+    assertCurrent();
+    current = true;
+    let result: T;
+    try {
+      result = work();
+    } finally {
+      current = false;
     }
     assertCurrent();
-    db.exec('COMMIT');
-    const capturedLookup = db.prepare('SELECT hash FROM captured_first WHERE path=?');
-    const firstCapturedHash = (path: string): string | null | undefined => {
-      assertCurrent();
-      const row = capturedLookup.get(catalogKey(path));
-      const value = row ? (JSON.parse(String(row.hash)) as string | null) : undefined;
-      assertCurrent();
-      return value;
-    };
-    const canonicalLookup = db.prepare('SELECT hash FROM canonical_keys WHERE path=?');
-    const firstLookup = db.prepare('SELECT hash FROM normalized_first WHERE path=?');
-    const lastLookup = db.prepare('SELECT hash FROM normalized_last WHERE path=?');
-    const binding = (fallback?: typeof firstLookup): CapturedSourceHashBinding => ({
-      canonicalPath,
-      captured: {
-        get(path) {
-          assertCurrent();
-          const key = catalogKey(path);
-          const row = canonicalLookup.get(key) ?? fallback?.get(key);
-          const value = row ? (JSON.parse(String(row.hash)) as string | null) : undefined;
-          assertCurrent();
-          return value;
-        },
-      },
-    });
-    return {
-      candidate: binding(lastLookup),
-      closure: binding(firstLookup),
-      compiler: binding(),
-      fileCount,
-      close,
-      canonicalObservedPath,
-      firstCapturedHash,
-    };
-  } catch (error) {
-    close();
-    throw error;
-  }
+    return result;
+  };
+  const close = () => {
+    closed = true;
+    resolutions.clear();
+  };
+  return {
+    candidate: binding(normalizedLast),
+    closure: binding(normalizedFirst),
+    compiler: binding(),
+    fileCount,
+    withinCurrent,
+    close,
+    canonicalObservedPath,
+    firstCapturedHash: (path) => lookup(capturedFirst, path),
+  };
 }

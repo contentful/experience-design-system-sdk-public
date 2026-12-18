@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { sourceFileLimit, sourceLimit } from './plain-validation.js';
 import { profileImportSync } from '../../../profiling/import-profile.js';
+import { isExcludedTreePath, STORY_FILE_PATTERN } from '../../../persistence/src/constants/file-patterns.js';
 
 export interface SourceDiscoveryLimits {
   maxFiles: number | null;
@@ -175,11 +176,8 @@ function discoverSourceEvidenceWithinProfile(request: SourceDiscoveryRequest): S
       omit(path, 'import-output-excluded');
       return;
     }
-    if (
-      relative(projectRoot, real)
-        .split(sep)
-        .some((part) => part === 'node_modules' || part === '.pnpm' || part === '.git')
-    ) {
+    const scoped = relative(projectRoot, real);
+    if (isExcludedTreePath(scoped)) {
       omit(path, 'dependency-or-git-tree-excluded');
       return;
     }
@@ -268,7 +266,7 @@ function discoverSourceEvidenceWithinProfile(request: SourceDiscoveryRequest): S
     used.files++;
     used.totalBytes += byteLength;
     const roles = [selected.has(real) ? 'selected' : 'context'];
-    if (/(?:^|\.)stories?\.[^.]+$/.test(real)) roles.push('story');
+    if (STORY_FILE_PATTERN.test(real)) roles.push('story');
     if (/(?:^|\.)(?:test|spec)\.[^.]+$/.test(real)) roles.push('test');
     if (relative(projectRoot, real).split(sep).includes('examples')) roles.push('example');
     result.files.push({

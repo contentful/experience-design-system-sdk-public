@@ -1,3 +1,4 @@
+import { measureImportWork } from '../../../../profiling/work-timing.js';
 import ts from 'typescript';
 import { resolve } from 'node:path';
 import type { SourceFactLocation } from '../candidates/types.js';
@@ -104,6 +105,12 @@ export function collectInputOutput(
     used: { nodes: 0, maxDepth: 0, witnesses: 0 },
   };
   const witnessKeys = new Set<string>();
+  const valueKeys = new WeakMap<object, string>();
+  const keyOf = (value: object): string => {
+    let key = valueKeys.get(value);
+    if (key === undefined) valueKeys.set(value, (key = JSON.stringify(value)));
+    return key;
+  };
   const omitted = (reason: string, site: ts.Node): void => {
     evidence.coverage = 'partial';
     if (
@@ -116,7 +123,8 @@ export function collectInputOutput(
     )
       evidence.omissions.push({ reason, location: reader.location(site) });
   };
-  if (!bindings.scan(node.getSourceFile(), limits.maxNodes)) omitted('write-scan-bound', node);
+  if (!measureImportWork('writeScanMs', () => bindings.scan(node.getSourceFile(), limits.maxNodes)))
+    omitted('write-scan-bound', node);
   const initial: Context = {
     context: 'returned',
     conditions: [],
@@ -174,13 +182,21 @@ export function collectInputOutput(
     evidence.used.nodes++;
     return true;
   }
-  function emit(
+  function emit(...args: Parameters<typeof emitMeasured>): ReturnType<typeof emitMeasured> {
+    return measureImportWork('witnessMs', () => emitMeasured(...args));
+  }
+  function emitMeasured(
     value: Value,
     kind: SourceInputOutputWitness['kind'],
     site: ts.Node,
     context: Context,
     destination: SourceOutputDestination | null = null,
   ): void {
+    if (!value.dependencies.length) return;
+    const location = reader.location(site);
+    let identity: string | undefined;
+    const contextConditions = context.conditions.map((condition) => [keyOf(condition), condition] as const);
+    const contextEnclosing = context.enclosing.map((owner) => [keyOf(owner), owner] as const);
     for (const dependency of value.dependencies) {
       if (evidence.witnesses.length >= limits.maxObservations) {
         omitted('output-witness-bound', site);
@@ -188,9 +204,10 @@ export function collectInputOutput(
       }
       const reasons = [...new Set(dependency.reasons)].sort();
       const conditions = [
-        ...new Map(
-          [...context.conditions, ...dependency.conditions].map((condition) => [JSON.stringify(condition), condition]),
-        ).values(),
+        ...new Map([
+          ...contextConditions,
+          ...dependency.conditions.map((condition) => [keyOf(condition), condition] as const),
+        ]).values(),
       ];
       const witness: SourceInputOutputWitness = {
         id: '',
@@ -199,12 +216,13 @@ export function collectInputOutput(
         rootSymbolId: dependency.rootSymbolId,
         kind,
         context: context.context,
-        location: reader.location(site),
+        location,
         destination,
         enclosing: [
-          ...new Map(
-            [...context.enclosing, ...(dependency.enclosing ?? [])].map((owner) => [JSON.stringify(owner), owner]),
-          ).values(),
+          ...new Map([
+            ...contextEnclosing,
+            ...(dependency.enclosing ?? []).map((owner) => [keyOf(owner), owner] as const),
+          ]).values(),
         ],
         via: dependency.via,
         conditions,
@@ -213,7 +231,8 @@ export function collectInputOutput(
       };
       const key = JSON.stringify(witness);
       if (witnessKeys.has(key)) continue;
-      witness.id = `${reader.identity(site)}:output:${evidence.witnesses.length}`;
+      identity ??= reader.identity(site);
+      witness.id = `${identity}:output:${evidence.witnesses.length}`;
       evidence.witnesses.push(witness);
       witnessKeys.add(key);
       if (kind === 'returned-value' && context.context === 'returned')
@@ -231,7 +250,10 @@ export function collectInputOutput(
           );
     }
   }
-  function bind(
+  function bind(...args: Parameters<typeof bindMeasured>): ReturnType<typeof bindMeasured> {
+    return measureImportWork('bindMs', () => bindMeasured(...args));
+  }
+  function bindMeasured(
     declaration: ts.ParameterDeclaration | ts.VariableDeclaration | ts.BindingElement,
     value: Value,
     context: Context,
@@ -542,6 +564,9 @@ export function collectInputOutput(
     return join(results);
   }
   function evaluate(site: ts.Node, context: Context): Value {
+    return measureImportWork('evaluateMs', () => evaluateMeasured(site, context));
+  }
+  function evaluateMeasured(site: ts.Node, context: Context): Value {
     if (!admit(site, context)) return { ...empty(), reasons: ['output-read-bound'] };
     const next = { ...context, depth: context.depth + 1 };
     if (

@@ -27,6 +27,8 @@ export const EXCLUDED_SUFFIXES = [
   '.harness.tsx',
 ];
 
+export const STORY_FILE_PATTERN = /(?:^|\.)stories?\.[^.]+$/;
+
 /** Directories skipped entirely during the walk. */
 export const IGNORED_DIRS = new Set([
   '.changeset',
@@ -71,3 +73,20 @@ export const DENYLISTED_FILE_NAME_PATTERNS = [
   /^\.?prettierrc(\..+)?\.json$/,
   /^(readme|changelog|contributing|code_of_conduct|license|security)(\..+)?\.md$/i,
 ];
+
+const EXCLUDED_TREE_SEGMENTS = new Set(['node_modules', '.pnpm', 'dist', 'build']);
+
+export function isExcludedTreePath(path: string, root?: string | null): boolean {
+  const normalized = path.replace(/\\/g, '/');
+  const base = root?.replace(/\\/g, '/').replace(/\/+$/, '');
+  const scoped =
+    base && normalized.toLowerCase().startsWith(`${base.toLowerCase()}/`)
+      ? normalized.slice(base.length + 1)
+      : normalized;
+  const segments = scoped.split('/');
+  return segments.some(
+    (segment, index) =>
+      EXCLUDED_TREE_SEGMENTS.has(segment.toLowerCase()) ||
+      (index < segments.length - 1 && segment.startsWith('.') && segment !== '.' && segment !== '..'),
+  );
+}

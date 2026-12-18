@@ -91,6 +91,7 @@ export interface SharedSource {
     rejected: unknown[];
     callerCoverage?: SharedSourceCallerCoverage;
     referenceIndexes?: unknown[];
+    storyEvidence?: unknown[];
     composition?: { claims: unknown[]; conflicts: unknown[] };
   };
 }

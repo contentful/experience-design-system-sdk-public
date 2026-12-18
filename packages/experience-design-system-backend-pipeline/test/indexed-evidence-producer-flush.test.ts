@@ -138,3 +138,28 @@ it('keeps empty flush appendable and rejects changed original bytes after a popu
   writeSync(f.fd, Buffer.from('y'), 0, 1, contentOffset);
   expect(() => [...streamEvidenceEntries(f.fd, id, descriptor)]).toThrow('Changed evidence record');
 });
+
+it('writes each distinct entry record once whether its entries stay buffered or spill', () => {
+  const f = fixture();
+  const entries = (count: number) => Array.from({ length: count }, (_, i) => ({ key: `k${i}`, value: i }));
+  const small = f.writer.encodeEntries('object', entries(3));
+  const large = f.writer.encodeEntries('object', entries(200));
+  const size = () => {
+    f.writer.flush();
+    return fstatSync(f.fd).size;
+  };
+  const written = size();
+  expect(f.writer.encodeEntries('object', entries(3))).toEqual(small);
+  expect(f.writer.encodeEntries('object', entries(200))).toEqual(large);
+  expect(size()).toBe(written);
+  const lines = readFileSync(f.path, 'utf8').trim().split('\n');
+  expect(lines).toHaveLength(2);
+  const expected = (count: number) =>
+    `{"kind":"object","entries":${JSON.stringify(Object.fromEntries(entries(count).map((e) => [e.key, e.value])))}}`;
+  expect(lines).toEqual([expected(3), expected(200)]);
+  expect(createHash('sha256').update(lines[1]!).digest('hex')).toBe(f.location(large).id);
+  for (const count of [3, 200])
+    expect(() => f.writer.encodeEntries('object', [...entries(count), { key: 'k1', value: 0 }])).toThrow(
+      'Duplicate encoded evidence key',
+    );
+});

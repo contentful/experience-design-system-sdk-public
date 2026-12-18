@@ -1,6 +1,7 @@
 import type { EvidenceValue, EvidenceEncodedPage } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { SourceCapture, CapturedSourceFile } from '../../../../../steps/extraction/source-evidence/types.js';
 import type { SourceEvidenceHandle } from '../db.js';
+import type { SourceReferenceIndex } from '../../../../../steps/extraction/src/types/source-references.js';
 
 export const SOURCE_UNIT_BYTES = 8 * 1024 * 1024;
 export const SOURCE_PAGE_BYTES = 64 * 1024;
@@ -43,7 +44,7 @@ export interface CapturedSourceFinalization {
   observations: EvidenceValue;
   candidateDigests?: EvidenceValue;
   extractionByteBinding: SourceCapture['extractionByteBinding'];
-  expectedLogicalDigest?: string;
+  referenceIndexes?: readonly SourceReferenceIndex[];
 }
 export type CapturedSourceSectionPage = EvidenceEncodedPage;
 

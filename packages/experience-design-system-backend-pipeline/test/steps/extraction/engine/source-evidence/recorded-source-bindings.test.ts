@@ -229,7 +229,7 @@ it('retains exact native strict ranges and reference downgrades at every UTF16 b
     ],
     omissions: [{ reason: 'example', location: loc, count: 1 }],
     coverage: 'partial',
-    limits: { maxNodes: 100, maxReferences: 100, maxFiles: 100, maxDepth: 10 },
+    limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
     used: { nodes: 1, references: 0, files: 0, depth: 0 },
   };
   expect(bindSavedSourceReferences(index, bindings.bindLocation)).toEqual(
@@ -457,4 +457,16 @@ it('invalidates earlier producer bindings before replacement acquisition can mut
   } finally {
     await replacement;
   }
+});
+
+it('reads each admitted file once while binding many locations in it', async () => {
+  const context = await setup('first line\nsecond line\nthird line'),
+    bindings = open(context);
+  const reads = vi.spyOn(context.writer, 'openStagedText');
+  const nativeBind = createCapturedLocationBinder(context.native.files);
+  for (const offset of [0, 12, 24, 30]) {
+    const loc = location(context, offset);
+    expect(bindings.bindLocation(loc)).toEqual(nativeBind(loc));
+  }
+  expect(reads).toHaveBeenCalledTimes(1);
 });

@@ -69,7 +69,20 @@ export type EvidenceReadOperation =
   | { op: 'list'; pointer: string; offset?: number; limit?: number }
   | { op: 'inputs'; pointer: string; offset?: number; limit?: number }
   | { op: 'source'; pointer: string; start: number; end: number; offset?: number }
-  | { op: 'candidates'; pointer: string; name: string };
+  | { op: 'candidates'; pointer: string; name: string }
+  | { op: 'component_usages'; pointer: string; offset?: number; limit?: number }
+  | { op: 'component_stories'; pointer: string; includeStories?: boolean; offset?: number; limit?: number }
+  | { op: 'component_files'; pointer: string; offset?: number; limit?: number }
+  | { op: 'read_location'; ordinal: number }
+  | {
+      op: 'prop_evidence';
+      pointer: string;
+      name: string;
+      includeStories?: boolean;
+      offset?: number;
+      limit?: number;
+    }
+  | { op: 'find_symbol'; name: string; offset?: number; limit?: number };
 
 export type EvidenceReadRequest = EvidenceReadOperation & { id: string };
 export interface EvidenceReadBatch {

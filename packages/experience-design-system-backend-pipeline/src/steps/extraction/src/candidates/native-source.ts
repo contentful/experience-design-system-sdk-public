@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { SourceValueBindings } from '../component-facts/source-value-bindings.js';
-import { sourceLocation } from './source-location.js';
+import { nodeLineRange, sourceFileTextHash, sourceLocation } from './source-location.js';
 import { projectNativeSourceShape } from './native-source-shape.js';
 import { renderableSourceContract } from './renderable-source-contract.js';
 import { createHash } from 'node:crypto';
@@ -234,12 +234,41 @@ function sourceNullability(
   return { facts: { compilerMode, null: fact('null'), undefined: fact('undefined') }, syntaxDeclarations };
 }
 
+type NativeSourceCapture = {
+  graph: SourceTypeGraph;
+  shape: NativeSourceShape | null;
+  notes: string[];
+  requiredFieldDropped: boolean | null;
+};
+const captures = new WeakMap<object, WeakMap<object, Map<string, NativeSourceCapture>>>();
+
 export function captureNativeSource(
   type: Type,
   fallback: Node,
   required: boolean,
   keyPath: string[],
-): { graph: SourceTypeGraph; shape: NativeSourceShape | null; notes: string[]; requiredFieldDropped: boolean | null } {
+): NativeSourceCapture {
+  const byNode = captures.get(type.compilerType) ?? new WeakMap<object, Map<string, NativeSourceCapture>>();
+  captures.set(type.compilerType, byNode);
+  const byKey = byNode.get(fallback.compilerNode) ?? new Map<string, NativeSourceCapture>();
+  byNode.set(fallback.compilerNode, byKey);
+  const key = JSON.stringify([required, keyPath]);
+  const cached = byKey.get(key);
+  if (cached) return cached;
+  const captured = freeze(buildNativeSource(type, fallback, required, keyPath));
+  byKey.set(key, captured);
+  return captured;
+}
+
+function freeze<T>(value: T): T {
+  if (value && typeof value === 'object') {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPath: string[]): NativeSourceCapture {
   const graph: SourceTypeGraph = {
     schemaVersion: 1,
     used: { propertyEnumerations: 0, enumeratedProperties: 0, wrappedProperties: 0 },
@@ -258,25 +287,16 @@ export function captureNativeSource(
   const active = new Set<string>();
   const typeIds = new Map<object, string>();
   const declarationIds = new Map<object, string>();
-  const sourceFiles = new Map<object, Pick<SourceFactLocation, 'canonicalPath' | 'textHash'>>();
   const locations = new Map<object, SourceFactLocation>();
   const location = (node: Node): SourceFactLocation => {
     let observed = locations.get(node.compilerNode);
     if (!observed) {
       const source = node.getSourceFile();
-      let file = sourceFiles.get(source.compilerNode);
-      if (!file) {
-        file = {
-          canonicalPath: source.getFilePath(),
-          textHash: createHash('sha256').update(source.getFullText()).digest('hex'),
-        };
-        sourceFiles.set(source.compilerNode, file);
-      }
       observed = {
         fileId: null,
-        ...file,
-        startLine: node.getStartLineNumber(),
-        endLine: node.getEndLineNumber(),
+        canonicalPath: source.getFilePath(),
+        textHash: sourceFileTextHash(source),
+        ...nodeLineRange(node),
         startOffset: node.getStart(),
         endOffset: node.getEnd(),
         binding: 'unverified',

@@ -192,3 +192,15 @@ describe('collectFiles — includeContent flag', () => {
     expect(btn?.content).toBe('export const x = 1;');
   });
 });
+
+describe('collectFiles — excluded trees in non-standard casing', () => {
+  it('skips dist, build and node_modules regardless of case', () => {
+    write('src/Kept.ts');
+    write('Dist/A.ts');
+    write('BUILD/B.ts');
+    write('Node_Modules/pkg/C.ts');
+    write('.storybook/D.ts');
+    write('src/.generated/E.ts');
+    expect(basenames(collectFiles(tmpDir))).toEqual(['Kept.ts']);
+  });
+});

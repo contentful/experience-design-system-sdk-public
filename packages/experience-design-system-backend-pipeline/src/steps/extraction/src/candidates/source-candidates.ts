@@ -3,6 +3,7 @@ import { captureNativeSource, decodeSourceDefault } from './native-source.js';
 import { sourceLocation } from './source-location.js';
 import { resolve } from 'node:path';
 import type { Node, Type } from 'ts-morph';
+import { currentImportWorkTiming } from '../../../../profiling/work-timing.js';
 import type { RawComponentDefinition, RawPropDefinition, RawSlotDefinition } from '../types/component.js';
 import type {
   CompilerPropFact,
@@ -189,39 +190,57 @@ export function observeTypeProps(
     sourceDefaults?: ReadonlyMap<string, string>;
     sourceDefaultNodes?: ReadonlyMap<string, Node>;
     virtualSource?: { path: string; originalPath: string; sourceHash: string; lineOffset: number };
+    isExcludedName?: (name: string) => boolean;
   } = {},
 ): SourceCandidateObservation[] {
+  const timing = currentImportWorkTiming();
+  const measure = <T>(metric: Parameters<NonNullable<typeof timing>['measure']>[0], action: () => T): T =>
+    timing ? timing.measure(metric, action) : action();
   return props.map((prop) => {
+    timing?.count('propCount');
     const property = type.getProperty(prop.name);
     const declarations = property?.getDeclarations() ?? [];
-    const locations = declarations.map((declaration) => {
-      const location = sourceLocation(declaration);
-      if (
-        !options.virtualSource ||
-        resolve(declaration.getSourceFile().getFilePath()) !== resolve(options.virtualSource.path)
-      ) {
-        return location;
-      }
-      return {
-        ...location,
-        canonicalPath: resolve(options.virtualSource.originalPath),
-        textHash: options.virtualSource.sourceHash,
-        startLine: location.startLine === null ? null : location.startLine + options.virtualSource.lineOffset,
-        endLine: location.endLine === null ? null : location.endLine + options.virtualSource.lineOffset,
-      };
-    });
+    const locations = measure('sourceLocationMs', () =>
+      declarations.map((declaration) => {
+        const location = sourceLocation(declaration);
+        if (
+          !options.virtualSource ||
+          resolve(declaration.getSourceFile().getFilePath()) !== resolve(options.virtualSource.path)
+        ) {
+          return location;
+        }
+        return {
+          ...location,
+          canonicalPath: resolve(options.virtualSource.originalPath),
+          textHash: options.virtualSource.sourceHash,
+          startLine: location.startLine === null ? null : location.startLine + options.virtualSource.lineOffset,
+          endLine: location.endLine === null ? null : location.endLine + options.virtualSource.lineOffset,
+        };
+      }),
+    );
+    timing?.count('locationCount', locations.length);
     const origins = new Set(declarations.map((declaration) => declarationOrigin(declaration, componentSourcePath)));
     const origin = origins.size > 1 ? 'mixed' : ([...origins][0] ?? 'unknown');
-    const typeTexts = declarations.map(declarationTypeText).filter((text): text is string => Boolean(text));
+    const typeTexts = measure('sourceTypeTextMs', () =>
+      declarations.map(declarationTypeText).filter((text): text is string => Boolean(text)),
+    );
     const sourceTypeText = typeTexts[0] ?? prop.type;
     const declaredRequired = property ? !property.isOptional() : prop.required;
     const sourceDefault = options.sourceDefaults?.get(prop.name) ?? prop.defaultValue ?? null;
     const fallback =
       declarations[0] ?? type.getSymbol()?.getDeclarations()[0] ?? type.getAliasSymbol()?.getDeclarations()[0];
+    const excluded = options.isExcludedName?.(prop.name) ?? false;
     const resolved =
-      property && fallback
-        ? captureNativeSource(property.getTypeAtLocation(fallback), fallback, declaredRequired, [prop.name])
+      property && fallback && !excluded
+        ? measure('sourceGraphMs', () =>
+            captureNativeSource(property.getTypeAtLocation(fallback), fallback, declaredRequired, [prop.name]),
+          )
         : null;
+    timing?.count('graphNodes', resolved?.graph.nodes.length ?? 0);
+    const domain =
+      property && fallback && !excluded
+        ? measure('sourceDomainMs', () => describeCompilerDomain(property.getTypeAtLocation(fallback), sourceTypeText))
+        : describeSourceDomain(sourceTypeText);
     const fact: CompilerPropFact = {
       origin,
       resolvedKind: resolvedKind(sourceTypeText),
@@ -239,10 +258,7 @@ export function observeTypeProps(
             : null,
       declarations: locations,
       sourceTypeText,
-      domain:
-        property && fallback
-          ? describeCompilerDomain(property.getTypeAtLocation(fallback), sourceTypeText)
-          : describeSourceDomain(sourceTypeText),
+      domain,
       declaredRequired,
       sourceDefault:
         sourceDefault !== null
@@ -256,7 +272,7 @@ export function observeTypeProps(
           : null,
       advisoryShape: resolved?.shape ?? null,
       ...(resolved ? { sourceGraph: resolved.graph } : {}),
-      shapeNotes: resolved?.notes ?? ['source-type-location-unavailable'],
+      shapeNotes: resolved?.notes ?? [excluded ? 'excluded-prop' : 'source-type-location-unavailable'],
       requiredFieldDropped: resolved?.requiredFieldDropped ?? null,
     };
     return {
