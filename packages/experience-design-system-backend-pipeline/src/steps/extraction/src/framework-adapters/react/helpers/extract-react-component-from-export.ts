@@ -37,6 +37,7 @@ export type RawComponentDefinitionInternal = RawComponentDefinition & {
   _propsTypeName?: string;
   _propForwardingEdges?: PropForwardingEdge[];
   _funcNode?: FunctionLike;
+  _storyOwners?: import('typescript').Node[];
 };
 
 export function extractReactComponentFromExport(
@@ -86,6 +87,7 @@ export function extractReactComponentFromExport(
     { maxIterations: observationOptions?.closureMaxIterations, signal: observationOptions?.signal },
   );
   const evidence = componentFacts ? { componentFacts } : {};
+  const storyOwners = [funcNode.compilerNode, ...declarations.map((declaration) => declaration.compilerNode)];
   if (params.length === 0) {
     return {
       ...base,
@@ -94,6 +96,7 @@ export function extractReactComponentFromExport(
       slots: [],
       sourceCandidates: [],
       factSchemaVersion: SOURCE_FACT_SCHEMA_VERSION,
+      _storyOwners: storyOwners,
     };
   }
 
@@ -204,6 +207,7 @@ export function extractReactComponentFromExport(
     factSchemaVersion: SOURCE_FACT_SCHEMA_VERSION,
     _componentIdentity: getComponentIdentity(funcNode),
     _funcNode: funcNode,
+    _storyOwners: storyOwners,
     ...(propsTypeNameCapture ? { _propsTypeName: propsTypeNameCapture } : {}),
     ...(propDataflow.componentEdges.length > 0 ? { _propForwardingEdges: propDataflow.componentEdges } : {}),
   };

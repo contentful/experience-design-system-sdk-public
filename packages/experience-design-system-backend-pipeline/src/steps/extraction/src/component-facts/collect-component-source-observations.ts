@@ -1,4 +1,5 @@
 import { profileImportSync } from '../../../../profiling/import-profile.js';
+import { profileImportWork } from '../../../../profiling/work-timing.js';
 import type { Node as MorphNode } from 'ts-morph';
 import ts from 'typescript';
 import { collectFieldSemantics } from './collect-field-semantics.js';
@@ -454,7 +455,7 @@ export function collectComponentSourceObservations(
       return undefined;
     });
   }
-  profileImportSync('compiler.observations.body', () => visit(node, initialContext, 0));
+  profileImportWork('compiler.observations.body', () => visit(node, initialContext, 0));
   const owner = ts.isVariableDeclaration(node.parent) ? node.parent : node;
   const owners = [owner, ...(options.componentBindings ?? []).map((binding) => binding.compilerNode)];
   const ownerSymbols = new Set(
@@ -484,7 +485,7 @@ export function collectComponentSourceObservations(
     });
     return found;
   }
-  profileImportSync('compiler.observations.sidecars-and-references', () => {
+  profileImportWork('compiler.observations.sidecars-and-references', () => {
     for (const statement of node.getSourceFile().statements) {
       if (collection.used.maxNodes >= limits.maxNodes) {
         reader.omit('maxNodes-limit', statement);
@@ -502,23 +503,27 @@ export function collectComponentSourceObservations(
       visit(item.node, item.context, item.depth);
     }
   });
-  collection.observations = collection.observations.map((observation) => ({
-    ...observation,
-    ...(observation.inputPath !== undefined ? { inputPath: paths.qualify(observation.inputPath) } : {}),
-    ...(observation.operands
-      ? {
-          operands: observation.operands.map((operand) => ({
-            ...operand,
-            inputPath: paths.qualify(operand.inputPath),
-          })),
-        }
-      : {}),
-  }));
-  collection.observations.sort(
-    (a, b) =>
-      compareCodeUnits(a.location.canonicalPath ?? '', b.location.canonicalPath ?? '') ||
-      (a.location.startOffset ?? 0) - (b.location.startOffset ?? 0) ||
-      compareCodeUnits(a.kind, b.kind),
+  collection.observations = profileImportSync('compiler.observations.qualify-and-sort', () =>
+    collection.observations.map((observation) => ({
+      ...observation,
+      ...(observation.inputPath !== undefined ? { inputPath: paths.qualify(observation.inputPath) } : {}),
+      ...(observation.operands
+        ? {
+            operands: observation.operands.map((operand) => ({
+              ...operand,
+              inputPath: paths.qualify(operand.inputPath),
+            })),
+          }
+        : {}),
+    })),
+  );
+  profileImportSync('compiler.observations.qualify-and-sort', () =>
+    collection.observations.sort(
+      (a, b) =>
+        compareCodeUnits(a.location.canonicalPath ?? '', b.location.canonicalPath ?? '') ||
+        (a.location.startOffset ?? 0) - (b.location.startOffset ?? 0) ||
+        compareCodeUnits(a.kind, b.kind),
+    ),
   );
   collection.omissions.sort(
     (a, b) =>
@@ -526,13 +531,13 @@ export function collectComponentSourceObservations(
       (a.location?.startOffset ?? 0) - (b.location?.startOffset ?? 0) ||
       compareCodeUnits(a.reason, b.reason),
   );
-  collection.fieldSemantics = profileImportSync('compiler.observations.field-semantics', () =>
+  collection.fieldSemantics = profileImportWork('compiler.observations.field-semantics', () =>
     collectFieldSemantics(node, reader, options.signal),
   );
-  collection.inputOutput = profileImportSync('compiler.observations.input-output', () =>
+  collection.inputOutput = profileImportWork('compiler.observations.input-output', () =>
     collectInputOutput(node, reader, options.signal),
   );
-  collection.referenceIndex = profileImportSync('compiler.observations.references', () =>
+  collection.referenceIndex = profileImportWork('compiler.observations.references', () =>
     collectSourceReferences(
       node,
       reader,

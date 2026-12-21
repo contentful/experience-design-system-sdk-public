@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -21,12 +20,8 @@ import {
   openCapturedSource,
 } from '../src/session/repositories/source-evidence-store/index.js';
 import { ExactSourceCodec } from '../src/session/repositories/source-evidence-store/exact-codec.js';
-import { SourceCatalog } from '../src/session/repositories/source-evidence-store/catalog.js';
-import {
-  SOURCE_CATALOG_FILE,
-  SOURCE_VALIDATION_REVISION,
-  catalogIdentity,
-} from '../src/session/repositories/source-evidence-store/validation-receipt.js';
+import { migrateSourceLookup, SourceLookup } from '../src/session/repositories/source-evidence-store/source-lookup.js';
+import { SOURCE_VALIDATION_REVISION } from '../src/session/repositories/source-evidence-store/validation-receipt.js';
 import { StagedTextDigest } from '../src/session/repositories/source-evidence-store/staged-text.js';
 import { warmSourceValidation } from '../../source-analysis/warm-source-validation.js';
 import { createCapturedLocationBinder } from '../src/session/repositories/captured-file-lookup.js';
@@ -125,7 +120,6 @@ function publish(
     observations: writer.encode(observations),
     ...(candidates !== null ? { candidateDigests: writer.encode(candidates) } : {}),
     extractionByteBinding: source.extractionByteBinding,
-    expectedLogicalDigest: hash(JSON.stringify(logical)),
   });
   writer.publish(descriptor, (handle) =>
     updateStep(
@@ -147,81 +141,128 @@ function publish(
 }
 
 describe('captured source record authority', () => {
-  it('warms an older saved capture once before later read-only opens', () => {
-    const fixture = publish(capture([file('one')]));
+  it('migrates a legacy store once, removes its catalog and keeps reader results', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b'), file('three', 'owner-a', 'excerpts')]));
+    const snapshot = (authority: typeof fixture.authority) => {
+      const files = authority.pageFiles(0, 100).entries;
+      return JSON.stringify([
+        authority.inputInventoryProof(),
+        files,
+        files.map((entry) => authority.fullFileBounds(entry)),
+        authority.selectedFiles(['owner-b']).entries,
+        authority.ownerFile('owner-a'),
+        authority.describeRecord(fixture.descriptor.handle.rootRecordId),
+      ]);
+    };
+    const expected = snapshot(fixture.authority);
     fixture.authority.close();
+    const index = join(fixture.writer.directory, 'record-index.sqlite');
+    chmodSync(index, 0o600);
+    const legacy = new DatabaseSync(index);
+    legacy.exec(`DROP TABLE input_inventory_proof; DROP TABLE input_file_bounds; DROP TABLE files; DROP TABLE owners;
+      DROP TABLE owner_refs; DROP TABLE edges; DROP TABLE contexts; DROP TABLE configs; DROP TABLE evidence;
+      DROP TABLE unreachable_records; PRAGMA user_version=1;`);
+    legacy.close();
+    chmodSync(index, 0o400);
+    writeFileSync(join(fixture.writer.directory, 'validated-catalog-v2.sqlite'), '', { mode: 0o400 });
+    mkdirSync(join(fixture.writer.directory, '.catalog-interrupted'));
     fixture.db
       .prepare(
         `INSERT INTO session_source_validation_receipts
-      SELECT store_id,1,session_id,step_id,descriptor_json,physical_identity,catalog_identity
+      SELECT store_id,2,session_id,step_id,descriptor_json,physical_identity,'legacy-catalog'
       FROM session_source_validation_receipts WHERE revision=?`,
       )
       .run(SOURCE_VALIDATION_REVISION);
     fixture.db
       .prepare('DELETE FROM session_source_validation_receipts WHERE revision=?')
       .run(SOURCE_VALIDATION_REVISION);
-    renameSync(
-      join(fixture.writer.directory, SOURCE_CATALOG_FILE),
-      join(fixture.writer.directory, 'validated-catalog-v1.sqlite'),
-    );
     const textHashes = vi.spyOn(StagedTextDigest.prototype, 'update');
-    const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
     try {
-      const input = { dbPath: join(fixture.directory, 'pipeline.sqlite'), sessionId: fixture.sessionId };
-      warmSourceValidation(input);
+      warmSourceValidation({ dbPath: join(fixture.directory, 'pipeline.sqlite'), sessionId: fixture.sessionId });
       const once = textHashes.mock.calls.length;
       expect(once).toBeGreaterThan(0);
-      warmSourceValidation(input);
-      const readonly = new DatabaseSync(input.dbPath, { readOnly: true });
-      try {
-        const opened = openCapturedSource(readonly, fixture.sessionId);
-        expect(opened.readiness).toBe('ready');
-        if (opened.readiness === 'ready') {
-          expect(opened.authority.inputInventoryProof()).toMatchObject({ status: 'ready', fullFiles: 1 });
-          opened.authority.close();
-        }
-      } finally {
-        readonly.close();
-      }
-      expect(textHashes).toHaveBeenCalledTimes(once);
+      textHashes.mockClear();
+      warmSourceValidation({ dbPath: join(fixture.directory, 'pipeline.sqlite'), sessionId: fixture.sessionId });
+      const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
+      const shared = openCapturedSource(readonly, fixture.sessionId);
+      if (shared.readiness !== 'ready') throw new Error(shared.reason);
+      expect(snapshot(shared.authority)).toBe(expected);
+      shared.authority.close();
+      readonly.close();
+      const first = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+      if (first.readiness !== 'ready') throw new Error(first.reason);
+      expect(snapshot(first.authority)).toBe(expected);
+      first.authority.close();
+      expect(textHashes).not.toHaveBeenCalled();
+      expect(readdirSync(fixture.writer.directory).sort()).toEqual([
+        'manifest.json',
+        'record-index.sqlite',
+        'records.jsonl',
+      ]);
+      const second = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+      if (second.readiness !== 'ready') throw new Error(second.reason);
+      expect(snapshot(second.authority)).toBe(expected);
+      migrateSourceLookup(fixture.writer.directory, {
+        codec: second.authority.codec,
+        root: { ref: fixture.descriptor.handle.rootRecordId },
+        capture: second.authority.capture,
+        observations: second.authority.observations,
+      });
+      expect(() => second.authority.assertComplete()).not.toThrow();
+      second.authority.close();
+      expect(textHashes).not.toHaveBeenCalled();
       expect(
         fixture.db
           .prepare('SELECT revision FROM session_source_validation_receipts ORDER BY revision')
           .all()
           .map((row) => row.revision),
-      ).toEqual([1, SOURCE_VALIDATION_REVISION]);
-      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(1);
-      expect(digest.mock.calls.filter(([, omit]) => omit === 'digest')).toHaveLength(1);
+      ).toEqual([2, SOURCE_VALIDATION_REVISION]);
     } finally {
-      digest.mockRestore();
       textHashes.mockRestore();
     }
   });
-  it('shares immutable catalogs through read-only databases while isolating reader selections', () => {
+  it('rejects a legacy store whose records changed instead of migrating it', () => {
+    const fixture = publish(capture([file('one')]));
+    fixture.authority.close();
+    const index = join(fixture.writer.directory, 'record-index.sqlite');
+    chmodSync(index, 0o600);
+    const legacy = new DatabaseSync(index);
+    legacy.exec('DROP TABLE files; PRAGMA user_version=1;');
+    legacy.close();
+    chmodSync(index, 0o400);
+    const records = join(fixture.writer.directory, 'records.jsonl');
+    chmodSync(records, 0o600);
+    const bytes = readFileSync(records);
+    bytes[bytes.indexOf(Buffer.from('second'))] = 'S'.charCodeAt(0);
+    writeFileSync(records, bytes);
+    expect(openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle).readiness).toBe('unavailable');
+    const check = new DatabaseSync(index, { readOnly: true });
+    expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(1);
+    check.close();
+  });
+  it('shares the sealed lookup through read-only databases while isolating reader selections', () => {
     const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
     const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
     const other = openCapturedSource(readonly, fixture.sessionId, fixture.descriptor.handle);
     try {
       expect(other.readiness).toBe('ready');
       if (other.readiness !== 'ready') return;
-      const identity = catalogIdentity(fixture.writer.directory);
       expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
       expect(other.authority.selectedFiles(['owner-b']).entries.map((entry) => entry.fileId)).toEqual(['two']);
       expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
-      expect(catalogIdentity(fixture.writer.directory)).toBe(identity);
     } finally {
       if (other.readiness === 'ready') other.authority.close();
       readonly.close();
       fixture.authority.close();
     }
   });
-  it('rejects catalog mutation and makes persisted validation receipts immutable', () => {
+  it('rejects lookup mutation, rebuilds it on reopen and makes persisted validation receipts immutable', () => {
     const fixture = publish(capture([file('one')]));
     try {
       expect(() =>
         fixture.db.prepare('UPDATE session_source_validation_receipts SET physical_identity=?').run('fake'),
       ).toThrow('immutable');
-      const path = join(fixture.writer.directory, SOURCE_CATALOG_FILE);
+      const path = join(fixture.writer.directory, 'record-index.sqlite');
       chmodSync(path, 0o600);
       const mutable = new DatabaseSync(path);
       try {
@@ -229,13 +270,16 @@ describe('captured source record authority', () => {
       } finally {
         mutable.close();
       }
-      expect(() => fixture.authority.assertComplete()).toThrow('verified source catalog');
-      expect(openCapturedSource(fixture.db, fixture.sessionId).readiness).toBe('unavailable');
+      expect(() => fixture.authority.assertComplete()).toThrow('physical identity');
+      const reopened = openCapturedSource(fixture.db, fixture.sessionId);
+      if (reopened.readiness !== 'ready') throw new Error(reopened.reason);
+      expect(reopened.authority.pageFiles().entries.map((entry) => entry.fileId)).toEqual(['one']);
+      reopened.authority.close();
     } finally {
       fixture.authority.close();
     }
   });
-  it('deletes store and temporary catalog directories of deleted sessions before the next capture', () => {
+  it('deletes store directories of deleted sessions before the next capture', () => {
     const removed = publish(capture([file('one')]));
     removed.authority.close();
     mkdirSync(join(removed.writer.directory, '.catalog-interrupted'));
@@ -310,7 +354,7 @@ describe('captured source record authority', () => {
     }
   });
 
-  it('builds catalogs inside the store directory instead of the system temporary directory', () => {
+  it('reopens without a receipt without using the system temporary directory', () => {
     vi.stubEnv('TMPDIR', join(root, 'missing-temporary-directory'));
     try {
       const fixture = publish(capture([file('one')]));
@@ -321,7 +365,11 @@ describe('captured source record authority', () => {
       });
       expect(reopened.readiness).toBe('ready');
       if (reopened.readiness === 'ready') reopened.authority.close();
-      expect(readdirSync(fixture.writer.directory).filter((name) => name.startsWith('.catalog-'))).toEqual([]);
+      expect(readdirSync(fixture.writer.directory).sort()).toEqual([
+        'manifest.json',
+        'record-index.sqlite',
+        'records.jsonl',
+      ]);
       expect(fixture.db.prepare('SELECT count(*) AS n FROM session_source_validation_receipts').get()!.n).toBe(1);
     } finally {
       vi.unstubAllEnvs();
@@ -362,7 +410,146 @@ describe('captured source record authority', () => {
       digest.mockRestore();
     }
   });
-  it('verifies and catalogs once at sealing, then reuses the proof through three later opens', () => {
+  it('marks orphaned records and records reachable only through them as unreachable', () => {
+    const context = setup();
+    const writer = beginCapturedSource(context.db, context);
+    const source = capture([file('one')]);
+    const shared = writer.encode({ shared: 'kept' });
+    const only = writer.encode({ only: 'orphan' });
+    const orphan = writer.object([
+      { key: 'shared', value: shared },
+      { key: 'only', value: only },
+    ]);
+    const observations = writer.object([
+      { key: 'accepted', value: writer.array([]) },
+      { key: 'rejected', value: writer.array([]) },
+      { key: 'kept', value: shared },
+    ]);
+    const descriptor = finalizeCapturedSource(writer, {
+      capture: writer.encode(source),
+      observations,
+      extractionByteBinding: source.extractionByteBinding,
+    });
+    const index = join(writer.directory, 'record-index.sqlite');
+    const unreachable = () => {
+      const db = new DatabaseSync(index, { readOnly: true });
+      try {
+        return db
+          .prepare('SELECT id FROM unreachable_records ORDER BY id')
+          .all()
+          .map((row) => row.id);
+      } finally {
+        db.close();
+      }
+    };
+    const sealed = unreachable();
+    expect(sealed).toEqual([orphan, only].map((value) => (value as { ref: string }).ref).sort());
+    const codec = new ExactSourceCodec(writer.directory);
+    const rootValue = { ref: descriptor.handle.rootRecordId };
+    const parts = {
+      codec,
+      root: rootValue,
+      capture: codec.field(rootValue, 'capture')!,
+      observations: codec.field(rootValue, 'observations')!,
+    };
+    chmodSync(index, 0o600);
+    const stale = new DatabaseSync(index);
+    stale.exec('PRAGMA user_version=1');
+    stale.close();
+    chmodSync(index, 0o400);
+    migrateSourceLookup(writer.directory, parts);
+    codec.close();
+    expect(unreachable()).toEqual(sealed);
+  });
+  it('skips children missing from the reference counts when releasing orphans', () => {
+    const context = setup();
+    const writer = beginCapturedSource(context.db, context);
+    const source = capture([file('one')]);
+    const only = writer.encode({ only: 'orphan' });
+    const orphan = writer.object([{ key: 'only', value: only }]);
+    const descriptor = finalizeCapturedSource(writer, {
+      capture: writer.encode(source),
+      observations: writer.object([
+        { key: 'accepted', value: writer.array([]) },
+        { key: 'rejected', value: writer.array([]) },
+      ]),
+      extractionByteBinding: source.extractionByteBinding,
+    });
+    const index = join(writer.directory, 'record-index.sqlite');
+    const codec = new ExactSourceCodec(writer.directory);
+    const rootValue = { ref: descriptor.handle.rootRecordId };
+    const references = new Map<string, number>();
+    chmodSync(index, 0o600);
+    const stale = new DatabaseSync(index);
+    stale.exec('PRAGMA user_version=1');
+    stale.close();
+    chmodSync(index, 0o400);
+    migrateSourceLookup(writer.directory, {
+      codec,
+      root: rootValue,
+      capture: codec.field(rootValue, 'capture')!,
+      observations: codec.field(rootValue, 'observations')!,
+      reachability: { orphans: [(orphan as { ref: string }).ref], references },
+    });
+    codec.close();
+    expect([...references.values()].some(Number.isNaN)).toBe(false);
+    expect(references.has((only as { ref: string }).ref)).toBe(false);
+  });
+  it('upgrades a store sealed with the expanded envelope digest to the capture hash once', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    fixture.authority.close();
+    const { handle } = fixture.descriptor;
+    const codec = new ExactSourceCodec(fixture.writer.directory);
+    const legacy = codec.digest({ ref: handle.rootRecordId });
+    codec.close();
+    expect(legacy).not.toBe(handle.rootRecordId);
+    const before = JSON.stringify(fixture.descriptor);
+    const old = JSON.stringify({ ...fixture.descriptor, handle: { ...handle, digest: legacy } });
+    const triggers = fixture.db
+      .prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE '%immutable'")
+      .all();
+    for (const { name } of triggers) fixture.db.exec(`DROP TRIGGER ${String(name)}`);
+    fixture.db.prepare('UPDATE session_source_envelopes SET digest=?,payload_json=?').run(legacy, old);
+    fixture.db.prepare('UPDATE session_captured_source_roots SET descriptor_json=?').run(old);
+    fixture.db.prepare('UPDATE session_source_validation_receipts SET descriptor_json=?').run(old);
+    fixture.db
+      .prepare(`UPDATE steps SET outputs=json_set(outputs,'$.sourceEnvelopeDigest',?) WHERE id=?`)
+      .run(legacy, fixture.extractionStepId);
+    for (const { sql } of triggers) fixture.db.exec(String(sql));
+    const rows = () => ({
+      envelope: fixture.db.prepare('SELECT digest,payload_json FROM session_source_envelopes').get(),
+      root: fixture.db.prepare('SELECT descriptor_json,current FROM session_captured_source_roots').get(),
+      receipts: fixture.db.prepare('SELECT descriptor_json FROM session_source_validation_receipts').all(),
+      outputs: fixture.db
+        .prepare(`SELECT json_extract(outputs,'$.sourceEnvelopeDigest') AS digest FROM steps WHERE id=?`)
+        .get(fixture.extractionStepId),
+    });
+    const opened = openCapturedSource(fixture.db, fixture.sessionId, { ...handle, digest: legacy });
+    expect(opened.readiness).toBe('ready');
+    if (opened.readiness === 'ready') {
+      expect(opened.authority.handle.digest).toBe(handle.rootRecordId);
+      expect(opened.authority.readOwner('owner-b').entries.map((entry) => entry.fileId)).toEqual(['two']);
+      opened.authority.close();
+    }
+    const upgraded = rows();
+    expect(upgraded).toEqual({
+      envelope: { digest: handle.rootRecordId, payload_json: before },
+      root: { descriptor_json: before, current: 1 },
+      receipts: [{ descriptor_json: before }],
+      outputs: { digest: handle.rootRecordId },
+    });
+    const changes = () => fixture.db.prepare('SELECT total_changes() AS n').get()!.n;
+    const counted = changes();
+    const again = openCapturedSource(fixture.db, fixture.sessionId, handle);
+    expect(again.readiness).toBe('ready');
+    if (again.readiness === 'ready') again.authority.close();
+    expect(changes()).toBe(counted);
+    expect(rows()).toEqual(upgraded);
+    expect(() => fixture.db.prepare('UPDATE session_captured_source_roots SET descriptor_json=?').run(old)).toThrow(
+      /immutable/,
+    );
+  });
+  it('verifies and indexes once at sealing, then reuses the proof through three later opens', () => {
     const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
     let current: ReturnType<typeof publish> | undefined;
     try {
@@ -374,7 +561,7 @@ describe('captured source record authority', () => {
         expect(reopened.authority.readOwner('owner-b').entries.map((entry) => entry.fileId)).toEqual(['two']);
         reopened.authority.close();
       }
-      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(1);
+      expect(digest.mock.calls.filter(([, omit]) => omit === undefined)).toHaveLength(0);
       expect(digest.mock.calls.filter(([, omit]) => omit === 'digest')).toHaveLength(1);
     } finally {
       current?.authority.close();
@@ -451,9 +638,9 @@ describe('captured source record authority', () => {
   it('fences unrequested data mutation during a page and rejects index/manifest metadata changes on reopen', () => {
     const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
     const records = join(fixture.writer.directory, 'records.jsonl');
-    const original = SourceCatalog.prototype.file;
+    const original = SourceLookup.prototype.file;
     let mutated = false;
-    const guard = vi.spyOn(SourceCatalog.prototype, 'file').mockImplementation(function (this: SourceCatalog, row) {
+    const guard = vi.spyOn(SourceLookup.prototype, 'file').mockImplementation(function (this: SourceLookup, row) {
       const saved = original.call(this, row);
       if (!mutated) {
         mutated = true;
@@ -658,7 +845,7 @@ describe('captured source record authority', () => {
       summaries: [],
       omissions: [],
       coverage: 'partial',
-      limits: { maxNodes: 100, maxReferences: 100, maxFiles: 100, maxDepth: 10 },
+      limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
       used: { nodes: 1, references: 1, files: 0, depth: 0 },
     };
     const fixture = publish(capture([first, second]), { accepted: [], rejected: [], referenceIndexes: [index] });
@@ -668,6 +855,63 @@ describe('captured source record authority', () => {
       expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(1);
     } finally {
       fixture.authority.close();
+    }
+  });
+  it('finalizes reference lookups larger than the record index page cache', () => {
+    const owner = file('one');
+    const location = {
+      fileId: owner.fileId,
+      canonicalPath: owner.canonicalPath,
+      textHash: owner.textHash,
+      startLine: 1,
+      endLine: 1,
+      startOffset: 0,
+      endOffset: 1,
+      binding: 'verified' as const,
+      padding: 'x'.repeat(300),
+    };
+    const identity = `${location.canonicalPath}:${location.textHash}:0:1`;
+    const references = Array.from({ length: 20000 }, (_, ordinal) => ({
+      id: `${identity}:value-${ordinal}`,
+      kind: 'value',
+      location,
+      expression: 'example',
+      owner: null,
+      ancestors: [],
+      conditions: [],
+      targets: [],
+      inputs: [],
+      history: [],
+      arguments: [],
+      reasons: ['unresolved'],
+    }));
+    const index = {
+      schemaVersion: 1,
+      semantics: 'lexical-reference-observations',
+      componentDeclarationId: identity,
+      declaration: location,
+      files: [],
+      references,
+      summaries: [],
+      omissions: [],
+      coverage: 'partial',
+      limits: { maxNodes: 100, maxReferences: 100000, maxDepth: 10 },
+      used: { nodes: 1, references: references.length, files: 0, depth: 0 },
+    };
+    const source = capture([owner]),
+      context = setup(),
+      writer = beginCapturedSource(context.db, context);
+    try {
+      expect(
+        finalizeCapturedSource(writer, {
+          capture: writer.encode(source),
+          observations: writer.encode({ accepted: [], rejected: [] }),
+          referenceIndexes: [index] as never,
+          extractionByteBinding: source.extractionByteBinding,
+        }).handle.readiness,
+      ).toBe('ready');
+    } finally {
+      writer.abort();
     }
   });
   it('retains original provisional ordinals across second-pass replacements', () => {

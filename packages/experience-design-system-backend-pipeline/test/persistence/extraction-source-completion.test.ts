@@ -101,7 +101,7 @@ function digest(component: RawComponentDefinition): string {
     .digest('hex');
 }
 
-function original(input: Input, finalIdentity: SourceClosureCaptureBinding | null = null) {
+function original(input: Input) {
   const unavailable = new Map<number, RawComponentDefinition['componentFacts']>();
   const normalized = input.components.map((component, index) => {
     const read = readComponentFacts(component.componentFacts);
@@ -111,7 +111,7 @@ function original(input: Input, finalIdentity: SourceClosureCaptureBinding | nul
     const { componentFacts: _facts, ...rest } = component;
     return rest;
   });
-  const bound = bindSourceCandidatesToCapture(normalized, input.capture.files, finalIdentity);
+  const bound = bindSourceCandidatesToCapture(normalized, input.capture.files);
   const referenceIndexes = input.components.flatMap((component) => {
     const index = component.componentFacts?.sourceObservations?.referenceIndex;
     return index ? [bindSavedSourceReferences(index, input.capture.files)] : [];
@@ -163,6 +163,7 @@ function producer(files: SourceCapture['files']) {
           calls++;
           return location(value);
         },
+        withinCurrent: <T>(work: () => T) => work(),
       },
     },
     seal() {
@@ -197,10 +198,6 @@ describe('detached extraction source completion', () => {
     expect(completion.prepareExtractionSourceCompletion).toBeTypeOf('function');
   });
 
-  it('provides final identity stamping independently of source lookup', () => {
-    expect(completion.bindPreparedExtractionRows).toBeTypeOf('function');
-  });
-
   it('matches native first mapping, ordered candidate hashes, observations and compiler diagnostics', () => {
     const before = JSON.stringify(native);
     const prepared = completion.prepareExtractionSourceCompletion(native, { kind: 'capture', capture: native.capture });
@@ -219,20 +216,10 @@ describe('detached extraction source completion', () => {
     const before = JSON.stringify(prepared);
     const calls = capability.calls();
     capability.seal();
-    const finalRows = completion.bindPreparedExtractionRows(prepared, identity);
     expect(capability.calls()).toBe(calls);
-    expect(JSON.stringify(finalRows)).toBe(JSON.stringify(original(native, identity).components));
+    expect(JSON.stringify(prepared.components)).toBe(JSON.stringify(original(native).components));
     expect(JSON.stringify(prepared)).toBe(before);
-    expect(finalRows[0]!.componentFacts!.sourceClosure!.captureBinding).toEqual(identity);
     expect(() => completion.prepareExtractionSourceCompletion(native, capability.source)).toThrow('Producer is sealed');
-  });
-
-  it('stamps only the six identity fields in native order even when caller identity keys arrive reversed', () => {
-    const prepared = completion.prepareExtractionSourceCompletion(native, { kind: 'capture', capture: native.capture });
-    const reversed = Object.fromEntries(Object.entries(identity).reverse()) as unknown as SourceClosureCaptureBinding;
-    expect(JSON.stringify(completion.bindPreparedExtractionRows(prepared, reversed))).toBe(
-      JSON.stringify(original(native, identity).components),
-    );
   });
 
   it('retains unavailable and absent sidecars by index alongside duplicate component identities', () => {
@@ -245,12 +232,12 @@ describe('detached extraction source completion', () => {
     const { componentFacts: _facts, ...absent } = valid;
     const input = { ...native, components: [valid, unsupported, absent, corrupt, valid] };
     const prepared = completion.prepareExtractionSourceCompletion(input, { kind: 'capture', capture: native.capture });
-    const rows = completion.bindPreparedExtractionRows(prepared, identity);
-    expect(prepared.components[1]!.componentFacts).toBe(unsupported.componentFacts);
+    const rows = prepared.components;
+    expect(rows[1]!.componentFacts).toBe(unsupported.componentFacts);
     expect(rows[1]!.componentFacts).toBe(unsupported.componentFacts);
     expect(rows[2]).not.toHaveProperty('componentFacts');
     expect(rows[3]!.componentFacts).toBe(corrupt.componentFacts);
-    expect(JSON.stringify(rows)).toBe(JSON.stringify(original(input, identity).components));
+    expect(JSON.stringify(rows)).toBe(JSON.stringify(original(input).components));
     expect(JSON.stringify(prepared.observations)).toBe(JSON.stringify(original(input).observations));
     expect(Object.keys(prepared.candidateDigests)).toHaveLength(1);
   });
@@ -305,7 +292,7 @@ describe('detached extraction source completion', () => {
     const prepared = completion.prepareExtractionSourceCompletion(input, { kind: 'capture', capture: native.capture });
     expect(prepared.observations.referenceIndexes).toBe(input.observations.referenceIndexes);
     expect(prepared.candidateDigests).toEqual({});
-    expect(completion.bindPreparedExtractionRows(prepared, identity)).toEqual([]);
+    expect(prepared.components).toEqual([]);
   });
 
   it.each(['changed', 'null', 'excerpts', 'unavailable', 'missing', 'duplicate', 'range', 'alias'] as const)(
@@ -340,9 +327,6 @@ describe('detached extraction source completion', () => {
       expect(JSON.stringify(prepared.candidateDigests)).toBe(JSON.stringify(expected.candidateDigests));
       expect(JSON.stringify(prepared.observations)).toBe(JSON.stringify(expected.observations));
       expect(JSON.stringify(prepared.extractionDiagnostics)).toBe(JSON.stringify(expected.extractionDiagnostics));
-      expect(JSON.stringify(completion.bindPreparedExtractionRows(prepared, identity))).toBe(
-        JSON.stringify(original(input, identity).components),
-      );
       if (kind === 'duplicate') {
         expect(prepared.components[0]!.sourceCandidates![0]!.facts!.declarations[0]!.binding).toBe('changed');
       }
@@ -366,7 +350,13 @@ describe('detached extraction source completion', () => {
     const compiler = { canonicalPath: canonicalSourceFactPath, captured: new Map<string, string | null>() };
     const source = {
       kind: 'producer' as const,
-      bindings: { candidate, closure, compiler, bindLocation: createCapturedLocationBinder(native.capture.files) },
+      bindings: {
+        candidate,
+        closure,
+        compiler,
+        bindLocation: createCapturedLocationBinder(native.capture.files),
+        withinCurrent: <T>(work: () => T) => work(),
+      },
     };
     const prepared = completion.prepareExtractionSourceCompletion(native, source);
     const normalized = native.components.map((component) => ({
@@ -389,11 +379,11 @@ describe('detached extraction source completion', () => {
     symlinkSync(path, alias);
     file.canonicalPath = alias;
     const prepared = completion.prepareExtractionSourceCompletion(input, { kind: 'capture', capture: input.capture });
-    const stableRows = original(input, identity).components;
+    const stableRows = original(input).components;
     unlinkSync(alias);
     symlinkSync(replacement, alias);
-    expect(JSON.stringify(completion.bindPreparedExtractionRows(prepared, identity))).toBe(JSON.stringify(stableRows));
-    expect(JSON.stringify(original(input, identity).components)).not.toBe(JSON.stringify(stableRows));
+    expect(JSON.stringify(prepared.components)).toBe(JSON.stringify(stableRows));
+    expect(JSON.stringify(original(input).components)).not.toBe(JSON.stringify(stableRows));
   });
 
   it('matches the actual native completion envelope, SQL sidecars and persisted diagnostics', () => {
@@ -409,14 +399,7 @@ describe('detached extraction source completion', () => {
       if (saved.readiness !== 'ready') throw new Error(saved.reason);
       expect(JSON.stringify(prepared.candidateDigests)).toBe(JSON.stringify(saved.envelope.candidateDigests));
       expect(JSON.stringify(prepared.observations)).toBe(JSON.stringify(saved.envelope.observations));
-      const finalRows = completion.bindPreparedExtractionRows(prepared, {
-        captureId: input.capture.captureId,
-        captureDigest: input.capture.digest,
-        envelopeId: handle.envelopeId,
-        envelopeDigest: handle.digest,
-        sessionId,
-        extractionStepId: stepId,
-      });
+      const finalRows = prepared.components;
       const stored = db
         .prepare(
           'SELECT component_id,candidates_json,alternate_sources_json,component_facts_json FROM raw_component_source_evidence WHERE session_id=? ORDER BY rowid',
@@ -429,7 +412,6 @@ describe('detached extraction source completion', () => {
         expect(row.alternate_sources_json).toBe(
           component.sourceCandidateSources === undefined ? null : JSON.stringify(component.sourceCandidateSources),
         );
-        expect(row.component_facts_json).toBe(JSON.stringify(component.componentFacts));
       }
       const diagnostics = loadExtractionSourceDiagnostics(db, sessionId);
       expect(diagnostics.status).toBe('available');

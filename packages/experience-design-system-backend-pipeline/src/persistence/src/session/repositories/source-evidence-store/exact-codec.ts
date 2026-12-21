@@ -15,6 +15,8 @@ import {
 } from '../../../../../memory/generation-memory-mode.js';
 import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
 
+const DIGEST_CHUNK_UNITS = 64 * 1024;
+
 export function recordId(value: EvidenceValue): string {
   if (!value || typeof value !== 'object' || !/^[a-f0-9]{64}$/.test(value.ref))
     throw new Error('Expected a captured source record');
@@ -102,7 +104,7 @@ export class ExactSourceCodec {
       recordCount: number;
     };
     if (
-      manifest.version !== 2 ||
+      (manifest.version !== 2 && manifest.version !== 3) ||
       manifest.root?.ref !== expectedRoot ||
       !Number.isSafeInteger(manifest.recordCount) ||
       manifest.recordCount < 1
@@ -111,8 +113,14 @@ export class ExactSourceCodec {
     const db = new DatabaseSync(join(this.directory, 'record-index.sqlite'), { readOnly: true });
     try {
       db.exec('PRAGMA cache_size=-2048; PRAGMA mmap_size=0');
-      if (db.prepare('SELECT count(*) AS n FROM records').get()!.n !== manifest.recordCount)
-        throw new Error('Changed captured source manifest count');
+      const row = db
+        .prepare(
+          'SELECT count(*) AS n,max(offset+bytes) AS end,EXISTS(SELECT 1 FROM records WHERE id=?) AS root FROM records',
+        )
+        .get(expectedRoot)!;
+      if (row.n !== manifest.recordCount) throw new Error('Changed captured source manifest count');
+      if (row.root !== 1 || Number(row.end) > fstatSync(this.fd).size)
+        throw new Error('Inconsistent captured source record index');
     } finally {
       db.close();
     }
@@ -210,7 +218,12 @@ export class ExactSourceCodec {
       ? this.digestTiming.measure('jsonEncodeMs', () => JSON.stringify(value))
       : JSON.stringify(value);
   }
-  *fragments(value: EvidenceValue, omitKey?: string, depth = 0): Generator<string> {
+  *fragments(value: EvidenceValue, omitKey?: string): Generator<string> {
+    const parts: string[] = [];
+    this.expand(value, omitKey, 0, (part) => parts.push(part));
+    yield* parts;
+  }
+  private expand(value: EvidenceValue, omitKey: string | undefined, depth: number, emit: (part: string) => void): void {
     this.assertOpen();
     if (
       depth > 128 &&
@@ -224,36 +237,33 @@ export class ExactSourceCodec {
     )
       throw new Error('Captured source exceeds supported nesting depth');
     if (value === null || typeof value !== 'object') {
-      yield this.json(value);
+      emit(this.json(value));
       return;
     }
     const location = this.descriptor(value);
     const kind = location.kind;
     if (kind === 'text') {
-      yield '"';
+      emit('"');
       let pending = '';
       for (const entry of this.entriesAt(value, location)) {
         const text = pending + String(entry.value);
         const code = text.charCodeAt(text.length - 1);
         pending = code >= 0xd800 && code <= 0xdbff ? text.slice(-1) : '';
-        yield this.json(pending ? text.slice(0, -1) : text).slice(1, -1);
+        emit(this.json(pending ? text.slice(0, -1) : text).slice(1, -1));
       }
-      if (pending) yield this.json(pending).slice(1, -1);
-      yield '"';
+      if (pending) emit(this.json(pending).slice(1, -1));
+      emit('"');
       return;
     }
-    yield kind === 'array' ? '[' : '{';
+    emit(kind === 'array' ? '[' : '{');
     let count = 0;
     for (const entry of this.entriesAt(value, location)) {
       if (kind === 'object' && entry.key === omitKey) continue;
-      if (count++) yield ',';
-      if (kind === 'object') {
-        yield this.json(entry.key);
-        yield ':';
-      }
-      yield* this.fragments(entry.value, undefined, depth + 1);
+      if (count++) emit(',');
+      if (kind === 'object') emit(this.json(entry.key) + ':');
+      this.expand(entry.value, undefined, depth + 1, emit);
     }
-    yield kind === 'array' ? ']' : '}';
+    emit(kind === 'array' ? ']' : '}');
   }
   digest(value: EvidenceValue, omitKey?: string): string {
     countPreparation('digestPasses');
@@ -269,11 +279,11 @@ export class ExactSourceCodec {
         let fragments = 0;
         let status: 'success' | 'error' | 'cancelled' = 'success';
         try {
-          const iterator = this.fragments(value, omitKey);
-          for (;;) {
-            const next = timing ? timing.measure('traversalMs', () => iterator.next()) : iterator.next();
-            if (next.done) break;
-            const fragment = next.value;
+          let pending = '';
+          const flush = () => {
+            if (!pending) return;
+            const fragment = pending;
+            pending = '';
             if (timing) {
               timing.measure('logicalHashMs', () => hash.update(fragment));
               timing.measure('bookkeepingMs', () => {
@@ -285,7 +295,14 @@ export class ExactSourceCodec {
               countPreparation('digestFragments', fragments);
               fragments = 0;
             }
-          }
+          };
+          const emit = (part: string) => {
+            pending += part;
+            if (pending.length >= DIGEST_CHUNK_UNITS) flush();
+          };
+          if (timing) timing.measure('traversalMs', () => this.expand(value, omitKey, 0, emit));
+          else this.expand(value, omitKey, 0, emit);
+          flush();
           const digest = timing ? timing.measure('logicalHashMs', () => hash.digest('hex')) : hash.digest('hex');
           countPreparation('digestCompletions');
           return digest;
@@ -315,7 +332,7 @@ export class ExactSourceCodec {
     return this.withStableCache(() => {
       let text = '';
       let bytes = 0;
-      for (const fragment of this.fragments(value)) {
+      this.expand(value, undefined, 0, (fragment) => {
         bytes += Buffer.byteLength(fragment);
         if (
           bytes > maximumBytes &&
@@ -329,7 +346,7 @@ export class ExactSourceCodec {
         )
           throw new Error('Captured source unit requires unsupported full expansion');
         text += fragment;
-      }
+      });
       return JSON.parse(text) as unknown;
     });
   }

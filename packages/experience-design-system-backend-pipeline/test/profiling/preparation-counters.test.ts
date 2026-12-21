@@ -95,17 +95,19 @@ describe('bounded preparation counters', () => {
     const failure = new Error('private source contents');
     expect(() =>
       withPreparationCounters({ directory, sessionId: 'example-session' }, () =>
-        preparationOperation('catalog-build', () => {
-          countPreparation('catalogBuilds');
+        preparationOperation('source-lookup-build', () => {
+          countPreparation('lookupBuilds');
           throw failure;
         }),
       ),
     ).toThrow(failure);
     const [{ events }] = reports();
     expect(events).toEqual(
-      expect.arrayContaining([expect.objectContaining({ event: 'operation-failed', operation: 'catalog-build' })]),
+      expect.arrayContaining([
+        expect.objectContaining({ event: 'operation-failed', operation: 'source-lookup-build' }),
+      ]),
     );
-    expect(events.at(-1)).toMatchObject({ event: 'failed', counters: { catalogBuilds: 1, catalogCompletions: 0 } });
+    expect(events.at(-1)).toMatchObject({ event: 'failed', counters: { lookupBuilds: 1, lookupCompletions: 0 } });
     expect(JSON.stringify(events)).not.toContain(failure.message);
   });
 

@@ -18,6 +18,7 @@ export class EvidenceRecordIndex {
   private scalarLookup?: StatementSync;
   private scalarInsert?: StatementSync;
   private scalarLookupChecked = false;
+  private readonly written?: Set<string>;
 
   constructor(directory: string, mode: 'create' | 'read') {
     const path = join(directory, RECORD_INDEX_FILE);
@@ -37,8 +38,9 @@ export class EvidenceRecordIndex {
           ) WITHOUT ROWID;
           BEGIN;
         `);
+        this.written = new Set();
         this.insert = this.db.prepare('INSERT INTO records (id, offset, bytes, kind, count) VALUES (?, ?, ?, ?, ?)');
-      } else if (this.db.prepare('PRAGMA user_version').get()?.user_version !== 1) {
+      } else if (![1, 2, 3, 4, 5].includes(Number(this.db.prepare('PRAGMA user_version').get()?.user_version))) {
         throw new Error('Unsupported evidence record index');
       }
       this.lookup = this.db.prepare('SELECT offset, bytes, kind, count FROM records WHERE id = ?');
@@ -61,9 +63,14 @@ export class EvidenceRecordIndex {
     return row as unknown as EvidenceRecordLocation;
   }
 
+  has(id: string): boolean {
+    return this.written ? this.written.has(id) : this.get(id) !== undefined;
+  }
+
   add(id: string, location: EvidenceRecordLocation): void {
     if (!this.insert) throw new Error('Evidence record index is read-only');
     this.insert.run(id, location.offset, location.bytes, location.kind, location.count);
+    this.written!.add(id);
   }
 
   addCapturedScalar(entry: CapturedScalarTextRecord): void {

@@ -1,13 +1,14 @@
 import { profileImportSync } from '../../../../profiling/import-profile.js';
+import { currentImportWorkTiming, profileImportWork } from '../../../../profiling/work-timing.js';
 import { createHash } from 'node:crypto';
 import type { completeExtractionWithSourceEvidence } from './db.js';
 import type { RawComponentDefinition } from '../../../../steps/extraction/src/types/component.js';
 import type { SourceCapture } from '../../../../steps/extraction/source-evidence/types.js';
-import type { SourceClosureCaptureBinding } from '../../../../steps/extraction/source-closure/source-evidence.js';
+import type { SourceReferenceIndex } from '../../../../steps/extraction/src/types/source-references.js';
 import {
   bindCompilerReadsToCapture,
   bindSourceCandidatesToCapture,
-  bindSourceCandidatesWithBindings,
+  stampSourceCandidatesWithBindings,
   type CapturedSourceHashBinding,
 } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readSourceInventory } from '../../../../steps/extraction/source-evidence/discovery-validation.js';
@@ -27,6 +28,7 @@ export interface ExtractionSourceCompletionBindings {
   closure: CapturedSourceHashBinding;
   compiler: CapturedSourceHashBinding;
   bindLocation: CapturedLocationBinder;
+  withinCurrent<T>(work: () => T): T;
 }
 
 export type ExtractionSourceCompletionSource =
@@ -42,7 +44,7 @@ export interface PreparedExtractionSourceCompletion {
   candidateDigests: Record<string, string>;
   observations: ExtractionSourceCompletionInput['observations'];
   extractionDiagnostics: ExtractionSourceCompletionInput['extractionDiagnostics'];
-  closureComponentIndexes: readonly number[];
+  referenceIndexes: SourceReferenceIndex[];
 }
 
 export function candidateEvidenceDigest(
@@ -57,6 +59,23 @@ export function candidateEvidenceDigest(
       ]),
     )
     .digest('hex');
+}
+
+export function withStoryEvidence<T extends object>(
+  observations: T,
+  components: readonly RawComponentDefinition[],
+): T & { storyEvidence?: unknown[] } {
+  const storyEvidence = components.flatMap((component) =>
+    component.componentFacts?.storyEvidence
+      ? [
+          {
+            componentId: deriveComponentId(component.name, component.source),
+            ...component.componentFacts.storyEvidence,
+          },
+        ]
+      : [],
+  );
+  return storyEvidence.length ? { ...observations, storyEvidence } : observations;
 }
 
 export function prepareExtractionSourceCompletion(
@@ -79,23 +98,28 @@ export function prepareExtractionSourceCompletion(
     throw new Error('Invalid completed source inventory');
   }
   const capturedLocations = source.kind === 'capture' ? source.capture.files : source.bindings.bindLocation;
-  const referenceIndexes = profileImportSync('extraction.bind.references', () =>
-    input.components.flatMap((component) => {
-      const index = component.componentFacts?.sourceObservations?.referenceIndex;
-      if (!index) return [];
-      if (
-        readSourceReferences(index).status !== 'available' ||
-        index.componentDeclarationId !== component.componentFacts?.sourceObservations?.componentDeclarationId
-      ) {
-        throw new Error('Invalid completed source reference index');
-      }
-      return [bindSavedSourceReferences(index, capturedLocations)];
-    }),
+  const withinCurrent = <T>(work: () => T): T =>
+    source.kind === 'capture' ? work() : source.bindings.withinCurrent(work);
+  const referenceIndexes = profileImportWork('extraction.bind.references', () =>
+    withinCurrent(() =>
+      input.components.flatMap((component) => {
+        const index = component.componentFacts?.sourceObservations?.referenceIndex;
+        if (!index) return [];
+        if (
+          readSourceReferences(index).status !== 'available' ||
+          index.componentDeclarationId !== component.componentFacts?.sourceObservations?.componentDeclarationId
+        ) {
+          throw new Error('Invalid completed source reference index');
+        }
+        currentImportWorkTiming()?.count('recordCount');
+        return [bindSavedSourceReferences(index, capturedLocations)];
+      }),
+    ),
   );
   const boundComponents = profileImportSync('extraction.bind.graphs', () =>
     source.kind === 'capture'
       ? bindSourceCandidatesToCapture(bindingComponents, source.capture.files)
-      : bindSourceCandidatesWithBindings(bindingComponents, source.bindings),
+      : withinCurrent(() => stampSourceCandidatesWithBindings(bindingComponents, source.bindings)),
   );
   const candidateDigests = profileImportSync('extraction.bind.candidate-digests', () =>
     Object.fromEntries(
@@ -105,9 +129,6 @@ export function prepareExtractionSourceCompletion(
       ]),
     ),
   );
-  const closureComponentIndexes = boundComponents.flatMap((component, index) =>
-    component.componentFacts?.sourceClosure ? [index] : [],
-  );
   return {
     components: boundComponents.map((component, index) =>
       unavailableComponentFacts.has(index)
@@ -115,38 +136,15 @@ export function prepareExtractionSourceCompletion(
         : component,
     ),
     candidateDigests,
-    observations: { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
+    observations: withStoryEvidence(
+      { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
+      input.components,
+    ),
     extractionDiagnostics: profileImportSync('extraction.bind.compiler-reads', () =>
       source.kind === 'capture'
         ? bindCompilerReadsToCapture(input.extractionDiagnostics, source.capture.files)
-        : bindCompilerReadsToCapture(input.extractionDiagnostics, [], source.bindings.compiler),
+        : withinCurrent(() => bindCompilerReadsToCapture(input.extractionDiagnostics, [], source.bindings.compiler)),
     ),
-    closureComponentIndexes,
+    referenceIndexes,
   };
-}
-
-export function bindPreparedExtractionRows(
-  prepared: PreparedExtractionSourceCompletion,
-  identity: SourceClosureCaptureBinding,
-): RawComponentDefinition[] {
-  const captureBinding: SourceClosureCaptureBinding = {
-    captureId: identity.captureId,
-    captureDigest: identity.captureDigest,
-    envelopeId: identity.envelopeId,
-    envelopeDigest: identity.envelopeDigest,
-    sessionId: identity.sessionId,
-    extractionStepId: identity.extractionStepId,
-  };
-  const closureIndexes = new Set(prepared.closureComponentIndexes);
-  return prepared.components.map((component, index) =>
-    closureIndexes.has(index)
-      ? {
-          ...component,
-          componentFacts: {
-            ...component.componentFacts!,
-            sourceClosure: { ...component.componentFacts!.sourceClosure!, captureBinding },
-          },
-        }
-      : component,
-  );
 }

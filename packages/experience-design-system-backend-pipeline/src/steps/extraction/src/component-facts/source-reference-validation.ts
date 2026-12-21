@@ -160,7 +160,7 @@ export function readSourceReferences(
     !array(value.references, reference) ||
     !array(value.summaries, summary) ||
     !['partial', 'unavailable', 'complete-within-declared-bound'].includes(value.coverage as string) ||
-    !record(value.limits, ['maxNodes', 'maxReferences', 'maxFiles', 'maxDepth']) ||
+    !record(value.limits, ['maxNodes', 'maxReferences', 'maxDepth']) ||
     !Object.values(value.limits).every(count) ||
     !record(value.used, ['nodes', 'references', 'files', 'depth']) ||
     !Object.values(value.used).every(count) ||
@@ -192,7 +192,6 @@ export function readSourceReferences(
   if (
     index.used.nodes > index.limits.maxNodes ||
     index.used.references > index.limits.maxReferences ||
-    index.used.files > index.limits.maxFiles ||
     index.used.depth > index.limits.maxDepth + 1 ||
     new Set(index.files.map((file) => file.location.canonicalPath)).size !== index.files.length ||
     new Set(index.summaries.map((item) => item.inputName)).size !== index.summaries.length

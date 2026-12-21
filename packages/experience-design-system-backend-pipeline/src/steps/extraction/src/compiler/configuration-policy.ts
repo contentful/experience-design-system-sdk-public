@@ -2,6 +2,7 @@ import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import { jsonEqual } from '@contentful/experience-design-system-types';
 import type { CompilerProjectDiagnostic, CompilerReferenceDiagnostic } from '../candidates/types.js';
+import { countImportWork, measureImportWork } from '../../../../profiling/work-timing.js';
 import { isWithinEvidenceRoot as isWithin } from '../../source-evidence/discovery.js';
 
 const DEFAULT_REFERENCE_LIMITS = { maxReferenceDepth: 8, maxReferences: 64 };
@@ -83,6 +84,7 @@ function parseConfig(path: string, reader: CompilerConfigurationReader): ParsedC
   path = reader.canonicalizeConfigPath?.(path) ?? path;
   const cache: NonNullable<CompilerConfigurationReader['parsedConfigs']> = (reader.parsedConfigs ??= new Map());
   const previous = cache.get(path);
+  countImportWork(previous ? 'recordCacheHits' : 'recordCacheMisses');
   if (previous) {
     previous.readPaths.forEach((dependency) => reader.readFile(dependency));
     return previous.config;
@@ -173,7 +175,7 @@ function parseConfig(path: string, reader: CompilerConfigurationReader): ParsedC
   return result;
 }
 
-function analysisOptions(config: ParsedConfig): ts.CompilerOptions {
+export function analysisOptions(config: ParsedConfig): ts.CompilerOptions {
   const { configFilePath: _configFilePath, rootDir: _rootDir, ...options } = config.parsed.options;
   return options;
 }
@@ -183,6 +185,23 @@ interface ReferencedConfigSelection {
   outcome: CompilerReferenceDiagnostic['outcome'];
   details: string[];
   matches: boolean;
+}
+
+const fileCoverage = new WeakMap<CompilerConfigurationReader, WeakMap<ts.ParsedCommandLine, Set<string> | null>>();
+
+function coversFile(config: ParsedConfig, filePath: string, reader: CompilerConfigurationReader): boolean {
+  const canonical = (path: string) => reader.canonicalizeConfigPath?.(path) ?? resolve(path);
+  let byConfig = fileCoverage.get(reader);
+  if (!byConfig) fileCoverage.set(reader, (byConfig = new WeakMap()));
+  const names = byConfig.get(config.parsed);
+  if (names) return names.has(filePath);
+  if (names === undefined) {
+    byConfig.set(config.parsed, null);
+    return config.parsed.fileNames.some((path) => canonical(path) === filePath);
+  }
+  const built = new Set(config.parsed.fileNames.map(canonical));
+  byConfig.set(config.parsed, built);
+  return built.has(filePath);
 }
 
 function selectReferencedConfig(
@@ -223,9 +242,7 @@ function selectReferencedConfig(
       config,
       outcome: config.status === 'configured' ? 'selected' : 'invalid',
       details: config.diagnostics,
-      matches:
-        depth === 0 ||
-        config.parsed.fileNames.some((path) => (reader.canonicalizeConfigPath?.(path) ?? resolve(path)) === filePath),
+      matches: depth === 0 || coversFile(config, filePath, reader),
     };
   }
   const matching = references
@@ -278,7 +295,9 @@ export function selectCompilerConfiguration(
   referenceOutcome: CompilerReferenceDiagnostic['outcome'];
   diagnostics: string[];
 } {
-  const nearest = findNearestConfig(filePath, projectRoot, maxNearestDirectories, fileExists, reader.shouldContinue);
+  const nearest = measureImportWork('configNearestMs', () =>
+    findNearestConfig(filePath, projectRoot, maxNearestDirectories, fileExists, reader.shouldContinue),
+  );
   if (!nearest.path)
     return {
       config: null,
@@ -286,8 +305,8 @@ export function selectCompilerConfiguration(
       referenceOutcome: nearest.exhausted ? 'budget-exhausted' : 'fallback',
       diagnostics: [nearest.exhausted ? 'config-ancestor-search-budget-exhausted' : 'config-not-found'],
     };
-  const base = parseConfig(nearest.path, reader);
-  const selected = selectReferencedConfig(base, filePath, reader);
+  const base = measureImportWork('configParseMs', () => parseConfig(nearest.path!, reader));
+  const selected = measureImportWork('configReferenceMs', () => selectReferencedConfig(base, filePath, reader));
   const status =
     nearest.ambiguous || selected.outcome === 'ambiguous'
       ? 'ambiguous'

@@ -1,3 +1,4 @@
+import { profileImportAsync } from '../../../profiling/import-profile.js';
 import { resolveMapping } from '../../../steps/composition/src/helpers/edges/resolve-mapping.js';
 import type { ResolveCompositionServiceResult } from '../../../steps/composition/src/types/contract.js';
 import { readCompositionFiles } from './read-composition-files.js';
@@ -79,20 +80,22 @@ export async function resolveCompositionFromCollectedEvidence(
   const warnings: string[] = [];
   onProgress?.({ kind: 'composition', phase: 'resolving', activity: 'Loading captured source files…' });
   throwIfAborted(request.signal);
-  const { extraEdges, sourceCallSites } = await collect();
+  const { extraEdges, sourceCallSites } = await profileImportAsync('extraction.composition.collect', collect);
   throwIfAborted(request.signal);
   onProgress?.({
     kind: 'composition',
     phase: 'resolving',
     activity: 'Merging declared relationships and structural slots…',
   });
-  const result = await resolveMapping({
-    components,
-    ...(extraEdges.length > 0 ? { extraEdges } : {}),
-    sourceCallSiteEvidence: sourceCallSites.accepted,
-    sourceCallSiteRejections: sourceCallSites.rejected,
-    sourceCallSiteCoverage: sourceCallSites.coverage,
-  });
+  const result = await profileImportAsync('extraction.composition.resolve', () =>
+    resolveMapping({
+      components,
+      ...(extraEdges.length > 0 ? { extraEdges } : {}),
+      sourceCallSiteEvidence: sourceCallSites.accepted,
+      sourceCallSiteRejections: sourceCallSites.rejected,
+      sourceCallSiteCoverage: sourceCallSites.coverage,
+    }),
+  );
   throwIfAborted(request.signal);
 
   onProgress?.({

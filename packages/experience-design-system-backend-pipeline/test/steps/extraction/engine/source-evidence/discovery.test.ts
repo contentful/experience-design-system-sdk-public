@@ -163,3 +163,27 @@ it('preserves explicit cancellation rejection for direct discovery', () => {
   const request = { projectRoot: root, filePaths: [join(root, 'Surface.tsx')], signal: controller.signal };
   expect(() => discoverSourceEvidence(request)).toThrow(expect.objectContaining({ name: 'AbortError' }));
 });
+it('excludes dist, build and dependency trees in any case and through symlinks, but not above the project root', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'source-inventory-'));
+  roots.push(parent);
+  const root = join(parent, 'build', 'repo');
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'src', 'Kept.tsx'), 'export const Kept = () => null;');
+  for (const dir of [
+    'dist',
+    'Build',
+    'NODE_MODULES',
+    join('packages', 'ui', 'DIST'),
+    join('x', '.pnpm'),
+    '.storybook',
+    join('src', '.cache'),
+  ]) {
+    mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, dir, 'Hidden.tsx'), 'export const Hidden = () => null;');
+  }
+  symlinkSync(join(root, 'dist'), join(root, 'src', 'linked'));
+  const inventory = discoverSourceEvidence({ projectRoot: root, filePaths: [join(root, 'src', 'Kept.tsx')] });
+  const paths = inventory.files.map((file) => file.canonicalPath);
+  expect(paths.some((path) => path.endsWith('Kept.tsx'))).toBe(true);
+  expect(paths.filter((path) => path.endsWith('Hidden.tsx'))).toEqual([]);
+});

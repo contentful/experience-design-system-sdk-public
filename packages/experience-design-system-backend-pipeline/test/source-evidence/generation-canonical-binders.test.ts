@@ -77,7 +77,7 @@ it('retains complete reference outputs and omissions through the strict callback
     summaries: [],
     omissions: [],
     coverage: 'partial',
-    limits: { maxNodes: 100, maxReferences: 100, maxFiles: 100, maxDepth: 10 },
+    limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
     used: { nodes: 1, references: 0, files: 0, depth: 0 },
   };
   const bind = createCapturedLocationBinder(files);
@@ -208,7 +208,7 @@ it('replays exact paired field claims and rejects fabricated comparisons without
   const opened = openCapturedSource(db, sessionId, descriptor.handle);
   if (opened.readiness !== 'ready') throw new Error(opened.reason);
   const source = new GenerationCapturedSource(opened.authority),
-    disk = createGenerationHashBindings(opened.authority, { storageDirectory: directory });
+    disk = createGenerationHashBindings(opened.authority);
   const lookup = (canonicalPath: string | null) => source.replayFile(canonicalPath, 8 * 1024 * 1024);
   try {
     writeFileSync(path, 'example live edit');

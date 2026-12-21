@@ -1,7 +1,10 @@
 import { DatabaseSync } from 'node:sqlite';
 import { profileImportSync } from '../profiling/import-profile.js';
 import type { SourceEvidenceHandle } from '../persistence/src/session/repositories/db.js';
-import { CapturedSourceReader } from '../persistence/src/session/repositories/source-evidence-store/reader.js';
+import {
+  CapturedSourceReader,
+  upgradeCaptureHash,
+} from '../persistence/src/session/repositories/source-evidence-store/reader.js';
 import { initializeCapturedSourceStore } from '../persistence/src/session/repositories/source-evidence-store/schema.js';
 import { readSourceValidationReceipt } from '../persistence/src/session/repositories/source-evidence-store/validation-receipt.js';
 import type { CapturedSourceDescriptor } from '../persistence/src/session/repositories/source-evidence-store/types.js';
@@ -32,7 +35,8 @@ export function warmSourceValidation(input: {
     if (descriptor.format !== 'captured-source-records' || descriptor.version !== 1 || !descriptor.handle) return;
     if (
       input.handle &&
-      (input.handle.envelopeId !== descriptor.handle.envelopeId || input.handle.digest !== descriptor.handle.digest)
+      (input.handle.envelopeId !== descriptor.handle.envelopeId ||
+        ![descriptor.handle.digest, descriptor.handle.rootRecordId].includes(input.handle.digest))
     )
       return;
     if (readSourceValidationReceipt(probe, descriptor)) return;
@@ -48,6 +52,7 @@ export function warmSourceValidation(input: {
       );
       try {
         initializeCapturedSourceStore(db);
+        descriptor = upgradeCaptureHash(db, descriptor);
         if (!readSourceValidationReceipt(db, descriptor)) {
           const source = new CapturedSourceReader(db, descriptor, { signal: input.signal, persistValidation: true });
           try {

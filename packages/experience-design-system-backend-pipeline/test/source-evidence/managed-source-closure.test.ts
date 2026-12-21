@@ -4,10 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import * as closure from '../../src/persistence/src/session/repositories/source-closure-binding.js';
-import {
-  prepareExtractionSourceCompletion,
-  bindPreparedExtractionRows,
-} from '../../src/persistence/src/session/repositories/extraction-source-completion.js';
+import { prepareExtractionSourceCompletion } from '../../src/persistence/src/session/repositories/extraction-source-completion.js';
 import {
   openPipelineDb,
   getOrCreateSession,
@@ -92,12 +89,11 @@ function setup() {
     sessionId,
     extractionStepId: stepId,
   };
-  const rows = bindPreparedExtractionRows(prepared, identity);
   const handle = writer.publish(descriptor, (handle) =>
     writePreparedExtractionCompletion(db, {
       sessionId,
       stepId,
-      components: rows,
+      components: prepared.components,
       cycles: [],
       scannedFiles: ['Surface.tsx'],
       extractionDiagnostics: prepared.extractionDiagnostics,
@@ -121,7 +117,7 @@ function setup() {
     sessionId,
     stepId,
     authority,
-    evidence: rows[0]!.componentFacts!.sourceClosure!,
+    evidence: { ...prepared.components[0]!.componentFacts!.sourceClosure!, captureBinding: identity },
     native: { readiness: 'ready' as const, handle, envelope },
   };
 }

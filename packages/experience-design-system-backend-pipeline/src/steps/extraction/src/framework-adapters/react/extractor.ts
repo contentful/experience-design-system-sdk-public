@@ -1,6 +1,8 @@
 import { type SourceFile } from 'ts-morph';
 import type { ComponentExtractionResult, ExtractorProgress } from '../../types/component.js';
-import { extractTsxComponents } from '../shared/helpers/tsx-shared.js';
+import { createTsxCompilerPass } from '../shared/helpers/tsx-shared.js';
+import { forEachCompilerContext, type CompilerPassOutput } from '../../compiler/context.js';
+import type { ExtractorCompilerPass } from '../../types/component-extractor.js';
 import { resolveReactAllowedComponents } from './helpers/extract-react-allowed-components.js';
 import {
   applyReactStructuralSlotEvidence,
@@ -22,39 +24,62 @@ function isNextJsComponent(filePath: string, exportedNames: string[]): boolean {
   return isAppRouterFile || hasNextExports;
 }
 
+export const REACT_COMPONENT_FILE_PATTERN = /\.[jt]sx$/;
+
 export async function extractReactComponents(
   filePaths: string[],
   onProgress?: (progress: ExtractorProgress) => void,
   options: ExtractorOptions = {},
 ): Promise<ComponentExtractionResult> {
-  const { components, warnings, exclusions, compilerSources, extractionDiagnostics, sourceInventory } =
-    extractTsxComponents(
-      filePaths,
-      /\.[jt]sx$/,
-      (sourceFile, exclusions, diagnostics) => {
-        if (isStencilFile(sourceFile)) return [];
-        const fileExports = [...sourceFile.getExportedDeclarations().keys()];
-        const isNext = isNextJsComponent(sourceFile.getFilePath(), fileExports);
-        return extractFromReactSourceFile(
-          sourceFile,
-          isNext,
-          exclusions,
-          diagnostics,
-          options.componentFactCollectors,
-          {
-            selectedSourcePaths: filePaths,
-            repositoryRoot: options.projectRoot,
-            limits: options.componentObservationLimits,
-            signal: options.signal,
-            closureMaxIterations: options.sourceClosureMaxIterations,
-          },
-        );
-      },
-      options,
-      onProgress,
-      (components, context) => synthesizeReactStructuralSlots(components, context.project),
-    );
+  const pass = createReactCompilerPass(filePaths, onProgress, options);
+  return pass.finish(forEachCompilerContext(filePaths, REACT_COMPONENT_FILE_PATTERN, options, pass.consume));
+}
 
+export function createReactCompilerPass(
+  filePaths: string[],
+  onProgress?: (progress: ExtractorProgress) => void,
+  options: ExtractorOptions = {},
+): ExtractorCompilerPass {
+  const tsxPass = createReactTsxPass(filePaths, onProgress, options);
+  return {
+    consume: tsxPass.consume,
+    finish: (compiler) => finishReactComponents(tsxPass, compiler, filePaths, onProgress),
+  };
+}
+
+function createReactTsxPass(
+  filePaths: string[],
+  onProgress: ((progress: ExtractorProgress) => void) | undefined,
+  options: ExtractorOptions,
+) {
+  return createTsxCompilerPass(
+    filePaths,
+    (sourceFile, exclusions, diagnostics) => {
+      if (isStencilFile(sourceFile)) return [];
+      const fileExports = [...sourceFile.getExportedDeclarations().keys()];
+      const isNext = isNextJsComponent(sourceFile.getFilePath(), fileExports);
+      return extractFromReactSourceFile(sourceFile, isNext, exclusions, diagnostics, options.componentFactCollectors, {
+        selectedSourcePaths: filePaths,
+        repositoryRoot: options.projectRoot,
+        limits: options.componentObservationLimits,
+        signal: options.signal,
+        closureMaxIterations: options.sourceClosureMaxIterations,
+      });
+    },
+    options,
+    onProgress,
+    (components, context) => synthesizeReactStructuralSlots(components, context.project),
+  );
+}
+
+function finishReactComponents(
+  tsxPass: ReturnType<typeof createReactTsxPass>,
+  compiler: CompilerPassOutput,
+  filePaths: string[],
+  onProgress?: (progress: ExtractorProgress) => void,
+): ComponentExtractionResult {
+  const { components, warnings, exclusions, compilerSources, extractionDiagnostics, sourceInventory } =
+    tsxPass.finish(compiler);
   onProgress?.({
     filesProcessed: filePaths.length,
     componentsFound: components.length,
