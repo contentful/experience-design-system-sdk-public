@@ -1,4 +1,5 @@
 import {
+  acceptReply,
   type AgentName,
   buildPrompt,
   createLocalCliAgentInvoker,
@@ -6,6 +7,7 @@ import {
   loadRawComponents,
   openPipelineDb,
   parseSelectToolCalls,
+  runAgentCall,
   toPromptComponent,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
@@ -60,15 +62,32 @@ export async function runSelection(options: SelectionOptions): Promise<Selection
       ? { skillContentOverride: options.promptText }
       : { skillPathOverride: options.promptPath ?? SELECT_SKILL_PATH }),
   });
-  const { result } = await invokeAgentWithOutput(
-    invoker,
-    { agent: options.agent, model: options.model, prompt, timeoutMs: DEFAULT_TIMEOUT_MS, purpose: 'selection' },
-    false,
-  );
-  if (result.timedOut) throw new Error('selection agent timed out');
-  if (result.exitCode !== 0) throw new Error(`selection agent exited with code ${result.exitCode}`);
+  const outcome = await runAgentCall({
+    subjectId: 'selection',
+    prompt,
+    maxAttempts: 1,
+    invoke: async (attemptPrompt) =>
+      (
+        await invokeAgentWithOutput(
+          invoker,
+          {
+            agent: options.agent,
+            model: options.model,
+            prompt: attemptPrompt,
+            timeoutMs: DEFAULT_TIMEOUT_MS,
+            purpose: 'selection',
+          },
+          false,
+        )
+      ).result,
+    parse: parseSelectToolCalls,
+    validate: acceptReply,
+  });
+  const { result } = outcome.last;
+  if (outcome.status === 'timed-out') throw new Error('selection agent timed out');
+  if (outcome.status !== 'accepted') throw new Error(`selection agent exited with code ${result.exitCode}`);
 
-  const parsed = parseSelectToolCalls(result.stdout);
+  const parsed = outcome.value;
   for (const warning of parsed.warnings) process.stderr.write(`Warning: selection agent: ${warning}\n`);
   stats.asked = components.length;
   stats.prompt_chars = prompt.length;

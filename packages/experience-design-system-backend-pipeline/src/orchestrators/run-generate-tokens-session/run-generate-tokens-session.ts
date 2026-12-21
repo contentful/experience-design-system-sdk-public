@@ -3,6 +3,7 @@ import { basename, resolve as pathResolve } from 'node:path';
 import { buildPrompt } from '../../agents/prompts/build-prompt.js';
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import { invokeAgentWithOutput } from '../../agents/services/invoke-agent-with-output.js';
+import { runAgentCall } from '../../agents/services/run-agent-call.js';
 import { parseTokenToolCalls } from '../../agents/parsers/parse-token-tool-calls.js';
 import {
   applyTokenToolCalls,
@@ -90,31 +91,42 @@ export async function runGenerateTokensSession(
     });
 
     const invoker = createLocalCliAgentInvoker({});
-    const { result } = await invokeAgentWithOutput(
-      invoker,
-      {
-        agent,
-        model: agentModel,
-        prompt,
-        timeoutMs: TOKENS_TIMEOUT_MS,
-        bedrock,
-        purpose: 'token definitions',
-      },
-      false,
-    );
-    if (result.timedOut) throw new Error(`token agent did not complete within ${TOKENS_TIMEOUT_MS / 60000} minutes`);
-    if (result.exitCode !== 0) {
+    const outcome = await runAgentCall({
+      subjectId: 'tokens',
+      prompt,
+      maxAttempts: 1,
+      invoke: async (attemptPrompt) =>
+        (
+          await invokeAgentWithOutput(
+            invoker,
+            {
+              agent,
+              model: agentModel,
+              prompt: attemptPrompt,
+              timeoutMs: TOKENS_TIMEOUT_MS,
+              bedrock,
+              purpose: 'token definitions',
+            },
+            false,
+          )
+        ).result,
+      parse: parseTokenToolCalls,
+      validate: (parsed) =>
+        parsed.calls.some((c) => c.tool === 'set_token')
+          ? { ok: true, value: parsed }
+          : { ok: false, feedback: 'token agent produced no set_token calls.' },
+    });
+    const { result } = outcome.last;
+    if (outcome.status === 'timed-out')
+      throw new Error(`token agent did not complete within ${TOKENS_TIMEOUT_MS / 60000} minutes`);
+    if (outcome.status === 'failed') {
       if (result.stderr) process.stderr.write(result.stderr);
       throw new Error(`token agent exited with code ${result.exitCode}`);
     }
+    if (outcome.status === 'rejected') throw new Error(`${outcome.feedback}\n\nAgent output:\n${result.stdout}`);
 
-    const { calls, warnings: parseWarnings } = parseTokenToolCalls(result.stdout);
+    const { calls, warnings: parseWarnings } = outcome.value;
     for (const w of parseWarnings) warnings.push(w);
-
-    const tokenCallCount = calls.filter((c) => c.tool === 'set_token').length;
-    if (tokenCallCount === 0) {
-      throw new Error(`token agent produced no set_token calls.\n\nAgent output:\n${result.stdout}`);
-    }
 
     applyTokenToolCalls(db, tokenSessionId, calls, []);
 

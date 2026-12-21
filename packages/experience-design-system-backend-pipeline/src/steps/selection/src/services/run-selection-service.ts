@@ -1,4 +1,5 @@
 import { buildPrompt, createLocalCliAgentInvoker, parseSelectToolCalls } from '../../../../agents/index.js';
+import { acceptReply, runAgentCall } from '../../../../agents/services/run-agent-call.js';
 import { toPromptComponent } from '../../../../agents/prompts/helpers/to-prompt-component.js';
 import type { RunSelectionServiceOptions, SelectionServiceResult, ComponentSelection } from '../types/contract.js';
 
@@ -20,11 +21,20 @@ export async function runSelectionService(options: RunSelectionServiceOptions): 
     ...(options.promptText !== undefined ? { skillContentOverride: options.promptText } : {}),
   });
 
-  const agentRun = await invoker.invoke({ agent, model, prompt, timeoutMs: DEFAULT_TIMEOUT_MS, purpose: 'selection' });
-  if (agentRun.timedOut) throw new Error('selection agent timed out');
-  if (agentRun.exitCode !== 0) throw new Error(`selection agent exited with code ${agentRun.exitCode}`);
+  const outcome = await runAgentCall({
+    subjectId: 'selection',
+    prompt,
+    maxAttempts: 1,
+    invoke: (attemptPrompt) =>
+      invoker.invoke({ agent, model, prompt: attemptPrompt, timeoutMs: DEFAULT_TIMEOUT_MS, purpose: 'selection' }),
+    parse: parseSelectToolCalls,
+    validate: acceptReply,
+  });
+  if (outcome.status === 'timed-out') throw new Error('selection agent timed out');
+  if (outcome.status !== 'accepted')
+    throw new Error(`selection agent exited with code ${outcome.last.result.exitCode}`);
 
-  const parsed = parseSelectToolCalls(agentRun.stdout);
+  const parsed = outcome.value;
   for (const warning of parsed.warnings) warnings.push(`selection agent: ${warning}`);
 
   const selections: ComponentSelection[] = parsed.calls.map((call) => ({

@@ -38,6 +38,7 @@ export { runAgent } from './services/run-agent.js';
 export type { RunAgentOptions } from './services/run-agent.js';
 export { checkAgentAuth } from './services/check-agent-auth.js';
 export { invokeAgentWithOutput, type InvokeAgentWithOutputResult } from './services/invoke-agent-with-output.js';
+export { acceptReply, runAgentCall } from './services/run-agent-call.js';
 
 // --- Output formatter (streaming agent stdout → human-readable lines) ---
 export { OutputFormatter, formatToolCall } from './output-formatter/index.js';
