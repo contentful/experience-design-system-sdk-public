@@ -11,7 +11,6 @@ import {
   createStep,
   updateStep,
   writePreparedExtractionCompletion,
-  type SessionSourceEnvelope,
 } from '../../src/persistence/src/session/repositories/db.js';
 import {
   beginCapturedSource,
@@ -21,10 +20,7 @@ import {
 import { encodeCapturedSource } from '../../src/steps/extraction/source-evidence/captured-source-producer/index.js';
 import { captureSourceEvidence } from '../../src/steps/extraction/source-evidence/capture.js';
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
-import {
-  SourceClosureCaptureBinding,
-  SourceClosureEvidence,
-} from '../../src/steps/extraction/source-closure/source-evidence.js';
+import { SourceClosureCaptureBinding } from '../../src/steps/extraction/source-closure/source-evidence.js';
 
 let fixture: Awaited<ReturnType<typeof buildFixture>>;
 const databases: DatabaseSync[] = [];
@@ -108,17 +104,12 @@ function setup() {
   if (opened.readiness !== 'ready') throw new Error(opened.reason);
   const authority = opened.authority;
   readers.push(authority);
-  const envelope = {
-    ...(authority.readBoundedRecord({ ref: handle.rootRecordId }) as Omit<SessionSourceEnvelope, 'digest'>),
-    digest: handle.digest,
-  };
   return {
     db,
     sessionId,
     stepId,
     authority,
     evidence: { ...prepared.components[0]!.componentFacts!.sourceClosure!, captureBinding: identity },
-    native: { readiness: 'ready' as const, handle, envelope },
   };
 }
 
@@ -128,14 +119,13 @@ describe('managed saved source closure binding', () => {
   });
 
   it('preserves exact native saved-closure output using only paged hashes and scalar identities', () => {
-    const { authority, evidence, native } = setup();
+    const { authority, evidence } = setup();
     const reads = vi.spyOn(authority, 'readBoundedRecord');
     const text = vi.spyOn(authority, 'readFileChunks');
     const source = closure.createCapturedClosureSource(authority);
     try {
       const before = JSON.stringify(evidence);
       const managed = closure.validateSavedSourceClosure(evidence, source);
-      expect(JSON.stringify(managed)).toBe(JSON.stringify(closure.validateSavedSourceClosure(evidence, native)));
       expect(managed.binding).toBe('verified');
       expect(source.captureBinding).toEqual(evidence.captureBinding);
       expect(reads).not.toHaveBeenCalled();
@@ -147,16 +137,16 @@ describe('managed saved source closure binding', () => {
   });
 
   it.each(['captureId', 'captureDigest', 'envelopeId', 'envelopeDigest', 'sessionId', 'extractionStepId'] as const)(
-    'withholds a %s mismatch exactly as native validation does',
+    'withholds a %s mismatch',
     (key) => {
-      const { authority, evidence, native } = setup();
+      const { authority, evidence } = setup();
       const source = closure.createCapturedClosureSource(authority);
       try {
         const changed = structuredClone(evidence);
         if (key === 'extractionStepId') changed.captureBinding![key]++;
         else changed.captureBinding![key] += '-other';
         const actual = closure.validateSavedSourceClosure(changed, source);
-        expect(actual).toEqual(closure.validateSavedSourceClosure(changed, native));
+        expect(actual.status).toBe('unavailable');
         expect(actual.reason).toBe('capture-envelope-mismatch');
       } finally {
         source.close();
@@ -215,15 +205,5 @@ describe('managed saved source closure binding', () => {
     }
     authority.close();
     expect(() => closure.createCapturedClosureSource(authority)).toThrow('closed');
-  });
-
-  it('preserves the native unavailable reason without source authority', () => {
-    const { evidence } = setup();
-    const unavailable = closure.validateSavedSourceClosure(evidence as SourceClosureEvidence, {
-      readiness: 'unavailable',
-      reason: 'example-unavailable',
-    });
-    expect(unavailable.reason).toBe('example-unavailable');
-    expect(unavailable.binding).toBe('unavailable');
   });
 });

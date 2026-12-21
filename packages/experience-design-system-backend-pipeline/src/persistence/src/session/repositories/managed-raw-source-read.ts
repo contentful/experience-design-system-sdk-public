@@ -36,45 +36,41 @@ interface ManagedRawSourceRead {
 }
 export type ManagedRawSourceOpen =
   | { kind: 'managed'; source: ManagedRawSourceRead }
-  | { kind: 'native-required' }
-  | { kind: 'unavailable'; reason: string };
+  | { kind: 'absent'; reason: string };
 
-function isNativePayload(db: DatabaseSync, sessionId: string, expected?: ExpectedCompletedSource): boolean {
-  const step = expected
-    ? db
-        .prepare("SELECT id FROM steps WHERE id=? AND session_id=? AND command='analyze extract' AND status='complete'")
-        .get(expected.extractionStepId, sessionId)
-    : db
-        .prepare(
-          "SELECT id,status FROM steps WHERE session_id=? AND command='analyze extract' ORDER BY id DESC LIMIT 1",
-        )
-        .get(sessionId);
-  if (!step || (!expected && step.status !== 'complete')) return false;
-  const row = db
-    .prepare(
-      `
-    SELECT envelope_id,digest,CASE WHEN json_valid(payload_json) THEN
-      json_type(payload_json,'$.format') IS NULL
-      AND json_extract(payload_json,'$.schemaVersion')=1
-      AND json_type(payload_json,'$.capture')='object'
-      AND json_type(payload_json,'$.capture.files')='array'
-      AND json_type(payload_json,'$.observations')='object'
-      AND json_type(payload_json,'$.observations.accepted')='array'
-      AND json_type(payload_json,'$.observations.rejected')='array'
-      AND json_extract(payload_json,'$.sessionId')=session_id
-      AND json_extract(payload_json,'$.extractionStepId')=step_id
-      AND json_extract(payload_json,'$.envelopeId')=envelope_id
-      AND json_extract(payload_json,'$.digest')=digest
-    ELSE 0 END AS native
-    FROM session_source_envelopes WHERE session_id=? AND step_id=?
-  `,
-    )
-    .get(sessionId, step.id);
+const ABSENT_SOURCE_REASONS = new Set(['completed-extraction-step-unavailable', 'saved-source-envelope-unavailable']);
+
+const TRANSIENT_SQLITE_CODES = new Set([5, 6, 7, 10, 13]);
+const TRANSIENT_SYSTEM_CODES = new Set([
+  'EMFILE',
+  'ENFILE',
+  'EBUSY',
+  'EAGAIN',
+  'ENOMEM',
+  'ENOSPC',
+  'EIO',
+  'EACCES',
+  'EPERM',
+]);
+
+function isTransientOrBug(error: unknown): boolean {
+  if (error instanceof TypeError || error instanceof ReferenceError) return true;
+  if (typeof error !== 'object' || error === null) return false;
+  const { errcode, code } = error as { errcode?: unknown; code?: unknown };
   return (
-    !!row &&
-    row.native === 1 &&
-    (!expected || (row.envelope_id === expected.envelopeId && row.digest === expected.digest))
+    (typeof errcode === 'number' && TRANSIENT_SQLITE_CODES.has(errcode & 0xff)) ||
+    (typeof code === 'string' && TRANSIENT_SYSTEM_CODES.has(code))
   );
+}
+
+export class SourceStoreUnavailableError extends Error {
+  override readonly name = 'SourceStoreUnavailableError';
+  constructor(
+    readonly sessionId: string,
+    readonly reason: string,
+  ) {
+    super(`Saved source evidence for session ${sessionId} can't be read (${reason}). Run extraction again.`);
+  }
 }
 
 function createRead(authority: CapturedSourceReader, options: ReadOptions): ManagedRawSourceRead {
@@ -153,7 +149,7 @@ function createRead(authority: CapturedSourceReader, options: ReadOptions): Mana
                       inputOutput: profileImportSync('raw-components.bind.input-output', () =>
                         validateSavedInputOutput(
                           observations.inputOutput!,
-                          { readiness: 'ready', bindLocation: reuseObservation },
+                          reuseObservation,
                           hasBoundComponentDeclaration(observations),
                         ),
                       ),
@@ -208,12 +204,9 @@ export function openManagedRawSourceRead(
   options.signal?.throwIfAborted();
   const opened = openCapturedSource(db, sessionId, expected, options);
   if (opened.readiness !== 'ready') {
-    if (
-      opened.reason === 'legacy-source-envelope-requires-admitted-expansion' &&
-      isNativePayload(db, sessionId, expected)
-    )
-      return { kind: 'native-required' };
-    return { kind: 'unavailable', reason: opened.reason };
+    if (ABSENT_SOURCE_REASONS.has(opened.reason)) return { kind: 'absent', reason: opened.reason };
+    if (isTransientOrBug(opened.error)) throw opened.error;
+    throw new SourceStoreUnavailableError(sessionId, opened.reason);
   }
   try {
     return { kind: 'managed', source: createRead(opened.authority, options) };

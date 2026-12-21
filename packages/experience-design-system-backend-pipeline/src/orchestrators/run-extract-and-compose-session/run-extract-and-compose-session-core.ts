@@ -3,16 +3,9 @@ import { mkdir } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { evaluateExtractionQuality } from '../../steps/extraction/src/helpers/quality/evaluate-extraction-quality.js';
 import { preClassifyComponent } from '../../steps/extraction/src/helpers/pre-classify.js';
-import {
-  createStep,
-  getOrCreateSession,
-  openPipelineDb,
-  type SourceEvidenceHandle,
-} from '../../persistence/src/session/repositories/db.js';
+import { createStep, getOrCreateSession, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
 import { emitPreClassificationExclusions } from './helpers/emit-pre-classification-exclusions.js';
 import { extractSessionComponents } from './helpers/extract-session-components.js';
-import { calculateSlotCycles } from './helpers/persist-slot-cycles.js';
-import { resolveComposition, type ResolveCompositionResult } from './helpers/resolve-composition.js';
 import { withoutComponentFacts } from './helpers/without-component-facts.js';
 import { withSourceShapes } from './helpers/with-source-shapes.js';
 import { parsePromptOverrides } from '../../agents/helpers/prompt-overrides/parse-prompt-overrides.js';
@@ -29,10 +22,10 @@ import type { SourceAnalysisTasks } from '../../source-analysis/types.js';
 import type { ResolvedImportDiscovery, ImportDiscoveryHandle } from '../../import-discovery/types.js';
 import type { captureComposeAndPublishExtractionSource } from '../../steps/extraction/source-evidence/capture-compose-and-publish.js';
 
-export type ExtractionOperation = 'extract' | 'capture' | 'composition' | 'storeExtraction' | 'publishExtraction';
+export type ExtractionOperation = 'extract' | 'capture' | 'composition' | 'storeExtraction';
 export interface ExtractionExecution {
   dbPath: string;
-  captureComposeAndPublish?: typeof captureComposeAndPublishExtractionSource;
+  captureComposeAndPublish: typeof captureComposeAndPublishExtractionSource;
   resolveDiscovery: (
     input: { handle: ImportDiscoveryHandle; projectRoot: string },
     options: { signal?: AbortSignal },
@@ -179,89 +172,33 @@ export async function runExtractAndComposeSessionCore(
         sourcePath: component.sourcePath ?? component.source,
       })),
     };
-    let composition: ResolveCompositionResult;
-    let sourceEvidenceHandle: SourceEvidenceHandle;
-    if (execution.captureComposeAndPublish) {
-      let captured = false;
-      const published = await execution.captureComposeAndPublish(
-        db,
-        {
-          sessionId,
-          stepId,
-          captureRequest,
-          components: initialValidatedComponents,
-          scannedFiles: sourceFiles.map((file) => relative(projectPath, file)),
-          extractionDiagnostics: extraction.extractionDiagnostics,
-        },
-        {
-          signal: request.signal,
-          onProgress: (event) => {
-            if (event.kind === 'composition' && !captured) {
-              captured = true;
-              onProgress?.({
-                kind: 'source',
-                phase: 'captured',
-                activity: 'Waiting for relationship evidence before saving…',
-              });
-            }
-            onProgress?.(event);
-          },
-        },
-      );
-      composition = published.composition;
-      sourceEvidenceHandle = published.sourceEvidenceHandle;
-      throwIfAborted(request.signal);
-    } else {
-      const sourceCapture = await execution.run('capture', captureRequest, {
-        signal: request.signal,
-        onActivity: (activity) => onProgress?.({ kind: 'source', phase: 'capturing', activity }),
-      });
-      throwIfAborted(request.signal);
-
-      onProgress?.({ kind: 'source', phase: 'captured', activity: 'Waiting for relationship evidence before saving…' });
-      composition = await resolveComposition({
-        execute: execution.run,
+    let captured = false;
+    const { composition, sourceEvidenceHandle } = await execution.captureComposeAndPublish(
+      db,
+      {
+        sessionId,
+        stepId,
+        captureRequest,
         components: initialValidatedComponents,
-        sourceFiles,
-        sourceCapture,
+        scannedFiles: sourceFiles.map((file) => relative(projectPath, file)),
+        extractionDiagnostics: extraction.extractionDiagnostics,
+      },
+      {
         signal: request.signal,
-        onProgress,
-      });
-      throwIfAborted(request.signal);
-
-      throwIfAborted(request.signal);
-      onProgress?.({
-        kind: 'source',
-        phase: 'publishing',
-        activity: 'Saving source evidence and component relationships…',
-      });
-      sourceEvidenceHandle = await execution.run(
-        'publishExtraction',
-        {
-          dbPath: execution.dbPath,
-          extraction: {
-            sessionId,
-            stepId,
-            components: withoutComponentFacts(composition.components),
-            cycles: calculateSlotCycles(composition.components),
-            scannedFiles: sourceFiles.map((f) => relative(projectPath, f)),
-            capture: sourceCapture,
-            observations: {
-              composition: composition.sourceComposition,
-              accepted: composition.sourceCallSiteEvidence,
-              rejected: composition.sourceCallSiteRejections,
-              ...(composition.sourceCallSiteCoverage ? { callerCoverage: composition.sourceCallSiteCoverage } : {}),
-            },
-            extractionDiagnostics: extraction.extractionDiagnostics,
-          },
+        onProgress: (event) => {
+          if (event.kind === 'composition' && !captured) {
+            captured = true;
+            onProgress?.({
+              kind: 'source',
+              phase: 'captured',
+              activity: 'Waiting for relationship evidence before saving…',
+            });
+          }
+          onProgress?.(event);
         },
-        {
-          signal: request.signal,
-          onActivity: (activity) => onProgress?.({ kind: 'source', phase: 'publishing', activity }),
-        },
-      );
-      throwIfAborted(request.signal);
-    }
+      },
+    );
+    throwIfAborted(request.signal);
 
     execution.analytics.enrichResult({ extracted_component_count: composition.components.length });
 

@@ -39,6 +39,7 @@ function execution(publish = vi.fn(captureComposeAndPublishExtractionSource)) {
   const operations: string[] = [];
   const configured: ExtractionExecution = {
     dbPath,
+    captureComposeAndPublish: publish,
     resolveDiscovery: async () => {
       throw new Error('Unexpected discovery');
     },
@@ -54,7 +55,7 @@ function execution(publish = vi.fn(captureComposeAndPublishExtractionSource)) {
       enrichResult: vi.fn(),
     },
   };
-  return { configured: Object.assign(configured, { captureComposeAndPublish: publish }), operations, publish };
+  return { configured, operations, publish };
 }
 
 it('waits for session acknowledgment then publishes locally without native capture, composition or publication', async () => {

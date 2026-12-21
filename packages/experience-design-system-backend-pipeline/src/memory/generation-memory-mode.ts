@@ -95,14 +95,7 @@ export function withImportWorkerMemoryPolicy<T>(kind: string, action: () => T): 
     : withBoundedEvidenceMemory(action);
 }
 export function isExtractionSourceOperation(kind: string): boolean {
-  return [
-    'extractAndComposeImport',
-    'extract',
-    'capture',
-    'composition',
-    'storeExtraction',
-    'publishExtraction',
-  ].includes(kind);
+  return ['extractAndComposeImport', 'extract', 'capture', 'composition', 'storeExtraction'].includes(kind);
 }
 
 export function bindGenerationMemoryObservation<T extends (...args: never[]) => unknown>(callback: T): T {
