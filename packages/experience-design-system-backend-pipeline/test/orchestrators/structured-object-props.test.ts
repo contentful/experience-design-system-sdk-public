@@ -101,7 +101,7 @@ function setup(outputs: ReturnType<typeof output>[], db = openPipelineDb(':memor
         skillContentOverride: undefined,
         existingContentfulEntities: undefined,
         spaceInventory: undefined,
-        allowedComponentNames: new Set(['PromoCard']),
+        componentReferences: new Map([['PromoCard', [component.component_id]]]),
         onProgress: () => {},
       },
       component,

@@ -48,7 +48,24 @@ import { getOrCreateSessionForCommand, type SessionResolution } from '../service
 import { getRawTokenNamePaths } from './tokens/read.js';
 import { initializeCapturedSourceStore } from './source-evidence-store/schema.js';
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
-import { replaceComponentSignals, storeCapturedComponentSignals } from './component-signals.js';
+import {
+  componentSignalsTableSql,
+  deleteReferenceSignals,
+  prepareReferenceSignalWrite,
+  replaceComponentSignals,
+  storeCapturedComponentSignals,
+} from './component-signals.js';
+import {
+  COMPONENT_LINKS_TABLE_SQL,
+  SLOT_CHILD_NAMES_SQL,
+  SLOT_LINKS_SQL,
+  componentReferences,
+  deleteSlotLinks,
+  prepareSlotLinkWrite,
+  sessionComponentReferences,
+  type ComponentReferences,
+  type LinkDecider,
+} from './component-links.js';
 import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
 import { jsonValueIssue } from '@contentful/experience-design-system-types';
 import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
@@ -144,21 +161,7 @@ CREATE TABLE IF NOT EXISTS steps (
 ${COMPONENTS_TABLE_SQL}
 ${AGENT_CALLS_TABLE_SQL}
 ${rawComponentsTableSql('raw_components')}
-CREATE TABLE IF NOT EXISTS component_signals (
-  session_id    TEXT NOT NULL,
-  component_id  TEXT NOT NULL,
-  signal_id     TEXT NOT NULL,
-  category      TEXT NOT NULL,
-  reason        TEXT NOT NULL,
-  certainty     TEXT NOT NULL,
-  subject_id    TEXT,
-  subject_name  TEXT,
-  pointer       TEXT NOT NULL,
-  resolved_by   TEXT,
-  PRIMARY KEY (session_id, component_id, signal_id),
-  FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
-) WITHOUT ROWID;
-
+${componentSignalsTableSql('component_signals')}
 CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
   session_id          TEXT NOT NULL,
   component_id        TEXT NOT NULL,
@@ -228,16 +231,7 @@ CREATE TABLE IF NOT EXISTS raw_slots (
   FOREIGN KEY (session_id, component_id) REFERENCES raw_components(session_id, component_id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS raw_slot_allowed_components (
-  session_id        TEXT NOT NULL,
-  component_id      TEXT NOT NULL,
-  slot_name         TEXT NOT NULL,
-  position          INTEGER NOT NULL,
-  allowed_component TEXT NOT NULL,
-  PRIMARY KEY (session_id, component_id, slot_name, position),
-  FOREIGN KEY (session_id, component_id, slot_name) REFERENCES raw_slots(session_id, component_id, name) ON DELETE CASCADE
-);
-
+${COMPONENT_LINKS_TABLE_SQL}
 CREATE TABLE IF NOT EXISTS raw_token_groups (
   session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   path         TEXT NOT NULL,
@@ -488,6 +482,49 @@ function applyDbMigrations(db: DatabaseSync): void {
     db.exec('ALTER TABLE raw_slots ADD COLUMN rationale TEXT');
   }
 
+  const signalsDdl = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'component_signals'`)
+    .get() as { sql: string };
+  if (!signalsDdl.sql.includes('slot_name')) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      withTransaction(db, () =>
+        db.exec(`
+          ${componentSignalsTableSql('component_signals__new')}
+          INSERT INTO component_signals__new
+            (session_id, component_id, signal_id, category, reason, certainty, subject_id, subject_name, pointer, resolved_by,
+             slot_name)
+            SELECT s.session_id, s.component_id, s.signal_id, s.category, s.reason, s.certainty, s.subject_id,
+                   s.subject_name, CASE WHEN s.category = 'reference' THEN NULL ELSE s.pointer END, s.resolved_by,
+                   CASE WHEN s.category = 'reference' THEN s.pointer END
+            FROM component_signals s
+            WHERE EXISTS (SELECT 1 FROM components c WHERE c.session_id = s.session_id AND c.component_id = s.component_id);
+          DROP TABLE component_signals;
+          ALTER TABLE component_signals__new RENAME TO component_signals;
+        `),
+      );
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
+
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_slot_allowed_components'").get()) {
+    withTransaction(db, () =>
+      db.exec(`
+        INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+          SELECT a.session_id, a.component_id, 'slot', a.slot_name, c.component_id, 'host'
+          FROM raw_slot_allowed_components a
+          JOIN raw_components c ON c.session_id = a.session_id AND c.name = a.allowed_component;
+        INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+          SELECT a.session_id, a.component_id, 'slot', a.slot_name, r.component_id, 'host'
+          FROM raw_slot_allowed_components a
+          JOIN components r ON r.session_id = a.session_id AND r.component_id = 'remote:' || a.allowed_component
+          WHERE NOT EXISTS (SELECT 1 FROM raw_components c WHERE c.session_id = a.session_id AND c.name = a.allowed_component);
+        DROP TABLE raw_slot_allowed_components;
+      `),
+    );
+  }
+
   db.exec(`
     DROP TABLE IF EXISTS extract_cache;
     DROP TABLE IF EXISTS select_cache;
@@ -505,8 +542,7 @@ export interface ApplyToolCallsResult {
 }
 
 export interface ApplyToolCallsOptions {
-  /** Component names that may appear in generated slot allowed-components lists. */
-  allowedComponentNames?: ReadonlySet<string>;
+  componentReferences?: ComponentReferences;
   validateBeforeCommit?: () => void;
 }
 
@@ -691,19 +727,14 @@ export function applyToolCalls(
     `INSERT OR IGNORE INTO raw_prop_allowed_values (session_id, component_id, prop_name, value, position)
      VALUES (?, ?, ?, ?, ?)`,
   );
-  const deleteAllowedComponents = db.prepare(
-    `DELETE FROM raw_slot_allowed_components WHERE session_id = ? AND component_id = ? AND slot_name = ?`,
-  );
-  const insertAllowedComponent = db.prepare(
-    `INSERT OR IGNORE INTO raw_slot_allowed_components (session_id, component_id, slot_name, allowed_component, position)
-     VALUES (?, ?, ?, ?, ?)`,
-  );
+  const writeSlotLink = prepareSlotLinkWrite(db);
   const updateSlot = db.prepare(
     `UPDATE raw_slots SET required = ?, description = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
 
   db.exec('BEGIN');
   try {
+    const references = options.componentReferences ?? sessionComponentReferences(db, sessionId);
     for (const call of calls) {
       if (call.tool === 'classify_component') {
         if (call.description !== undefined) {
@@ -803,21 +834,17 @@ export function applyToolCalls(
           );
         }
         if (call.allowed_components !== undefined) {
-          deleteAllowedComponents.run(sessionId, componentId, call.slot);
-          const allowedComponents = options.allowedComponentNames
-            ? call.allowed_components.filter((allowedComponent) => options.allowedComponentNames!.has(allowedComponent))
-            : call.allowed_components;
-          if (options.allowedComponentNames) {
-            const dropped = [
-              ...new Set(call.allowed_components.filter((ac) => !options.allowedComponentNames!.has(ac))),
-            ];
-            for (const allowedComponent of dropped) {
+          deleteSlotLinks(db, sessionId, componentId, call.slot);
+          deleteReferenceSignals(db, sessionId, componentId, call.slot);
+          for (const allowedComponent of new Set(call.allowed_components)) {
+            const childIds = references.get(allowedComponent);
+            if (childIds)
+              for (const childId of childIds) writeSlotLink(sessionId, componentId, call.slot, childId, 'generate');
+            else
               warnings.push(
                 `${componentName}: classify_slot '${call.slot}' — dropped unknown allowed component '${allowedComponent}'`,
               );
-            }
           }
-          allowedComponents.forEach((ac, i) => insertAllowedComponent.run(sessionId, componentId, call.slot, ac, i));
         }
         slots++;
       }
@@ -931,10 +958,8 @@ export function storeRawComponents(
     `INSERT INTO raw_slots (session_id, component_id, name, is_default, description, position)
      VALUES (?, ?, ?, ?, ?, ?)`,
   );
-  const insertAllowedComponent = db.prepare(
-    `INSERT INTO raw_slot_allowed_components (session_id, component_id, slot_name, position, allowed_component)
-     VALUES (?, ?, ?, ?, ?)`,
-  );
+  const writeSlotLink = prepareSlotLinkWrite(db);
+  const writeReferenceSignal = prepareReferenceSignalWrite(db);
 
   const ownsTransaction = !options?.withinTransaction;
   if (ownsTransaction) db.exec('BEGIN');
@@ -1002,8 +1027,9 @@ export function storeRawComponents(
 
     deleteComponents(db, sessionId, 'local');
 
-    for (const comp of components) {
-      const componentId = deriveComponentId(comp.name, comp.source);
+    const componentIds = components.map((comp) => deriveComponentId(comp.name, comp.source));
+    for (const [index, comp] of components.entries()) {
+      const componentId = componentIds[index]!;
       insertIdentity(sessionId, componentId);
       insertComp.run(
         sessionId,
@@ -1069,13 +1095,18 @@ export function storeRawComponents(
       for (let i = 0; i < comp.slots.length; i++) {
         const slot = comp.slots[i]!;
         insertSlot.run(sessionId, componentId, slot.name, slot.isDefault ? 1 : 0, slot.description ?? null, i);
-        if (slot.allowedComponents) {
-          slot.allowedComponents.forEach((ac, j) =>
-            insertAllowedComponent.run(sessionId, componentId, slot.name, j, ac),
-          );
-        }
       }
     }
+
+    const references = componentReferences(components.map((comp, index) => [comp.name, componentIds[index]!]));
+    for (const [index, comp] of components.entries())
+      for (const slot of comp.slots)
+        for (const name of slot.allowedComponents ?? []) {
+          const childIds = references.get(name);
+          if (!childIds) writeReferenceSignal(sessionId, componentIds[index]!, slot.name, name);
+          else
+            for (const childId of childIds) writeSlotLink(sessionId, componentIds[index]!, slot.name, childId, 'host');
+        }
 
     if (options?.preserveCDF && cdfSnapshot.length > 0) {
       const updateCDFByName = db.prepare(
@@ -1267,11 +1298,10 @@ function loadRawComponentsCore(
     const allowedComponents = rows<{
       component_id: string;
       slot_name: string;
-      position: number;
-      allowed_component: string;
+      child_name: string;
     }>(
-      `SELECT component_id, slot_name, position, allowed_component
-     FROM raw_slot_allowed_components WHERE ${admission.where} ORDER BY component_id, slot_name, position`,
+      `SELECT component_id, slot_name, child_name
+     FROM (${SLOT_CHILD_NAMES_SQL}) WHERE ${admission.where} ORDER BY component_id, slot_name, child_name`,
     );
     const sourceEvidenceRows =
       options.sourceEvidenceMode === 'records'
@@ -1521,7 +1551,7 @@ function loadRawComponentsCore(
               isDefault: Boolean(s.is_default),
             };
             if (s.description !== null) slot.description = s.description;
-            if (ac && ac.length > 0) slot.allowedComponents = ac.map((v) => v.allowed_component);
+            if (ac && ac.length > 0) slot.allowedComponents = ac.map((v) => v.child_name);
             return slot;
           }),
         };
@@ -1833,12 +1863,16 @@ export function renameEmptySlots(
   const rename = db.prepare(
     `UPDATE raw_slots SET name = ? WHERE session_id = ? AND component_id = ? AND name = ? AND position = ?`,
   );
+  const renameLinks = db.prepare(
+    `UPDATE component_links SET slot_name = ? WHERE session_id = ? AND parent_id = ? AND kind = 'slot' AND slot_name = ?`,
+  );
 
   db.exec('BEGIN');
   try {
     for (const slot of emptySlots) {
       const newName = slotCount === 1 ? 'children' : `slot_${slot.position}`;
       rename.run(newName, sessionId, componentId, slot.name, slot.position);
+      renameLinks.run(newName, sessionId, componentId, slot.name);
       renames.push({ oldName: slot.name, newName });
       warnings.push(
         `${componentName}: slot at position ${slot.position} had empty name — renamed to "${newName}" for classification`,
@@ -1882,10 +1916,18 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, value, position)
      VALUES (?, ?, ?, ?, ?)`,
   );
-  const insertAllowedComponent = db.prepare(
-    `INSERT INTO raw_slot_allowed_components (session_id, component_id, slot_name, allowed_component, position)
-     VALUES (?, ?, ?, ?, ?)`,
+  const writeSlotLink = prepareSlotLinkWrite(db);
+  const writeReferenceSignal = prepareReferenceSignalWrite(db);
+  const readSlotLinks = db.prepare(
+    `SELECT slot_name, child_id, child_name, decided_by FROM (${SLOT_LINKS_SQL}) WHERE session_id = ? AND component_id = ?`,
   );
+  type SlotChild = { childId: string; decidedBy: LinkDecider };
+  const pendingSlots: Array<{
+    componentId: string;
+    slotName: string;
+    names: readonly string[];
+    existing: ReadonlyMap<string, SlotChild[]>;
+  }> = [];
   const deleteTokenPaths = db.prepare(
     `DELETE FROM raw_prop_token_paths WHERE session_id = ? AND component_id = ? AND prop_name = ?`,
   );
@@ -1904,9 +1946,6 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
       .filter((value): value is string => typeof value === 'string')
       .forEach((value, position) => insertAllowedValue.run(sessionId, componentId, propName, value, position));
   const deleteSlots = db.prepare(`DELETE FROM raw_slots WHERE session_id = ? AND component_id = ?`);
-  const deleteSlotAllowedComponents = db.prepare(
-    `DELETE FROM raw_slot_allowed_components WHERE session_id = ? AND component_id = ?`,
-  );
   const readExistingSlotDefaults = db.prepare(
     `SELECT name, is_default FROM raw_slots WHERE session_id = ? AND component_id = ?`,
   );
@@ -1965,7 +2004,18 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
             }>
           ).map((r) => [r.name, r.is_default]),
         );
-        deleteSlotAllowedComponents.run(sessionId, componentId);
+        const existing = new Map<string, SlotChild[]>();
+        for (const link of readSlotLinks.all(sessionId, componentId) as Array<{
+          slot_name: string;
+          child_id: string;
+          child_name: string;
+          decided_by: LinkDecider;
+        }>) {
+          const key = JSON.stringify([link.slot_name, link.child_name]);
+          existing.set(key, [...(existing.get(key) ?? []), { childId: link.child_id, decidedBy: link.decided_by }]);
+        }
+        deleteSlotLinks(db, sessionId, componentId);
+        deleteReferenceSignals(db, sessionId, componentId);
         deleteSlots.run(sessionId, componentId);
         let slotPos = 0;
         for (const [slotName, slot] of Object.entries(entry.$slots ?? {})) {
@@ -1979,11 +2029,8 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
             slot.$description ?? null,
             slotPos++,
           );
-          if (slot.$allowedComponents && slot.$allowedComponents.length > 0) {
-            slot.$allowedComponents.forEach((ac, i) =>
-              insertAllowedComponent.run(sessionId, componentId, slotName, ac, i),
-            );
-          }
+          if (slot.$allowedComponents?.length)
+            pendingSlots.push({ componentId, slotName, names: slot.$allowedComponents, existing });
         }
       } else {
         insertIdentity(sessionId, componentId);
@@ -2022,14 +2069,24 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
                (session_id, component_id, name, is_default, required, description, position)
              VALUES (?, ?, ?, 0, ?, ?, ?)`,
           ).run(sessionId, componentId, slotName, slot.$required ? 1 : 0, slot.$description ?? null, slotPos++);
-          if (slot.$allowedComponents && slot.$allowedComponents.length > 0) {
-            slot.$allowedComponents.forEach((ac, i) =>
-              insertAllowedComponent.run(sessionId, componentId, slotName, ac, i),
-            );
-          }
+          if (slot.$allowedComponents?.length)
+            pendingSlots.push({ componentId, slotName, names: slot.$allowedComponents, existing: new Map() });
         }
       }
     }
+
+    const references: ComponentReferences =
+      pendingSlots.length > 0 ? sessionComponentReferences(db, sessionId) : new Map();
+    for (const { componentId, slotName, names, existing } of pendingSlots)
+      for (const name of new Set(names)) {
+        const children =
+          existing.get(JSON.stringify([slotName, name])) ??
+          references.get(name)?.map((childId) => ({ childId, decidedBy: 'user' as const }));
+        if (!children) writeReferenceSignal(sessionId, componentId, slotName, name);
+        else
+          for (const { childId, decidedBy } of children)
+            writeSlotLink(sessionId, componentId, slotName, childId, decidedBy);
+      }
 
     db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
     db.exec('COMMIT');
@@ -2112,13 +2169,13 @@ export function loadCDFComponents(
 
   const allowedComponents = db
     .prepare(
-      `SELECT component_id, slot_name, allowed_component
-       FROM raw_slot_allowed_components WHERE session_id = ? ${only} ORDER BY component_id, slot_name, position`,
+      `SELECT component_id, slot_name, child_name
+       FROM (${SLOT_CHILD_NAMES_SQL}) WHERE session_id = ? ${only} ORDER BY component_id, slot_name, child_name`,
     )
     .all(sessionId, ...ids) as Array<{
     component_id: string;
     slot_name: string;
-    allowed_component: string;
+    child_name: string;
   }>;
 
   const tokenPaths = db
@@ -2206,7 +2263,7 @@ export function loadCDFComponents(
       const slotDef: NonNullable<CDFComponentEntry['$slots']>[string] = {};
       if (s.description !== null) slotDef.$description = s.description;
       if (s.required) slotDef.$required = true;
-      if (ac && ac.length > 0) slotDef.$allowedComponents = ac.map((v) => v.allowed_component);
+      if (ac && ac.length > 0) slotDef.$allowedComponents = ac.map((v) => v.child_name);
       $slots[s.name] = slotDef;
     }
 
@@ -2256,21 +2313,18 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
     name: string;
     position: number;
   }>;
-  const allowedRows = db
-    .prepare(
-      `SELECT component_id, slot_name, position, allowed_component
-       FROM raw_slot_allowed_components WHERE session_id = ? ORDER BY component_id, slot_name, position`,
-    )
-    .all(sessionId) as Array<{
-    component_id: string;
-    slot_name: string;
-    position: number;
-    allowed_component: string;
-  }>;
+  const scoped = new Set(rows.map((r) => r.component_id));
+  const allowedRows = (
+    db
+      .prepare(
+        `SELECT parent_id, slot_name, child_id FROM component_links
+         WHERE session_id = ? AND kind = 'slot' ORDER BY parent_id, slot_name, child_id`,
+      )
+      .all(sessionId) as Array<{ parent_id: string; slot_name: string; child_id: string }>
+  ).filter((link) => scoped.has(link.child_id));
 
   const slotsByComponent = indexRowsByKey(slotRows, (s) => s.component_id);
-  const allowedBySlot = indexRowsByKey(allowedRows, (a) => `${a.component_id}::${a.slot_name}`);
-  const idsByName = indexRowsByKey(rows, (r) => r.name);
+  const allowedBySlot = indexRowsByKey(allowedRows, (a) => `${a.parent_id}::${a.slot_name}`);
 
   return rows.map((r) => {
     const reviewReasons = parseReviewReasons(r.review_reasons);
@@ -2285,9 +2339,7 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
       needsReview: Boolean(r.needs_review),
       slots: (slotsByComponent.get(r.component_id) ?? []).map((s) => ({
         name: s.name,
-        allowedComponentIds: (allowedBySlot.get(`${r.component_id}::${s.name}`) ?? []).flatMap((a) =>
-          (idsByName.get(a.allowed_component) ?? []).map((row) => row.component_id),
-        ),
+        allowedComponentIds: (allowedBySlot.get(`${r.component_id}::${s.name}`) ?? []).map((a) => a.child_id),
       })),
     };
   });
@@ -2892,61 +2944,63 @@ export interface UnknownSlotAllowedComponent {
   allowedComponent: string;
 }
 
-export function findUnknownSlotAllowedComponents(
-  db: DatabaseSync,
-  sessionId: string,
-  allowedComponentNames: ReadonlySet<string>,
-  componentId?: string,
-): UnknownSlotAllowedComponent[] {
-  const rows = db
-    .prepare(
-      `SELECT a.component_id, c.name AS component_name, a.slot_name, a.allowed_component
-       FROM raw_slot_allowed_components a
-       JOIN raw_components c ON c.session_id = a.session_id AND c.component_id = a.component_id
-       WHERE a.session_id = ? AND (? IS NULL OR a.component_id = ?)
-       ORDER BY a.component_id, a.slot_name, a.position`,
-    )
-    .all(sessionId, componentId ?? null, componentId ?? null) as Array<{
-    component_id: string;
-    component_name: string;
-    slot_name: string;
-    allowed_component: string;
-  }>;
-
-  return rows
-    .filter((row) => !allowedComponentNames.has(row.allowed_component))
-    .map((row) => ({
-      componentId: row.component_id,
-      componentName: row.component_name,
-      slotName: row.slot_name,
-      allowedComponent: row.allowed_component,
-    }));
-}
-
-/** Remove slot references that cannot resolve in the current manifest or target space. */
 export function filterUnknownSlotAllowedComponents(
   db: DatabaseSync,
   sessionId: string,
-  allowedComponentNames: ReadonlySet<string>,
+  references: ComponentReferences,
 ): UnknownSlotAllowedComponent[] {
-  const unknown = findUnknownSlotAllowedComponents(db, sessionId, allowedComponentNames);
-  if (unknown.length === 0) return unknown;
+  const allowed = new Set([...references.values()].flat());
+  const links = (
+    db
+      .prepare(
+        `SELECT l.component_id, p.name AS component_name, l.slot_name, l.child_id, l.child_name
+         FROM (${SLOT_LINKS_SQL}) l
+         JOIN raw_components p ON p.session_id = l.session_id AND p.component_id = l.component_id
+         WHERE l.session_id = ?
+         ORDER BY l.component_id, l.slot_name, l.child_name`,
+      )
+      .all(sessionId) as Array<{
+      component_id: string;
+      component_name: string;
+      slot_name: string;
+      child_id: string;
+      child_name: string;
+    }>
+  ).filter((link) => !allowed.has(link.child_id));
+  const signals = db
+    .prepare(
+      `SELECT s.component_id, p.name AS component_name, s.slot_name, s.subject_name AS child_name
+       FROM component_signals s
+       JOIN raw_components p ON p.session_id = s.session_id AND p.component_id = s.component_id
+       WHERE s.session_id = ? AND s.category = 'reference'
+       ORDER BY s.component_id, s.slot_name, s.subject_name`,
+    )
+    .all(sessionId) as Array<{ component_id: string; component_name: string; slot_name: string; child_name: string }>;
+  if (links.length === 0 && signals.length === 0) return [];
 
-  db.exec('BEGIN');
-  try {
-    const remove = db.prepare(
-      `DELETE FROM raw_slot_allowed_components
-       WHERE session_id = ? AND component_id = ? AND slot_name = ? AND allowed_component = ?`,
+  const dropped = new Map<string, UnknownSlotAllowedComponent>();
+  withTransaction(db, () => {
+    const removeLink = db.prepare(
+      `DELETE FROM component_links
+       WHERE session_id = ? AND parent_id = ? AND kind = 'slot' AND slot_name = ? AND child_id = ?`,
     );
-    for (const row of unknown) {
-      remove.run(sessionId, row.componentId, row.slotName, row.allowedComponent);
+    const writeSlotLink = prepareSlotLinkWrite(db);
+    for (const link of links) removeLink.run(sessionId, link.component_id, link.slot_name, link.child_id);
+    db.prepare("DELETE FROM component_signals WHERE session_id = ? AND category = 'reference'").run(sessionId);
+    for (const row of [...links, ...signals]) {
+      const childIds = references.get(row.child_name);
+      if (childIds)
+        for (const childId of childIds) writeSlotLink(sessionId, row.component_id, row.slot_name, childId, 'host');
+      else
+        dropped.set(JSON.stringify([row.component_id, row.slot_name, row.child_name]), {
+          componentId: row.component_id,
+          componentName: row.component_name,
+          slotName: row.slot_name,
+          allowedComponent: row.child_name,
+        });
     }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
-  return unknown;
+  });
+  return [...dropped.values()];
 }
 
 export function copyTokensFromCache(db: DatabaseSync, sourceSessionId: string, targetSessionId: string): void {

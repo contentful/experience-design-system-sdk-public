@@ -106,6 +106,11 @@ export {
 export type { RawComponentWithId } from './session/repositories/db.js';
 export { replaceRemoteComponents } from './session/repositories/components.js';
 export { agentCallRecorder } from './session/repositories/agent-calls.js';
+export {
+  loadUnresolvedSlotChildren,
+  withUnresolvedSlotChildren,
+  type UnresolvedSlotChild,
+} from './session/repositories/component-signals.js';
 
 // --- CDF component storage ---
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './session/repositories/db.js';
@@ -146,7 +151,6 @@ export {
   storeSlotCycles,
   loadSlotCycles,
   clearSlotCycles,
-  findUnknownSlotAllowedComponents,
   filterUnknownSlotAllowedComponents,
 } from './session/repositories/db.js';
 export type { StoredSlotCycle, UnknownSlotAllowedComponent } from './session/repositories/db.js';

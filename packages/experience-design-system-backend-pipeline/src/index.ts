@@ -296,6 +296,11 @@ export {
 export type { RawComponentWithId } from './persistence/src/index.js';
 export { replaceRemoteComponents, agentCallRecorder } from './persistence/src/index.js';
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './persistence/src/index.js';
+export {
+  loadUnresolvedSlotChildren,
+  withUnresolvedSlotChildren,
+  type UnresolvedSlotChild,
+} from './persistence/src/index.js';
 export type { ScopeComponentRow } from './persistence/src/index.js';
 export {
   loadComponentReviewMetadata,
@@ -320,7 +325,6 @@ export {
   storeSlotCycles,
   loadSlotCycles,
   clearSlotCycles,
-  findUnknownSlotAllowedComponents,
   filterUnknownSlotAllowedComponents,
 } from './persistence/src/index.js';
 export type { StoredSlotCycle, UnknownSlotAllowedComponent } from './persistence/src/index.js';

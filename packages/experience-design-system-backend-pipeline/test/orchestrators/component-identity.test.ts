@@ -40,7 +40,17 @@ vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one
           $properties: {},
           ...(component.name.toLowerCase() === 'panel'
             ? {
-                $slots: { children: { $allowedComponents: ['Card'] } },
+                $slots: {
+                  children: {
+                    $allowedComponents: [
+                      (
+                        db
+                          .prepare("SELECT name FROM raw_components WHERE session_id = ? AND lower(name) = 'card'")
+                          .get(sessionId) as { name: string }
+                      ).name,
+                    ],
+                  },
+                },
               }
             : {}),
         },
