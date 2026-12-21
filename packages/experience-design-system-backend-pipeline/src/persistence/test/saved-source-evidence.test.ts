@@ -213,6 +213,25 @@ describe('saved source candidates', () => {
         writeFileSync(manifest, JSON.stringify({ version: 3, root: { ref: 'other' }, recordCount: 1 }));
       },
     ],
+    [
+      'a captured source whose records are gone',
+      'unable to open database file',
+      (context: ReturnType<typeof session>) => rmSync(publishManaged(context, {}), { recursive: true, force: true }),
+    ],
+    [
+      'a captured source whose record index is not a database',
+      'file is not a database',
+      (context: ReturnType<typeof session>) => {
+        const index = join(publishManaged(context, {}), 'record-index.sqlite');
+        chmodSync(index, 0o600);
+        writeFileSync(index, 'not a database '.repeat(512));
+      },
+    ],
+    [
+      'a captured source without a manifest',
+      'ENOENT',
+      (context: ReturnType<typeof session>) => rmSync(join(publishManaged(context, {}), 'manifest.json')),
+    ],
   ] as const)('refuses %s and asks for extraction again', (_name, reason, prepare) => {
     const context = session();
     try {
