@@ -45,6 +45,8 @@ import { getOrCreateSessionForCommand, type SessionResolution } from '../service
 import { getRawTokenNamePaths, type RawTokenNamePathSource } from './tokens/read.js';
 import { type RawPropTokenPathSource } from './tokens/write.js';
 import { initializeCapturedSourceStore } from './source-evidence-store/schema.js';
+import type { CapturedSourceReader } from './source-evidence-store/reader.js';
+import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
 import { jsonValueIssue } from '@contentful/experience-design-system-types';
 import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
 import {
@@ -146,6 +148,16 @@ CREATE TABLE IF NOT EXISTS extraction_source_diagnostics (
   session_id  TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
   payload_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS file_signals (
+  session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  path        TEXT NOT NULL,
+  signal_id   TEXT NOT NULL,
+  category    TEXT NOT NULL CHECK (category IN ('import-unresolved', 'import-unreadable', 'import-budget-exhausted',
+    'import-cycle', 'import-unsupported', 'module-unresolved', 'module-unavailable')),
+  pointer     TEXT NOT NULL,
+  PRIMARY KEY (session_id, path, signal_id)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS raw_props (
   session_id        TEXT NOT NULL,
@@ -2912,6 +2924,7 @@ export interface ExtractionCompletionWrite {
   scannedFiles: string[];
   extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
+  capturedSource?: CapturedSourceReader;
 }
 
 export function writePreparedExtractionCompletion(
@@ -2935,10 +2948,18 @@ export function writePreparedExtractionCompletion(
   profileImportSync('extraction.persist.scanned-files', () =>
     storeScannedFiles(db, input.sessionId, input.scannedFiles, { withinTransaction: true }),
   );
+  profileImportSync('extraction.persist.file-signals', () => storeExtractionFileSignals(db, input));
   publishSource?.();
   profileImportSync('extraction.persist.complete-step', () =>
     updateStep(db, input.stepId, 'complete', input.outputs, undefined, { withinTransaction: true }),
   );
+}
+
+function storeExtractionFileSignals(db: DatabaseSync, input: ExtractionCompletionWrite): void {
+  const rows = input.capturedSource
+    ? fileSignalRows(capturedImportOutcomes(input.capturedSource), input.extractionDiagnostics?.modules ?? [])
+    : [];
+  storeFileSignals(db, input.sessionId, rows);
 }
 
 export function completeExtractionWithSourceEvidence(
