@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { runExtractAndComposeSession } from '../../src/orchestrators/run-extract-and-compose-session/run-extract-and-compose-session.js';
+import { runExtractAndComposeInProcess as runExtractAndComposeSession } from '../helpers/run-extraction-in-process.js';
 import { openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
 import { readSavedSource } from '../helpers/captured-extraction.js';
 import { runAgent } from '../../src/agents/services/run-agent.js';

@@ -40,6 +40,13 @@ export type ManagedRawSourceOpen =
 
 const ABSENT_SOURCE_REASONS = new Set(['completed-extraction-step-unavailable', 'saved-source-envelope-unavailable']);
 
+function isStoreStateFailure(error: unknown): boolean {
+  return (
+    error === undefined ||
+    (error instanceof Error && error.constructor === Error && !('code' in error) && !('errcode' in error))
+  );
+}
+
 export class SourceStoreUnavailableError extends Error {
   override readonly name = 'SourceStoreUnavailableError';
   constructor(
@@ -182,6 +189,7 @@ export function openManagedRawSourceRead(
   const opened = openCapturedSource(db, sessionId, expected, options);
   if (opened.readiness !== 'ready') {
     if (ABSENT_SOURCE_REASONS.has(opened.reason)) return { kind: 'absent', reason: opened.reason };
+    if (!isStoreStateFailure(opened.error)) throw opened.error;
     throw new SourceStoreUnavailableError(sessionId, opened.reason);
   }
   try {

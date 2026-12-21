@@ -8,10 +8,11 @@ import {
   parsePromptOverrides,
   replaceRemoteComponents,
   resolvePromptOverride,
-  runExtractAndComposeSession,
   runCompactExtractAndComposeSession,
   runGenerateTokensSession,
   type AgentName,
+  type RunExtractAndComposeSessionRequest,
+  type RunExtractAndComposeSessionResponse,
   type FetchAndPersistFailure,
   type FetchAndPersistResult,
 } from '@contentful/experience-design-system-backend-pipeline';
@@ -38,11 +39,8 @@ export interface ExtractionDeps {
     outDir: string,
   ) => Promise<FetchAndPersistResult>;
   runExtractAndComposeSession: (
-    request: Parameters<typeof runExtractAndComposeSession>[0],
-  ) => Promise<
-    | Awaited<ReturnType<typeof runExtractAndComposeSession>>
-    | Awaited<ReturnType<typeof runCompactExtractAndComposeSession>>
-  >;
+    request: RunExtractAndComposeSessionRequest,
+  ) => Promise<RunExtractAndComposeSessionResponse | Awaited<ReturnType<typeof runCompactExtractAndComposeSession>>>;
   runGenerateTokensSession: typeof runGenerateTokensSession;
   /** Returns what the agent was asked and gave back, for the debug log. */
   runSelection: (options: Parameters<typeof runSelection>[0]) => Promise<SelectionStats | void>;

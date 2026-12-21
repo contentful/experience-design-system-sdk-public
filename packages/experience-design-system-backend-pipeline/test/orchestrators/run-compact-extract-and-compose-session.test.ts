@@ -95,8 +95,8 @@ function saved(result: CompactResult) {
 }
 
 describe('compact extraction execution', () => {
-  it('provides a separate compact producer while preserving the full producer', () => {
-    expect(typeof extraction.runExtractAndComposeSession).toBe('function');
+  it('provides the compact producer without an in-process full producer', () => {
+    expect('runExtractAndComposeSession' in extraction).toBe(false);
     expect('runCompactExtractAndComposeSession' in extraction).toBe(true);
   });
 

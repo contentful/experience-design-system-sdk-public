@@ -760,7 +760,9 @@ export function openCapturedSource(
   sessionId: string,
   expected?: Pick<SourceEvidenceHandle, 'envelopeId' | 'digest' | 'extractionStepId'>,
   options: { storageDirectory?: string; signal?: AbortSignal; persistValidation?: boolean } = {},
-): { readiness: 'ready'; authority: CapturedSourceReader } | { readiness: 'unavailable'; reason: string } {
+):
+  | { readiness: 'ready'; authority: CapturedSourceReader }
+  | { readiness: 'unavailable'; reason: string; error?: unknown } {
   let authority: CapturedSourceReader | undefined;
   try {
     const step = expected
@@ -818,6 +820,7 @@ export function openCapturedSource(
     return {
       readiness: 'unavailable',
       reason: error instanceof Error ? error.message : 'saved-source-envelope-corrupt',
+      error,
     };
   }
 }

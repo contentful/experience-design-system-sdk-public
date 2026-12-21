@@ -2,7 +2,14 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openPipelineDb, getOrCreateSession, createStep } from '../../src/persistence/src/session/repositories/db.js';
+import {
+  openPipelineDb,
+  getOrCreateSession,
+  createStep,
+  loadRawComponents,
+} from '../../src/persistence/src/session/repositories/db.js';
+import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
+import { captureComposeAndPublishExtractionSource } from '../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import { collectSourceCallSiteEvidence } from '../../src/steps/composition/src/helpers/edges/source-call-site-evidence.js';
 import { readCompositionFiles } from '../../src/orchestrators/run-extract-and-compose-session/helpers/read-composition-files.js';
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
@@ -41,6 +48,11 @@ async function fixture(maxResolverProbes?: number) {
   db.close();
   const observations = collectSourceCallSiteEvidence(files, extracted.components);
   return {
+    root,
+    source,
+    caller,
+    sourceInventory: extracted.sourceInventory,
+    compilerSources: extracted.compilerSources,
     dbPath,
     extraction: {
       sessionId,
@@ -64,4 +76,41 @@ it('preserves caller bytes for configured composition when configuration resolut
   expect(files.some((file) => file.path.endsWith('Caller.tsx'))).toBe(true);
   expect(collectSourceCallSiteEvidence(files, input.extraction.components).accepted).toHaveLength(1);
   expect(input.extraction.capture.coverage).toBe('partial');
+});
+
+it('rejects an invalid captured publication without component rows or completing the extraction step', async () => {
+  const input = await fixture();
+  const { sessionId, stepId, components, scannedFiles } = input.extraction;
+  components[0]!.componentFacts!.sourceObservations!.referenceIndex!.used.references++;
+  const db = openPipelineDb(input.dbPath);
+  try {
+    await expect(
+      captureComposeAndPublishExtractionSource(db, {
+        sessionId,
+        stepId,
+        components,
+        scannedFiles,
+        captureRequest: {
+          projectRoot: input.root,
+          filePaths: [input.source],
+          evidenceFilePaths: [input.caller],
+          inventory: input.sourceInventory,
+          compilerSources: input.compilerSources,
+          components: [
+            {
+              componentId: deriveComponentId('Surface', components[0]!.source),
+              name: 'Surface',
+              sourcePath: input.source,
+            },
+          ],
+        },
+      }),
+    ).rejects.toThrow('Invalid completed source reference index');
+    expect(loadRawComponents(db, sessionId)).toEqual([]);
+    expect(db.prepare('SELECT status FROM steps WHERE id=?').get(stepId)).toMatchObject({ status: 'pending' });
+    for (const table of ['session_source_envelopes', 'session_captured_source_roots', 'component_signals'])
+      expect(db.prepare(`SELECT count(*) AS count FROM ${table}`).get()).toMatchObject({ count: 0 });
+  } finally {
+    db.close();
+  }
 });

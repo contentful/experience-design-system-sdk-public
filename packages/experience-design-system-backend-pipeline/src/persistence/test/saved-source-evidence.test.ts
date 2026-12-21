@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ExactSourceCodec } from '../src/session/repositories/source-evidence-store/exact-codec.js';
 import {
   beginCapturedSource,
   finalizeCapturedSource,
@@ -23,6 +24,7 @@ import type { RawComponentDefinition } from '../../steps/extraction/src/types/co
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const directories: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
@@ -203,9 +205,13 @@ describe('saved source candidates', () => {
       (context: ReturnType<typeof session>) => publishJsonEnvelope(context),
     ],
     [
-      'a captured source whose records are gone',
-      'unable to open database file',
-      (context: ReturnType<typeof session>) => rmSync(publishManaged(context, {}), { recursive: true, force: true }),
+      'a captured source whose manifest no longer matches its records',
+      'Invalid captured source manifest',
+      (context: ReturnType<typeof session>) => {
+        const manifest = join(publishManaged(context, {}), 'manifest.json');
+        chmodSync(manifest, 0o600);
+        writeFileSync(manifest, JSON.stringify({ version: 3, root: { ref: 'other' }, recordCount: 1 }));
+      },
     ],
   ] as const)('refuses %s and asks for extraction again', (_name, reason, prepare) => {
     const context = session();
@@ -220,6 +226,24 @@ describe('saved source candidates', () => {
           message: expect.stringContaining('Run extraction again.'),
         }),
       );
+    } finally {
+      context.db.close();
+    }
+  });
+
+  it.each([
+    ['a locked database', Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 })],
+    ['too many open files', Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' })],
+    ['an unexpected bug', new TypeError('unexpected')],
+  ] as const)('rethrows %s as it is', (_name, failure) => {
+    const context = session();
+    try {
+      storeRawComponents(context.db, context.sessionId, [component]);
+      publishManaged(context, {});
+      vi.spyOn(ExactSourceCodec.prototype, 'physicalIdentity').mockImplementation(() => {
+        throw failure;
+      });
+      expect(() => loadRawComponents(context.db, context.sessionId)).toThrow(failure);
     } finally {
       context.db.close();
     }

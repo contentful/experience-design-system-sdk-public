@@ -240,7 +240,7 @@ describe('a store written at an older revision', () => {
         [card(root), item(root)],
         older.captureComposeAndPublishExtractionSource,
       );
-      expect(readiness).toEqual({ readiness: 'unavailable', reason: 'Invalid logical source envelope identity' });
+      expect(readiness).toMatchObject({ readiness: 'unavailable', reason: 'Invalid logical source envelope identity' });
       expect(loadError).toBeInstanceOf(SourceStoreUnavailableError);
       expect(loadError).toMatchObject({
         reason: 'Invalid logical source envelope identity',
