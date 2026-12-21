@@ -1,5 +1,7 @@
 import { buildPrompt, createLocalCliAgentInvoker, parseToolCalls, type ToolCall } from '../../../../agents/index.js';
 import { toPromptComponent } from '../../../../agents/prompts/helpers/to-prompt-component.js';
+import { acceptReply, runAgentCall } from '../../../../agents/services/run-agent-call.js';
+import { deriveComponentId } from '../../../../persistence/src/session/helpers/components/derive-component-id.js';
 import type { RawComponentDefinition } from '../../../extraction/src/types/component.js';
 import type { CDFComponentEntry, CDFPropertyDefinition, CDFSlotDefinition } from '../../../shared/index.js';
 import type {
@@ -79,14 +81,22 @@ async function generateOne(
   });
 
   const invoker = createLocalCliAgentInvoker();
-  let agentResult;
+  let outcome;
   try {
-    agentResult = await invoker.invoke({
-      agent,
-      model,
+    outcome = await runAgentCall({
+      subjectId: deriveComponentId(component.name, component.source),
       prompt,
-      timeoutMs: AGENT_TIMEOUT_MS,
-      purpose: `generate ${component.name}`,
+      maxAttempts: 1,
+      invoke: (attemptPrompt) =>
+        invoker.invoke({
+          agent,
+          model,
+          prompt: attemptPrompt,
+          timeoutMs: AGENT_TIMEOUT_MS,
+          purpose: `generate ${component.name}`,
+        }),
+      parse: parseToolCalls,
+      validate: acceptReply,
     });
   } catch (error) {
     return {
@@ -95,14 +105,16 @@ async function generateOne(
     };
   }
 
-  if (agentResult.timedOut || agentResult.exitCode !== 0) {
-    const error = agentResult.timedOut
-      ? 'agent timed out'
-      : `agent exited with code ${agentResult.exitCode}: ${agentResult.stderr.slice(0, 500)}`;
+  if (outcome.status !== 'accepted') {
+    const { result } = outcome.last;
+    const error =
+      outcome.status === 'timed-out'
+        ? 'agent timed out'
+        : `agent exited with code ${result.exitCode}: ${result.stderr.slice(0, 500)}`;
     return { failure: { componentName: component.name, error }, warnings: [] };
   }
 
-  const { calls, warnings } = parseToolCalls(agentResult.stdout);
+  const { calls, warnings } = outcome.value;
   for (const w of warnings) onWarning?.(`${component.name}: ${w}`);
 
   const entry = toolCallsToEntry(component, calls);

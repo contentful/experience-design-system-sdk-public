@@ -5,6 +5,7 @@ import { describeAgentFailure } from '../../../../../agents/helpers/metadata/des
 import { resolveBinary } from '../../../../../agents/helpers/resolution/resolve-binary.js';
 import { resolveSkillPath } from '../../../../../agents/prompts/resolve-skill-path.js';
 import { parseMapTokenPropToolCalls } from '../../../../../agents/parsers/parse-map-token-prop-tool-calls.js';
+import { acceptReply, runAgentCall } from '../../../../../agents/services/run-agent-call.js';
 import type { AgentName } from '../../../../../agents/types/agent-name.js';
 import {
   createStep,
@@ -165,15 +166,26 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     const stepId = createStep(db, sessionId, 'map tokens', { agent, model: request.model ?? '' });
     const prompt = await buildMapPrompt();
     const invoker = createLocalCliAgentInvoker();
-    const result = await invoker.invoke({ agent, model: request.model, prompt, timeoutMs, purpose: 'map tokens' });
+    const outcome = await runAgentCall({
+      subjectId: 'tokens',
+      prompt,
+      maxAttempts: 1,
+      invoke: (attemptPrompt) =>
+        invoker.invoke({ agent, model: request.model, prompt: attemptPrompt, timeoutMs, purpose: 'map tokens' }),
+      parse: parseMapTokenPropToolCalls,
+      validate: acceptReply,
+    });
 
-    if (result.timedOut || result.exitCode !== 0) {
-      const error = result.timedOut ? `timed out after ${timeoutMs / 60000} minutes` : describeAgentFailure(result);
+    if (outcome.status !== 'accepted') {
+      const error =
+        outcome.status === 'timed-out'
+          ? `timed out after ${timeoutMs / 60000} minutes`
+          : describeAgentFailure(outcome.last.result);
       updateStep(db, stepId, 'failed', {}, error);
       throw new MapTokensRunFailure({ type: 'agent-failed', sessionId, stepId, error });
     }
 
-    const { calls, warnings: parseWarnings } = parseMapTokenPropToolCalls(result.stdout);
+    const { calls, warnings: parseWarnings } = outcome.value;
     const { applied, warnings } = applyMapTokenPropCalls(db, sessionId, calls, parseWarnings);
 
     updateStep(db, stepId, 'complete', { applied: String(applied), warnings: String(warnings.length) });
