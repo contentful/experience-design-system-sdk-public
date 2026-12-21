@@ -2,9 +2,11 @@ import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { composeComponents, runExtractAndComposeSession } from '../../../src/index.js';
+import { composeComponents } from '../../../src/index.js';
+import { runExtractAndComposeInProcess as runExtractAndComposeSession } from '../../helpers/run-extraction-in-process.js';
 import { runAgent } from '../../../src/agents/services/run-agent.js';
 import { openPipelineDb, loadRawComponents } from '../../../src/persistence/src/session/repositories/db.js';
+import { readSavedSource } from '../../helpers/captured-extraction.js';
 import type { RawComponentDefinition } from '../../../src/steps/extraction/src/types/component.js';
 import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 
@@ -120,7 +122,7 @@ describe('source call-site production wiring', () => {
     expect(runAgent).not.toHaveBeenCalled();
   });
 
-  it('saves both evidence arrays on the completed extraction step and returns the same fresh results', async () => {
+  it('saves the accepted evidence with the captured source and returns the same fresh results', async () => {
     const response = await runExtractAndComposeSession({
       projectPath,
       outDir: join(projectPath, 'output'),
@@ -148,7 +150,8 @@ describe('source call-site production wiring', () => {
       expect(step.status).toBe('complete');
       const outputs = JSON.parse(step.outputs);
       expect(outputs.sessionId).toBe(response.sessionId);
-      expect(JSON.parse(outputs.compositionEvidence)).toEqual(response.sourceCallSiteEvidence);
+      expect(readSavedSource(db, response.sessionId).observations.accepted).toEqual(response.sourceCallSiteEvidence);
+      expect(outputs).not.toHaveProperty('compositionEvidence');
       expect(outputs).not.toHaveProperty('compositionRejections');
       expect(outputs).not.toHaveProperty('compositionCallerCoverage');
       expect(response.sourceCallSiteEvidence).toEqual([
@@ -202,19 +205,18 @@ describe('source call-site production wiring', () => {
       expect(response.components.find(({ name }) => name === 'Card')?.sourcePath).toBe(join(aliasPath, 'Card.tsx'));
       const db = openPipelineDb();
       try {
-        const step = db.prepare('SELECT status, outputs FROM steps WHERE session_id = ?').get(response.sessionId) as {
+        const step = db.prepare('SELECT status FROM steps WHERE session_id = ?').get(response.sessionId) as {
           status: string;
-          outputs: string;
         };
         expect(step.status).toBe('complete');
-        expect(JSON.parse(JSON.parse(step.outputs).compositionEvidence)).toEqual(response.sourceCallSiteEvidence);
+        expect(readSavedSource(db, response.sessionId).observations.accepted).toEqual(response.sourceCallSiteEvidence);
       } finally {
         db.close();
       }
     },
   );
 
-  it('saves explicit empty arrays on a fresh extraction without any JSX references', async () => {
+  it('saves an explicit empty accepted array on a fresh extraction without any JSX references', async () => {
     await writeFile(files[1].path, 'export function Card({ title }: { title: string }) { return <div>{title}</div>; }');
     const response = await runExtractAndComposeSession({
       projectPath,
@@ -226,10 +228,7 @@ describe('source call-site production wiring', () => {
     expect(response).toMatchObject({ sourceCallSiteEvidence: [], sourceCallSiteRejections: [] });
     const db = openPipelineDb();
     try {
-      const step = db.prepare('SELECT outputs FROM steps WHERE session_id = ?').get(response.sessionId) as {
-        outputs: string;
-      };
-      expect(JSON.parse(step.outputs)).toMatchObject({ compositionEvidence: '[]' });
+      expect(readSavedSource(db, response.sessionId).observations).toMatchObject({ accepted: [], rejected: [] });
     } finally {
       db.close();
     }

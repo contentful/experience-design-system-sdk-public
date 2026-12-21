@@ -108,10 +108,25 @@ export function mapReferenceIndexLocations(
   };
 }
 
-type StoredReference = SourceCompilerReference & { unknownSpread?: boolean; fillerLocation?: SourceFactLocation };
-type StoredReferenceIndex = SourceReferenceIndex & { declaredInputs?: string[] };
+export type StoredCallerValue = Omit<SourceCallerValue, 'reasons' | 'parts'> & { parts: StoredCallerValue[] };
+export type StoredCompilerReference = Omit<SourceCompilerReference, 'reasons' | 'inputs' | 'history' | 'arguments'> & {
+  inputs: StoredCallerValue[];
+  history: StoredCallerValue[];
+  arguments: StoredCallerValue[];
+};
+export type StoredSourceReferenceIndex = Omit<SourceReferenceIndex, 'references' | 'summaries'> & {
+  references: StoredCompilerReference[];
+  summaries: Array<Omit<SourceCallerSummary, 'reasons'>>;
+};
+export interface StoredReferenceReasons {
+  path: Array<string | number>;
+  reasons: string[];
+}
 
-function filler(name: string, location: SourceFactLocation, unknown: boolean): SourceCallerValue {
+type StoredReference = StoredCompilerReference & { unknownSpread?: boolean; fillerLocation?: SourceFactLocation };
+type CompactedReferenceIndex = StoredSourceReferenceIndex & { declaredInputs?: string[] };
+
+function filler(name: string, location: SourceFactLocation, unknown: boolean): StoredCallerValue {
   return {
     name,
     parameterIndex: null,
@@ -122,12 +137,11 @@ function filler(name: string, location: SourceFactLocation, unknown: boolean): S
     location,
     valueLocation: null,
     components: [],
-    reasons: unknown ? ['unknown-spread-may-provide'] : [],
     parts: [],
   };
 }
 
-function expandReference(reference: StoredReference, declared: readonly string[]): SourceCompilerReference {
+function expandReference(reference: StoredReference, declared: readonly string[]): StoredCompilerReference {
   if (reference.unknownSpread === undefined) return reference;
   const { unknownSpread, fillerLocation, ...rest } = reference;
   const present = new Set(rest.inputs.map((input) => input.name));
@@ -144,13 +158,14 @@ function expandReference(reference: StoredReference, declared: readonly string[]
 function fillerStart(reference: SourceCompilerReference): number {
   const last = reference.inputs.at(-1);
   if (!last || (last.state !== 'omitted' && last.state !== 'unknown')) return reference.inputs.length;
+  const unknown = last.state === 'unknown';
+  const reasons = unknown ? ['unknown-spread-may-provide'] : [];
   let start = reference.inputs.length;
-  while (
-    start > 0 &&
-    JSON.stringify(reference.inputs[start - 1]) ===
-      JSON.stringify(filler(reference.inputs[start - 1]!.name, last.location, last.state === 'unknown'))
-  )
+  while (start > 0) {
+    const { parts, ...rest } = filler(reference.inputs[start - 1]!.name, last.location, unknown);
+    if (JSON.stringify(reference.inputs[start - 1]) !== JSON.stringify({ ...rest, reasons, parts })) break;
     start--;
+  }
   return start;
 }
 
@@ -186,8 +201,10 @@ function declarationOrder(sequences: readonly string[][]): string[] {
   return order.length === blockers.size ? order : [];
 }
 
-export function compactStoredReferenceIndex(index: SourceReferenceIndex): SourceReferenceIndex {
-  const starts = index.references.map(fillerStart);
+function compactReferenceIndex(
+  index: StoredSourceReferenceIndex,
+  starts: readonly number[],
+): StoredSourceReferenceIndex {
   const declaredInputs = declarationOrder(
     index.references.map((reference, position) => reference.inputs.slice(starts[position]).map((input) => input.name)),
   );
@@ -208,11 +225,57 @@ export function compactStoredReferenceIndex(index: SourceReferenceIndex): Source
     compacted = true;
     return stored;
   });
-  return compacted ? ({ ...index, declaredInputs, references } as StoredReferenceIndex) : index;
+  return compacted ? ({ ...index, declaredInputs, references } as CompactedReferenceIndex) : index;
 }
 
-export function expandStoredReferenceIndex(index: SourceReferenceIndex): SourceReferenceIndex {
-  const { declaredInputs, ...rest } = index as StoredReferenceIndex;
+export function storedReferenceIndex(index: SourceReferenceIndex): {
+  index: StoredSourceReferenceIndex;
+  reasons: StoredReferenceReasons[];
+} {
+  const found: StoredReferenceReasons[] = [];
+  const note = (path: Array<string | number>, reasons: readonly string[]) => {
+    if (reasons.length) found.push({ path, reasons: [...new Set(reasons)] });
+  };
+  const value = (item: SourceCallerValue, path: Array<string | number>): StoredCallerValue => {
+    const { reasons, ...rest } = item;
+    note(path, reasons);
+    return { ...rest, parts: rest.parts.map((part, position) => value(part, [...path, 'parts', position])) };
+  };
+  const values = (items: SourceCallerValue[], path: Array<string | number>) =>
+    items.map((item, position) => value(item, [...path, position]));
+  const stored = compactReferenceIndex(
+    {
+      ...index,
+      references: index.references.map(({ reasons, ...rest }, position) => {
+        const path = ['references', position];
+        note(path, reasons);
+        return {
+          ...rest,
+          inputs: values(rest.inputs, [...path, 'inputs']),
+          history: values(rest.history, [...path, 'history']),
+          arguments: values(rest.arguments, [...path, 'arguments']),
+        };
+      }),
+      summaries: index.summaries.map(({ reasons, ...rest }, position) => {
+        note(['summaries', position], reasons);
+        return rest;
+      }),
+    },
+    index.references.map(fillerStart),
+  );
+  const reasons = new Map<string, StoredReferenceReasons>();
+  for (const item of found) {
+    const [, position, list, input] = item.path;
+    const kept = list !== 'inputs' || (input as number) < stored.references[position as number]!.inputs.length;
+    const path = kept ? item.path : item.path.slice(0, 2);
+    const key = JSON.stringify(path);
+    reasons.set(key, { path, reasons: [...new Set([...(reasons.get(key)?.reasons ?? []), ...item.reasons])] });
+  }
+  return { index: stored, reasons: [...reasons.values()] };
+}
+
+export function expandStoredReferenceIndex(index: StoredSourceReferenceIndex): StoredSourceReferenceIndex {
+  const { declaredInputs, ...rest } = index as CompactedReferenceIndex;
   if (!declaredInputs) return index;
   return {
     ...rest,

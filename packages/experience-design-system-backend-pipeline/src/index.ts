@@ -292,6 +292,7 @@ export {
   renameEmptySlots,
 } from './persistence/src/index.js';
 export type { RawComponentWithId } from './persistence/src/index.js';
+export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
 export { replaceRemoteComponents } from './persistence/src/index.js';
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './persistence/src/index.js';
 export {
@@ -375,7 +376,6 @@ export type {
   ExtractorProgress,
 } from './steps/extraction/src/types/component.js';
 export { stripScoringFields } from './steps/extraction/src/types/component.js';
-export { runExtractAndComposeSession } from './orchestrators/run-extract-and-compose-session/run-extract-and-compose-session.js';
 export { runCompactExtractAndComposeSession } from './orchestrators/run-extract-and-compose-session/run-compact-extract-and-compose-session.js';
 export type {
   CompactExtractAndComposeSessionRequest,

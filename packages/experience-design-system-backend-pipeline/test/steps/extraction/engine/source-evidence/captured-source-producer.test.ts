@@ -17,6 +17,7 @@ import {
   updateStep,
 } from '../../../../../src/persistence/src/session/repositories/db.js';
 import type { SourceCapture, CapturedSourceFile } from '../../../../../src/steps/extraction/source-evidence/types.js';
+import { CAPTURED_SOURCE_REVISION } from '../../../../../src/persistence/src/session/repositories/source-evidence-store/types.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const directories: string[] = [];
@@ -83,7 +84,7 @@ function logical(
     envelopeId: context.writer.envelopeId,
     sessionId: context.sessionId,
     extractionStepId: context.extractionStepId,
-    revision: 'source-evidence-v1',
+    revision: CAPTURED_SOURCE_REVISION,
     ...(candidates !== undefined ? { candidateDigests: candidates } : {}),
     readiness: 'ready',
     extractionByteBinding: source.extractionByteBinding,

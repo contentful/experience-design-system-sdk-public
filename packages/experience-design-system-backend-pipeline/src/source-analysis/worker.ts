@@ -100,7 +100,6 @@ async function analyze(task: SourceAnalysisTask, port: MessagePort): Promise<unk
     case 'capture':
     case 'composition':
     case 'storeExtraction':
-    case 'publishExtraction':
       return executeExtractionOperation(task, {
         onProgress: (progress) => port.postMessage({ kind: 'progress', progress }),
         onActivity: (activity) => port.postMessage({ kind: 'activity', activity }),

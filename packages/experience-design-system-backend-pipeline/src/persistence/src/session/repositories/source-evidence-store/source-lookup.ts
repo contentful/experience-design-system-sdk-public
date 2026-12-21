@@ -11,13 +11,13 @@ import { chmodSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { readSourceInventory } from '../../../../../steps/extraction/source-evidence/discovery-validation.js';
-import { readSourceReferences } from '../../../../../steps/extraction/src/component-facts/source-reference-validation.js';
+import { readStoredSourceReferences } from '../../../../../steps/extraction/src/component-facts/source-reference-validation.js';
 import { RECORD_INDEX_FILE } from '../../../../../source-evidence/indexed-evidence/record-index.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { CapturedFileHandle } from './types.js';
 import {
   expandStoredReferenceIndex,
-  type SourceReferenceIndex,
+  type StoredSourceReferenceIndex,
 } from '../../../../../steps/extraction/src/types/source-references.js';
 import type { StoryEvidence } from '../../../../../steps/extraction/src/types/component-facts.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
@@ -57,7 +57,7 @@ export interface CapturedSourceParts {
   root: EvidenceValue;
   capture: EvidenceValue;
   observations: EvidenceValue;
-  referenceIndexes?: readonly SourceReferenceIndex[];
+  referenceIndexes?: readonly StoredSourceReferenceIndex[];
   reachability?: { orphans: readonly string[]; references: Map<string, number> };
 }
 
@@ -269,13 +269,13 @@ function writeInputInventoryProof(
   }
 }
 
-function storedReferenceIndexes(codec: ExactSourceCodec, observations: EvidenceValue): SourceReferenceIndex[] {
+function storedReferenceIndexes(codec: ExactSourceCodec, observations: EvidenceValue): StoredSourceReferenceIndex[] {
   const references = codec.field(observations, 'referenceIndexes');
   if (references === undefined) return [];
   array(codec, references);
   return [...codec.entries(references)].map((entry) => {
-    const checked = readSourceReferences(
-      expandStoredReferenceIndex(codec.materialize(entry.value) as SourceReferenceIndex),
+    const checked = readStoredSourceReferences(
+      expandStoredReferenceIndex(codec.materialize(entry.value) as StoredSourceReferenceIndex),
     );
     if (checked.status !== 'available') throw new Error('Invalid completed source reference index');
     return checked.evidence;

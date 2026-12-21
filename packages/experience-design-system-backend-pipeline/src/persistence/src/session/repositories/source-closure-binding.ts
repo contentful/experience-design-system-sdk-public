@@ -2,7 +2,6 @@ import {
   bindSourceClosureToCapture,
   type CapturedSourceHashBinding,
 } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
-import type { CompletedSourceEvidence } from './db.js';
 import type {
   SourceClosureCaptureBinding,
   SourceClosureEvidence,
@@ -85,25 +84,12 @@ function unavailableClosure(evidence: SourceClosureEvidence, reason: string): So
 }
 export function validateSavedSourceClosure(
   evidence: SourceClosureEvidence,
-  source: CompletedSourceEvidence | CapturedClosureSource,
+  source: CapturedClosureSource,
 ): SourceClosureEvidence {
-  if (source.readiness !== 'ready') return unavailableClosure(evidence, source.reason);
-  if ('captureBinding' in source) {
-    const assertCurrent = issuedClosureSources.get(source);
-    if (!assertCurrent) throw new Error('Unissued captured closure source');
-    assertCurrent();
-  }
-  const current =
-    'captureBinding' in source
-      ? source.captureBinding
-      : {
-          captureId: source.envelope.capture.captureId,
-          captureDigest: source.envelope.capture.digest,
-          envelopeId: source.envelope.envelopeId,
-          envelopeDigest: source.envelope.digest,
-          sessionId: source.envelope.sessionId,
-          extractionStepId: source.envelope.extractionStepId,
-        };
+  const assertCurrent = issuedClosureSources.get(source);
+  if (!assertCurrent) throw new Error('Unissued captured closure source');
+  assertCurrent();
+  const current = source.captureBinding;
   const binding = evidence.captureBinding;
   if (
     !binding ||
@@ -115,10 +101,7 @@ export function validateSavedSourceClosure(
     binding.extractionStepId !== current.extractionStepId
   )
     return unavailableClosure(evidence, 'capture-envelope-mismatch');
-  const bound =
-    'captureBinding' in source
-      ? bindSourceClosureToCapture(evidence, [], binding, source.hashes)
-      : bindSourceClosureToCapture(evidence, source.envelope.capture.files, binding);
+  const bound = bindSourceClosureToCapture(evidence, [], binding, source.hashes);
   if (bound.binding !== 'verified' && bound.status !== 'failed')
     return {
       ...bound,

@@ -1,26 +1,16 @@
 import { profileImportSync, startImportProfileSpan } from '../../../../profiling/import-profile.js';
 import { loadRawEvidenceRecords, readRawEvidenceFacts, type RawEvidenceRow } from './raw-evidence-records.js';
-import { openManagedRawSourceRead } from './managed-raw-source-read.js';
+import { openManagedRawSourceRead, SourceStoreUnavailableError } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
-import { validateSavedSourceClosure } from './source-closure-binding.js';
-import { validateSavedFieldReplay } from './field-replay-binding.js';
-import { candidateEvidenceDigest, withStoryEvidence } from './extraction-source-completion.js';
-import { validateSavedInputOutput } from './input-output-binding.js';
-import { createCapturedLocationBinder } from './captured-file-lookup.js';
-import { mapSourceObservationLocations } from '../../../../steps/extraction/src/component-facts/map-source-observation-locations.js';
-import { hasBoundComponentDeclaration } from '../../../../steps/extraction/src/component-facts/component-declaration-binding.js';
-import { bindSavedSourceReferences } from './source-reference-binding.js';
-import { readSourceInventory } from '../../../../steps/extraction/source-evidence/discovery-validation.js';
-import { readSourceReferences } from '../../../../steps/extraction/src/component-facts/source-reference-validation.js';
-import { readComponentFacts, type ComponentFactsRead } from './component-facts-validation.js';
+import { candidateEvidenceDigest } from './extraction-source-completion.js';
+import type { ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
 import { getPipelineDbPath } from '../helpers/pipeline-db-path.js';
 export { getPipelineDbPath } from '../helpers/pipeline-db-path.js';
 import { dirname, resolve } from 'node:path';
@@ -49,6 +39,7 @@ import { initializeCapturedSourceStore } from './source-evidence-store/schema.js
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import {
   componentSignalsTableSql,
+  type CapturedSignalStatus,
   deleteReferenceSignals,
   prepareReferenceSignalWrite,
   replaceComponentSignals,
@@ -68,10 +59,7 @@ import {
 import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
 import { jsonValueIssue } from '@contentful/experience-design-system-types';
 import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
-import {
-  bindCompilerReadsToCapture,
-  bindSourceCandidatesToCapture,
-} from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
+import { bindSourceCandidatesToCapture } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import {
   SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS,
   type ExtractionDiagnostics,
@@ -1319,12 +1307,13 @@ function loadRawComponentsCore(
     const managedSource = profileImportSync('raw-components.source-open', () =>
       openManagedRawSourceRead(db, sessionId, undefined, { signal: options.signal }),
     );
-    const completedCandidates =
-      managedSource.kind === 'native-required'
-        ? loadCompletedSourceEvidence(db, sessionId)
-        : managedSource.kind === 'unavailable'
-          ? { readiness: 'unavailable' as const, reason: managedSource.reason }
-          : undefined;
+    if (
+      managedSource.kind === 'absent' &&
+      [...componentFactsByComponent.values()].some(
+        (read) => read.facts?.sourceClosure || read.facts?.sourceObservations,
+      )
+    )
+      throw new SourceStoreUnavailableError(sessionId, managedSource.reason);
     const sourceEvidenceByComponent = new Map<
       string,
       {
@@ -1343,67 +1332,6 @@ function loadRawComponentsCore(
               ...read,
               facts: profileImportSync('raw-components.facts.bind', () => managedSource.source.bindFacts(read.facts!)),
             });
-          }
-        }
-      } else {
-        if (
-          [...componentFactsByComponent.values()].some(
-            (read) => read.facts?.sourceClosure || read.facts?.sourceObservations,
-          )
-        ) {
-          const source = completedCandidates!;
-          for (const [id, read] of componentFactsByComponent) {
-            admission.check();
-            if (read.facts && (read.facts.sourceClosure || read.facts.sourceObservations)) {
-              const sourceClosure = read.facts.sourceClosure
-                ? validateSavedSourceClosure(read.facts.sourceClosure, source)
-                : undefined;
-              const observations = read.facts.sourceObservations
-                ? mapSourceObservationLocations(
-                    read.facts.sourceObservations,
-                    createCapturedLocationBinder(source.readiness === 'ready' ? source.envelope.capture.files : []),
-                  )
-                : undefined;
-              componentFactsByComponent.set(id, {
-                ...read,
-                facts: {
-                  ...read.facts,
-                  ...(sourceClosure ? { sourceClosure } : {}),
-                  ...(observations
-                    ? {
-                        sourceObservations: {
-                          ...observations,
-                          ...(observations.fieldSemantics
-                            ? {
-                                fieldSemantics: validateSavedFieldReplay(
-                                  observations.fieldSemantics,
-                                  source.readiness === 'ready' ? source.envelope.capture.files : [],
-                                ),
-                              }
-                            : {}),
-                          ...(observations.inputOutput
-                            ? {
-                                inputOutput: validateSavedInputOutput(
-                                  observations.inputOutput,
-                                  source,
-                                  hasBoundComponentDeclaration(observations),
-                                ),
-                              }
-                            : {}),
-                          ...(observations.referenceIndex
-                            ? {
-                                referenceIndex: bindSavedSourceReferences(
-                                  observations.referenceIndex,
-                                  source.readiness === 'ready' ? source.envelope.capture.files : [],
-                                ),
-                              }
-                            : {}),
-                        },
-                      }
-                    : {}),
-                },
-              });
-            }
           }
         }
       }
@@ -1447,25 +1375,16 @@ function loadRawComponentsCore(
               sourceCandidates: candidates,
               sourceCandidateSources: alternates,
             };
-            const expectedDigest =
-              managedSource.kind === 'managed'
-                ? managedExpectedDigest
-                : completedCandidates?.readiness === 'ready'
-                  ? completedCandidates.envelope.candidateDigests?.[row.component_id]
-                  : undefined;
             if (
-              expectedDigest &&
-              expectedDigest !==
+              managedExpectedDigest &&
+              managedExpectedDigest !==
                 profileImportSync('raw-components.candidates.digest', () => candidateEvidenceDigest(candidateComponent))
             )
               throw new Error('candidate-source-digest-mismatch');
             const rebound =
               managedSource.kind === 'managed'
                 ? candidateComponent
-                : bindSourceCandidatesToCapture(
-                    [candidateComponent],
-                    completedCandidates?.readiness === 'ready' ? completedCandidates.envelope.capture.files : [],
-                  )[0]!;
+                : bindSourceCandidatesToCapture([candidateComponent], [])[0]!;
             if (managedSource.kind === 'managed') parsedManagedCandidate = candidateComponent;
             sourceEvidenceByComponent.set(row.component_id, {
               status: 'available',
@@ -2618,34 +2537,12 @@ export function storeSlotCycles(
   }
 }
 
-export interface SessionSourceEnvelope {
-  schemaVersion: 1;
-  envelopeId: string;
-  digest: string;
-  sessionId: string;
-  extractionStepId: number;
-  revision: 'source-evidence-v1';
-  candidateDigests?: Record<string, string>;
-  readiness: 'ready';
-  extractionByteBinding: SourceCapture['extractionByteBinding'];
-  capture: SourceCapture;
-  observations: NonNullable<import('@contentful/experience-design-system-types').SharedSource['observations']>;
-}
-
 export interface SourceEvidenceHandle {
   envelopeId: string;
   digest: string;
   extractionStepId: number;
   coverage: SourceCapture['coverage'];
   readiness: 'ready';
-}
-
-export type CompletedSourceEvidence =
-  | { readiness: 'ready'; handle: SourceEvidenceHandle; envelope: SessionSourceEnvelope }
-  | { readiness: 'unavailable'; reason: string };
-
-function sourceEnvelopeDigest(payload: Omit<SessionSourceEnvelope, 'digest'>): string {
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
 export function assertPendingExtractionStep(db: DatabaseSync, input: { sessionId: string; stepId: number }): void {
@@ -2666,6 +2563,7 @@ export interface ExtractionCompletionWrite {
   extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
   capturedSource?: SealedCapturedSource;
+  capturedSignals?: readonly CapturedSignalStatus[];
 }
 
 export function writePreparedExtractionCompletion(
@@ -2686,7 +2584,7 @@ export function writePreparedExtractionCompletion(
   const source = input.capturedSource;
   profileImportSync('extraction.persist.component-signals', () =>
     source
-      ? storeCapturedComponentSignals(db, input.sessionId, source)
+      ? storeCapturedComponentSignals(db, input.sessionId, source, input.capturedSignals ?? [])
       : replaceComponentSignals(db, input.sessionId, []),
   );
   profileImportSync('extraction.persist.cycles', () =>
@@ -2707,206 +2605,6 @@ function storeExtractionFileSignals(db: DatabaseSync, input: ExtractionCompletio
     ? fileSignalRows(capturedImportOutcomes(input.capturedSource), input.extractionDiagnostics?.modules ?? [])
     : [];
   storeFileSignals(db, input.sessionId, rows);
-}
-
-export function completeExtractionWithSourceEvidence(
-  db: DatabaseSync,
-  input: {
-    sessionId: string;
-    stepId: number;
-    components: RawComponentDefinition[];
-    cycles: Array<SlotCycle & { suggestedBreak?: SlotEdge | null }>;
-    scannedFiles: string[];
-    capture: SourceCapture;
-    observations: NonNullable<import('@contentful/experience-design-system-types').SharedSource['observations']>;
-    extractionDiagnostics?: ExtractionDiagnostics;
-  },
-): SourceEvidenceHandle {
-  assertPendingExtractionStep(db, input);
-  const unavailableComponentFacts = new Map<number, RawComponentDefinition['componentFacts']>();
-  const bindingComponents = input.components.map((component, index) => {
-    const read = readComponentFacts(component.componentFacts);
-    if (read.status === 'available') return { ...component, componentFacts: read.facts! };
-    if (component.componentFacts === undefined) return component;
-    unavailableComponentFacts.set(index, component.componentFacts);
-    const { componentFacts: _facts, ...raw } = component;
-    return raw;
-  });
-  const envelopeId = `source-${randomUUID()}`;
-  if (input.capture.inventory && readSourceInventory(input.capture.inventory).status !== 'available')
-    throw new Error('Invalid completed source inventory');
-  const referenceIndexes = input.components.flatMap((component) => {
-    const index = component.componentFacts?.sourceObservations?.referenceIndex;
-    if (!index) return [];
-    if (
-      readSourceReferences(index).status !== 'available' ||
-      index.componentDeclarationId !== component.componentFacts?.sourceObservations?.componentDeclarationId
-    )
-      throw new Error('Invalid completed source reference index');
-    return [bindSavedSourceReferences(index, input.capture.files)];
-  });
-  const createdAt = new Date().toISOString();
-  const payload: Omit<SessionSourceEnvelope, 'digest'> = {
-    schemaVersion: 1,
-    envelopeId,
-    sessionId: input.sessionId,
-    extractionStepId: input.stepId,
-    revision: 'source-evidence-v1',
-    candidateDigests: Object.fromEntries(
-      bindSourceCandidatesToCapture(bindingComponents, input.capture.files).map((component) => [
-        deriveComponentId(component.name, component.source),
-        candidateEvidenceDigest(component),
-      ]),
-    ),
-    readiness: 'ready',
-    extractionByteBinding: input.capture.extractionByteBinding,
-    capture: input.capture,
-    observations: withStoryEvidence(
-      { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
-      input.components,
-    ),
-  };
-  const digest = sourceEnvelopeDigest(payload);
-  const envelope: SessionSourceEnvelope = { ...payload, digest };
-  const outputs = {
-    sessionId: input.sessionId,
-    compositionEvidence: JSON.stringify(input.observations.accepted),
-    sourceEnvelopeId: envelope.envelopeId,
-    sourceEnvelopeDigest: envelope.digest,
-    sourceExtractionStepId: String(input.stepId),
-  };
-  const boundComponents = bindSourceCandidatesToCapture(bindingComponents, input.capture.files, {
-    captureId: envelope.capture.captureId,
-    captureDigest: envelope.capture.digest,
-    envelopeId: envelope.envelopeId,
-    envelopeDigest: envelope.digest,
-    sessionId: envelope.sessionId,
-    extractionStepId: envelope.extractionStepId,
-  }).map((component, index) =>
-    unavailableComponentFacts.has(index)
-      ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
-      : component,
-  );
-
-  db.exec('BEGIN');
-  try {
-    writePreparedExtractionCompletion(
-      db,
-      {
-        ...input,
-        components: boundComponents,
-        extractionDiagnostics: bindCompilerReadsToCapture(input.extractionDiagnostics, input.capture.files),
-        outputs,
-      },
-      () => {
-        db.prepare(
-          `INSERT INTO session_source_envelopes (envelope_id, session_id, step_id, digest, payload_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-        ).run(envelope.envelopeId, input.sessionId, input.stepId, envelope.digest, JSON.stringify(envelope), createdAt);
-      },
-    );
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-
-  return {
-    envelopeId: envelope.envelopeId,
-    digest: envelope.digest,
-    extractionStepId: input.stepId,
-    coverage: envelope.capture.coverage,
-    readiness: 'ready',
-  };
-}
-
-export function loadCompletedSourceEvidence(
-  db: DatabaseSync,
-  sessionId: string,
-  expected?: Pick<SourceEvidenceHandle, 'envelopeId' | 'digest' | 'extractionStepId'>,
-): CompletedSourceEvidence {
-  const step = expected
-    ? (db
-        .prepare(
-          `SELECT id, status, outputs FROM steps WHERE id = ? AND session_id = ? AND command = 'analyze extract'`,
-        )
-        .get(expected.extractionStepId, sessionId) as { id: number; status: string; outputs: string } | undefined)
-    : (db
-        .prepare(
-          `SELECT id, status, outputs FROM steps WHERE session_id = ? AND command = 'analyze extract'
-           ORDER BY id DESC LIMIT 1`,
-        )
-        .get(sessionId) as { id: number; status: string; outputs: string } | undefined);
-  if (!step || step.status !== 'complete')
-    return { readiness: 'unavailable', reason: 'completed-extraction-step-unavailable' };
-  let outputs: Record<string, string>;
-  try {
-    outputs = JSON.parse(step.outputs) as Record<string, string>;
-  } catch {
-    return { readiness: 'unavailable', reason: 'completed-step-outputs-corrupt' };
-  }
-  if (
-    outputs.sourceExtractionStepId !== String(step.id) ||
-    !outputs.sourceEnvelopeId ||
-    !outputs.sourceEnvelopeDigest ||
-    (expected && (outputs.sourceEnvelopeId !== expected.envelopeId || outputs.sourceEnvelopeDigest !== expected.digest))
-  ) {
-    return { readiness: 'unavailable', reason: 'completed-step-source-identity-mismatch' };
-  }
-  const row = db
-    .prepare(
-      `SELECT envelope_id, session_id, step_id, digest, payload_json FROM session_source_envelopes WHERE envelope_id = ?`,
-    )
-    .get(outputs.sourceEnvelopeId) as
-    | { envelope_id: string; session_id: string; step_id: number; digest: string; payload_json: string }
-    | undefined;
-  if (
-    !row ||
-    row.session_id !== sessionId ||
-    row.step_id !== step.id ||
-    row.envelope_id !== outputs.sourceEnvelopeId ||
-    row.digest !== outputs.sourceEnvelopeDigest
-  ) {
-    return { readiness: 'unavailable', reason: 'saved-source-envelope-unavailable' };
-  }
-  try {
-    const envelope = JSON.parse(row.payload_json) as SessionSourceEnvelope;
-    const { digest, ...payload } = envelope;
-    if (
-      envelope.schemaVersion !== 1 ||
-      envelope.sessionId !== sessionId ||
-      envelope.extractionStepId !== step.id ||
-      envelope.envelopeId !== row.envelope_id ||
-      digest !== row.digest ||
-      (envelope.capture.inventory !== undefined &&
-        readSourceInventory(envelope.capture.inventory).status !== 'available') ||
-      (envelope.observations.referenceIndexes !== undefined &&
-        (!Array.isArray(envelope.observations.referenceIndexes) ||
-          envelope.observations.referenceIndexes.some(
-            (index) => readSourceReferences(index).status !== 'available',
-          ))) ||
-      (envelope.observations.storyEvidence !== undefined && !Array.isArray(envelope.observations.storyEvidence)) ||
-      (envelope.observations.composition !== undefined &&
-        (!Array.isArray(envelope.observations.composition.claims) ||
-          !Array.isArray(envelope.observations.composition.conflicts))) ||
-      digest !== sourceEnvelopeDigest(payload)
-    ) {
-      return { readiness: 'unavailable', reason: 'saved-source-envelope-corrupt' };
-    }
-    return {
-      readiness: 'ready',
-      envelope,
-      handle: {
-        envelopeId: envelope.envelopeId,
-        digest: envelope.digest,
-        extractionStepId: envelope.extractionStepId,
-        coverage: envelope.capture.coverage,
-        readiness: 'ready',
-      },
-    };
-  } catch {
-    return { readiness: 'unavailable', reason: 'saved-source-envelope-corrupt' };
-  }
 }
 
 export interface StoredSlotCycle extends SlotCycle {

@@ -7,13 +7,12 @@ import { captureSourceEvidence } from '../src/steps/extraction/index.js';
 import { extractReactComponents } from '../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import type { RawComponentDefinition } from '../src/steps/extraction/src/types/component.js';
 import {
-  completeExtractionWithSourceEvidence,
   createStep,
   getOrCreateSession,
-  loadCompletedSourceEvidence,
   loadRawComponents,
   openPipelineDb,
 } from '../src/persistence/src/session/repositories/db.js';
+import { publishCapturedExtraction, readSavedSource } from './helpers/captured-extraction.js';
 import { sourcePropertyModel } from '../src/steps/generation/src/services/property/source-property-model.js';
 
 const directories: string[] = [];
@@ -39,11 +38,10 @@ async function fixture(code: string) {
   const db = openPipelineDb(join(root, 'pipeline.db'));
   databases.push(db);
   const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
-  const handle = completeExtractionWithSourceEvidence(db, {
+  const handle = publishCapturedExtraction(db, {
     sessionId,
     stepId: createStep(db, sessionId, 'analyze extract', {}),
     components: extraction.components,
-    cycles: [],
     scannedFiles: [path],
     capture: await captureSourceEvidence({
       projectRoot: root,
@@ -51,7 +49,6 @@ async function fixture(code: string) {
       inventory: extraction.sourceInventory,
       compilerSources: extraction.compilerSources,
     }),
-    observations: { accepted: [], rejected: [] },
   });
   const load = () => loadRawComponents(db, sessionId).find((component) => component.name === 'Surface')!;
   return { db, sessionId, handle, fresh, load, saved: load() };
@@ -144,7 +141,7 @@ it.each(['location', 'via', 'condition', 'destination', 'enclosing'] as const)(
     const saved = f.load();
     const rebound = outputWitness(saved);
     const originalFacts = JSON.stringify(saved.componentFacts);
-    expect(loadCompletedSourceEvidence(f.db, f.sessionId, f.handle).readiness).toBe('ready');
+    expect(() => readSavedSource(f.db, f.sessionId, f.handle)).not.toThrow();
     expect(saved.componentFacts!.sourceObservations!.inputOutput!.summaries).toContainEqual(
       expect.objectContaining({ inputName: 'input', state: 'open', reasons: ['saved-flow-binding-unavailable'] }),
     );

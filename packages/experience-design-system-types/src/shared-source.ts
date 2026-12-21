@@ -11,8 +11,6 @@ export interface SharedSourceCallerCoverage {
     name: string;
     sourcePath: string;
     referenceCount: number;
-    outcome: 'observed' | 'not-observed' | 'unknown';
-    reason: string;
   }>;
 }
 
