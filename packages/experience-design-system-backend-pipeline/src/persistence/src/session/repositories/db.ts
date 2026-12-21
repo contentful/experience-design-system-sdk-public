@@ -16,6 +16,7 @@ import { readSourceReferences } from '../../../../steps/extraction/src/component
 import { readComponentFacts, type ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
+import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -141,6 +142,7 @@ CREATE TABLE IF NOT EXISTS steps (
 );
 
 ${COMPONENTS_TABLE_SQL}
+${AGENT_CALLS_TABLE_SQL}
 ${rawComponentsTableSql('raw_components')}
 CREATE TABLE IF NOT EXISTS component_signals (
   session_id    TEXT NOT NULL,

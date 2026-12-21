@@ -5,6 +5,7 @@ import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cl
 import { invokeAgentWithOutput } from '../../agents/services/invoke-agent-with-output.js';
 import { runAgentCall } from '../../agents/services/run-agent-call.js';
 import { parseTokenToolCalls } from '../../agents/parsers/parse-token-tool-calls.js';
+import { agentCallRecorder } from '../../persistence/src/session/repositories/agent-calls.js';
 import {
   applyTokenToolCalls,
   getOrCreateSession,
@@ -95,6 +96,7 @@ export async function runGenerateTokensSession(
       subjectId: 'tokens',
       prompt,
       maxAttempts: 1,
+      record: agentCallRecorder(db, { sessionId: tokenSessionId, agent: 'tokens', runtime: agent, model: agentModel }),
       invoke: async (attemptPrompt) =>
         (
           await invokeAgentWithOutput(

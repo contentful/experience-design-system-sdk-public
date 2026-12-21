@@ -1,4 +1,5 @@
 import { storeGenerationReviewDraft } from '../../../persistence/src/session/repositories/generation-review-drafts.js';
+import { agentCallRecorder } from '../../../persistence/src/session/repositories/agent-calls.js';
 import { buildGenerationReviewDraft } from './build-generation-review-draft.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentName } from '../../../agents/types/agent-name.js';
@@ -186,6 +187,7 @@ export async function runOneGenerateComponent(
     prompt,
     maxAttempts,
     retryBackoffMs: RETRY_BACKOFF_MS,
+    record: agentCallRecorder(db, { sessionId, agent: 'components', runtime: agent, model }),
     invoke: async (attemptPrompt, attempt) => {
       onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
       const purpose = attempt > 1 ? `generate ${component.name} (attempt ${attempt})` : `generate ${component.name}`;
