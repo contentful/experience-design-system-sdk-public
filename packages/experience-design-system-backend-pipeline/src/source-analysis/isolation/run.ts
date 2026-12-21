@@ -26,6 +26,7 @@ import {
   type IsolationReply,
   type IsolationStart,
 } from './protocol.js';
+import { compileCacheDirectory } from '../../persistence/src/session/helpers/config-root.js';
 import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -111,6 +112,7 @@ export async function runIsolatedSourceAnalysis<K extends keyof SourceAnalysisTa
             : [`--max-old-space-size=${heapMb}`],
           stdio: ['ignore', 'ignore', memoryObservation ? 'inherit' : 'ignore', 'ipc'],
           serialization: 'json',
+          env: { ...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? compileCacheDirectory() },
         });
       } catch {
         reject(new SourceIsolationError({ reason: 'child-start', operation: kind, scope: 'process' }));

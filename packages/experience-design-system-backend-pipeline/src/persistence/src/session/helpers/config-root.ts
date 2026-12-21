@@ -1,4 +1,5 @@
 export {
+  compileCacheDirectory,
   configRoot,
   configFilePath,
   runsFilePath,

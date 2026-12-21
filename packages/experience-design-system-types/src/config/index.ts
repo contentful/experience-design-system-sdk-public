@@ -16,6 +16,16 @@ export function configRoot(): string {
   return process.env['EDS_HOME'] || join(homedir(), '.contentful', 'experience-design-system-cli');
 }
 
+export function compileCacheDirectory(): string {
+  const base =
+    process.platform === 'darwin'
+      ? join(homedir(), 'Library', 'Caches')
+      : process.platform === 'win32'
+        ? process.env['LOCALAPPDATA'] || join(homedir(), 'AppData', 'Local')
+        : process.env['XDG_CACHE_HOME'] || join(homedir(), '.cache');
+  return join(base, 'contentful-experience-design-system', 'node-compile-cache');
+}
+
 export const configFilePath = (): string => join(configRoot(), 'config.json');
 export const runsFilePath = (): string => join(configRoot(), 'state', 'runs.json');
 export const debugSessionsDir = (): string => join(configRoot(), 'debug', 'sessions');
