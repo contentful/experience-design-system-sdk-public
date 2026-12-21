@@ -28,6 +28,7 @@ import { compactAndContinue, isContextOverflow, probeAgentContext } from './prob
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { recommendSpaceCandidates } from './recommend-space-candidates.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
+import type { ComponentReferences } from '../../../persistence/src/session/repositories/component-links.js';
 import {
   GenerationPreflightError,
   validateGeneratedCDF,
@@ -59,7 +60,7 @@ export interface RunOneGenerateComponentOptions {
   skillContentOverride: string | undefined;
   existingContentfulEntities: ExistingContentfulEntities | null | undefined;
   spaceInventory: SpaceInventory | undefined;
-  allowedComponentNames: ReadonlySet<string>;
+  componentReferences: ComponentReferences;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
 }
 
@@ -82,7 +83,7 @@ export async function runOneGenerateComponent(
     skillContentOverride,
     existingContentfulEntities,
     spaceInventory,
-    allowedComponentNames,
+    componentReferences,
     onProgress,
   } = options;
 
@@ -102,7 +103,7 @@ export async function runOneGenerateComponent(
   }
   effectiveSlots = effectiveSlots.map((slot) =>
     slot.allowedComponents
-      ? { ...slot, allowedComponents: slot.allowedComponents.filter((name) => allowedComponentNames.has(name)) }
+      ? { ...slot, allowedComponents: slot.allowedComponents.filter((name) => componentReferences.has(name)) }
       : slot,
   );
 
@@ -125,7 +126,7 @@ export async function runOneGenerateComponent(
     ? summarizeForGenerateAgent(existingContentfulEntities, component.name).likelyMatch
     : undefined;
   const existingComponentsInline = likelyMatch ? JSON.stringify({ likelyMatch }) : undefined;
-  const componentAllowlistInline = JSON.stringify([...allowedComponentNames].sort());
+  const componentAllowlistInline = JSON.stringify([...componentReferences.keys()].sort());
   const spaceCandidatesInline = existingContentfulEntities
     ? JSON.stringify(
         recommendSpaceCandidates({
@@ -242,12 +243,12 @@ export async function runOneGenerateComponent(
       validateGenerationCalls(
         { props: component.props, slots: effectiveSlots },
         calls,
-        allowedComponentNames,
+        componentReferences,
         invalidCalls,
       );
       if (calls.length === 0) throw new GenerationPreflightError(['No valid generation tool calls were produced.']);
       applied = applyToolCalls(db, sessionId, component.component_id, component.name, calls, warnings, {
-        allowedComponentNames,
+        componentReferences,
         validateBeforeCommit: () => {
           const [generated] = loadCDFComponents(db, sessionId, [component.component_id]);
           if (!generated) throw new Error(`Generated component "${component.name}" was not found.`);
@@ -278,7 +279,7 @@ export async function runOneGenerateComponent(
           entry: buildGenerationReviewDraft(result.stdout, base, component.props),
           error: lastError,
           agentOutput: result.stdout,
-          allowedComponentNames: [...allowedComponentNames],
+          allowedComponentNames: [...componentReferences.keys()],
         });
         onProgress?.({ kind: 'component:review-required', index, total, name: component.name, error: lastError });
         return {

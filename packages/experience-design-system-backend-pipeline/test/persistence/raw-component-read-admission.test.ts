@@ -47,7 +47,7 @@ function component(name: string): RawComponentDefinition {
     source: `src/${name}.tsx`,
     framework: 'react',
     props: [{ name: 'label', type: 'string', required: false, defaultValue: 'label', allowedValues: ['a', 'b'] }],
-    slots: [{ name: 'content', isDefault: true, allowedComponents: ['Child'] }],
+    slots: [{ name: 'content', isDefault: true, allowedComponents: ['Selected'] }],
   };
 }
 function fixture(path = ':memory:') {
@@ -86,10 +86,7 @@ describe('raw component read admission', () => {
       expected[0]!.component_id,
     );
     db.prepare('UPDATE raw_slots SET description=? WHERE component_id != ?').run(huge, expected[0]!.component_id);
-    db.prepare('UPDATE raw_slot_allowed_components SET allowed_component=? WHERE component_id != ?').run(
-      huge,
-      expected[0]!.component_id,
-    );
+    db.prepare('UPDATE component_links SET slot_name=? WHERE parent_id != ?').run(huge, expected[0]!.component_id);
     db.prepare('UPDATE raw_component_source_evidence SET component_facts_json=? WHERE component_id != ?').run(
       huge,
       expected[0]!.component_id,
@@ -98,7 +95,7 @@ describe('raw component read admission', () => {
     const prepare = db.prepare.bind(db);
     vi.spyOn(db, 'prepare').mockImplementation((sql) => {
       if (
-        /SELECT .*FROM raw_|FROM raw_(components|props|prop_allowed_values|slots|slot_allowed_components|component_source_evidence)/s.test(
+        /SELECT .*FROM raw_|FROM raw_(components|props|prop_allowed_values|slots|component_source_evidence)|FROM component_links/s.test(
           sql,
         )
       )

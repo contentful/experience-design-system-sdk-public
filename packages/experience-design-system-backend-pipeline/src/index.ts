@@ -318,7 +318,6 @@ export {
   storeSlotCycles,
   loadSlotCycles,
   clearSlotCycles,
-  findUnknownSlotAllowedComponents,
   filterUnknownSlotAllowedComponents,
 } from './persistence/src/index.js';
 export type { StoredSlotCycle, UnknownSlotAllowedComponent } from './persistence/src/index.js';

@@ -157,3 +157,32 @@ export function storeCapturedComponentSignals(db: DatabaseSync, sessionId: strin
     reader.codec.withStableCache(() => componentSignalRows(capturedComponentSignalBodies(reader), components)),
   );
 }
+
+export function prepareReferenceSignalWrite(
+  db: DatabaseSync,
+): (sessionId: string, componentId: string, slotName: string, name: string) => void {
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO component_signals
+       (session_id, component_id, signal_id, category, reason, certainty, subject_name, pointer)
+     VALUES (?, ?, ?, 'reference', 'unknown-slot-child', 'unknown', ?, ?)`,
+  );
+  return (sessionId, componentId, slotName, name) => {
+    insert.run(sessionId, componentId, signalId('reference', name, slotName), name, slotName);
+  };
+}
+
+export function deleteReferenceSignals(
+  db: DatabaseSync,
+  sessionId: string,
+  componentId: string,
+  slotName?: string,
+): void {
+  if (slotName === undefined)
+    db.prepare(
+      "DELETE FROM component_signals WHERE session_id = ? AND component_id = ? AND category = 'reference'",
+    ).run(sessionId, componentId);
+  else
+    db.prepare(
+      "DELETE FROM component_signals WHERE session_id = ? AND component_id = ? AND category = 'reference' AND pointer = ?",
+    ).run(sessionId, componentId, slotName);
+}

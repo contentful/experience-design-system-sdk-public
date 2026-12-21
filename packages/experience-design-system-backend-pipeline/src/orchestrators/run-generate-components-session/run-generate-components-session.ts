@@ -3,6 +3,8 @@ import { alignComponentIds } from '../../persistence/src/session/services/compon
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
 import { loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
+import { componentReferences } from '../../persistence/src/session/repositories/component-links.js';
+import { remoteComponentId } from '../../persistence/src/session/repositories/components.js';
 import { buildEmptySessionResponse } from './helpers/build-empty-session-response.js';
 import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
 import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed-components.js';
@@ -40,15 +42,18 @@ export async function runGenerateComponentsSession(
     let components = loadRawComponents(db, request.sessionId, undefined, acceptedIds);
     if (components.length === 0) return buildEmptySessionResponse(request.sessionId);
 
-    const allowedComponentNames = new Set([
-      ...components.map((c) => c.name),
-      ...(existingEntities?.components ?? []).flatMap((c) => [c.name, c.sys.id]),
-    ]);
+    const references = componentReferences(
+      components.map((c) => [c.name, c.component_id]),
+      (existingEntities?.components ?? []).flatMap((c) => [
+        [c.name, remoteComponentId(c.sys.id)],
+        [c.sys.id, remoteComponentId(c.sys.id)],
+      ]),
+    );
     const { components: filtered, dropped } = filterDroppedAllowedComponents(
       db,
       request.sessionId,
       components,
-      allowedComponentNames,
+      references,
       acceptedIds,
     );
     components = filtered;
@@ -75,7 +80,7 @@ export async function runGenerateComponentsSession(
           skillContentOverride: prompt.text,
           existingContentfulEntities: existingEntities,
           spaceInventory,
-          allowedComponentNames,
+          componentReferences: references,
           onProgress: request.onProgress,
         },
         component,

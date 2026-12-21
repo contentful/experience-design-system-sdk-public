@@ -145,7 +145,6 @@ export {
   storeSlotCycles,
   loadSlotCycles,
   clearSlotCycles,
-  findUnknownSlotAllowedComponents,
   filterUnknownSlotAllowedComponents,
 } from './session/repositories/db.js';
 export type { StoredSlotCycle, UnknownSlotAllowedComponent } from './session/repositories/db.js';
