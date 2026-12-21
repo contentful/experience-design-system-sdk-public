@@ -27,7 +27,7 @@ Do not use component names, framework families, property counts, styles, callbac
 A renderable input, including a render callback, may be a configurable region even when it carries no text.
 Reject only when the supplied definition establishes why the entity is outside the target component contract; anything the definition does not show is uncertainty, not proof.
 A wrapper's behavior and delegated data are evidence to inspect, not a blanket rejection rule.
-Preserve uncertain inclusion for human review and explain what the definition supports.
+Preserve uncertain inclusion and explain what the definition supports.
 
 ## Evidence and selection uncertainty
 
@@ -59,7 +59,7 @@ Emit one JSON object on a single line. Lines not starting with `{` are ignored b
 - `confidence` is your certainty (1–5) that the decision is correct:
   - **5** — obvious case, no doubt (clear UI atom, or clear infrastructure with no visual output)
   - **4** — likely correct, minor ambiguity
-  - **3** — uncertain, borderline component (few props, ambiguous purpose, could go either way)
+  - **3** — uncertain, borderline component (ambiguous purpose, could go either way)
   - **2** — low confidence, guessing
-  - **1** — very unsure, human review strongly recommended
+  - **1** — very unsure
 - Emit prose lines (not starting with `{`) to log your reasoning before the final tool call.

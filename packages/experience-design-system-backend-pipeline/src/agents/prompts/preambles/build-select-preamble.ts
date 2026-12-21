@@ -14,9 +14,9 @@ Do NOT write any files or emit any JSON blobs. Instead, emit JSON tool calls one
 The two tool calls — emit exactly one per input component:
 
 \`\`\`
-{"tool":"select_component","name":"<ComponentName>","reason":"<brief reason>"}
+{"tool":"select_component","name":"<ComponentName>","reason":"<brief reason>","confidence":<1-5>}
 
-{"tool":"reject_component","name":"<ComponentName>","reason":"<brief reason>"}
+{"tool":"reject_component","name":"<ComponentName>","reason":"<brief reason>","confidence":<1-5>}
 \`\`\`
 
 Rules:
