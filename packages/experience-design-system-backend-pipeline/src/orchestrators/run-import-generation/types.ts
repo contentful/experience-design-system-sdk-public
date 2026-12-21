@@ -18,6 +18,7 @@ export interface ImportGenerationInput {
   componentsSkillPath?: string;
   mapTokensSkillPath?: string;
   agentReplies?: AgentReplyStoreLocation;
+  spaceInventoryRoot?: string;
 }
 
 export type ImportGenerationProgress =

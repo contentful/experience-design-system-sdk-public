@@ -64,7 +64,10 @@ export async function runGenerateComponentsSession(
     const duplicateNames = collectDuplicateNames(components);
     const spaceInventory =
       existingEntities && request.existingEntitiesPath
-        ? await writeSpaceInventory(resolve(dirname(request.existingEntitiesPath)), existingEntities)
+        ? await writeSpaceInventory(
+            resolve(request.spaceInventoryRoot ?? dirname(request.existingEntitiesPath)),
+            existingEntities,
+          )
         : undefined;
     const invoker = createLocalCliAgentInvoker({});
     const concurrency = Math.max(1, Math.min(DEFAULT_COMPONENT_CONCURRENCY, components.length));

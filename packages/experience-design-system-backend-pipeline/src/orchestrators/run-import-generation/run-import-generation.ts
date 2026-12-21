@@ -80,6 +80,7 @@ export async function runImportGeneration(
       skillPath: input.componentsSkillPath,
       existingEntitiesPath: input.existingEntitiesPath,
       ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
+      ...(input.spaceInventoryRoot ? { spaceInventoryRoot: input.spaceInventoryRoot } : {}),
       onProgress: (event) => onProgress({ kind: 'components', event }),
     });
   } catch (error) {

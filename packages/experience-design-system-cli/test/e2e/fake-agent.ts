@@ -51,6 +51,7 @@ process.stdin.on('end', () => {
   if (process.env.FAKE_AGENT_DUMP) writeFileSync(process.env.FAKE_AGENT_DUMP + '/prompt-' + Date.now() + '-' + process.pid + '.txt', prompt);
   const skill = pickSkill(prompt);
   if (skill) {
+    if (process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS !== '1') note('without isolation');
     if (process.env.FAKE_AGENT_PROMPTS) writeFileSync(process.env.FAKE_AGENT_PROMPTS + '/' + skill.name + '-' + process.pid + '.txt', prompt);
     skill(prompt);
     return answer();

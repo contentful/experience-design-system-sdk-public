@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { AgentName } from '../../../agents/types/agent-name.js';
 import type { AgentInvoker, InvokeAgentOptions } from '../../../agents/types/invoker.js';
 import { buildPrompt } from '../../../agents/prompts/build-prompt.js';
+import { ISOLATED_AGENT_ENV } from '../../../agents/constants/isolated-agent-env.js';
 import { describeAgentFailure } from '../../../agents/helpers/metadata/describe-agent-failure.js';
 import { invokeAgentWithOutput } from '../../../agents/services/invoke-agent-with-output.js';
 import { runAgentCall } from '../../../agents/services/run-agent-call.js';
@@ -39,13 +40,6 @@ import {
 } from './validate-generation-preflight.js';
 
 const GENERATION_TOOLS = ['Read', 'Grep', 'Glob'] as const;
-const GENERATION_ENV = {
-  CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
-  CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
-  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1',
-  CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1',
-  CLAUDE_CODE_DISABLE_POLICY_SKILLS: '1',
-};
 
 const DEFAULT_TIMEOUT_MS = Number(process.env['EDS_AGENT_TIMEOUT_MS'] ?? 5 * 60 * 1000);
 const RETRY_BACKOFF_MS = Number(process.env['EDS_RETRY_BACKOFF_MS'] ?? 5_000);
@@ -204,7 +198,7 @@ export async function runOneGenerateComponent(
         timeoutMs: DEFAULT_TIMEOUT_MS,
         tools: GENERATION_TOOLS,
         strictMcpConfig: true,
-        env: GENERATION_ENV,
+        env: ISOLATED_AGENT_ENV,
         ...(readableDirectories ? { readableDirectories } : {}),
       };
       let result = await call({ ...callOptions, prompt: attemptPrompt });
@@ -217,7 +211,7 @@ export async function runOneGenerateComponent(
           purpose: `context probe for ${component.name}`,
           tools: GENERATION_TOOLS,
           strictMcpConfig: true,
-          env: GENERATION_ENV,
+          env: ISOLATED_AGENT_ENV,
           ...(readableDirectories ? { readableDirectories } : {}),
         });
         if (result.conversation) {

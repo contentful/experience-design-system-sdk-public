@@ -404,6 +404,8 @@ describe('runAgentCall', () => {
 
     expect(outcome).toMatchObject({ status: 'accepted', reused: false });
     expect(agent.invoke).toHaveBeenCalledTimes(1);
-    expect(record.mock.calls.map(([recorded]) => [recorded.status, recorded.reused])).toEqual([['accepted', undefined]]);
+    expect(record.mock.calls.map(([recorded]) => [recorded.status, recorded.reused])).toEqual([
+      ['accepted', undefined],
+    ]);
   });
 });

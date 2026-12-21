@@ -22,11 +22,8 @@ export async function writeExperimentalSetting(change: Partial<ExperimentalSetti
 
 export async function quickResumeStore(
   projectPath: string,
-  baseDir: string | undefined,
+  contentfulDir: string,
 ): Promise<AgentReplyStoreLocation | undefined> {
   if (!(await readExperimentalSetting()).quickResume) return undefined;
-  return {
-    file: join(resolve(baseDir ?? projectPath), '.contentful', 'agent-replies.sqlite'),
-    projectPath: resolve(projectPath),
-  };
+  return { file: join(contentfulDir, 'agent-replies.sqlite'), projectPath: resolve(projectPath) };
 }

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { basename, resolve as pathResolve } from 'node:path';
 import { buildPrompt } from '../../agents/prompts/build-prompt.js';
+import { ISOLATED_AGENT_ENV } from '../../agents/constants/isolated-agent-env.js';
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import { invokeAgentWithOutput } from '../../agents/services/invoke-agent-with-output.js';
 import { runAgentCall } from '../../agents/services/run-agent-call.js';
@@ -119,6 +120,7 @@ export async function runGenerateTokensSession(
               prompt: attemptPrompt,
               timeoutMs: TOKENS_TIMEOUT_MS,
               bedrock,
+              env: ISOLATED_AGENT_ENV,
               purpose: 'token definitions',
             },
             false,

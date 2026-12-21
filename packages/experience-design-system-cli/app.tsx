@@ -1,3 +1,4 @@
+import { join, resolve } from 'node:path';
 import React, { useEffect, useState } from 'react';
 import { HomeScreen } from './src/tui/home/home.js';
 import { ImportScreen } from './src/tui/import/PageContainer.js';
@@ -76,6 +77,7 @@ interface ExtractionRun {
   input: ExtractionInput;
   /** A custom prompt for `generate components`, saved in the config. Read now, used when generation starts. */
   generatePromptPath?: string;
+  contentfulDir: string;
 }
 
 // Set when the import only generates tokens. There is no extraction, scope gate or generation: once the tokens exist the
@@ -93,6 +95,7 @@ interface ScopeRun {
   credentialsSkipped: boolean;
   input: ExtractionInput;
   generatePromptPath?: string;
+  contentfulDir: string;
   extraction: ExtractionHandoff;
 }
 
@@ -170,7 +173,13 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
   const prepareRun = async (
     launch: ImportLaunch,
     credentials: CredentialsResult,
-  ): Promise<{ input: ExtractionInput; outDir: string; launch: ImportLaunch; generatePromptPath?: string }> => {
+  ): Promise<{
+    input: ExtractionInput;
+    outDir: string;
+    contentfulDir: string;
+    launch: ImportLaunch;
+    generatePromptPath?: string;
+  }> => {
     const settings = await readSettings();
     const { agent, agentModel } = resolveAgentChoice(launch.agent, settings);
     const generatePromptPath =
@@ -178,10 +187,12 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
     // Loaded on first use because the debug store reads the settings as soon as it is imported.
     const projectPath = resolveUserPath(launch.projectPath ?? '');
     const outDir = await (await import('./src/tui/debug-store.js')).startImportRun(projectPath);
-    const agentReplies = await quickResumeStore(projectPath, usableBaseDir(settings.contentfulBaseDir));
+    const contentfulDir = join(resolve(usableBaseDir(settings.contentfulBaseDir) ?? projectPath), '.contentful');
+    const agentReplies = await quickResumeStore(projectPath, contentfulDir);
     return {
       ...(generatePromptPath ? { generatePromptPath } : {}),
       outDir,
+      contentfulDir,
       // the later steps get the same agent, so they use what the stage used
       launch: { ...launch, agent: agentModel ? `${agent}:${agentModel}` : agent },
       input: {
@@ -205,6 +216,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
       launch: run.launch,
       credentialsSkipped: credentials.skipped,
       input: run.input,
+      contentfulDir: run.contentfulDir,
     });
   };
 
@@ -257,7 +269,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
 
   useEffect(() => {
     if (!scopeRun || scopeFlow?.status !== 'confirmed' || generationInput) return;
-    const { extraction: produced, input, generatePromptPath } = scopeRun;
+    const { extraction: produced, input, generatePromptPath, contentfulDir } = scopeRun;
     setGenerationInput({
       sessionId: produced.sessionId,
       decisions: scopeFlow.decisions,
@@ -270,6 +282,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
       hasTokens: produced.tokensPath !== '',
       ...(generatePromptPath ? { generatePromptPath } : {}),
       ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
+      spaceInventoryRoot: contentfulDir,
     });
   }, [scopeFlow, scopeRun, generationInput]);
 

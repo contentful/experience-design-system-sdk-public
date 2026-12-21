@@ -115,6 +115,8 @@ export interface RunGenerateComponentsSessionRequest {
 
   agentReplies?: AgentReplyStoreLocation;
 
+  spaceInventoryRoot?: string;
+
   onProgress?: (event: GenerateComponentsProgress) => void;
 }
 

@@ -18,6 +18,7 @@ import {
   replaceRawTokenNamePaths,
   updateStep,
 } from '../../../../../persistence/src/session/repositories/db.js';
+import { ISOLATED_AGENT_ENV } from '../../../../../agents/constants/isolated-agent-env.js';
 import {
   agentCallRecorder,
   type AgentCallScope,
@@ -180,7 +181,14 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
       record: agentCallRecorder(db, scope),
       reuse: replies?.reuse(scope),
       invoke: (attemptPrompt) =>
-        invoker.invoke({ agent, model: request.model, prompt: attemptPrompt, timeoutMs, purpose: 'map tokens' }),
+        invoker.invoke({
+          agent,
+          model: request.model,
+          prompt: attemptPrompt,
+          timeoutMs,
+          env: ISOLATED_AGENT_ENV,
+          purpose: 'map tokens',
+        }),
       parse: parseMapTokenPropToolCalls,
       validate: acceptReply,
     }).finally(() => replies?.close());
