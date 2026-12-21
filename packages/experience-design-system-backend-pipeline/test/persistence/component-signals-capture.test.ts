@@ -39,8 +39,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-async function publish() {
-  const filePaths = [card(root), item(root), otherCard(root)];
+async function publish(root: string, filePaths: string[]) {
   const extraction = await extractReactComponents(filePaths, undefined, { projectRoot: root, evidenceFilePaths: [] });
   const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'component-signals-session-')));
   const db = session.openPipelineDb(join(directory, 'pipeline.sqlite'));
@@ -95,7 +94,7 @@ describe('component signals from a published capture', () => {
   const cardId = () => deriveComponentId('Card', card(root));
   const itemId = () => deriveComponentId('Item', item(root));
   beforeAll(async () => {
-    published = await publish();
+    published = await publish(root, [card(root), item(root), otherCard(root)]);
   });
 
   it('writes every family', () => {
@@ -134,9 +133,50 @@ describe('component signals from a published capture', () => {
   });
 
   it('reproduces the same signal ids and pointers on re-extraction', async () => {
-    const again = await publish();
+    const again = await publish(root, [card(root), item(root), otherCard(root)]);
     const keys = (rows: typeof published.rows) =>
       rows.map(({ component_id, signal_id, pointer }) => ({ component_id, signal_id, pointer }));
     expect(keys(again.rows)).toEqual(keys(published.rows));
+  });
+});
+
+describe('a composition conflict shared by same-name components', () => {
+  let shared: string;
+  const conflictingCard = (dir: string) =>
+    [
+      "import { Children, isValidElement, type ReactElement } from 'react';",
+      "import { Item, type ItemProps } from '../Item';",
+      'export interface CardProps { children: ReactElement<ItemProps> | ReactElement<ItemProps>[]; actions?: ReactElement<ItemProps> | ReactElement<ItemProps>[] }',
+      'export function Card({ children, actions }: CardProps) {',
+      '  const items = Children.toArray(children).filter((child) => isValidElement(child) && child.type === Item);',
+      '  const extra = Children.toArray(actions).filter((child) => isValidElement(child) && child.type === Item);',
+      `  return <div data-dir="${dir}"><nav>{items}</nav><div>{extra}</div></div>;`,
+      '}',
+    ].join('\n');
+  beforeAll(() => {
+    shared = realpathSync.native(mkdtempSync(join(tmpdir(), 'component-signals-shared-')));
+    for (const dir of ['a', 'b']) {
+      mkdirSync(join(shared, dir));
+      writeFileSync(join(shared, dir, 'Card.tsx'), conflictingCard(dir));
+    }
+    writeFileSync(
+      join(shared, 'Item.tsx'),
+      'export interface ItemProps { label: string }\nexport function Item(props: ItemProps) { return <span>{props.label}</span>; }',
+    );
+    writeFileSync(join(shared, 'tsconfig.json'), JSON.stringify({ compilerOptions: { jsx: 'preserve' } }));
+  });
+  afterAll(() => rmSync(shared, { recursive: true, force: true }));
+
+  it('files the conflict under every component whose file holds one of its claims', async () => {
+    const files = ['a/Card.tsx', 'b/Card.tsx', 'Item.tsx'].map((path) => join(shared, path));
+    const { rows, bodies } = await publish(shared, files);
+    const conflicts = rows.filter((row) => row.category === 'composition-conflict');
+    expect(conflicts.map((row) => row.component_id).sort()).toEqual(
+      [deriveComponentId('Card', files[0]!), deriveComponentId('Card', files[1]!)].sort(),
+    );
+    expect(new Set(conflicts.map((row) => row.pointer)).size).toBe(1);
+    const claims = bodies.get(conflicts[0]!.pointer!)!.claims as Array<{ source?: { path?: string } }>;
+    expect(new Set(claims.map((claim) => claim.source?.path))).toEqual(new Set([files[0], files[1]]));
+    for (const row of conflicts) expect(row.subject_id).toBe(deriveComponentId('Item', files[2]!));
   });
 });

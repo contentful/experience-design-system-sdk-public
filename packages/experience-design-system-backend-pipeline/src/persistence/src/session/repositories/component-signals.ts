@@ -12,7 +12,7 @@ export type ComponentSignalCertainty = 'ambiguous' | 'unknown';
 export interface ComponentSignalBody {
   category: ComponentSignalCategory;
   pointer: string;
-  owner: { name: string; sourcePath?: string };
+  owner: { name: string; sourcePaths: readonly string[] };
   subject?: string;
   reason: string;
   certainty: ComponentSignalCertainty;
@@ -50,7 +50,7 @@ export function componentSignalRows(
   const rows = new Map<string, ComponentSignalRow>();
   for (const body of bodies) {
     const named = byName.get(body.owner.name) ?? [];
-    const located = named.filter((component) => component.sourcePath === body.owner.sourcePath);
+    const located = named.filter((component) => body.owner.sourcePaths.includes(component.sourcePath));
     const owners = located.length ? located : named;
     const subjects: Array<{ id: string | null; name: string | null }> =
       body.subject === undefined
@@ -88,7 +88,7 @@ export function* capturedComponentSignalBodies(reader: SealedCapturedSource): Ge
     yield {
       category: 'rejected-call',
       pointer: recordId(value),
-      owner: { name: text(value, 'parent')!, sourcePath: text(value, 'sourcePath')! },
+      owner: { name: text(value, 'parent')!, sourcePaths: [text(value, 'sourcePath')!] },
       subject: text(value, 'candidate')!,
       reason,
       certainty: reason === 'ambiguous-component' ? 'ambiguous' : 'unknown',
@@ -101,7 +101,7 @@ export function* capturedComponentSignalBodies(reader: SealedCapturedSource): Ge
       yield {
         category: 'caller-unknown',
         pointer: recordId(value),
-        owner: { name: text(value, 'name')!, sourcePath: text(value, 'sourcePath')! },
+        owner: { name: text(value, 'name')!, sourcePaths: [text(value, 'sourcePath')!] },
         reason: text(value, 'reason')!,
         certainty: 'unknown',
       };
@@ -109,12 +109,16 @@ export function* capturedComponentSignalBodies(reader: SealedCapturedSource): Ge
   const composition = codec.field(reader.observations, 'composition');
   if (composition !== undefined)
     for (const { value } of codec.entries(requiredField(codec, composition, 'conflicts'))) {
-      const [claim] = codec.entries(requiredField(codec, value, 'claims'));
-      const source = claim ? codec.field(claim.value, 'source') : undefined;
+      const sourcePaths: string[] = [];
+      for (const claim of codec.entries(requiredField(codec, value, 'claims'))) {
+        const source = codec.field(claim.value, 'source');
+        const path = source === undefined ? undefined : text(source, 'path');
+        if (path !== undefined) sourcePaths.push(path);
+      }
       yield {
         category: 'composition-conflict',
         pointer: recordId(value),
-        owner: { name: text(value, 'parent')!, sourcePath: source ? text(source, 'path') : undefined },
+        owner: { name: text(value, 'parent')!, sourcePaths },
         subject: text(value, 'child')!,
         reason: 'multiple-slot-claims',
         certainty: 'ambiguous',

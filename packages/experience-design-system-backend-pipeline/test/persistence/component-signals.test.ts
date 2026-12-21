@@ -24,7 +24,7 @@ describe('componentSignalRows', () => {
     const body: ComponentSignalBody = {
       category: 'rejected-call',
       pointer: pointer('rejected'),
-      owner: { name: 'Card' },
+      owner: { name: 'Card', sourcePaths: [] },
       subject: 'Tag',
       reason: 'injected-or-dynamic',
       certainty: 'unknown',
@@ -49,7 +49,7 @@ describe('componentSignalRows', () => {
         {
           category: 'composition-conflict',
           pointer: pointer('conflict'),
-          owner: { name: 'Card' },
+          owner: { name: 'Card', sourcePaths: [] },
           subject: 'Header',
           reason: 'multiple-slot-claims',
           certainty: 'ambiguous',
@@ -67,7 +67,7 @@ describe('componentSignalRows', () => {
         {
           category: 'rejected-call',
           pointer: pointer('ambiguous-owner'),
-          owner: { name: 'Button' },
+          owner: { name: 'Button', sourcePaths: [] },
           subject: 'Icon',
           reason: 'unknown-component',
           certainty: 'unknown',
@@ -81,7 +81,7 @@ describe('componentSignalRows', () => {
         {
           category: 'composition-conflict',
           pointer: pointer('ambiguous-subject'),
-          owner: { name: 'Card' },
+          owner: { name: 'Card', sourcePaths: [] },
           subject: 'Button',
           reason: 'multiple-slot-claims',
           certainty: 'ambiguous',
@@ -102,7 +102,7 @@ describe('componentSignalRows', () => {
         {
           category: 'caller-unknown',
           pointer: pointer('coverage'),
-          owner: { name: 'Button', sourcePath: '/src/b/Button.tsx' },
+          owner: { name: 'Button', sourcePaths: ['/src/b/Button.tsx'] },
           reason: 'no absence conclusion',
           certainty: 'unknown',
         },
@@ -119,7 +119,7 @@ describe('componentSignalRows', () => {
           {
             category: 'rejected-call',
             pointer: pointer('orphan'),
-            owner: { name: 'Missing' },
+            owner: { name: 'Missing', sourcePaths: [] },
             subject: 'Tag',
             reason: 'unknown-component',
             certainty: 'unknown',
@@ -136,7 +136,7 @@ describe('componentSignalRows', () => {
         {
           category: 'rejected-call',
           pointer: pointer('located-call'),
-          owner: { name: 'Button', sourcePath: '/src/a/Button.tsx' },
+          owner: { name: 'Button', sourcePaths: ['/src/a/Button.tsx'] },
           subject: 'Tag',
           reason: 'unknown-component',
           certainty: 'unknown',
@@ -147,11 +147,28 @@ describe('componentSignalRows', () => {
     expect(rows.map((row) => row.componentId)).toEqual(['id-button-a']);
   });
 
+  it('gives one row per component whose file matches any of the body paths', () => {
+    const rows = componentSignalRows(
+      [
+        {
+          category: 'composition-conflict',
+          pointer: pointer('shared-conflict'),
+          owner: { name: 'Button', sourcePaths: ['/src/a/Button.tsx', '/src/b/Button.tsx', '/src/a/Button.tsx'] },
+          subject: 'Card',
+          reason: 'multiple-slot-claims',
+          certainty: 'ambiguous',
+        },
+      ],
+      [...components, { componentId: 'id-button-c', name: 'Button', sourcePath: '/src/c/Button.tsx' }],
+    );
+    expect(rows.map((row) => row.componentId)).toEqual(['id-button-a', 'id-button-b']);
+  });
+
   it('keeps one row when byte-identical bodies share a pointer', () => {
     const body: ComponentSignalBody = {
       category: 'rejected-call',
       pointer: pointer('same-body'),
-      owner: { name: 'Card', sourcePath: '/src/Card.tsx' },
+      owner: { name: 'Card', sourcePaths: ['/src/Card.tsx'] },
       subject: 'Tag',
       reason: 'external-module',
       certainty: 'unknown',
@@ -164,7 +181,7 @@ describe('componentSignalRows', () => {
       {
         category: 'rejected-call',
         pointer: pointer('stable'),
-        owner: { name: 'Card' },
+        owner: { name: 'Card', sourcePaths: [] },
         subject: 'Tag',
         reason: 'unknown-component',
         certainty: 'unknown',
@@ -183,7 +200,7 @@ describe('replaceComponentSignals', () => {
         {
           category: 'rejected-call',
           pointer: pointer('first'),
-          owner: { name: 'Card' },
+          owner: { name: 'Card', sourcePaths: [] },
           subject: 'Tag',
           reason: 'unknown-component',
           certainty: 'unknown',
