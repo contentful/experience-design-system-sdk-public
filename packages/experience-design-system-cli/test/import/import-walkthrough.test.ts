@@ -62,6 +62,7 @@ describe('an import, from extraction to the hand-off to the review', () => {
       durationMs: 1,
       entities: { components: [], tokens: [] },
     })),
+    storeRemoteComponents: vi.fn(),
     runExtractAndComposeSession: vi.fn(async (request) => {
       const db = openPipelineDb();
       try {

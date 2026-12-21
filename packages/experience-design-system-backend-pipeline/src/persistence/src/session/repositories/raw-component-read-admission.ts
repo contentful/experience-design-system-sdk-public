@@ -26,7 +26,7 @@ const DECODE_EXPANSION = 8;
 const ROW_OVERHEAD_BYTES = 256;
 const EVIDENCE_CONTAINER_BYTES = 4096;
 const RAW_COLUMNS = [
-  ['raw_components', 'component_id name source framework review_reasons source_path', 1],
+  ['raw_components', 'component_id name source framework review_reasons', 1],
   ['raw_props', 'component_id name type category default_value description token_reference rationale', 5],
   ['raw_prop_allowed_values', 'component_id prop_name value', 1],
   ['raw_slots', 'component_id name description', 2],
