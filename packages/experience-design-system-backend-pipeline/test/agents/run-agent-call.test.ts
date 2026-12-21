@@ -246,6 +246,29 @@ describe('runAgentCall', () => {
     expect(agent.invoke).toHaveBeenCalledTimes(1);
   });
 
+  it('records a reply whose validation throws as failed, then rethrows the same error', async () => {
+    const broken = new Error('constraint failed');
+    const record = vi.fn();
+
+    await expect(
+      runAgentCall({
+        subjectId: 'c1',
+        prompt: 'task',
+        maxAttempts: 2,
+        invoke: async () => reply('calls'),
+        parse: lines,
+        validate: () => {
+          throw broken;
+        },
+        record,
+      }),
+    ).rejects.toBe(broken);
+
+    expect(record.mock.calls.map(([recorded]) => [recorded.attempt, recorded.status, recorded.result.stdout])).toEqual([
+      [1, 'failed', 'calls'],
+    ]);
+  });
+
   it('lets an invoke or validate error propagate unchanged', async () => {
     const broken = new Error('database is locked');
 

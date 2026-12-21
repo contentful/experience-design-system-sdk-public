@@ -80,7 +80,13 @@ export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Pr
       continue;
     }
 
-    const check = validate(parse(result.stdout));
+    let check: AgentReplyCheck<V>;
+    try {
+      check = validate(parse(result.stdout));
+    } catch (error) {
+      settle('failed');
+      throw error;
+    }
     settle(check.ok ? 'accepted' : 'rejected');
     if (check.ok) return { ...call, status: 'accepted', value: check.value };
     onRejected?.(check.feedback, attempt);
