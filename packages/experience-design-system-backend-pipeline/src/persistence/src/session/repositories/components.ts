@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS components (
 
 export const remoteComponentId = (sysId: string): string => `remote:${sysId}`;
 
+export const isRemoteComponentId = (componentId: string): boolean => componentId.startsWith('remote:');
+
 export function prepareComponentInsert(db: DatabaseSync): (sessionId: string, componentId: string) => void {
   const insert = db.prepare('INSERT INTO components (session_id, component_id) VALUES (?, ?)');
   return (sessionId, componentId) => {
@@ -24,9 +26,14 @@ export function deleteComponents(db: DatabaseSync, sessionId: string, origin: 'l
 }
 
 export function replaceRemoteComponents(db: DatabaseSync, sessionId: string, sysIds: Iterable<string>): void {
+  const ids = JSON.stringify([...new Set(sysIds)].map(remoteComponentId));
   withTransaction(db, () => {
-    deleteComponents(db, sessionId, 'remote');
-    const insert = prepareComponentInsert(db);
-    for (const sysId of new Set(sysIds)) insert(sessionId, remoteComponentId(sysId));
+    db.prepare(
+      "DELETE FROM components WHERE session_id = ? AND origin = 'remote' AND component_id NOT IN (SELECT value FROM json_each(?))",
+    ).run(sessionId, ids);
+    db.prepare('INSERT OR IGNORE INTO components (session_id, component_id) SELECT ?, value FROM json_each(?)').run(
+      sessionId,
+      ids,
+    );
   });
 }

@@ -15,7 +15,12 @@ import {
 import { buildComponentGraph } from '../../steps/composition/src/helpers/graph/build-component-graph.js';
 import { findSlotCycles } from '../../steps/composition/src/helpers/cycles/find-slot-cycles.js';
 import { suggestCycleBreakEdge } from '../../steps/composition/src/helpers/cycles/suggest-cycle-break-edge.js';
-import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
+import { validateSlotReferences, type CDFComponentEntry } from '@contentful/experience-design-system-types';
+import {
+  loadUnresolvedSlotChildren,
+  withUnresolvedSlotChildren,
+} from '../../persistence/src/session/repositories/component-signals.js';
+import { sessionComponentReferences } from '../../persistence/src/session/repositories/component-links.js';
 import {
   loadCDFComponents,
   loadRawComponents,
@@ -38,6 +43,8 @@ import type {
   ReviewToken,
 } from './types.js';
 
+const UNRESOLVED_SLOT_REFERENCE = 'Unresolved $allowedComponents reference(s)';
+
 export function loadReviewSessionState({
   extractSessionId,
   tokenSessionId,
@@ -49,7 +56,14 @@ export function loadReviewSessionState({
   let slotCycles: StoredSlotCycle[] = [];
   let storedIssues: StoredGenerationIssue[] = [];
   try {
-    cdfComponents = loadCDFComponents(db, extractSessionId);
+    const unresolved = loadUnresolvedSlotChildren(db, extractSessionId);
+    cdfComponents = loadCDFComponents(db, extractSessionId).map(
+      (component) =>
+        withUnresolvedSlotChildren(
+          [component],
+          unresolved.filter((child) => child.componentId === component.componentId),
+        )[0]!,
+    );
     tokens = loadDTCGTokens(db, tokenSessionId ?? extractSessionId).tokens.map((token) => ({
       path: token.path,
       kind: token.$type,
@@ -125,10 +139,18 @@ function revalidateReviewWarnings(
     .prepare('SELECT component_id, name, cdf_schema, status FROM raw_components WHERE session_id = ?')
     .all(sessionId) as Array<{ component_id: string; name: string; cdf_schema: string | null; status: string }>;
   const drafts = new Map(rows.map((row) => [row.component_id, readGenerationReviewDraft(row.cdf_schema)]));
+  const knownNames = new Set([...sessionComponentReferences(db, sessionId).keys(), ...components.map((c) => c.key)]);
   return components.map((component) => {
     const draft = drafts.get(component.componentId);
     const source = raw.get(component.componentId);
-    if (!draft || !source) return component;
+    if (!draft) {
+      if (component.generationError && !component.generationError.startsWith(UNRESOLVED_SLOT_REFERENCE))
+        return component;
+      const errors = validateSlotReferences([component], knownNames);
+      const { generationError: _previous, ...rest } = component;
+      return errors.length > 0 ? { ...rest, generationError: errors.map((e) => e.message).join('\n') } : rest;
+    }
+    if (!source) return component;
     let generationError: string | undefined;
     try {
       validateGeneratedCDF(component);

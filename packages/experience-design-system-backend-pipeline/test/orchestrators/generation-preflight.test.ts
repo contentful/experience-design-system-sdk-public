@@ -74,7 +74,7 @@ function setup(
         skillContentOverride: undefined,
         existingContentfulEntities: undefined,
         spaceInventory: undefined,
-        allowedComponentNames: new Set(['Card']),
+        componentReferences: new Map([['Card', [component.component_id]]]),
         onProgress: (event) => events.push(event),
       },
       component,
