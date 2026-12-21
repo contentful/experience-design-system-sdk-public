@@ -1,5 +1,5 @@
-import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { resolveBedrock } from '../../../agents/helpers/bedrock/resolve-bedrock.js';
 import { resolveAgentModel } from '../../../agents/helpers/resolution/resolve-agent-model.js';
@@ -33,12 +33,36 @@ function answeredFromPromptAlone(result: AgentRunResult): boolean {
   return result.trace !== undefined && result.trace.tool_calls.length === 0;
 }
 
-export function openAgentReplyStore(location: AgentReplyStoreLocation): AgentReplyStore {
-  mkdirSync(dirname(location.file), { recursive: true });
-  closeSync(openSync(location.file, 'a', 0o600));
-  const db = new DatabaseSync(location.file);
-  applySqlitePragmas(db);
-  db.exec(SCHEMA);
+export function openAgentReplyStore(location: AgentReplyStoreLocation): AgentReplyStore | undefined {
+  let db: DatabaseSync | undefined;
+  try {
+    mkdirSync(dirname(location.file), { recursive: true });
+    ignoreInGit(location.file);
+    closeSync(openSync(location.file, 'a', 0o600));
+    db = new DatabaseSync(location.file);
+    applySqlitePragmas(db);
+    db.exec(SCHEMA);
+    return replyStore(db, location.projectPath);
+  } catch {
+    db?.close();
+    return undefined;
+  }
+}
+
+function ignoreInGit(file: string): void {
+  const gitignore = join(dirname(file), '.gitignore');
+  const rule = `${basename(file)}*`;
+  let current = '';
+  try {
+    current = readFileSync(gitignore, 'utf8');
+  } catch {
+    current = '';
+  }
+  if (current.split(/\r?\n/).some((line) => line.trim() === rule)) return;
+  appendFileSync(gitignore, `${current === '' || current.endsWith('\n') ? '' : '\n'}${rule}\n`);
+}
+
+function replyStore(db: DatabaseSync, projectPath: string): AgentReplyStore {
   const find = db.prepare('SELECT reply_text FROM agent_replies WHERE project_path = ? AND cache_key = ?');
   const save = db.prepare(
     `INSERT INTO agent_replies (project_path, cache_key, agent, reply_text, created_at) VALUES (?, ?, ?, ?, ?)
@@ -46,7 +70,6 @@ export function openAgentReplyStore(location: AgentReplyStoreLocation): AgentRep
        agent = excluded.agent, reply_text = excluded.reply_text, created_at = excluded.created_at`,
   );
   const drop = db.prepare('DELETE FROM agent_replies WHERE project_path = ? AND cache_key = ?');
-  const { projectPath } = location;
 
   return {
     reuse(scope) {

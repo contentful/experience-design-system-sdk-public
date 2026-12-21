@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +36,7 @@ describe('agent reply store', () => {
   const db = session.openPipelineDb(':memory:');
 
   const open = (projectPath = '/work/site'): AgentReplyStore => {
-    const store = openAgentReplyStore({ file: join(dir, '.contentful', 'agent-replies.sqlite'), projectPath });
+    const store = openAgentReplyStore({ file: join(dir, '.contentful', 'agent-replies.sqlite'), projectPath })!;
     stores.push(store);
     return store;
   };
@@ -44,7 +44,7 @@ describe('agent reply store', () => {
   const ask = async (
     store: AgentReplyStore,
     replies: AgentRunResult[],
-    scope: Partial<AgentCallScope> = {},
+    { prompt = 'tokens task', ...scope }: Partial<AgentCallScope> & { prompt?: string } = {},
     validate: (parsed: string) => AgentReplyCheck<string> = requireDone,
   ) => {
     const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'generate tokens' });
@@ -52,7 +52,7 @@ describe('agent reply store', () => {
     const invoke = vi.fn(async () => replies.shift()!);
     const outcome = await runAgentCall({
       subjectId: 'tokens',
-      prompt: 'tokens task',
+      prompt,
       maxAttempts: 1,
       invoke,
       parse: (stdout) => stdout,
@@ -117,10 +117,11 @@ describe('agent reply store', () => {
     expect((await ask(open('/work/other'), [reply('set done')])).invokes).toBe(1);
   });
 
-  it('misses after a model, runtime or skill change', async () => {
+  it('misses after a prompt, model, runtime or call kind change', async () => {
     const store = open();
     await ask(store, [reply('set done')]);
 
+    expect((await ask(store, [reply('set done')], { prompt: 'tokens task with a changed skill' })).invokes).toBe(1);
     expect((await ask(store, [reply('set done')], { model: 'm2' })).invokes).toBe(1);
     expect((await ask(store, [reply('set done')], { agent: 'map-tokens' })).invokes).toBe(1);
     expect((await ask(store, [reply('set done')], { runtime: 'codex', model: 'gpt' })).invokes).toBe(1);
@@ -146,6 +147,25 @@ describe('agent reply store', () => {
     expect((await ask(store, [reads], {}, rejectStored)).invokes).toBe(1);
 
     expect((await ask(store, [reply('set done')], {}, acceptAll)).invokes).toBe(1);
+  });
+
+  it('opens nothing when the store file is not a database, so the call runs without reuse', () => {
+    const file = join(dir, 'agent-replies.sqlite');
+    writeFileSync(file, 'not a database');
+
+    expect(openAgentReplyStore({ file, projectPath: '/work/site' })).toBeUndefined();
+  });
+
+  it('ignores the store and its WAL files in git, keeping any existing rules', () => {
+    const gitignore = join(dir, '.contentful', '.gitignore');
+    open();
+    expect(readFileSync(gitignore, 'utf8')).toBe('agent-replies.sqlite*\n');
+    open();
+    expect(readFileSync(gitignore, 'utf8')).toBe('agent-replies.sqlite*\n');
+
+    writeFileSync(gitignore, 'notes.md');
+    open();
+    expect(readFileSync(gitignore, 'utf8')).toBe('notes.md\nagent-replies.sqlite*\n');
   });
 
   it('gives no reuse for a codex call whose model does not resolve', async () => {

@@ -6,7 +6,7 @@ import { invokeAgentWithOutput } from '../../agents/services/invoke-agent-with-o
 import { runAgentCall } from '../../agents/services/run-agent-call.js';
 import { parseTokenToolCalls } from '../../agents/parsers/parse-token-tool-calls.js';
 import { agentCallRecorder, type AgentCallScope } from '../../persistence/src/session/repositories/agent-calls.js';
-import { openAgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
+import { openAgentReplyStore, type AgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
 import {
   applyTokenToolCalls,
   getOrCreateSession,
@@ -68,8 +68,9 @@ export async function runGenerateTokensSession(
   const rawTokensInline = await readFile(pathResolve(rawTokensPath), 'utf8');
 
   const db = openPipelineDb();
-  const replies = agentReplies && openAgentReplyStore(agentReplies);
+  let replies: AgentReplyStore | undefined;
   try {
+    replies = agentReplies && openAgentReplyStore(agentReplies);
     const { sessionId: tokenSessionId } = getOrCreateSession(db, undefined, undefined, {
       command: 'generate tokens',
       inputPath: pathResolve(rawTokensPath),

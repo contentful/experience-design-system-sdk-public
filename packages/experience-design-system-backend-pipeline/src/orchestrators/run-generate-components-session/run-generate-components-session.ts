@@ -3,7 +3,7 @@ import { alignComponentIds } from '../../persistence/src/session/services/compon
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
 import { loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
-import { openAgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
+import { openAgentReplyStore, type AgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
 import { componentReferences } from '../../persistence/src/session/repositories/component-links.js';
 import { remoteComponentId } from '../../persistence/src/session/repositories/components.js';
 import { buildEmptySessionResponse } from './helpers/build-empty-session-response.js';
@@ -38,8 +38,9 @@ export async function runGenerateComponentsSession(
   await bindAnalyticsSessionId(request.sessionId);
 
   const db = openPipelineDb();
-  const replies = request.agentReplies && openAgentReplyStore(request.agentReplies);
+  let replies: AgentReplyStore | undefined;
   try {
+    replies = request.agentReplies && openAgentReplyStore(request.agentReplies);
     const acceptedIds = new Set(request.acceptedIds);
     let components = loadRawComponents(db, request.sessionId, undefined, acceptedIds);
     if (components.length === 0) return buildEmptySessionResponse(request.sessionId);

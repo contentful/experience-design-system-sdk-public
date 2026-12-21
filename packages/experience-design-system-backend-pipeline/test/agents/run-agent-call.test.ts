@@ -351,7 +351,7 @@ describe('runAgentCall', () => {
     expect(keep.mock.calls.map(([kept]) => [kept.status, kept.result.stdout])).toEqual([['accepted', 'b\ndone']]);
   });
 
-  it('offers only an accepted reply to keep', async () => {
+  it('offers only a reply accepted on the first attempt to keep', async () => {
     const agent = scripted(reply('draft'), reply('done'));
     const keep = vi.fn();
 
@@ -366,8 +366,44 @@ describe('runAgentCall', () => {
       reuse: { find: () => undefined, keep },
     });
 
+    expect(keep).not.toHaveBeenCalled();
+
+    const fresh = scripted(reply('done'));
+    await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      invoke: fresh.invoke,
+      parse: lines,
+      validate: requireDone,
+      reuse: { find: () => undefined, keep },
+    });
     expect(keep.mock.calls.map(([kept]) => [kept.attempt, kept.status, kept.callPrompt])).toEqual([
-      [2, 'accepted', 'task'],
+      [1, 'accepted', 'task'],
     ]);
+  });
+
+  it('treats a stored reply whose parse or validate throws as stale and asks the agent', async () => {
+    const agent = scripted(reply('done'));
+    const record = vi.fn();
+    let checks = 0;
+
+    const outcome = await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 1,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: (parsed) => {
+        if (checks++ === 0) throw new Error('component was not found');
+        return requireDone(parsed);
+      },
+      record,
+      reuse: { find: () => 'stored\ndone', keep: () => {} },
+    });
+
+    expect(outcome).toMatchObject({ status: 'accepted', reused: false });
+    expect(agent.invoke).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls.map(([recorded]) => [recorded.status, recorded.reused])).toEqual([['accepted', undefined]]);
   });
 });

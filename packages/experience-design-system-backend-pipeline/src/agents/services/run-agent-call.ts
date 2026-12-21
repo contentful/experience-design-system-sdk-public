@@ -100,7 +100,7 @@ export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Pr
     }
     settle(check.ok ? 'accepted' : 'rejected');
     if (check.ok) {
-      reuse?.keep({ ...last, subjectId, callPrompt: options.prompt, status: 'accepted' });
+      if (attempt === 1) reuse?.keep({ ...last, subjectId, callPrompt: options.prompt, status: 'accepted' });
       return { ...call, status: 'accepted', value: check.value, reused: false };
     }
     onRejected?.(check.feedback, attempt);
@@ -114,7 +114,12 @@ function reuseStoredReply<P, V>(options: RunAgentCallOptions<P, V>): AgentCallOu
   const startedAt = Date.now();
   const stdout = reuse?.find(prompt);
   if (stdout === undefined) return undefined;
-  const check = validate(parse(stdout));
+  let check: AgentReplyCheck<V>;
+  try {
+    check = validate(parse(stdout));
+  } catch {
+    return undefined;
+  }
   if (!check.ok) return undefined;
   const last: AgentCallAttempt = {
     attempt: 1,
