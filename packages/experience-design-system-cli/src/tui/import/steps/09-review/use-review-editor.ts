@@ -104,7 +104,7 @@ export function useReviewEditor({
     if (!current) return;
     if (draftValue.trim() === '') return;
     try {
-      const entry = saveGeneratedReviewDraft(extractSessionId, current.key, draftValue);
+      const entry = saveGeneratedReviewDraft(extractSessionId, current, draftValue);
       const next = components.map((component, index) =>
         index === selectedIdx
           ? {
@@ -144,7 +144,7 @@ export function useReviewEditor({
       index === selectedIdx ? { ...component, entry: nextEntry } : component,
     );
     setComponents(next);
-    saveGeneratedReviewComponent(extractSessionId, current.key, nextEntry);
+    saveGeneratedReviewComponent(extractSessionId, current, nextEntry);
     pushHistorySnapshot(next, `token-review:${propName}`);
     onTokenSaved(next);
   };

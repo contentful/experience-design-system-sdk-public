@@ -18,7 +18,15 @@ export async function rejectComponentsByName(
 
   const db = openPipelineDb();
   try {
-    rejectGeneratedComponents(db, sessionId, names);
+    const placeholders = names.map(() => '?').join(',');
+    const ids = db
+      .prepare(`SELECT component_id FROM raw_components WHERE session_id = ? AND name IN (${placeholders})`)
+      .all(sessionId, ...names) as Array<{ component_id: string }>;
+    rejectGeneratedComponents(
+      db,
+      sessionId,
+      ids.map((row) => row.component_id),
+    );
   } finally {
     db.close();
   }

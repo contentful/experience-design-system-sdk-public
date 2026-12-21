@@ -8,6 +8,7 @@ export interface HistorySnapshot {
 }
 
 interface CdfReviewEntrySnapshot {
+  componentId: string;
   key: string;
   entry: CDFComponentEntry;
   status: ReviewComponentStatus;
@@ -29,6 +30,7 @@ const DEFAULT_MAX_DEPTH = 50;
 function cloneSnapshot(snap: HistorySnapshot): HistorySnapshot {
   return {
     components: snap.components.map((c) => ({
+      componentId: c.componentId,
       key: c.key,
       entry: JSON.parse(JSON.stringify(c.entry)) as CDFComponentEntry,
       status: c.status,

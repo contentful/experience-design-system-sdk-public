@@ -668,6 +668,7 @@ function GenerateReviewStepView({
 
   const applyHistorySnapshot = (snap: HistorySnapshot): void => {
     const restored: CdfReviewEntry[] = snap.components.map((c) => ({
+      componentId: c.componentId,
       key: c.key,
       entry: c.entry,
       status: c.status,
@@ -923,10 +924,10 @@ function GenerateReviewStepView({
       },
     };
     const next = components.map((component) =>
-      component.key === target.key ? { ...component, entry: nextEntry } : component,
+      component.componentId === target.componentId ? { ...component, entry: nextEntry } : component,
     );
     setComponents(next);
-    saveGeneratedReviewComponent(extractSessionId, target.key, nextEntry);
+    saveGeneratedReviewComponent(extractSessionId, target, nextEntry);
     recomputeCycles(next);
     livePreviewHook.trigger();
     pushHistorySnapshot(next, 'break-cycle-edge');
