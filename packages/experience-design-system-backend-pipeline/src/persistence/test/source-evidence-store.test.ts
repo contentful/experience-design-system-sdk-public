@@ -35,6 +35,8 @@ import {
   type SessionSourceEnvelope,
 } from '../src/session/repositories/db.js';
 import type { CapturedSourceFile, SourceCapture } from '../../steps/extraction/source-evidence/types.js';
+import { storedReferenceIndex, type SourceReferenceIndex } from '../../steps/extraction/src/types/source-references.js';
+import { CAPTURED_SOURCE_REVISION } from '../src/session/repositories/source-evidence-store/types.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const root = tmpdir();
@@ -108,7 +110,7 @@ function publish(
     envelopeId: writer.envelopeId,
     sessionId: context.sessionId,
     extractionStepId: context.extractionStepId,
-    revision: 'source-evidence-v1' as const,
+    revision: CAPTURED_SOURCE_REVISION,
     ...(candidates !== null ? { candidateDigests: candidates } : {}),
     readiness: 'ready' as const,
     extractionByteBinding: source.extractionByteBinding,
@@ -848,7 +850,11 @@ describe('captured source record authority', () => {
       limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
       used: { nodes: 1, references: 1, files: 0, depth: 0 },
     };
-    const fixture = publish(capture([first, second]), { accepted: [], rejected: [], referenceIndexes: [index] });
+    const fixture = publish(capture([first, second]), {
+      accepted: [],
+      rejected: [],
+      referenceIndexes: [storedReferenceIndex(index as SourceReferenceIndex).index],
+    });
     try {
       expect(fixture.authority.readOwner('owner-a').entries.map((entry) => entry.fileId)).toEqual(['one']);
       expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one', 'two']);
@@ -1114,7 +1120,10 @@ describe('captured source record authority', () => {
     source.digest = hash(JSON.stringify(payload));
     const fixture = publish(source);
     try {
-      const expected = buildSharedSource({ ...fixture.logical, digest: fixture.descriptor.handle.digest }, ['owner-a']);
+      const expected = buildSharedSource(
+        { ...fixture.logical, revision: 'source-evidence-v1', digest: fixture.descriptor.handle.digest },
+        ['owner-a'],
+      );
       expect(
         fixture.authority
           .selectedFiles(['owner-a'])

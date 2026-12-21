@@ -24,14 +24,22 @@ import {
 } from '../../src/steps/extraction/src/candidates/bind-source-candidates.js';
 import { captureSourceEvidence } from '../../src/steps/extraction/source-evidence/capture.js';
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
-import { mapReferenceIndexLocations } from '../../src/steps/extraction/src/types/source-references.js';
+import {
+  expandStoredReferenceIndex,
+  mapReferenceIndexLocations,
+  storedReferenceIndex,
+  type SourceReferenceIndex,
+} from '../../src/steps/extraction/src/types/source-references.js';
 import { readSourceInventory } from '../../src/steps/extraction/source-evidence/discovery-validation.js';
-import { readSourceReferences } from '../../src/steps/extraction/src/component-facts/source-reference-validation.js';
+import {
+  readSourceReferences,
+  readStoredSourceReferences,
+} from '../../src/steps/extraction/src/component-facts/source-reference-validation.js';
 import { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 import { SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import { SourceClosureCaptureBinding } from '../../src/steps/extraction/source-closure/source-evidence.js';
 
-type Input = Parameters<typeof completeExtractionWithSourceEvidence>[1];
+type Input = Parameters<typeof completeExtractionWithSourceEvidence>[1] & completion.ExtractionSourceCompletionInput;
 const identity: SourceClosureCaptureBinding = {
   captureId: 'capture-example',
   captureDigest: 'capture-digest-example',
@@ -101,6 +109,17 @@ function digest(component: RawComponentDefinition): string {
     .digest('hex');
 }
 
+function storedObservations<T extends { referenceIndexes?: unknown[] }>(observations: T): T {
+  return observations.referenceIndexes
+    ? {
+        ...observations,
+        referenceIndexes: observations.referenceIndexes.map(
+          (index) => storedReferenceIndex(index as SourceReferenceIndex).index,
+        ),
+      }
+    : observations;
+}
+
 function original(input: Input) {
   const unavailable = new Map<number, RawComponentDefinition['componentFacts']>();
   const normalized = input.components.map((component, index) => {
@@ -123,7 +142,10 @@ function original(input: Input) {
     candidateDigests: Object.fromEntries(
       bound.map((component) => [deriveComponentId(component.name, component.source), digest(component)]),
     ),
-    observations: { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
+    observations: storedObservations({
+      ...input.observations,
+      ...(referenceIndexes.length ? { referenceIndexes } : {}),
+    }),
     extractionDiagnostics: bindCompilerReadsToCapture(input.extractionDiagnostics, input.capture.files),
   };
 }
@@ -331,7 +353,9 @@ describe('detached extraction source completion', () => {
         expect(prepared.components[0]!.sourceCandidates![0]!.facts!.declarations[0]!.binding).toBe('changed');
       }
       if (['changed', 'null', 'excerpts', 'unavailable', 'missing', 'range', 'alias'].includes(kind)) {
-        const referenceRead = readSourceReferences(prepared.observations.referenceIndexes![0]);
+        const referenceRead = readStoredSourceReferences(
+          expandStoredReferenceIndex(prepared.observations.referenceIndexes![0] as SourceReferenceIndex),
+        );
         expect(referenceRead.status).toBe('available');
         if (referenceRead.status !== 'available') throw new Error('Prepared reference index is unavailable');
         expect(referenceRead.evidence.coverage).toBe('partial');
@@ -398,7 +422,9 @@ describe('detached extraction source completion', () => {
       expect(saved.readiness).toBe('ready');
       if (saved.readiness !== 'ready') throw new Error(saved.reason);
       expect(JSON.stringify(prepared.candidateDigests)).toBe(JSON.stringify(saved.envelope.candidateDigests));
-      expect(JSON.stringify(prepared.observations)).toBe(JSON.stringify(saved.envelope.observations));
+      expect(JSON.stringify(prepared.observations)).toBe(
+        JSON.stringify(storedObservations(saved.envelope.observations)),
+      );
       const finalRows = prepared.components;
       const stored = db
         .prepare(

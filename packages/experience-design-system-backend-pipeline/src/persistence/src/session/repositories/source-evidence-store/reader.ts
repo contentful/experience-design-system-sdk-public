@@ -24,7 +24,7 @@ import {
   type CapturedInputInventoryProof,
 } from './source-lookup.js';
 import type { CapturedFileHandle, CapturedPage, CapturedSourceDescriptor, CapturedSourceHandle } from './types.js';
-import { SOURCE_PAGE_BYTES } from './types.js';
+import { CAPTURED_SOURCE_REVISION, SOURCE_PAGE_BYTES } from './types.js';
 import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
 
 export function capturedStorageDirectory(db: DatabaseSync, configured?: string): string {
@@ -153,7 +153,7 @@ export class CapturedSourceReader {
       envelopeId: this.handle.envelopeId,
       sessionId: this.handle.sessionId,
       extractionStepId: this.handle.extractionStepId,
-      revision: 'source-evidence-v1',
+      revision: CAPTURED_SOURCE_REVISION,
       readiness: 'ready',
     })) {
       const value = requiredField(this.codec, root, key);

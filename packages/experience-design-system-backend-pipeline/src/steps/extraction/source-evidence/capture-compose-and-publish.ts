@@ -28,7 +28,6 @@ import { createRecordedExtractionBindings, type RecordedExtractionBindings } fro
 import { collectRecordedCompositionEvidence } from './recorded-composition-evidence.js';
 import { profileImportWork } from '../../../profiling/work-timing.js';
 import { encodeCaptureValue } from './captured-source-producer/encode-capture.js';
-import { compactStoredReferenceIndex } from '../src/types/source-references.js';
 
 export interface CaptureComposeAndPublishExtractionInput {
   sessionId: string;
@@ -94,17 +93,21 @@ export async function captureComposeAndPublishExtractionSource(
         maximumFileBytes: options.maximumCompilerFileBytes,
       }),
     );
-    const { descriptor, components, extractionDiagnostics } = prepareAndFinalizeCapture(writer, recorded, {
-      composition,
-      extractionDiagnostics: input.extractionDiagnostics,
-      bindings,
-      signal,
-      onProgress: options.onProgress,
-      releaseBindings: () => {
-        bindings?.close();
-        bindings = undefined;
+    const { descriptor, components, extractionDiagnostics, capturedSignals } = prepareAndFinalizeCapture(
+      writer,
+      recorded,
+      {
+        composition,
+        extractionDiagnostics: input.extractionDiagnostics,
+        bindings,
+        signal,
+        onProgress: options.onProgress,
+        releaseBindings: () => {
+          bindings?.close();
+          bindings = undefined;
+        },
       },
-    });
+    );
     throwIfAborted(signal);
     const sourceEvidenceHandle = await profileImportAsync('extraction.publish', () =>
       retryDatabaseWrite(
@@ -119,6 +122,7 @@ export async function captureComposeAndPublishExtractionSource(
                 scannedFiles: input.scannedFiles,
                 extractionDiagnostics,
                 capturedSource,
+                capturedSignals,
                 outputs: {
                   sessionId: input.sessionId,
                   sourceEnvelopeId: handle.envelopeId,
@@ -204,16 +208,7 @@ function prepareAndFinalizeCapture(
     writer.finalize({
       capture: recorded.capture,
       observations: profileImportWork('extraction.finalize.encode-observations', () =>
-        encodeCaptureValue(
-          writer,
-          prepared.referenceIndexes.length
-            ? {
-                ...prepared.observations,
-                referenceIndexes: prepared.referenceIndexes.map(compactStoredReferenceIndex),
-              }
-            : prepared.observations,
-          signal,
-        ),
+        encodeCaptureValue(writer, prepared.observations, signal),
       ),
       candidateDigests: profileImportSync('extraction.finalize.encode-candidate-digests', () =>
         encodeCaptureValue(writer, prepared.candidateDigests, signal),
@@ -222,5 +217,10 @@ function prepareAndFinalizeCapture(
       referenceIndexes: prepared.referenceIndexes,
     }),
   );
-  return { descriptor, components: prepared.components, extractionDiagnostics: prepared.extractionDiagnostics };
+  return {
+    descriptor,
+    components: prepared.components,
+    extractionDiagnostics: prepared.extractionDiagnostics,
+    capturedSignals: prepared.capturedSignals,
+  };
 }

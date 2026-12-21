@@ -49,6 +49,7 @@ import { initializeCapturedSourceStore } from './source-evidence-store/schema.js
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import {
   componentSignalsTableSql,
+  type CapturedSignalStatus,
   deleteReferenceSignals,
   prepareReferenceSignalWrite,
   replaceComponentSignals,
@@ -2666,6 +2667,7 @@ export interface ExtractionCompletionWrite {
   extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
   capturedSource?: SealedCapturedSource;
+  capturedSignals?: readonly CapturedSignalStatus[];
 }
 
 export function writePreparedExtractionCompletion(
@@ -2686,7 +2688,7 @@ export function writePreparedExtractionCompletion(
   const source = input.capturedSource;
   profileImportSync('extraction.persist.component-signals', () =>
     source
-      ? storeCapturedComponentSignals(db, input.sessionId, source)
+      ? storeCapturedComponentSignals(db, input.sessionId, source, input.capturedSignals ?? [])
       : replaceComponentSignals(db, input.sessionId, []),
   );
   profileImportSync('extraction.persist.cycles', () =>

@@ -54,6 +54,15 @@ export type SourceCallSiteRejection = {
   compilerReasons?: string[];
 };
 
+export type SourceCallerCoverage = Omit<SharedSourceCallerCoverage, 'components'> & {
+  components: Array<
+    SharedSourceCallerCoverage['components'][number] & {
+      outcome: 'observed' | 'not-observed' | 'unknown';
+      reason: string;
+    }
+  >;
+};
+
 const rejectionCategories = ['external-module', 'injected-or-dynamic', 'factory-no-body', 'polymorphic-local'] as const;
 export type SourceCallSiteRejectionCategory = (typeof rejectionCategories)[number];
 
@@ -63,7 +72,7 @@ const rejectionCategory = (reasons: readonly string[]) =>
 export type SourceCallSiteEvidenceResult = {
   accepted: SourceCallSiteEvidence[];
   rejected: SourceCallSiteRejection[];
-  coverage: SharedSourceCallerCoverage;
+  coverage: SourceCallerCoverage;
 };
 
 export function collectSourceCallSiteEvidence<T extends SourceCallSiteComponent>(
@@ -235,7 +244,7 @@ export function collectStandaloneSourceCallSiteEvidence(
   const bound = new Set([...byDeclaration.values()].flat());
   const incomplete =
     rejected.length > 0 || unownedReferences > 0 || fileCoverage.some((file) => file.status !== 'analyzed');
-  const coverage: SharedSourceCallerCoverage = {
+  const coverage: SourceCallerCoverage = {
     scope: 'admitted-source',
     analysis: 'lexical-jsx-in-known-component-bodies',
     coverage: 'partial',
@@ -245,7 +254,7 @@ export function collectStandaloneSourceCallSiteEvidence(
     components: components
       .map((component) => {
         const referenceCount = seenCallers.get(component) ?? 0;
-        const outcome: SharedSourceCallerCoverage['components'][number]['outcome'] =
+        const outcome: SourceCallerCoverage['components'][number]['outcome'] =
           referenceCount > 0 ? 'observed' : !bound.has(component) || incomplete ? 'unknown' : 'not-observed';
         return {
           name: component.name,

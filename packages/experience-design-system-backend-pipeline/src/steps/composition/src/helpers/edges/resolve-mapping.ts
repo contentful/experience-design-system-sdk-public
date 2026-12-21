@@ -3,8 +3,11 @@ import type { CompositionClaim, CompositionEdge } from './interchange-schema.js'
 import { mergeEdges, type EdgeConflict } from './merge-edges.js';
 import { applyCompositionEdges } from './apply-mapping.js';
 import { promoteStructuralClaims } from './promote-structural-claims.js';
-import type { SourceCallSiteEvidence, SourceCallSiteRejection } from './source-call-site-evidence.js';
-import type { SharedSourceCallerCoverage } from '@contentful/experience-design-system-types';
+import type {
+  SourceCallerCoverage,
+  SourceCallSiteEvidence,
+  SourceCallSiteRejection,
+} from './source-call-site-evidence.js';
 
 export type ResolveMappingResult = {
   components: RawComponentDefinition[];
@@ -14,7 +17,7 @@ export type ResolveMappingResult = {
   warnings: string[];
   sourceCallSiteEvidence: SourceCallSiteEvidence[];
   sourceCallSiteRejections: SourceCallSiteRejection[];
-  sourceCallSiteCoverage?: SharedSourceCallerCoverage;
+  sourceCallSiteCoverage?: SourceCallerCoverage;
 };
 
 export async function resolveMapping(input: {
@@ -22,7 +25,7 @@ export async function resolveMapping(input: {
   extraEdges?: CompositionEdge[];
   sourceCallSiteEvidence?: SourceCallSiteEvidence[];
   sourceCallSiteRejections?: SourceCallSiteRejection[];
-  sourceCallSiteCoverage?: SharedSourceCallerCoverage;
+  sourceCallSiteCoverage?: SourceCallerCoverage;
 }): Promise<ResolveMappingResult> {
   const collected: CompositionEdge[] = [];
 

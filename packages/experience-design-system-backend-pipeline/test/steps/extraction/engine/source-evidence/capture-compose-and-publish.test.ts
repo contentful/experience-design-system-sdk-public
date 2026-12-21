@@ -177,6 +177,9 @@ describe('captured source composition and atomic publication', () => {
       for (const row of rows) {
         expect(ids.has(String(row.component_id))).toBe(true);
         const body = opened.authority.readBoundedRecord({ ref: String(row.pointer) }) as Record<string, unknown>;
+        expect(body).not.toHaveProperty('reason');
+        expect(body).not.toHaveProperty('reasons');
+        if (row.category === 'observation') continue;
         const owner = row.category === 'caller-unknown' ? body.name : body.parent;
         expect(owner).toBe(ids.get(String(row.component_id)));
         if (row.subject_id !== null) expect(row.subject_name).toBeNull();

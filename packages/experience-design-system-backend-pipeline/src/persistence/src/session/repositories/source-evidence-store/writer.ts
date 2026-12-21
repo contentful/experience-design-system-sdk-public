@@ -28,7 +28,7 @@ import type {
   StagedTextCoordinates,
   StagedTextLease,
 } from './types.js';
-import { SOURCE_UNIT_BYTES } from './types.js';
+import { CAPTURED_SOURCE_REVISION, SOURCE_UNIT_BYTES } from './types.js';
 import { initializeCapturedSourceStore } from './schema.js';
 import { StagedTextDigest, UnpublishedTextLease } from './staged-text.js';
 
@@ -256,7 +256,7 @@ export class CapturedSourceWriter {
         { key: 'envelopeId', value: this.envelopeId },
         { key: 'sessionId', value: this.input.sessionId },
         { key: 'extractionStepId', value: this.input.extractionStepId },
-        { key: 'revision', value: 'source-evidence-v1' },
+        { key: 'revision', value: CAPTURED_SOURCE_REVISION },
         ...(input.candidateDigests !== undefined ? [{ key: 'candidateDigests', value: input.candidateDigests }] : []),
         { key: 'readiness', value: 'ready' },
         { key: 'extractionByteBinding', value: input.extractionByteBinding },
