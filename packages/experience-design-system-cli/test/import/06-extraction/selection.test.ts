@@ -78,7 +78,6 @@ describe('runSelection', () => {
   const options = (overrides: Partial<Parameters<typeof runSelection>[0]> = {}) => ({
     sessionId,
     agent: 'claude' as const,
-    noCache: false,
     ...overrides,
   });
 
@@ -125,7 +124,7 @@ describe('runSelection', () => {
       } finally {
         db.close();
       }
-      await runSelection(options({ noCache: true }));
+      await runSelection(options());
       return agent.invocations.at(-1)?.prompt;
     };
 
@@ -157,32 +156,17 @@ describe('runSelection', () => {
     expect(statuses().Hero).toEqual(before.Hero);
   });
 
-  it('does not ask the agent again for components it already decided, unless the prompt changed', async () => {
-    seed(['Card', 'Hero']);
-    agent.result.stdout = lines(
-      { tool: 'select_component', name: 'Card' },
-      { tool: 'reject_component', name: 'Hero', reason: 'helper' },
-    );
+  it('asks the agent again on every run', async () => {
+    seed(['Card']);
+    agent.result.stdout = lines({ tool: 'select_component', name: 'Card' });
     await runSelection(options());
-    expect(agent.invocations).toHaveLength(1);
+    agent.result.stdout = lines({ tool: 'reject_component', name: 'Card', reason: 'helper' });
 
-    const second = openPipelineDb();
-    second
-      .prepare("UPDATE raw_components SET status = 'extracted', reject_reason = NULL WHERE session_id = ?")
-      .run(sessionId);
-    second.close();
+    const stats = await runSelection(options());
 
-    await runSelection(options());
-
-    expect(agent.invocations).toHaveLength(1);
-    expect(statuses()).toEqual({
-      Card: { status: 'accepted', reason: null },
-      Hero: { status: 'rejected', reason: 'helper' },
-    });
-
-    // A cached answer is only good for the prompt that produced it.
-    await runSelection(options({ promptText: 'a different prompt' }));
     expect(agent.invocations).toHaveLength(2);
+    expect(stats).toMatchObject({ components: 1, asked: 1 });
+    expect(statuses()).toEqual({ Card: { status: 'rejected', reason: 'helper' } });
   });
 
   it('fails without touching the database when the agent times out', async () => {
@@ -195,7 +179,7 @@ describe('runSelection', () => {
     expect(statuses()).toEqual(before);
   });
 
-  it('writes nothing, and caches nothing, when the update fails part way through', async () => {
+  it('writes nothing when the update fails part way through', async () => {
     seed(['Card', 'Hero']);
     agent.result.stdout = lines({ tool: 'select_component', name: 'Card' }, { tool: 'select_component', name: 'Hero' });
     const db = openPipelineDb();
@@ -208,9 +192,5 @@ describe('runSelection', () => {
     await expect(runSelection(options())).rejects.toThrow(/forced failure/);
 
     expect(statuses()).toEqual(before);
-    const check = openPipelineDb();
-    const cached = check.prepare('SELECT COUNT(*) AS n FROM select_cache').get() as { n: number };
-    check.close();
-    expect(cached.n).toBe(0);
   });
 });

@@ -5,7 +5,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildCDF, validateCDF, type CDFComponentEntry } from '@contentful/experience-design-system-types';
 import {
-  copyComponentFromCache,
   getOrCreateSession,
   loadCDFComponents,
   loadRawComponents,
@@ -98,13 +97,10 @@ function setup(outputs: ReturnType<typeof output>[], db = openPipelineDb(':memor
         tokensInline: undefined,
         tokenMapInline: undefined,
         verbose: false,
-        noCache: false,
         skillPathOverride: undefined,
         skillContentOverride: undefined,
-        promptHash: 'example-prompt',
         existingContentfulEntities: undefined,
         spaceInventory: undefined,
-        precomputedCachedIds: new Set(),
         allowedComponentNames: new Set(['PromoCard']),
         onProgress: () => {},
       },
@@ -202,18 +198,14 @@ describe('stored Record and Array<Record> structure', () => {
     expect(properties(db, sessionId)).toEqual({ image, links });
   });
 
-  it('is copied by the generation cache and by prior-session seeding', () => {
+  it('is copied by prior-session seeding', () => {
     const { db, sessionId } = storedSession();
     const raw = loadRawComponents(db, sessionId);
-    const cached = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
-    storeRawComponents(db, cached, raw);
-    copyComponentFromCache(db, sessionId, cached, raw[0]!.component_id);
     const seeded = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
     storeRawComponents(db, seeded, raw);
     seedCDFFromPriorSession(db, seeded);
     db.prepare(`UPDATE raw_components SET status = 'generated' WHERE session_id = ?`).run(seeded);
 
-    expect(properties(db, cached)).toEqual({ image, links });
     expect(properties(db, seeded)).toEqual({ image, links });
   });
 

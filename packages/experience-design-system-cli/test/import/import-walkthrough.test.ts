@@ -102,7 +102,6 @@ describe('an import, from extraction to the hand-off to the review', () => {
     credentials: { spaceId: 'space', environmentId: 'master', cmaToken: 'token', host: 'api.contentful.com' },
     agent: 'claude',
     promptOverrides: [],
-    noCache: false,
   });
 
   // Generation runs the agent in-process, then (when there are tokens to map) the token mapper. The fakes stand in for
@@ -117,7 +116,6 @@ describe('an import, from extraction to the hand-off to the review', () => {
         slots: 0,
         warnings: [],
         failed: false,
-        cached: false,
         renamedSlotsCount: 0,
       })),
       allOk: true,
@@ -159,13 +157,11 @@ describe('an import, from extraction to the hand-off to the review', () => {
       {
         sessionId,
         decisions,
-        cachedIds: Promise.resolve([]),
         tokensPath: extraction.extraction.tokensPath,
         tokenSessionId: extraction.extraction.tokenSessionId,
         existingEntitiesPath: extraction.extraction.existingEntitiesPath,
         agent: 'claude',
         promptOverrides: [],
-        noCache: false,
       },
       () => {},
       generationDeps,
@@ -252,13 +248,11 @@ describe('an import, from extraction to the hand-off to the review', () => {
       {
         sessionId: extraction.extraction.sessionId,
         decisions: { accepted: [], rejected: ['Page', 'Card', 'Button', 'Spacer'] },
-        cachedIds: Promise.resolve([]),
         tokensPath: extraction.extraction.tokensPath,
         tokenSessionId: null,
         existingEntitiesPath: null,
         agent: 'claude',
         promptOverrides: [],
-        noCache: false,
       },
       () => {},
       deps,

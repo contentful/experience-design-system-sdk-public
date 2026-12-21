@@ -6,7 +6,6 @@ export interface MapTokensRunRequest {
   model?: string;
   printPrompt?: boolean;
   skipAgent?: boolean;
-  cache?: boolean;
   tokenMapInline?: Record<string, string>;
   existingEntitiesInline?: string;
   skillContentOverride?: string;
@@ -29,12 +28,6 @@ export type MapTokensRunResult =
   | {
       type: 'skipped';
       sessionId: string;
-      stepId: number;
-    }
-  | {
-      type: 'cached';
-      sessionId: string;
-      applied: number;
       stepId: number;
     }
   | {

@@ -1,7 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../../agents/index.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../agents/index.js')>()),
+  createLocalCliAgentInvoker: () => ({
+    invoke: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false }),
+  }),
+}));
+
 import { generateCdfComponents } from '../../src/controller/generate-cdf-components-endpoint.js';
 
-const cachedEntry = { $type: 'component' as const, $properties: {} };
+const emptyEntry = { $type: 'component' as const, $properties: {} };
 
 describe('generateCdfComponents validation', () => {
   it('returns empty result immediately when components array is empty', async () => {
@@ -19,16 +27,14 @@ describe('generateCdfComponents validation', () => {
     const result = await generateCdfComponents({
       components: [{ name: 'Button', props: [], slots: [], framework: 'react' } as never],
       agent: 'claude',
-      onCacheLookup: () => cachedEntry,
     });
-    expect(result).toMatchObject({ components: [cachedEntry], warnings: [], failures: [] });
+    expect(result).toMatchObject({ components: [emptyEntry], warnings: [], failures: [] });
   });
 
   it('uses claude as default when agent is omitted', async () => {
     const result = await generateCdfComponents({
       components: [{ name: 'Card', props: [], slots: [], framework: 'react' } as never],
-      onCacheLookup: () => cachedEntry,
     });
-    expect(result).toMatchObject({ components: [cachedEntry], warnings: [], failures: [] });
+    expect(result).toMatchObject({ components: [emptyEntry], warnings: [], failures: [] });
   });
 });

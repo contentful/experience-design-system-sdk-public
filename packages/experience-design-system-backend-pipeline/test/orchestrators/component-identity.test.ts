@@ -26,10 +26,6 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
-vi.mock('../../src/persistence/src/session/helpers/cache-keys.js', async (original) => ({
-  ...(await original<object>()),
-  hashPromptForSkill: async () => 'example-prompt',
-}));
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js', () => ({
   runOneGenerateComponent: async (
     { db, sessionId }: { db: DatabaseSync; sessionId: string },
@@ -124,7 +120,6 @@ describe('one persisted component ID', () => {
           acceptedIds,
           agent: 'codex',
           promptOverrides: [],
-          noCache: true,
           existingContentfulEntities: {
             components: ['card', 'panel'].map((id) => ({ sys: { id }, name: id })),
             tokens: [],

@@ -49,11 +49,6 @@ export async function runImportGeneration(
 ): Promise<ImportGenerationResult> {
   const accepted = input.decisions.accepted;
 
-  const cachedIds = await input.cachedIds.catch((): string[] => {
-    onProgress({ kind: 'cache-check', state: 'failed' });
-    return [];
-  });
-
   try {
     await deps.saveDecisions({ sessionId: input.sessionId, decisions: input.decisions });
   } catch (error) {
@@ -83,9 +78,7 @@ export async function runImportGeneration(
       ...(input.agentModel ? { agentModel: input.agentModel } : {}),
       promptOverrides: appendGeneratePromptOverride(input),
       skillPath: input.componentsSkillPath,
-      noCache: input.noCache,
       existingEntitiesPath: input.existingEntitiesPath,
-      precomputedCachedIds: new Set(cachedIds),
       onProgress: (event) => onProgress({ kind: 'components', event }),
     });
   } catch (error) {
@@ -125,7 +118,6 @@ export async function runImportGeneration(
         sessionId: input.sessionId,
         agent: input.agent as AgentName,
         ...(input.agentModel ? { model: input.agentModel } : {}),
-        cache: !input.noCache,
         skillPathOverride: input.mapTokensSkillPath,
         ...mapTokensOptions,
       });

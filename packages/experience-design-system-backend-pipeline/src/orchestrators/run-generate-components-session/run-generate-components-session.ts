@@ -3,8 +3,6 @@ import { alignComponentIds } from '../../persistence/src/session/services/compon
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
 import { loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
-import { hashContent, hashPromptForSkill } from '../../persistence/src/session/helpers/cache-keys.js';
-import { summarizeForMapTokens } from '../../steps/generation/src/controller/existing-entities/summarize-for-map-tokens.js';
 import { buildEmptySessionResponse } from './helpers/build-empty-session-response.js';
 import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
 import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed-components.js';
@@ -23,11 +21,6 @@ export type {
   RunGenerateComponentsSessionRequest,
   RunGenerateComponentsSessionResponse,
 } from './types.js';
-export {
-  checkGenerateComponentsCache,
-  type CheckGenerateComponentsCacheRequest,
-  type CheckGenerateComponentsCacheResponse,
-} from './check-generate-components-cache.js';
 
 const DEFAULT_COMPONENT_CONCURRENCY = Number(process.env['EDS_GENERATE_CONCURRENCY'] ?? 10);
 
@@ -37,20 +30,7 @@ export async function runGenerateComponentsSession(
   const prompt = await resolveGeneratePrompt(request.promptOverrides);
   const effectiveSkillPath = prompt.path ?? request.skillPath;
   const existingEntities = await readExistingEntities(request);
-  const existingTokensInline = existingEntities
-    ? JSON.stringify(summarizeForMapTokens({ entities: existingEntities }))
-    : undefined;
-  const existingTokensHash = existingTokensInline ? [hashContent(existingTokensInline)] : [];
-
   const agent = request.agent as AgentName;
-  const promptHash = await hashPromptForSkill(
-    'components',
-    agent,
-    request.agentModel,
-    effectiveSkillPath,
-    existingTokensHash,
-    prompt.text,
-  );
 
   await bindAnalyticsSessionId(request.sessionId);
 
@@ -91,13 +71,10 @@ export async function runGenerateComponentsSession(
           tokensInline: request.tokensInline,
           tokenMapInline: request.tokenMapInline,
           verbose: request.verbose ?? false,
-          noCache: request.noCache,
           skillPathOverride: effectiveSkillPath,
           skillContentOverride: prompt.text,
-          promptHash,
           existingContentfulEntities: existingEntities,
           spaceInventory,
-          precomputedCachedIds: request.precomputedCachedIds ?? new Set(),
           allowedComponentNames,
           onProgress: request.onProgress,
         },

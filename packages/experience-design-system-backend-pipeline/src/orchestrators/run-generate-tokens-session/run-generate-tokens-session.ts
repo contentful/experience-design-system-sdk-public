@@ -6,14 +6,9 @@ import { invokeAgentWithOutput } from '../../agents/services/invoke-agent-with-o
 import { parseTokenToolCalls } from '../../agents/parsers/parse-token-tool-calls.js';
 import {
   applyTokenToolCalls,
-  computeTokenInputHash,
-  copyTokensFromCache,
   getOrCreateSession,
-  lookupCache,
   openPipelineDb,
-  storeCache,
 } from '../../persistence/src/session/repositories/db.js';
-import { hashPromptForSkill } from '../../persistence/src/session/helpers/cache-keys.js';
 import { parsePromptOverrides } from '../../agents/helpers/prompt-overrides/parse-prompt-overrides.js';
 import { resolvePromptOverride } from '../../agents/helpers/prompt-overrides/resolve-prompt-override.js';
 import { writeTokensFile } from './helpers/write-tokens-file.js';
@@ -36,10 +31,8 @@ const TOKENS_TIMEOUT_MS = DEFAULT_TIMEOUT_MS * 5;
  * Mirrors the legacy `__generate tokens` + `print tokens` subprocess pair:
  *   - mint a token session (`command: 'analyze generate-tokens'`)
  *   - read the raw tokens file inline
- *   - cache lookup by raw-tokens content hash; on hit, copy tokens from source session
- *   - cache miss: build prompt → invoke agent → parse tool calls → applyTokenToolCalls
+ *   - build prompt → invoke agent → parse tool calls → applyTokenToolCalls
  *   - rebuild DTCG tree from stored tokens → write `<outDir>/tokens.json`
- *   - store cache entry for future runs
  *
  * The caller (legacy __generate tokens / print tokens wrapper, or v2 TUI step 06)
  * owns:
@@ -57,7 +50,6 @@ export async function runGenerateTokensSession(
     agentModel,
     promptOverrides,
     skillPath,
-    noCache,
     bedrock = false,
     onProgress,
     onSessionCreated,
@@ -70,7 +62,6 @@ export async function runGenerateTokensSession(
   const skillContentOverride = tokensOverride ? await resolvePromptOverride(tokensOverride) : undefined;
 
   const rawTokensInline = await readFile(pathResolve(rawTokensPath), 'utf8');
-  const tokenInputHash = computeTokenInputHash(rawTokensInline);
 
   const db = openPipelineDb();
   try {
@@ -83,23 +74,10 @@ export async function runGenerateTokensSession(
 
     await bindAnalyticsSessionId(tokenSessionId);
 
-    const tokenPromptHash = await hashPromptForSkill('tokens', agent, agentModel, skillPath);
     const warnings: string[] = [];
 
     onProgress?.({ kind: 'resolving' });
 
-    // Cache lookup — if hit, copy tokens from the source session into ours.
-    if (!noCache) {
-      const cached = lookupCache(db, tokenInputHash, 'token_set', '__tokens__', tokenPromptHash);
-      if (cached) {
-        copyTokensFromCache(db, cached.sourceSessionId, tokenSessionId);
-        onProgress?.({ kind: 'cache-hit' });
-        const { tokensPath, tokenCount } = await writeTokensFile(db, tokenSessionId, outDir, onProgress);
-        return { tokenSessionId, tokensPath, tokenCount, warnings };
-      }
-    }
-
-    // Cache miss — invoke agent.
     onProgress?.({ kind: `agent:${agent}` });
 
     const prompt = await buildPrompt({
@@ -139,9 +117,6 @@ export async function runGenerateTokensSession(
     }
 
     applyTokenToolCalls(db, tokenSessionId, calls, []);
-    if (!noCache) {
-      storeCache(db, tokenInputHash, 'token_set', '__tokens__', tokenSessionId, false, tokenPromptHash);
-    }
 
     const { tokensPath, tokenCount } = await writeTokensFile(db, tokenSessionId, outDir, onProgress);
     onProgress?.({ kind: 'done' });

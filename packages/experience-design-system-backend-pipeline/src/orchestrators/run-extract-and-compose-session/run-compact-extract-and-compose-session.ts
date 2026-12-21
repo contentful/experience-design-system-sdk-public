@@ -40,7 +40,6 @@ export async function runCompactExtractAndComposeSession(
     projectPath: request.projectPath,
     outDir: request.outDir,
     promptOverrides: request.promptOverrides,
-    noCache: request.noCache,
     ...(discoveryHandle ? { discoveryHandle } : {}),
     ...legacySources,
     ...(request.evidenceFilePaths !== undefined ? { evidenceFilePaths: request.evidenceFilePaths } : {}),

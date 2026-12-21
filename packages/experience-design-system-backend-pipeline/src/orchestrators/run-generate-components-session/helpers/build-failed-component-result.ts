@@ -13,7 +13,6 @@ export function buildFailedComponentResult(
     warnings: [],
     failed: true,
     error,
-    cached: false,
     renamedSlotsCount,
   };
 }

@@ -71,20 +71,14 @@ describe('component evidence in prompts', () => {
     expect(prompts[0]).not.toContain('sourceCandidates');
   });
 
-  it('builds the same generation prompt and cache key with or without component evidence', async () => {
-    const keys: Array<[string, string]> = [];
-    const entry = { name: withEvidence.name } as never;
-    const onCacheLookup = (inputHash: string, promptHash: string) => {
-      keys.push([inputHash, promptHash]);
-      return entry;
-    };
-    await runCdfGenerationService({ components: [withEvidence], agent: 'claude', onCacheLookup });
-    await runCdfGenerationService({ components: [withoutEvidence], agent: 'claude', onCacheLookup });
-    expect(keys).toHaveLength(2);
-    expect(keys[0]).toEqual(keys[1]);
+  it('builds the same generation prompt with or without component evidence', async () => {
+    await runCdfGenerationService({ components: [withEvidence], agent: 'claude' });
+    await runCdfGenerationService({ components: [withoutEvidence], agent: 'claude' });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toBe(prompts[1]);
   });
 
-  it('builds the same generation prompt and cache key for reloaded components with or without saved evidence', async () => {
+  it('builds the same generation prompt for reloaded components with or without saved evidence', async () => {
     const db = openPipelineDb(join(root, 'pipeline.db'));
     const reloaded: RawComponentDefinition[] = [];
     try {
@@ -99,15 +93,8 @@ describe('component evidence in prompts', () => {
     expect(reloaded[0]!.sourceEvidenceReadStatus).toBe('available');
     expect(reloaded[0]!.factSchemaVersion).toBeDefined();
     expect(reloaded[1]!.sourceEvidenceReadStatus).toBe('unknown-legacy');
-    const keys: Array<[string, string]> = [];
-    const entry = { name: withEvidence.name } as never;
-    const onCacheLookup = (inputHash: string, promptHash: string) => {
-      keys.push([inputHash, promptHash]);
-      return entry;
-    };
-    for (const component of reloaded)
-      await runCdfGenerationService({ components: [component], agent: 'claude', onCacheLookup });
-    expect(keys).toHaveLength(2);
-    expect(keys[0]).toEqual(keys[1]);
+    for (const component of reloaded) await runCdfGenerationService({ components: [component], agent: 'claude' });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toBe(prompts[1]);
   });
 });

@@ -15,7 +15,6 @@ describe('the Extraction debug log', () => {
       credentials: { spaceId: 'space1', environmentId: 'master', cmaToken: token, host: 'api.contentful.com' },
       agent: 'claude',
       promptOverrides: [],
-      noCache: false,
     };
 
     const { summary, data, status } = extractionLog({
@@ -51,7 +50,6 @@ describe('the Extraction debug log', () => {
         credentials: null,
         agent: 'claude',
         promptOverrides: [],
-        noCache: true,
       },
       result: {
         ok: true,
@@ -68,7 +66,6 @@ describe('the Extraction debug log', () => {
         diagnostics: {
           selection: {
             components: 188,
-            cached: 0,
             asked: 188,
             prompt_chars: 640_000,
             exit_code: 0,
@@ -98,7 +95,6 @@ describe('the Extraction debug log', () => {
         credentials: null,
         agent: 'claude',
         promptOverrides: [],
-        noCache: true,
       },
       result: {
         ok: true,
@@ -160,7 +156,6 @@ describe('the Extraction debug log', () => {
           credentials: { spaceId: 'space1', environmentId: 'master', cmaToken: token, host: 'api.example.com' },
           agent: 'codex',
           promptOverrides: [],
-          noCache: true,
         },
         result: {
           ok: true,

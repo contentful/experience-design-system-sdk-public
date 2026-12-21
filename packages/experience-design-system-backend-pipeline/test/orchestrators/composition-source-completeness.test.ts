@@ -24,9 +24,7 @@ it('retains complete composition source files', async () => {
   }
 });
 
-it('resolves composition without invoking the retired agent or its cache callbacks', async () => {
-  const onCacheLookup = vi.fn(() => '{"tool":"map_edge","parent":"A","child":"B"}');
-  const onCacheStore = vi.fn();
+it('resolves composition without invoking the retired agent', async () => {
   const onProgress = vi.fn();
   const result = await runCompositionService({
     components: [],
@@ -34,13 +32,9 @@ it('resolves composition without invoking the retired agent or its cache callbac
     agent: 'codex',
     forceAgent: true,
     promptOverride: 'Retired composition prompt',
-    onCacheLookup,
-    onCacheStore,
     onProgress,
   });
   expect(runAgent).not.toHaveBeenCalled();
-  expect(onCacheLookup).not.toHaveBeenCalled();
-  expect(onCacheStore).not.toHaveBeenCalled();
   expect(onProgress.mock.calls).toEqual([['resolving'], ['done']]);
   expect(result).toMatchObject({ components: [], warnings: [], sourceCallSiteEvidence: [] });
 });

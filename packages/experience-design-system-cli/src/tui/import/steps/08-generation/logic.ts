@@ -64,9 +64,6 @@ export function progressRows(
   const name = capitalize(agent);
   const { components, mapTokens } = progress;
   const rows: RunningLine[] = [componentsRow(components, name)];
-  if (progress.cacheRestoreFailed) {
-    rows.push({ text: 'Cache restore failed; regenerating selected components', complete: true, state: 'warning' });
-  }
   if (mapTokens !== 'idle') {
     rows.push({
       text: mapTokens === 'running' ? `Mapping token restrictions via ${name}...` : 'Token restrictions ready',
