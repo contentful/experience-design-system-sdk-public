@@ -32,7 +32,6 @@ function request() {
     projectPath: directory,
     filePaths: [file],
     outDir: join(directory, 'output'),
-    noCache: true,
     promptOverrides: [],
   };
 }

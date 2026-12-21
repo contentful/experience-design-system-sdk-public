@@ -244,12 +244,6 @@ export type {
   ResolveTokenDefaultsResult,
 } from './steps/generation/src/types/token-defaults.js';
 export { findNearlyMatchingComponent } from './steps/generation/src/helpers/existing-entities/find-nearly-matching-component.js';
-export { normalizeComponentForCache } from './steps/generation/src/helpers/components/normalize-component-for-cache.js';
-export { lookupComponentCache } from './steps/generation/src/helpers/components/lookup-component-cache.js';
-export {
-  resolveComponentCache,
-  type ComponentCacheResolution,
-} from './steps/generation/src/helpers/components/resolve-component-cache.js';
 export {
   resolveSharedInputs,
   ResolveSharedInputsFailure,
@@ -306,7 +300,6 @@ export {
   loadComponentRationale,
   applyToolCalls,
   applyScopeDecisions,
-  markCacheHumanEdited,
 } from './persistence/src/index.js';
 export type {
   ComponentReviewMetadata,
@@ -320,30 +313,7 @@ export {
   seedDefaultsFromChangedItems,
   backfillUnclassifiedProps,
 } from './persistence/src/index.js';
-export {
-  lookupCache,
-  lookupCacheByEntity,
-  storeCache,
-  storeCaches,
-  storeCompositionCache,
-  lookupCompositionCache,
-  storeSelectCache,
-  lookupSelectCache,
-  copyComponentFromCache,
-  copyComponentsFromCache,
-  copyTokensFromCache,
-  copyMapTokensFromCache,
-  computeMapTokensInputHash,
-  computeComponentInputHash,
-  computeTokenInputHash,
-  hashContent,
-  hashFile,
-  hashPromptForSkill,
-  getCliCacheVersion,
-  loadDTCGTokens,
-  loadRawTokenNamePathRows,
-} from './persistence/src/index.js';
-export type { CacheEntityType, CacheEntry, SelectDecision, SelectCacheEntry } from './persistence/src/index.js';
+export { copyTokensFromCache, loadDTCGTokens, loadRawTokenNamePathRows } from './persistence/src/index.js';
 export {
   storeSlotCycles,
   loadSlotCycles,
@@ -361,8 +331,6 @@ export {
 } from './persistence/src/index.js';
 export {
   deriveComponentId,
-  hashComponentShape,
-  hashTokenContent,
   buildDtcgGroups,
   buildDtcgTokens,
   escapeForRegExp,
@@ -422,18 +390,13 @@ export type {
   RunGenerateTokensSessionResponse,
   GenerateTokensProgress,
 } from './orchestrators/run-generate-tokens-session/run-generate-tokens-session.js';
-export {
-  runGenerateComponentsSession,
-  checkGenerateComponentsCache,
-} from './orchestrators/run-generate-components-session/run-generate-components-session.js';
+export { runGenerateComponentsSession } from './orchestrators/run-generate-components-session/run-generate-components-session.js';
 export type {
   RunGenerateComponentsSessionRequest,
   RunGenerateComponentsSessionResponse,
   GenerateComponentsProgress,
   GeneratedComponentResult,
   ComponentDiagnostics,
-  CheckGenerateComponentsCacheRequest,
-  CheckGenerateComponentsCacheResponse,
 } from './orchestrators/run-generate-components-session/run-generate-components-session.js';
 
 // Analytics (telemetry for `experiences import` / legacy wrapper commands).

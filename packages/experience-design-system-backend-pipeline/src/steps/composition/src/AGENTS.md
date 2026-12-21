@@ -22,7 +22,7 @@ Composition never invokes an AI agent, builds an agent prompt, or reads or write
 | `allFiles`                            | `Array<{ path, content }>`                | Full project file set                 |
 | `onProgress` / `onWarning`            | callbacks                                 | Phase strings and human-readable text |
 
-Legacy `agent`, `forceAgent`, `promptOverride`, `onCacheLookup` and `onCacheStore` inputs remain accepted as deprecated, ignored options; none can enable agent execution or cached agent output.
+Legacy `agent`, `forceAgent` and `promptOverride` inputs remain accepted as deprecated, ignored options; none can enable agent execution.
 
 ## Output
 

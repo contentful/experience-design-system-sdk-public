@@ -5,13 +5,11 @@ import type { GenerationInput, GenerationResult } from '../../../src/tui/import/
 const input: GenerationInput = {
   sessionId: 's1',
   decisions: { accepted: ['Card', 'Hero', 'Tile'], rejected: [] },
-  cachedIds: Promise.resolve([]),
   tokensPath: '',
   tokenSessionId: null,
   existingEntitiesPath: null,
   agent: 'claude',
   promptOverrides: [],
-  noCache: true,
   hasTokens: false,
 };
 

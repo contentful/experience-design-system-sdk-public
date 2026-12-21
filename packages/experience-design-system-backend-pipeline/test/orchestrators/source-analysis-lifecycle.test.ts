@@ -193,7 +193,6 @@ it('admits compact extraction once in the preparation lane and retains write dra
     outDir: '/example/output',
     filePaths: [],
     promptOverrides: [],
-    noCache: true,
   });
   expect(acquire).toHaveBeenCalledOnce();
   expect(acquire).toHaveBeenCalledWith(
@@ -220,7 +219,6 @@ it('rejects foreign compact input fields before estimating, acquiring or dispatc
     outDir: '/example/output',
     filePaths: [],
     promptOverrides: [],
-    noCache: true,
     agent: 'example',
   };
   await expect(runSourceAnalysis('extractAndComposeImport', input)).rejects.toThrow(
@@ -264,7 +262,6 @@ it('projects an opaque discovery request without shadowed legacy graphs or forei
     projectPath: '/example',
     outDir: '/example/output',
     promptOverrides: [],
-    noCache: true,
     discoveryHandle: handle,
     filePaths: ['/example/shadowed.tsx'],
     sourceInventory: {

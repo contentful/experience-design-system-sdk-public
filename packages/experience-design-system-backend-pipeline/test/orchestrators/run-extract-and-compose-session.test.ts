@@ -51,7 +51,6 @@ describe('runExtractAndComposeSession — public surface', () => {
       filePaths: [],
       agent: 'claude',
       promptOverrides: [],
-      noCache: false,
     };
     expect(req.agent).toBe('claude');
   });

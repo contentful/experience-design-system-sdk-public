@@ -114,7 +114,6 @@ it('saves typed snippet restrictions and empty Svelte call-site evidence from an
     outDir: join(root, 'output'),
     filePaths: files.map(({ path }) => path),
     promptOverrides: [],
-    noCache: true,
   });
 
   expect(response.compositionPhase).toBe('done');

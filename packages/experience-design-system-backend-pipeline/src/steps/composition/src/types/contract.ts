@@ -19,8 +19,6 @@ export interface ResolveCompositionServiceOptions {
   agent?: string;
   promptOverride?: string;
   onProgress?: (phase: string) => void;
-  onCacheLookup?: (cacheKey: string) => string | null;
-  onCacheStore?: (cacheKey: string, stdout: string) => void;
   onWarning?: (message: string) => void;
 }
 

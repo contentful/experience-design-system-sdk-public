@@ -21,10 +21,10 @@ const agentLine = (agent: string, model: string | undefined): string =>
 function selectionLines(stats: SelectionStats): string[] {
   const outcome =
     stats.asked === 0
-      ? 'every component already had a decision, so the agent was not asked'
+      ? 'the agent was not asked'
       : `exit ${stats.exit_code}, ${stats.tool_calls} tool call${stats.tool_calls === 1 ? '' : 's'} read from ${stats.stdout_chars.toLocaleString('en-US')} characters of output${stats.tool_calls === 0 ? ' (no decisions)' : ''}`;
   return [
-    `Selection: asked about ${stats.asked} of ${stats.components} components (${stats.cached} already decided); prompt ${stats.prompt_chars.toLocaleString('en-US')} characters; ${outcome}`,
+    `Selection: asked about ${stats.asked} of ${stats.components} components; prompt ${stats.prompt_chars.toLocaleString('en-US')} characters; ${outcome}`,
     ...stats.warnings.map((warning) => `  - could not read: ${warning}`),
   ];
 }
@@ -89,7 +89,6 @@ export function extractionLog({
     files_to_scan: input.filePaths.length,
     has_token_file: input.rawTokensPath !== '',
     existing_components_lookup: lookup,
-    cache: !input.noCache,
     prompt_overrides: input.promptOverrides.length,
   };
   const summary = [
@@ -97,7 +96,6 @@ export function extractionLog({
     `Files to scan: ${settings.files_to_scan}`,
     `Token file: ${settings.has_token_file ? 'yes' : 'none'}`,
     `Existing components lookup: ${lookup ? 'on' : 'off (credentials skipped)'}`,
-    `Cache: ${settings.cache ? 'on' : 'off'}`,
     `Prompt overrides: ${settings.prompt_overrides}`,
   ];
 
@@ -154,12 +152,10 @@ export function tokensOnlyLog({ input, result }: { input: TokensOnlyInput; resul
   const settings = {
     agent: input.agent,
     agent_model: input.agentModel ?? '',
-    cache: !input.noCache,
     prompt_overrides: input.promptOverrides.length,
   };
   const summary = [
     `Agent: ${agentLine(input.agent, input.agentModel)}`,
-    `Cache: ${settings.cache ? 'on' : 'off'}`,
     `Prompt overrides: ${settings.prompt_overrides}`,
   ];
 

@@ -8,7 +8,6 @@ import type { AgentDebugEvent } from '../../agents/types/agent-run.js';
  */
 export type GenerateTokensProgress =
   | { kind: 'resolving' }
-  | { kind: 'cache-hit' }
   | { kind: `agent:${string}` }
   | { kind: 'writing-file' }
   | { kind: 'done' };
@@ -31,8 +30,6 @@ export interface RunGenerateTokensSessionRequest {
    * backend-pipeline-local walk-up when omitted.
    */
   skillPath?: string;
-  /** When true: skip the token-generation cache, force the agent to re-run. */
-  noCache: boolean;
   /** When true: enable Bedrock env for the token agent (gated on agentSupportsBedrock). */
   bedrock?: boolean;
   /** Fires when a structured progress event occurs. */

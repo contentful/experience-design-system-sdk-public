@@ -119,7 +119,6 @@ export {
   loadComponentRationale,
   applyToolCalls,
   applyScopeDecisions,
-  markCacheHumanEdited,
 } from './session/repositories/db.js';
 export type {
   ComponentReviewMetadata,
@@ -136,29 +135,7 @@ export {
   backfillUnclassifiedProps,
 } from './session/repositories/db.js';
 
-// --- Cache (lookup/store/copy across sessions, keys) ---
-export {
-  lookupCache,
-  lookupCacheByEntity,
-  storeCache,
-  storeCaches,
-  storeCompositionCache,
-  lookupCompositionCache,
-  storeSelectCache,
-  lookupSelectCache,
-  copyComponentFromCache,
-  copyComponentsFromCache,
-  copyTokensFromCache,
-  copyMapTokensFromCache,
-  computeMapTokensInputHash,
-  computeComponentInputHash,
-  computeTokenInputHash,
-} from './session/repositories/db.js';
-export type { CacheEntityType, CacheEntry, SelectDecision, SelectCacheEntry } from './session/repositories/db.js';
-
-// --- Hashers + cache versioning ---
-export { hashContent, hashFile, hashPromptForSkill } from './session/helpers/cache-keys.js';
-export { getCliCacheVersion } from './session/repositories/db.js';
+export { copyTokensFromCache } from './session/repositories/db.js';
 
 // --- Source excerpt helpers (bounded source windows for prompt building) ---
 export { escapeForRegExp, excerptAroundNames } from './session/helpers/source-excerpt.js';
@@ -184,7 +161,5 @@ export { replaceRawPropTokenPaths } from './session/services/tokens/replace-raw-
 
 // --- Pure helpers consumed by writers ---
 export { deriveComponentId } from './session/helpers/components/derive-component-id.js';
-export { hashComponentShape } from './session/helpers/components/hash-component-shape.js';
-export { hashTokenContent } from './session/helpers/tokens/hash-token-content.js';
 export { buildDtcgGroups } from './session/helpers/tokens/build-dtcg-groups.js';
 export { buildDtcgTokens } from './session/helpers/tokens/build-dtcg-tokens.js';

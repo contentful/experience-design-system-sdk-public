@@ -15,7 +15,6 @@ export interface TokensOnlyInput {
   agent: string;
   agentModel?: string;
   promptOverrides: string[];
-  noCache: boolean;
 }
 
 export type TokensOnlyResult =
@@ -51,7 +50,6 @@ export async function runTokensOnly(
       ...(input.agentModel ? { agentModel: input.agentModel } : {}),
       promptOverrides: input.promptOverrides,
       skillPath: TOKENS_SKILL_PATH,
-      noCache: input.noCache,
     });
     return {
       ok: true,

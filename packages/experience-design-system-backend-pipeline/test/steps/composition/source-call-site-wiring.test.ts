@@ -71,7 +71,6 @@ describe('source call-site production wiring', () => {
       filePaths: files.map((f) => f.path),
       agent: 'claude',
       promptOverrides: override ? ['composition=OVERRIDE_CALLER_CONTEXT'] : [],
-      noCache: true,
     });
     expect(response.sourceCallSiteEvidence[0]!.inputs).toEqual(composed.sourceCallSiteEvidence[0]!.inputs);
     expect(response.sourceCallSiteCoverage).toMatchObject({
@@ -128,7 +127,6 @@ describe('source call-site production wiring', () => {
       filePaths: files.map(({ path }) => path),
       agent: 'claude',
       promptOverrides: [],
-      noCache: true,
       onProgress: (event) => {
         if (event.kind !== 'composition' || event.phase !== 'resolving') return;
         const db = openPipelineDb();
@@ -194,7 +192,6 @@ describe('source call-site production wiring', () => {
         filePaths: files.map(({ path }) => join(aliasPath, basename(path))),
         agent: 'claude',
         promptOverrides: [],
-        noCache: true,
       });
       expect(response.sourceCallSiteEvidence).toEqual(
         hasReference
@@ -224,7 +221,6 @@ describe('source call-site production wiring', () => {
       filePaths: [files[1].path],
       agent: 'claude',
       promptOverrides: [],
-      noCache: true,
     });
     expect(response).toMatchObject({ sourceCallSiteEvidence: [], sourceCallSiteRejections: [] });
     const db = openPipelineDb();
@@ -247,7 +243,6 @@ describe('source call-site production wiring', () => {
         filePaths: files.map(({ path }) => path),
         agent: 'claude',
         promptOverrides: [],
-        noCache: true,
       }),
     ).resolves.toMatchObject({ compositionPhase: 'done' });
     const db = openPipelineDb();

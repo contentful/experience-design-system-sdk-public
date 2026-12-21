@@ -135,7 +135,6 @@ export function assertCompactExtractionInput(value: unknown): asserts value is C
     'projectPath',
     'outDir',
     'promptOverrides',
-    'noCache',
     'discoveryHandle',
     'filePaths',
     'evidenceFilePaths',
@@ -147,7 +146,6 @@ export function assertCompactExtractionInput(value: unknown): asserts value is C
     typeof input !== 'object' ||
     Object.keys(input).some((key) => !fields.includes(key)) ||
     ![input.dbPath, input.projectPath, input.outDir].every((path) => typeof path === 'string' && path.length > 0) ||
-    typeof input.noCache !== 'boolean' ||
     !Array.isArray(input.promptOverrides) ||
     !input.promptOverrides.every((override) => typeof override === 'string') ||
     [input.filePaths, input.evidenceFilePaths].some(
