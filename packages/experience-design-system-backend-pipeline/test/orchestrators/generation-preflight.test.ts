@@ -78,7 +78,7 @@ function setup(
         promptHash: 'example-prompt',
         existingContentfulEntities: undefined,
         spaceInventory: undefined,
-        precomputedCachedNames: new Set(),
+        precomputedCachedIds: new Set(),
         allowedComponentNames: new Set(['Card']),
         onProgress: (event) => events.push(event),
       },

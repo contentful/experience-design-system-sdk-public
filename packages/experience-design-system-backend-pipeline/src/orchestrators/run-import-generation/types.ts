@@ -9,7 +9,7 @@ export interface ImportGenerationInput {
    * The cache check that ran while the scope gate was open, which restores cached definitions into the pipeline
    * database. The stage waits for it before saving the decisions, since both write to that database.
    */
-  cachedNames: Promise<string[]>;
+  cachedIds: Promise<string[]>;
   tokensPath: string;
   /** The token session extraction recorded, or null when an existing tokens.json was reused. */
   tokenSessionId: string | null;

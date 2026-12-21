@@ -12,7 +12,7 @@ vi.mock('@contentful/experience-design-system-backend-pipeline', async (load) =>
 const input: GenerationInput = {
   sessionId: 'extract-1',
   decisions: { accepted: ['Button', 'Card'], rejected: [] },
-  cachedNames: Promise.resolve([]),
+  cachedIds: Promise.resolve([]),
   tokensPath: '',
   tokenSessionId: null,
   existingEntitiesPath: null,

@@ -152,12 +152,14 @@ describe('an import, from extraction to the hand-off to the review', () => {
     // 3. The user keeps three and drops Spacer. Generation saves that decision, generates the definitions for the
     //    accepted components with the agent, and hands the result on.
     const generationDeps = generationFakes(sessionId, ['Page', 'Card', 'Button']);
+    const idOf = (name: string): string => gate.components.find((c) => c.name === name)!.componentId;
+    const decisions = { accepted: ['Page', 'Card', 'Button'].map(idOf), rejected: [idOf('Spacer')] };
 
     const generation = await runGeneration(
       {
         sessionId,
-        decisions: { accepted: ['Page', 'Card', 'Button'], rejected: ['Spacer'] },
-        cachedNames: Promise.resolve([]),
+        decisions,
+        cachedIds: Promise.resolve([]),
         tokensPath: extraction.extraction.tokensPath,
         tokenSessionId: extraction.extraction.tokenSessionId,
         existingEntitiesPath: extraction.extraction.existingEntitiesPath,
@@ -174,7 +176,7 @@ describe('an import, from extraction to the hand-off to the review', () => {
     expect(generation.generation).toMatchObject({ route: 'review', acceptedCount: 3 });
     expect(generationDeps.saveDecisions).toHaveBeenCalledWith({
       sessionId,
-      decisions: { accepted: ['Page', 'Card', 'Button'], rejected: ['Spacer'] },
+      decisions,
     });
   });
 
@@ -250,7 +252,7 @@ describe('an import, from extraction to the hand-off to the review', () => {
       {
         sessionId: extraction.extraction.sessionId,
         decisions: { accepted: [], rejected: ['Page', 'Card', 'Button', 'Spacer'] },
-        cachedNames: Promise.resolve([]),
+        cachedIds: Promise.resolve([]),
         tokensPath: extraction.extraction.tokensPath,
         tokenSessionId: null,
         existingEntitiesPath: null,

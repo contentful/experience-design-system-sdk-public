@@ -182,7 +182,9 @@ export function ScopeGateScreen({
           )}
         </Box>
 
-        {gate.cyclesPanelOpen && <CyclesPanel cycles={gate.slotCycles} cursor={gate.cyclesCursor} />}
+        {gate.cyclesPanelOpen && (
+          <CyclesPanel cycles={gate.slotCycles} cursor={gate.cyclesCursor} labelOf={gate.labelOf} />
+        )}
         {gate.pendingRejectCascade && <RejectPrompt pending={gate.pendingRejectCascade} />}
 
         <SearchMatchSummary
