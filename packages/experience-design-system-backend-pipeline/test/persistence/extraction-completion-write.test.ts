@@ -113,6 +113,18 @@ describe('transaction-neutral extraction completion', () => {
     }
   });
 
+  it('clears extraction signal rows when no captured source is published', () => {
+    const { db, input } = setup();
+    db.prepare(
+      `INSERT INTO component_signals (session_id, component_id, signal_id, category, reason, certainty, pointer)
+       VALUES (?, 'stale', 'stale', 'rejected-call', 'unknown-component', 'unknown', 'stale')`,
+    ).run(input.sessionId);
+    db.exec('BEGIN');
+    session.writePreparedExtractionCompletion(db, input);
+    db.exec('COMMIT');
+    expect(db.prepare('SELECT count(*) AS n FROM component_signals').get()!.n).toBe(0);
+  });
+
   it('exposes the pending-step and prepared-write contracts', () => {
     expect(session.assertPendingExtractionStep).toBeTypeOf('function');
     expect(session.writePreparedExtractionCompletion).toBeTypeOf('function');

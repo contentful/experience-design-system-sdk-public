@@ -160,6 +160,40 @@ describe('captured source composition and atomic publication', () => {
     expect(publication.captureComposeAndPublishExtractionSource).toBeTypeOf('function');
   });
 
+  it('indexes unsettled component signals by id with pointers to their captured bodies', async () => {
+    const first = setup();
+    const result = await publication.captureComposeAndPublishExtractionSource(first.db, first.input, first.options);
+    const rows = first.db
+      .prepare('SELECT * FROM component_signals WHERE session_id=? ORDER BY component_id, signal_id')
+      .all(first.input.sessionId)
+      .map((row) => ({ ...row }));
+    expect(rows.length).toBeGreaterThan(0);
+    const ids = new Map(
+      first.input.components.map((component) => [deriveComponentId(component.name, component.source), component.name]),
+    );
+    const opened = openCapturedSource(first.db, first.input.sessionId, result.sourceEvidenceHandle, first.options);
+    if (opened.readiness !== 'ready') throw new Error(opened.reason);
+    try {
+      for (const row of rows) {
+        expect(ids.has(String(row.component_id))).toBe(true);
+        const body = opened.authority.readBoundedRecord({ ref: String(row.pointer) }) as Record<string, unknown>;
+        const owner = row.category === 'caller-unknown' ? body.name : body.parent;
+        expect(owner).toBe(ids.get(String(row.component_id)));
+        if (row.subject_id !== null) expect(row.subject_name).toBeNull();
+      }
+    } finally {
+      opened.authority.close();
+    }
+    const second = setup();
+    await publication.captureComposeAndPublishExtractionSource(second.db, second.input, second.options);
+    expect(
+      second.db
+        .prepare('SELECT component_id, signal_id, pointer FROM component_signals ORDER BY component_id, signal_id')
+        .all()
+        .map((row) => ({ ...row })),
+    ).toEqual(rows.map(({ component_id, signal_id, pointer }) => ({ component_id, signal_id, pointer })));
+  });
+
   it('reopens the real managed source and replays original captured bytes after live source deletion', async () => {
     const context = setup();
     const result = await publication.captureComposeAndPublishExtractionSource(
