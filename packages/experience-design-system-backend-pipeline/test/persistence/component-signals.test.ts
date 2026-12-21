@@ -320,11 +320,10 @@ describe('splitCapturedObservationStatus', () => {
     expect(split({}).callerCoverage).toBeUndefined();
   });
 
-  it('files reference index reasons under the indexed component and drops them for an unknown owner', () => {
+  it('files reference index reasons under the indexed component', () => {
     const known = referenceIndex('/src/Card.tsx', ['target-unresolved']);
-    const unknown = referenceIndex('/src/Other.tsx', ['target-unresolved']);
     const result = split({
-      referenceIndexes: [known, unknown],
+      referenceIndexes: [known],
       owners: new Map([[known.componentDeclarationId, { name: 'Card', source: '/src/Card.tsx' }]]),
     });
     expect(JSON.stringify(result.referenceIndexes)).not.toContain('reasons');
@@ -337,6 +336,12 @@ describe('splitCapturedObservationStatus', () => {
         certainty: 'unknown',
       },
     ]);
+  });
+
+  it('refuses a reference index without an owning component instead of dropping its reasons', () => {
+    expect(() => split({ referenceIndexes: [referenceIndex('/src/Other.tsx', ['target-unresolved'])] })).toThrow(
+      'Reference index has no owning component',
+    );
   });
 });
 

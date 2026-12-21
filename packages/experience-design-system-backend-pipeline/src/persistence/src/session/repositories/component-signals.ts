@@ -98,16 +98,16 @@ export function splitCapturedObservationStatus(input: {
   const referenceIndexes = input.referenceIndexes.map((index, position) => {
     const stored = storedReferenceIndex(index);
     const owner = input.owners.get(index.componentDeclarationId);
-    if (owner)
-      for (const item of stored.reasons)
-        for (const reason of item.reasons)
-          statuses.push({
-            category: 'observation',
-            path: ['referenceIndexes', position, ...item.path],
-            owner: { name: owner.name, sourcePaths: [owner.source] },
-            reason,
-            certainty: 'unknown',
-          });
+    if (!owner) throw new Error('Reference index has no owning component');
+    for (const item of stored.reasons)
+      for (const reason of item.reasons)
+        statuses.push({
+          category: 'observation',
+          path: ['referenceIndexes', position, ...item.path],
+          owner: { name: owner.name, sourcePaths: [owner.source] },
+          reason,
+          certainty: 'unknown',
+        });
     return stored.index;
   });
   return { rejected, ...(callerCoverage ? { callerCoverage } : {}), referenceIndexes, statuses };

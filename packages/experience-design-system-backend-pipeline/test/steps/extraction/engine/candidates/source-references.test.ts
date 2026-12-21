@@ -322,8 +322,8 @@ it('moves every reference, caller value and summary reason out of the stored ind
     path.reduce<unknown>((value, key) => (value as Record<string | number, unknown>)[key], stored);
   for (const { path, reasons: list } of reasons) {
     expect(at(path)).toBeTypeOf('object');
-    expect(list.length).toBeGreaterThan(0);
     expect(new Set(list).size).toBe(list.length);
+    expect(new Set(list)).toEqual(new Set(originalReasons(index, stored, path)));
   }
   const moved = new Set(reasons.flatMap((item) => item.reasons));
   expect(moved).toEqual(new Set(allReasons(index)));
@@ -331,6 +331,44 @@ it('moves every reference, caller value and summary reason out of the stored ind
   expect(readSourceReferences(expandStoredReferenceIndex(stored)).status).toBe('corrupt');
   expect(readStoredSourceReferences(index).status).toBe('corrupt');
 });
+it('keeps an omitted or unknown input that carries its own reasons out of the filler compaction', async () => {
+  const { component } = await fixture(
+    `import { Surface } from './Surface'; export const A = (rest: Record<string, never>) => <><Surface label="x" mode="a" /><Surface {...rest} label="y" /></>;`,
+  );
+  const index = structuredClone(component.componentFacts!.sourceObservations!.referenceIndex!);
+  const position = index.references.findIndex(
+    (reference) =>
+      storedReferenceIndex({ ...index, references: [reference] }).index.references[0]!.inputs.length <
+      reference.inputs.length,
+  );
+  expect(position).toBeGreaterThanOrEqual(0);
+  const reference = index.references[position]!;
+  const last = reference.inputs.at(-1)!;
+  last.reasons = [...last.reasons, 'value-unresolved'];
+  const { index: stored, reasons } = storedReferenceIndex(index);
+  const inputs = stored.references[position]!.inputs;
+  expect(inputs.at(-1)!.name).toBe(last.name);
+  expect(reasons).toContainEqual({
+    path: ['references', position, 'inputs', reference.inputs.length - 1],
+    reasons: last.reasons,
+  });
+  expect(JSON.stringify(expandStoredReferenceIndex(stored))).toBe(JSON.stringify(withoutReasons(index)));
+});
+function at(value: unknown, path: ReadonlyArray<string | number>): unknown {
+  return path.reduce<unknown>((item, key) => (item as Record<string | number, unknown>)?.[key], value);
+}
+function originalReasons(
+  index: unknown,
+  stored: { references: Array<{ inputs: unknown[] }> },
+  path: ReadonlyArray<string | number>,
+): string[] {
+  const own = ((at(index, path) as { reasons?: string[] }).reasons ?? []) as string[];
+  if (path.length !== 2 || path[0] !== 'references') return own;
+  const inputs = (at(index, [...path, 'inputs']) as Array<{ reasons: string[] }>).slice(
+    stored.references[path[1] as number]!.inputs.length,
+  );
+  return [...own, ...inputs.flatMap((input) => input.reasons)];
+}
 function withoutReasons(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value, (key, item: unknown) => (key === 'reasons' ? undefined : item)));
 }

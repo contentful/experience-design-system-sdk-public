@@ -155,16 +155,17 @@ function expandReference(reference: StoredReference, declared: readonly string[]
   };
 }
 
-function fillerStart(reference: StoredCompilerReference): number {
+function fillerStart(reference: SourceCompilerReference): number {
   const last = reference.inputs.at(-1);
   if (!last || (last.state !== 'omitted' && last.state !== 'unknown')) return reference.inputs.length;
+  const unknown = last.state === 'unknown';
+  const reasons = unknown ? ['unknown-spread-may-provide'] : [];
   let start = reference.inputs.length;
-  while (
-    start > 0 &&
-    JSON.stringify(reference.inputs[start - 1]) ===
-      JSON.stringify(filler(reference.inputs[start - 1]!.name, last.location, last.state === 'unknown'))
-  )
+  while (start > 0) {
+    const { parts, ...rest } = filler(reference.inputs[start - 1]!.name, last.location, unknown);
+    if (JSON.stringify(reference.inputs[start - 1]) !== JSON.stringify({ ...rest, reasons, parts })) break;
     start--;
+  }
   return start;
 }
 
@@ -200,8 +201,10 @@ function declarationOrder(sequences: readonly string[][]): string[] {
   return order.length === blockers.size ? order : [];
 }
 
-function compactReferenceIndex(index: StoredSourceReferenceIndex): StoredSourceReferenceIndex {
-  const starts = index.references.map(fillerStart);
+function compactReferenceIndex(
+  index: StoredSourceReferenceIndex,
+  starts: readonly number[],
+): StoredSourceReferenceIndex {
   const declaredInputs = declarationOrder(
     index.references.map((reference, position) => reference.inputs.slice(starts[position]).map((input) => input.name)),
   );
@@ -240,23 +243,26 @@ export function storedReferenceIndex(index: SourceReferenceIndex): {
   };
   const values = (items: SourceCallerValue[], path: Array<string | number>) =>
     items.map((item, position) => value(item, [...path, position]));
-  const stored = compactReferenceIndex({
-    ...index,
-    references: index.references.map(({ reasons, ...rest }, position) => {
-      const path = ['references', position];
-      note(path, reasons);
-      return {
-        ...rest,
-        inputs: values(rest.inputs, [...path, 'inputs']),
-        history: values(rest.history, [...path, 'history']),
-        arguments: values(rest.arguments, [...path, 'arguments']),
-      };
-    }),
-    summaries: index.summaries.map(({ reasons, ...rest }, position) => {
-      note(['summaries', position], reasons);
-      return rest;
-    }),
-  });
+  const stored = compactReferenceIndex(
+    {
+      ...index,
+      references: index.references.map(({ reasons, ...rest }, position) => {
+        const path = ['references', position];
+        note(path, reasons);
+        return {
+          ...rest,
+          inputs: values(rest.inputs, [...path, 'inputs']),
+          history: values(rest.history, [...path, 'history']),
+          arguments: values(rest.arguments, [...path, 'arguments']),
+        };
+      }),
+      summaries: index.summaries.map(({ reasons, ...rest }, position) => {
+        note(['summaries', position], reasons);
+        return rest;
+      }),
+    },
+    index.references.map(fillerStart),
+  );
   const reasons = new Map<string, StoredReferenceReasons>();
   for (const item of found) {
     const [, position, list, input] = item.path;
