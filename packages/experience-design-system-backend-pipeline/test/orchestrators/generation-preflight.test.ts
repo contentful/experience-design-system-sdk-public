@@ -11,6 +11,8 @@ import {
 import { runOneGenerateComponent } from '../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js';
 import { CONTINUE_PROMPT } from '../../src/orchestrators/run-generate-components-session/helpers/probe-agent-context.js';
 import type { AgentInvoker } from '../../src/agents/types/invoker.js';
+import type { AgentCallReply } from '../../src/agents/services/run-agent-call.js';
+import type { AgentReplyStore } from '../../src/persistence/src/agent-replies/agent-reply-store.js';
 import type { GenerateComponentsProgress } from '../../src/orchestrators/run-generate-components-session/types.js';
 
 const buildPrompt = vi.hoisted(() => vi.fn(async (_options: { rawComponentsInline?: string }) => 'Generate Card'));
@@ -42,6 +44,7 @@ function setup(
     { name: 'label', type: 'string', required: false },
   ],
   agent: 'codex' | 'claude' = 'codex',
+  replies?: AgentReplyStore,
 ) {
   const db = openPipelineDb(':memory:');
   databases.push(db);
@@ -75,6 +78,7 @@ function setup(
         existingContentfulEntities: undefined,
         spaceInventory: undefined,
         componentReferences: new Map([['Card', [component.component_id]]]),
+        replies,
         onProgress: (event) => events.push(event),
       },
       component,
@@ -197,6 +201,30 @@ describe('generation agent preflight', () => {
     expect(result.failed).toBe(false);
     expect(result.diagnostics?.context_probe).toEqual(context);
     expect(result.diagnostics?.attempts.map((attempt) => attempt.trace)).toEqual([trace, undefined]);
+  });
+
+  it('offers a reply continued after compaction to keep without its trace, which covers only the continuation', async () => {
+    const trace = { requests: [], peak_input_tokens: 0, tool_calls: [] };
+    const conversation = { agent: 'claude' as const, id: '6f1d1c3e-2b8a-4c55-9a43-6f0f6a3e2c11' };
+    const failure = { exitCode: 1, stdout: '', stderr: 'Prompt is too long', timedOut: false, trace, conversation };
+    const probe = { ...output(), trace };
+    const compacted = { exitCode: 1, stdout: '', stderr: '', timedOut: false, conversation };
+    const kept: AgentCallReply[] = [];
+    const replies: AgentReplyStore = {
+      reuse: () => ({ find: () => undefined, keep: (reply) => void kept.push(reply) }),
+      close: () => {},
+    };
+    const { run } = setup(
+      [failure, probe, compacted, { ...output(propCall()), trace, conversation }],
+      undefined,
+      'claude',
+      replies,
+    );
+
+    await run();
+
+    expect(kept).toHaveLength(1);
+    expect(kept[0]!.result).not.toHaveProperty('trace');
   });
 
   it('rolls back an invalid CDF and immediately regenerates with validation feedback', async () => {

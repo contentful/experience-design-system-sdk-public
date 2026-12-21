@@ -1,5 +1,6 @@
 import { storeGenerationReviewDraft } from '../../../persistence/src/session/repositories/generation-review-drafts.js';
-import { agentCallRecorder } from '../../../persistence/src/session/repositories/agent-calls.js';
+import { agentCallRecorder, type AgentCallScope } from '../../../persistence/src/session/repositories/agent-calls.js';
+import type { AgentReplyStore } from '../../../persistence/src/agent-replies/agent-reply-store.js';
 import { buildGenerationReviewDraft } from './build-generation-review-draft.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentName } from '../../../agents/types/agent-name.js';
@@ -63,6 +64,7 @@ export interface RunOneGenerateComponentOptions {
   existingContentfulEntities: ExistingContentfulEntities | null | undefined;
   spaceInventory: SpaceInventory | undefined;
   componentReferences: ComponentReferences;
+  replies: AgentReplyStore | undefined;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
 }
 
@@ -86,6 +88,7 @@ export async function runOneGenerateComponent(
     existingContentfulEntities,
     spaceInventory,
     componentReferences,
+    replies,
     onProgress,
   } = options;
 
@@ -181,6 +184,7 @@ export async function runOneGenerateComponent(
   const readableDirectories = spaceInventory ? [spaceInventory.directory] : undefined;
 
   const maxAttempts = 2;
+  const scope: AgentCallScope = { sessionId, agent: 'components', runtime: agent, model };
   const call = async (options: Omit<InvokeAgentOptions, 'onOutput'>) =>
     (await invokeAgentWithOutput(invoker, options, verbose)).result;
   const outcome = await runAgentCall({
@@ -188,7 +192,8 @@ export async function runOneGenerateComponent(
     prompt,
     maxAttempts,
     retryBackoffMs: RETRY_BACKOFF_MS,
-    record: agentCallRecorder(db, { sessionId, agent: 'components', runtime: agent, model }),
+    record: agentCallRecorder(db, scope),
+    reuse: replies?.reuse(scope),
     invoke: async (attemptPrompt, attempt) => {
       onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
       const purpose = attempt > 1 ? `generate ${component.name} (attempt ${attempt})` : `generate ${component.name}`;
@@ -216,12 +221,14 @@ export async function runOneGenerateComponent(
           ...(readableDirectories ? { readableDirectories } : {}),
         });
         if (result.conversation) {
-          result = await compactAndContinue(call, {
+          const continued = await compactAndContinue(call, {
             ...callOptions,
             conversation: result.conversation,
             subject: component.name,
           });
-          attempts.push(summarizeAttempt(attempt, result));
+          attempts.push(summarizeAttempt(attempt, continued));
+          const { trace: _continuationOnly, ...untraced } = continued;
+          result = untraced;
         }
       }
       return result;
@@ -285,6 +292,7 @@ export async function runOneGenerateComponent(
       excluded: applied.excluded,
       slots: applied.slots,
       warnings: applied.warnings,
+      reused: outcome.reused,
     });
     return {
       componentName: component.name,

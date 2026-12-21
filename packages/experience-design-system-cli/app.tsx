@@ -45,6 +45,7 @@ import { ConfigurationScreen } from './src/tui/settings/configuration/Configurat
 import { OptInAnalyticsScreen } from './src/tui/settings/opt-in-analytics/screen.js';
 import { DebugModeScreen } from './src/tui/settings/debug-mode/screen.js';
 import { ExperimentalScreen } from './src/tui/settings/experimental/screen.js';
+import { quickResumeStore } from './src/tui/settings/experimental/experimental-store.js';
 import {
   readCredentials,
   writeCredentials,
@@ -175,16 +176,16 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
     const generatePromptPath =
       typeof settings.generatePromptPath === 'string' ? settings.generatePromptPath : undefined;
     // Loaded on first use because the debug store reads the settings as soon as it is imported.
-    const outDir = await (
-      await import('./src/tui/debug-store.js')
-    ).startImportRun(resolveUserPath(launch.projectPath ?? ''));
+    const projectPath = resolveUserPath(launch.projectPath ?? '');
+    const outDir = await (await import('./src/tui/debug-store.js')).startImportRun(projectPath);
+    const agentReplies = await quickResumeStore(projectPath, usableBaseDir(settings.contentfulBaseDir));
     return {
       ...(generatePromptPath ? { generatePromptPath } : {}),
       outDir,
       // the later steps get the same agent, so they use what the stage used
       launch: { ...launch, agent: agentModel ? `${agent}:${agentModel}` : agent },
       input: {
-        projectPath: resolveUserPath(launch.projectPath ?? ''),
+        projectPath,
         outDir,
         filePaths: launch.filePaths ?? [],
         rawTokensPath: launch.tokens ?? '',
@@ -192,6 +193,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
         agent,
         ...(agentModel ? { agentModel } : {}),
         promptOverrides: launch.prompt ?? [],
+        ...(agentReplies ? { agentReplies } : {}),
       },
     };
   };
@@ -217,6 +219,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
         agent: input.agent,
         ...(input.agentModel ? { agentModel: input.agentModel } : {}),
         promptOverrides: input.promptOverrides,
+        ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
       },
     });
   };
@@ -266,6 +269,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
       promptOverrides: input.promptOverrides,
       hasTokens: produced.tokensPath !== '',
       ...(generatePromptPath ? { generatePromptPath } : {}),
+      ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
     });
   }, [scopeFlow, scopeRun, generationInput]);
 

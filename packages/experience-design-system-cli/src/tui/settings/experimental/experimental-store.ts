@@ -1,3 +1,5 @@
+import { join, resolve } from 'node:path';
+import type { AgentReplyStoreLocation } from '@contentful/experience-design-system-backend-pipeline';
 import { readSettings, updateSettings } from '@contentful/experience-design-system-types/config';
 
 export type ExperimentalSetting = {
@@ -16,4 +18,15 @@ export async function readExperimentalSetting(): Promise<ExperimentalSetting> {
 
 export async function writeExperimentalSetting(change: Partial<ExperimentalSetting>): Promise<void> {
   await updateSettings({ experimental: { ...(await readSaved()), ...change } });
+}
+
+export async function quickResumeStore(
+  projectPath: string,
+  baseDir: string | undefined,
+): Promise<AgentReplyStoreLocation | undefined> {
+  if (!(await readExperimentalSetting()).quickResume) return undefined;
+  return {
+    file: join(resolve(baseDir ?? projectPath), '.contentful', 'agent-replies.sqlite'),
+    projectPath: resolve(projectPath),
+  };
 }

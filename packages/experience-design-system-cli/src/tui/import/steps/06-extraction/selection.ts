@@ -2,10 +2,12 @@ import {
   acceptReply,
   agentCallRecorder,
   type AgentName,
+  type AgentReplyStoreLocation,
   buildPrompt,
   createLocalCliAgentInvoker,
   invokeAgentWithOutput,
   loadRawComponents,
+  openAgentReplyStore,
   openPipelineDb,
   parseSelectToolCalls,
   runAgentCall,
@@ -24,6 +26,7 @@ export interface SelectionOptions {
   model?: string;
   promptText?: string;
   promptPath?: string;
+  agentReplies?: AgentReplyStoreLocation;
 }
 
 /**
@@ -69,16 +72,19 @@ async function selectAndStore(
       ? { skillContentOverride: options.promptText }
       : { skillPathOverride: options.promptPath ?? SELECT_SKILL_PATH }),
   });
+  const scope = {
+    sessionId: options.sessionId,
+    agent: 'select' as const,
+    runtime: options.agent,
+    model: options.model,
+  };
+  const replies = options.agentReplies && openAgentReplyStore(options.agentReplies);
   const outcome = await runAgentCall({
     subjectId: 'selection',
     prompt,
     maxAttempts: 1,
-    record: agentCallRecorder(db, {
-      sessionId: options.sessionId,
-      agent: 'select',
-      runtime: options.agent,
-      model: options.model,
-    }),
+    record: agentCallRecorder(db, scope),
+    reuse: replies?.reuse(scope),
     invoke: async (attemptPrompt) =>
       (
         await invokeAgentWithOutput(
@@ -95,7 +101,7 @@ async function selectAndStore(
       ).result,
     parse: parseSelectToolCalls,
     validate: acceptReply,
-  });
+  }).finally(() => replies?.close());
   const { result } = outcome.last;
   if (outcome.status === 'timed-out') throw new Error('selection agent timed out');
   if (outcome.status !== 'accepted') throw new Error(`selection agent exited with code ${result.exitCode}`);

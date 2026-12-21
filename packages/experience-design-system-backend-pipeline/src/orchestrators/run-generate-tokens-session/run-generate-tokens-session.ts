@@ -5,7 +5,8 @@ import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cl
 import { invokeAgentWithOutput } from '../../agents/services/invoke-agent-with-output.js';
 import { runAgentCall } from '../../agents/services/run-agent-call.js';
 import { parseTokenToolCalls } from '../../agents/parsers/parse-token-tool-calls.js';
-import { agentCallRecorder } from '../../persistence/src/session/repositories/agent-calls.js';
+import { agentCallRecorder, type AgentCallScope } from '../../persistence/src/session/repositories/agent-calls.js';
+import { openAgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
 import {
   applyTokenToolCalls,
   getOrCreateSession,
@@ -53,6 +54,7 @@ export async function runGenerateTokensSession(
     promptOverrides,
     skillPath,
     bedrock = false,
+    agentReplies,
     onProgress,
     onSessionCreated,
   } = request;
@@ -66,6 +68,7 @@ export async function runGenerateTokensSession(
   const rawTokensInline = await readFile(pathResolve(rawTokensPath), 'utf8');
 
   const db = openPipelineDb();
+  const replies = agentReplies && openAgentReplyStore(agentReplies);
   try {
     const { sessionId: tokenSessionId } = getOrCreateSession(db, undefined, undefined, {
       command: 'generate tokens',
@@ -92,17 +95,19 @@ export async function runGenerateTokensSession(
     });
 
     const invoker = createLocalCliAgentInvoker({});
+    const scope: AgentCallScope = {
+      sessionId: tokenSessionId,
+      agent: 'tokens',
+      runtime: agent,
+      model: agentModel,
+      bedrock,
+    };
     const outcome = await runAgentCall({
       subjectId: 'tokens',
       prompt,
       maxAttempts: 1,
-      record: agentCallRecorder(db, {
-        sessionId: tokenSessionId,
-        agent: 'tokens',
-        runtime: agent,
-        model: agentModel,
-        bedrock,
-      }),
+      record: agentCallRecorder(db, scope),
+      reuse: replies?.reuse(scope),
       invoke: async (attemptPrompt) =>
         (
           await invokeAgentWithOutput(
@@ -143,6 +148,7 @@ export async function runGenerateTokensSession(
 
     return { tokenSessionId, tokensPath, tokenCount, warnings };
   } finally {
+    replies?.close();
     db.close();
   }
 }
