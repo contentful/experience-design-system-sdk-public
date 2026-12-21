@@ -8,8 +8,21 @@ const MAX_NAMES = 20;
 
 const capped = (names: string[]): { count: number; names: string[] } => ({
   count: names.length,
-  names: [...new Set(names)].slice(0, MAX_NAMES),
+  names: names.slice(0, MAX_NAMES),
 });
+
+function distinctNames(components: ScopeComponent[]): Map<string, string> {
+  const byName = Map.groupBy(components, (component) => component.name);
+  return new Map(
+    components.map((component) => {
+      const sameName = byName.get(component.name)!;
+      if (sameName.length === 1) return [component.componentId, component.name];
+      const sameSource = sameName.filter((other) => other.source === component.source);
+      const detail = component.source && sameSource.length === 1 ? component.source : component.componentId;
+      return [component.componentId, `${component.name} (${detail})`];
+    }),
+  );
+}
 
 /** A count and its names as Summary lines: `Label: 2`, then the names as sub-points, and how many were left out. */
 function namedLines(label: string, { count, names }: { count: number; names: string[] }): string[] {
@@ -57,14 +70,10 @@ export function scopeGateLog({
     return { summary, data };
   }
 
-  const byId = new Map(components.map((component) => [component.componentId, component]));
+  const suggested = new Map(components.map((component) => [component.componentId, component.aiDecision]));
+  const names = distinctNames(components);
   const against = (ids: string[], suggestion: 'accepted' | 'rejected') =>
-    capped(
-      ids.flatMap((id) => {
-        const component = byId.get(id);
-        return component?.aiDecision === suggestion ? [component.name] : [];
-      }),
-    );
+    capped(ids.filter((id) => suggested.get(id) === suggestion).map((id) => names.get(id)!));
   const acceptedAgainstAi = against(decisions.accepted, 'rejected');
   const leftOutAgainstAi = against(decisions.rejected, 'accepted');
   const accepted = new Set(decisions.accepted).size;

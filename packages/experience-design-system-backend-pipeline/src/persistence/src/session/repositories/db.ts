@@ -2322,6 +2322,7 @@ export function loadCDFComponents(
 export type ScopeComponentRow = {
   name: string;
   componentId: string;
+  source: string;
   aiDecision: 'accepted' | 'rejected' | null;
   aiReason: string | null;
   needsReview: boolean;
@@ -2331,13 +2332,14 @@ export type ScopeComponentRow = {
 export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeComponentRow[] {
   const rows = db
     .prepare(
-      `SELECT name, component_id, status, reject_reason, review_reasons, needs_review FROM raw_components
+      `SELECT name, component_id, source, status, reject_reason, review_reasons, needs_review FROM raw_components
        WHERE session_id = ? AND status IN ('extracted', 'accepted', 'rejected')
        ORDER BY name, component_id`,
     )
     .all(sessionId) as Array<{
     name: string;
     component_id: string;
+    source: string;
     status: string;
     reject_reason: string | null;
     review_reasons: string;
@@ -2379,6 +2381,7 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
     return {
       name: r.name,
       componentId: r.component_id,
+      source: r.source,
       aiDecision: r.status === 'accepted' ? 'accepted' : r.status === 'rejected' ? 'rejected' : null,
       aiReason: r.reject_reason ?? nonAuthorableReason?.slice('non-authorable:'.length) ?? null,
       needsReview: Boolean(r.needs_review),
