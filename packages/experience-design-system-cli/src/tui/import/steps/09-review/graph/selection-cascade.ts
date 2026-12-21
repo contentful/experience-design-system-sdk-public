@@ -1,6 +1,7 @@
 import type { ComponentGraphNode } from '../../07-scope-gate/graph/composite-closure.js';
 import { computeClosure } from '../../07-scope-gate/graph/composite-closure.js';
 import { findAllAncestors } from '../../07-scope-gate/graph/lineage.js';
+import type { ReviewComponentStatus } from '../types.js';
 
 export function computeRejectCascade(target: string, components: ComponentGraphNode[]): Set<string> {
   const out = new Set<string>();
@@ -19,4 +20,24 @@ export function computeAcceptCascade(target: string, components: ComponentGraphN
     out.add(node.name);
   }
   return out;
+}
+
+type ReviewRow = { componentId: string; key: string; status: ReviewComponentStatus };
+
+const reaches = (row: ReviewRow, target: ReviewRow, cascade: ReadonlySet<string>): boolean =>
+  row.key === target.key ? row.componentId === target.componentId : cascade.has(row.key);
+
+export function acceptFrom<T extends ReviewRow>(rows: T[], target: ReviewRow, components: ComponentGraphNode[]): T[] {
+  const cascade = computeAcceptCascade(target.key, components);
+  return rows.map((row) => (reaches(row, target, cascade) ? { ...row, status: 'accepted' } : row));
+}
+
+export function rejectFrom<T extends ReviewRow>(rows: T[], target: ReviewRow, components: ComponentGraphNode[]): T[] {
+  const rejectCascade = computeRejectCascade(target.key, components);
+  const acceptCascade = computeAcceptCascade(target.key, components);
+  return rows.map((row) => {
+    if (reaches(row, target, rejectCascade)) return { ...row, status: 'rejected' };
+    if (row.key !== target.key && acceptCascade.has(row.key)) return { ...row, status: 'needs-review' };
+    return row;
+  });
 }
