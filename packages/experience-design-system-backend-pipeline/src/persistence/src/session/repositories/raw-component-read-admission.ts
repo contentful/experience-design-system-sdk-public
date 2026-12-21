@@ -30,7 +30,11 @@ const RAW_COLUMNS = [
   ['raw_props', 'component_id name type category default_value description token_reference rationale', 5],
   ['raw_prop_allowed_values', 'component_id prop_name value', 1],
   ['raw_slots', 'component_id name description', 2],
-  ['raw_slot_allowed_components', 'component_id slot_name allowed_component', 1],
+  [
+    "(SELECT session_id, parent_id AS component_id, slot_name, child_id FROM component_links WHERE kind = 'slot')",
+    'component_id slot_name child_id',
+    0,
+  ],
   ['raw_component_source_evidence', 'component_id candidates_json alternate_sources_json component_facts_json', 1],
 ] as const;
 

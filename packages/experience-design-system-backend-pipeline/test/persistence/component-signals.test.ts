@@ -226,6 +226,7 @@ describe('replaceComponentSignals', () => {
         certainty: 'unknown',
         subject_id: null,
         subject_name: 'Tag',
+        slot_name: null,
         pointer: pointer('first'),
         resolved_by: null,
       },
