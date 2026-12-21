@@ -297,4 +297,77 @@ describe('runAgentCall', () => {
       }),
     ).rejects.toBe(broken);
   });
+
+  it('returns a stored reply that passes validation without invoking, and records it as reused', async () => {
+    const agent = scripted();
+    const record = vi.fn();
+    const keep = vi.fn();
+    const find = vi.fn(() => 'a\ndone');
+
+    const outcome = await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+      record,
+      reuse: { find, keep },
+    });
+
+    expect(outcome).toMatchObject({ status: 'accepted', value: 2, reused: true });
+    expect(find).toHaveBeenCalledWith('task');
+    expect(agent.invoke).not.toHaveBeenCalled();
+    expect(keep).not.toHaveBeenCalled();
+    expect(
+      record.mock.calls.map(([recorded]) => [
+        recorded.attempt,
+        recorded.status,
+        recorded.reused,
+        recorded.result.stdout,
+      ]),
+    ).toEqual([[1, 'accepted', true, 'a\ndone']]);
+  });
+
+  it('asks the agent when the stored reply fails validation, without reporting it as rejected', async () => {
+    const agent = scripted(reply('b\ndone'));
+    const onRejected = vi.fn();
+    const keep = vi.fn();
+
+    const outcome = await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 1,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+      onRejected,
+      reuse: { find: () => 'stale', keep },
+    });
+
+    expect(outcome).toMatchObject({ status: 'accepted', value: 2, reused: false });
+    expect(agent.prompts).toEqual(['task']);
+    expect(onRejected).not.toHaveBeenCalled();
+    expect(keep.mock.calls.map(([kept]) => [kept.status, kept.result.stdout])).toEqual([['accepted', 'b\ndone']]);
+  });
+
+  it('offers only an accepted reply to keep', async () => {
+    const agent = scripted(reply('draft'), reply('done'));
+    const keep = vi.fn();
+
+    await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+      retryPrompt: (feedback) => `task\n${feedback}`,
+      reuse: { find: () => undefined, keep },
+    });
+
+    expect(keep.mock.calls.map(([kept]) => [kept.attempt, kept.status, kept.callPrompt])).toEqual([
+      [2, 'accepted', 'task'],
+    ]);
+  });
 });

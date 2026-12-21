@@ -1,4 +1,7 @@
-import type { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_MODELS } from '../../src/agents/constants/models.js';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
@@ -160,5 +163,24 @@ describe('agent calls', () => {
     expect(agentCallKey(scope, 'prompt')).toBe(overridden);
     vi.stubEnv('EDS_AGENT_MODEL_CODEX', 'override-2');
     expect(agentCallKey(scope, 'prompt')).not.toBe(overridden);
+  });
+
+  it('adds the reused column to a database made before it existed', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-calls-'));
+    const file = join(dir, 'pipeline.db');
+    const old = new DatabaseSync(file);
+    old.exec(
+      `CREATE TABLE agent_calls (session_id TEXT NOT NULL, agent TEXT NOT NULL, subject_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+       status TEXT NOT NULL, cache_key TEXT NOT NULL, duration_ms INTEGER NOT NULL, created_at TEXT NOT NULL, reply_text TEXT NOT NULL,
+       PRIMARY KEY (session_id, agent, subject_id, attempt))`,
+    );
+    old.close();
+
+    const db = session.openPipelineDb(file);
+    const columns = (db.prepare('PRAGMA table_info(agent_calls)').all() as Array<{ name: string }>).map((c) => c.name);
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+
+    expect(columns).toContain('reused');
   });
 });

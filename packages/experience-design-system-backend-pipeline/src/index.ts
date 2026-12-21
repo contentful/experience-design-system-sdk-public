@@ -294,7 +294,12 @@ export {
   renameEmptySlots,
 } from './persistence/src/index.js';
 export type { RawComponentWithId } from './persistence/src/index.js';
-export { replaceRemoteComponents, agentCallRecorder } from './persistence/src/index.js';
+export {
+  replaceRemoteComponents,
+  agentCallRecorder,
+  openAgentReplyStore,
+  type AgentReplyStoreLocation,
+} from './persistence/src/index.js';
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './persistence/src/index.js';
 export {
   loadUnresolvedSlotChildren,

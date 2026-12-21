@@ -106,6 +106,7 @@ export {
 export type { RawComponentWithId } from './session/repositories/db.js';
 export { replaceRemoteComponents } from './session/repositories/components.js';
 export { agentCallRecorder } from './session/repositories/agent-calls.js';
+export { openAgentReplyStore, type AgentReplyStoreLocation } from './agent-replies/agent-reply-store.js';
 export {
   loadUnresolvedSlotChildren,
   withUnresolvedSlotChildren,

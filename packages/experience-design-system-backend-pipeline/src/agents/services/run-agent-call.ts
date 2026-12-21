@@ -15,6 +15,12 @@ export interface AgentCallReply extends AgentCallAttempt {
   subjectId: string;
   callPrompt: string;
   status: AgentAttemptStatus;
+  reused?: boolean;
+}
+
+export interface AgentReplyReuse {
+  find(prompt: string): string | undefined;
+  keep(reply: AgentCallReply): void;
 }
 
 interface AgentCallRecord {
@@ -24,7 +30,7 @@ interface AgentCallRecord {
 
 export type AgentCallOutcome<V> = AgentCallRecord &
   (
-    | { status: 'accepted'; value: V }
+    | { status: 'accepted'; value: V; reused: boolean }
     | { status: 'timed-out' }
     | { status: 'failed' }
     | { status: 'rejected'; feedback: string }
@@ -41,6 +47,7 @@ export interface RunAgentCallOptions<P, V> {
   retryBackoffMs?: number;
   onRejected?: (feedback: string, attempt: number) => void;
   record?: (reply: AgentCallReply) => void;
+  reuse?: AgentReplyReuse;
 }
 
 export function acceptReply<P>(parsed: P): AgentReplyCheck<P> {
@@ -58,8 +65,12 @@ export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Pr
     retryBackoffMs = 0,
     onRejected,
     record,
+    reuse,
   } = options;
   let prompt = options.prompt;
+
+  const stored = reuse && reuseStoredReply(options);
+  if (stored) return stored;
 
   for (let attempt = 1; ; attempt++) {
     const startedAt = Date.now();
@@ -88,9 +99,29 @@ export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Pr
       throw error;
     }
     settle(check.ok ? 'accepted' : 'rejected');
-    if (check.ok) return { ...call, status: 'accepted', value: check.value };
+    if (check.ok) {
+      reuse?.keep({ ...last, subjectId, callPrompt: options.prompt, status: 'accepted' });
+      return { ...call, status: 'accepted', value: check.value, reused: false };
+    }
     onRejected?.(check.feedback, attempt);
     if (attempt >= maxAttempts) return { ...call, status: 'rejected', feedback: check.feedback };
     if (retryPrompt) prompt = retryPrompt(check.feedback);
   }
+}
+
+function reuseStoredReply<P, V>(options: RunAgentCallOptions<P, V>): AgentCallOutcome<V> | undefined {
+  const { subjectId, prompt, parse, validate, record, reuse } = options;
+  const startedAt = Date.now();
+  const stdout = reuse?.find(prompt);
+  if (stdout === undefined) return undefined;
+  const check = validate(parse(stdout));
+  if (!check.ok) return undefined;
+  const last: AgentCallAttempt = {
+    attempt: 1,
+    prompt,
+    result: { exitCode: 0, stdout, stderr: '', timedOut: false },
+    durationMs: Date.now() - startedAt,
+  };
+  record?.({ ...last, subjectId, callPrompt: prompt, status: 'accepted', reused: true });
+  return { subjectId, last, status: 'accepted', value: check.value, reused: true };
 }
