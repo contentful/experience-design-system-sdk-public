@@ -17,7 +17,7 @@ import type { ScopeDecisions, ScopeGateLoad } from './types.js';
 export type ScopeGateFlow =
   | { status: 'failed'; message: string }
   | { status: 'deciding'; load: Extract<ScopeGateLoad, { ok: true }>; confirm: (decisions: ScopeDecisions) => void }
-  | { status: 'confirmed'; decisions: ScopeDecisions; cachedNames: Promise<string[]> };
+  | { status: 'confirmed'; decisions: ScopeDecisions; cachedIds: Promise<string[]> };
 
 interface Deps {
   load: typeof loadScopeGate;
@@ -33,7 +33,7 @@ export function useScopeGateFlow(
 ): ScopeGateFlow | undefined {
   const sessionId = input?.sessionId;
   const loaded = useMemo(() => (sessionId ? deps.load(sessionId) : undefined), [sessionId]);
-  const cacheCheck = useRef<{ sessionId: string; names: Promise<string[]> } | undefined>(undefined);
+  const cacheCheck = useRef<{ sessionId: string; ids: Promise<string[]> } | undefined>(undefined);
   const [confirmed, setConfirmed] = useState<{ sessionId: string; decisions: ScopeDecisions }>();
 
   // Components that cannot be read never reach the screen, so the log for that is written here.
@@ -47,14 +47,14 @@ export function useScopeGateFlow(
   // Started once per session, as soon as the gate has components to show.
   useEffect(() => {
     if (!input || !loaded?.ok || cacheCheck.current?.sessionId === input.sessionId) return;
-    cacheCheck.current = { sessionId: input.sessionId, names: deps.checkCache(input.cache) };
+    cacheCheck.current = { sessionId: input.sessionId, ids: deps.checkCache(input.cache) };
   }, [input, loaded]);
 
   if (!input || !loaded) return undefined;
   if (!loaded.ok) return { status: 'failed', message: loaded.message };
   const check = cacheCheck.current?.sessionId === input.sessionId ? cacheCheck.current : undefined;
   if (confirmed?.sessionId === input.sessionId && check)
-    return { status: 'confirmed', decisions: confirmed.decisions, cachedNames: check.names };
+    return { status: 'confirmed', decisions: confirmed.decisions, cachedIds: check.ids };
   return {
     status: 'deciding',
     load: loaded,

@@ -5,7 +5,7 @@ import type { GenerationInput, GenerationResult } from '../../../src/tui/import/
 const input: GenerationInput = {
   sessionId: 's1',
   decisions: { accepted: ['Card', 'Hero', 'Tile'], rejected: [] },
-  cachedNames: Promise.resolve([]),
+  cachedIds: Promise.resolve([]),
   tokensPath: '',
   tokenSessionId: null,
   existingEntitiesPath: null,

@@ -22,7 +22,7 @@ export async function checkGenerationCache(input: CacheCheckInput): Promise<stri
       noCache: input.noCache,
       restoreCache: true,
     });
-    return result.cachedComponentNames;
+    return result.cachedComponentIds;
   } catch {
     return [];
   }

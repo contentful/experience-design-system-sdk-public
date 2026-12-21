@@ -15,9 +15,9 @@ export function filterDroppedAllowedComponents(
   sessionId: string,
   components: RawComponentWithId[],
   allowedComponentNames: ReadonlySet<string>,
-  acceptedNames: Set<string> | undefined,
+  acceptedIds: ReadonlySet<string>,
 ): FilterDroppedAllowedComponentsResult {
   const dropped = filterUnknownSlotAllowedComponents(db, sessionId, allowedComponentNames);
   if (dropped.length === 0) return { components, dropped: [] };
-  return { components: loadRawComponents(db, sessionId, acceptedNames), dropped };
+  return { components: loadRawComponents(db, sessionId, undefined, acceptedIds), dropped };
 }

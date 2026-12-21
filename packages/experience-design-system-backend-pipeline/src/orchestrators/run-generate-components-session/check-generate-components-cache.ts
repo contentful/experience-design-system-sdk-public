@@ -23,7 +23,7 @@ export interface CheckGenerateComponentsCacheRequest {
 export interface CheckGenerateComponentsCacheResponse {
   sessionId: string;
 
-  cachedComponentNames: string[];
+  cachedComponentIds: string[];
 
   fullyCached: boolean;
 
@@ -34,7 +34,7 @@ export async function checkGenerateComponentsCache(
   request: CheckGenerateComponentsCacheRequest,
 ): Promise<CheckGenerateComponentsCacheResponse> {
   if (request.noCache) {
-    return { sessionId: request.sessionId, cachedComponentNames: [], fullyCached: false, cacheDisabled: true };
+    return { sessionId: request.sessionId, cachedComponentIds: [], fullyCached: false, cacheDisabled: true };
   }
 
   const existingEntities = await readExistingEntities(request);
@@ -56,7 +56,7 @@ export async function checkGenerateComponentsCache(
   try {
     const components = loadRawComponents(db, request.sessionId);
     if (components.length === 0) {
-      return { sessionId: request.sessionId, cachedComponentNames: [], fullyCached: false, cacheDisabled: false };
+      return { sessionId: request.sessionId, cachedComponentIds: [], fullyCached: false, cacheDisabled: false };
     }
 
     const allowedComponentNames = new Set([
@@ -80,7 +80,7 @@ export async function checkGenerateComponentsCache(
 
     return {
       sessionId: request.sessionId,
-      cachedComponentNames: cachedComponents.map(({ component }) => component.name),
+      cachedComponentIds: cachedComponents.map(({ component }) => component.component_id),
       fullyCached: cachedComponents.length === components.length,
       cacheDisabled: false,
     };

@@ -67,7 +67,7 @@ export interface RunOneGenerateComponentOptions {
   promptHash: string;
   existingContentfulEntities: ExistingContentfulEntities | null | undefined;
   spaceInventory: SpaceInventory | undefined;
-  precomputedCachedNames: ReadonlySet<string>;
+  precomputedCachedIds: ReadonlySet<string>;
   allowedComponentNames: ReadonlySet<string>;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
 }
@@ -93,7 +93,7 @@ export async function runOneGenerateComponent(
     promptHash,
     existingContentfulEntities,
     spaceInventory,
-    precomputedCachedNames,
+    precomputedCachedIds,
     allowedComponentNames,
     onProgress,
   } = options;
@@ -119,7 +119,7 @@ export async function runOneGenerateComponent(
   );
   const cacheComponent = normalizeComponentForCache(component);
 
-  if (!noCache && precomputedCachedNames.has(component.name)) {
+  if (!noCache && precomputedCachedIds.has(component.component_id)) {
     onProgress?.({ kind: 'component:cached', index, total, name: component.name, pinned: false });
     return buildCachedComponentResult(component.name);
   }
