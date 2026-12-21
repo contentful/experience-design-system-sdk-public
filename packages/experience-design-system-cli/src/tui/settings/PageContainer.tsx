@@ -16,6 +16,7 @@ export function SettingsScreen({
     { label: 'Configuration', screen: 'settings-configuration' },
     { label: 'Opt-in Analytics', screen: 'settings-opt-in-analytics' },
     { label: 'Debug Mode', screen: 'settings-debug-mode' },
+    { label: 'Experimental', screen: 'settings-experimental' },
   ];
 
   useInput((input, key) => {
