@@ -304,6 +304,21 @@ describe('the review session and the pipeline database', () => {
   });
 
   describe('review edits and metadata', () => {
+    it('marks a slot child that names no component as unresolved, in the editor and after a save', () => {
+      const sessionId = newSession();
+      seed(sessionId, ['Button', 'Card']);
+      const typo = { ...entry, $slots: { children: { $allowedComponents: ['Buton'] } } };
+      const card = (value: CDFComponentEntry): CdfReviewEntry => ({ ...ref('Card'), entry: value, status: 'accepted' });
+      const warning = (value: CDFComponentEntry) =>
+        reviewApi.refreshGeneratedReviewWarnings(sessionId, [card(value)])[0]?.generationError;
+      expect(warning(typo)).toContain('Unresolved $allowedComponents reference(s): Buton');
+      reviewApi.saveGeneratedReviewComponent(sessionId, ref('Card'), typo);
+      const reloaded = loadReviewSessionState({ extractSessionId: sessionId }).entries.find((c) => c.key === 'Card');
+      expect(reloaded?.generationError).toContain('Buton');
+      const fixed = { ...entry, $slots: { children: { $allowedComponents: ['Button'] } } };
+      expect(warning(fixed)).toBeUndefined();
+    });
+
     it('parses and persists a draft through the backend, preserving other components', () => {
       const sessionId = newSession();
       seed(sessionId, ['Button', 'Card']);

@@ -17,7 +17,6 @@ export function resolveComponentIds(
   );
 }
 
-/** Persist the exported ID in the existing name field, together with its slot references. */
 export function alignComponentIds(db: DatabaseSync, sessionId: string, existingIds: readonly string[]): void {
   const components = db
     .prepare('SELECT name, component_id, cdf_schema FROM raw_components WHERE session_id = ?')
@@ -32,11 +31,7 @@ export function alignComponentIds(db: DatabaseSync, sessionId: string, existingI
   );
   const resolveReference = (name: string): string =>
     ids.get(name) ?? resolveComponentIds([name], existingIds).get(name)!;
-  const slots = db
-    .prepare('SELECT rowid, allowed_component FROM raw_slot_allowed_components WHERE session_id = ?')
-    .all(sessionId) as { rowid: number; allowed_component: string }[];
   const updateComponent = db.prepare('UPDATE raw_components SET name = ? WHERE session_id = ? AND name = ?');
-  const updateSlot = db.prepare('UPDATE raw_slot_allowed_components SET allowed_component = ? WHERE rowid = ?');
   db.exec('BEGIN');
   try {
     for (const [name, id] of ids) {
@@ -57,10 +52,6 @@ export function alignComponentIds(db: DatabaseSync, sessionId: string, existingI
         sessionId,
         component.component_id,
       );
-    }
-    for (const slot of slots) {
-      const id = resolveReference(slot.allowed_component);
-      if (slot.allowed_component !== id) updateSlot.run(id, slot.rowid);
     }
     db.exec('COMMIT');
   } catch (error) {

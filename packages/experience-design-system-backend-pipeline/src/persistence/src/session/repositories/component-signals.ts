@@ -1,16 +1,36 @@
-import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
 import type { EvidenceValue } from '../../../../source-evidence/indexed-evidence/types.js';
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
 import { requiredField } from './source-evidence-store/source-lookup.js';
+import { signalId } from './shared/signal-id.js';
 
-export const COMPONENT_SIGNAL_CATEGORIES = ['rejected-call', 'caller-unknown', 'composition-conflict'] as const;
+export const CAPTURED_SIGNAL_CATEGORIES = ['rejected-call', 'caller-unknown', 'composition-conflict'] as const;
+export const COMPONENT_SIGNAL_CATEGORIES = [...CAPTURED_SIGNAL_CATEGORIES, 'reference'] as const;
 export type ComponentSignalCategory = (typeof COMPONENT_SIGNAL_CATEGORIES)[number];
 export type ComponentSignalCertainty = 'ambiguous' | 'unknown';
 
+export const componentSignalsTableSql = (table: string): string => `
+CREATE TABLE IF NOT EXISTS ${table} (
+  session_id    TEXT NOT NULL,
+  component_id  TEXT NOT NULL,
+  signal_id     TEXT NOT NULL,
+  category      TEXT NOT NULL,
+  reason        TEXT NOT NULL,
+  certainty     TEXT NOT NULL,
+  subject_id    TEXT,
+  subject_name  TEXT,
+  slot_name     TEXT,
+  pointer       TEXT,
+  resolved_by   TEXT,
+  PRIMARY KEY (session_id, component_id, signal_id),
+  FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
+) WITHOUT ROWID;
+`;
+
 export interface ComponentSignalBody {
-  category: ComponentSignalCategory;
+  category: (typeof CAPTURED_SIGNAL_CATEGORIES)[number];
   pointer: string;
   owner: { name: string; sourcePaths: readonly string[] };
   subject?: string;
@@ -33,12 +53,6 @@ export interface SignalComponent {
   componentId: string;
   name: string;
   sourcePath: string;
-}
-
-function signalId(category: ComponentSignalCategory, subject: string | null, pointer: string): string {
-  return createHash('sha256')
-    .update(JSON.stringify([category, subject, pointer]))
-    .digest('hex');
 }
 
 export function componentSignalRows(
@@ -132,8 +146,8 @@ export function replaceComponentSignals(
   rows: readonly ComponentSignalRow[],
 ): void {
   db.prepare(
-    `DELETE FROM component_signals WHERE session_id=? AND category IN (${COMPONENT_SIGNAL_CATEGORIES.map(() => '?').join(',')})`,
-  ).run(sessionId, ...COMPONENT_SIGNAL_CATEGORIES);
+    `DELETE FROM component_signals WHERE session_id=? AND category IN (${CAPTURED_SIGNAL_CATEGORIES.map(() => '?').join(',')})`,
+  ).run(sessionId, ...CAPTURED_SIGNAL_CATEGORIES);
   const insert = db.prepare(
     `INSERT INTO component_signals
        (session_id, component_id, signal_id, category, reason, certainty, subject_id, subject_name, pointer)
@@ -162,4 +176,69 @@ export function storeCapturedComponentSignals(db: DatabaseSync, sessionId: strin
     sessionId,
     reader.codec.withStableCache(() => componentSignalRows(capturedComponentSignalBodies(reader), components)),
   );
+}
+
+export function prepareReferenceSignalWrite(
+  db: DatabaseSync,
+): (sessionId: string, componentId: string, slotName: string, name: string) => void {
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO component_signals
+       (session_id, component_id, signal_id, category, reason, certainty, subject_name, slot_name)
+     VALUES (?, ?, ?, 'reference', 'unknown-slot-child', 'unknown', ?, ?)`,
+  );
+  return (sessionId, componentId, slotName, name) => {
+    insert.run(sessionId, componentId, signalId('reference', name, slotName), name, slotName);
+  };
+}
+
+export function deleteReferenceSignals(
+  db: DatabaseSync,
+  sessionId: string,
+  componentId: string,
+  slotName?: string,
+): void {
+  if (slotName === undefined)
+    db.prepare(
+      "DELETE FROM component_signals WHERE session_id = ? AND component_id = ? AND category = 'reference'",
+    ).run(sessionId, componentId);
+  else
+    db.prepare(
+      "DELETE FROM component_signals WHERE session_id = ? AND component_id = ? AND category = 'reference' AND slot_name = ?",
+    ).run(sessionId, componentId, slotName);
+}
+
+export interface UnresolvedSlotChild {
+  componentId: string;
+  key: string;
+  slotName: string;
+  name: string;
+}
+
+export function loadUnresolvedSlotChildren(db: DatabaseSync, sessionId: string): UnresolvedSlotChild[] {
+  return db
+    .prepare(
+      `SELECT s.component_id AS componentId, p.name AS key, s.slot_name AS slotName, s.subject_name AS name
+       FROM component_signals s
+       JOIN raw_components p ON p.session_id = s.session_id AND p.component_id = s.component_id
+       WHERE s.session_id = ? AND s.category = 'reference' AND p.status = 'generated'
+       ORDER BY p.name, s.slot_name, s.subject_name`,
+    )
+    .all(sessionId) as unknown as UnresolvedSlotChild[];
+}
+
+export function withUnresolvedSlotChildren<T extends { key: string; entry: CDFComponentEntry }>(
+  components: readonly T[],
+  unresolved: readonly Pick<UnresolvedSlotChild, 'key' | 'slotName' | 'name'>[],
+): T[] {
+  if (unresolved.length === 0) return [...components];
+  return components.map((component) => {
+    const held = unresolved.filter((child) => child.key === component.key);
+    if (held.length === 0) return component;
+    const $slots = { ...component.entry.$slots };
+    for (const { slotName, name } of held) {
+      const slot = $slots[slotName] ?? {};
+      $slots[slotName] = { ...slot, $allowedComponents: [...(slot.$allowedComponents ?? []), name] };
+    }
+    return { ...component, entry: { ...component.entry, $slots } };
+  });
 }
