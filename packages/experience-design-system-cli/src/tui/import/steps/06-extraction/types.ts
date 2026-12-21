@@ -1,4 +1,7 @@
-import type { FetchAndPersistFailure } from '@contentful/experience-design-system-backend-pipeline';
+import type {
+  AgentReplyStoreLocation,
+  FetchAndPersistFailure,
+} from '@contentful/experience-design-system-backend-pipeline';
 import type { ExtractionHandoff } from '@contentful/experience-design-system-types/handoff';
 import type { ImportBreakdown } from './import-breakdown.js';
 
@@ -17,6 +20,7 @@ export interface ExtractionInput {
   agent: string;
   agentModel?: string;
   promptOverrides: string[];
+  agentReplies?: AgentReplyStoreLocation;
 }
 
 type CompositionPhase = 'resolving' | 'cache-hit' | 'done' | `agent:${string}`;

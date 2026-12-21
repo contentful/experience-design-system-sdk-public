@@ -1,5 +1,6 @@
 import type { GenerationHandoff } from '@contentful/experience-design-system-types/handoff';
 import type { ComponentDiagnostics, GenerateComponentsProgress } from '../run-generate-components-session/types.js';
+import type { AgentReplyStoreLocation } from '../../persistence/src/agent-replies/agent-reply-store.js';
 
 export interface ImportGenerationInput {
   /** The extraction session the scope was decided on. */
@@ -16,6 +17,8 @@ export interface ImportGenerationInput {
   generatePromptPath?: string;
   componentsSkillPath?: string;
   mapTokensSkillPath?: string;
+  agentReplies?: AgentReplyStoreLocation;
+  spaceInventoryRoot?: string;
 }
 
 export type ImportGenerationProgress =

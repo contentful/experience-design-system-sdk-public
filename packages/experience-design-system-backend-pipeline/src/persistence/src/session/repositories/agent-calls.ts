@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS agent_calls (
   duration_ms   INTEGER NOT NULL,
   created_at    TEXT NOT NULL,
   reply_text    TEXT NOT NULL,
+  reused        INTEGER NOT NULL DEFAULT 0 CHECK (reused IN (0, 1)),
   component_id  TEXT GENERATED ALWAYS AS (CASE WHEN agent = 'components' THEN subject_id END) VIRTUAL,
   PRIMARY KEY (session_id, agent, subject_id, attempt),
   FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
@@ -43,8 +44,8 @@ export function agentCallKey(scope: Omit<AgentCallScope, 'sessionId'>, prompt: s
 export function agentCallRecorder(db: DatabaseSync, scope: AgentCallScope): (reply: AgentCallReply) => void {
   const clear = db.prepare('DELETE FROM agent_calls WHERE session_id = ? AND agent = ? AND subject_id = ?');
   const insert = db.prepare(
-    `INSERT INTO agent_calls (session_id, agent, subject_id, attempt, status, cache_key, duration_ms, created_at, reply_text)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO agent_calls (session_id, agent, subject_id, attempt, status, cache_key, duration_ms, created_at, reply_text, reused)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const write = (reply: AgentCallReply) =>
     insert.run(
@@ -57,6 +58,7 @@ export function agentCallRecorder(db: DatabaseSync, scope: AgentCallScope): (rep
       reply.durationMs,
       new Date().toISOString(),
       reply.result.stdout,
+      reply.reused ? 1 : 0,
     );
   return (reply) => {
     if (reply.attempt > 1) return void write(reply);

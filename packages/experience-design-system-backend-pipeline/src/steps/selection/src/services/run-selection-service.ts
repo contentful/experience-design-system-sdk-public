@@ -1,5 +1,6 @@
 import { buildPrompt, createLocalCliAgentInvoker, parseSelectToolCalls } from '../../../../agents/index.js';
 import { acceptReply, runAgentCall } from '../../../../agents/services/run-agent-call.js';
+import { ISOLATED_AGENT_ENV } from '../../../../agents/constants/isolated-agent-env.js';
 import { toPromptComponent } from '../../../../agents/prompts/helpers/to-prompt-component.js';
 import type { RunSelectionServiceOptions, SelectionServiceResult, ComponentSelection } from '../types/contract.js';
 
@@ -26,7 +27,14 @@ export async function runSelectionService(options: RunSelectionServiceOptions): 
     prompt,
     maxAttempts: 1,
     invoke: (attemptPrompt) =>
-      invoker.invoke({ agent, model, prompt: attemptPrompt, timeoutMs: DEFAULT_TIMEOUT_MS, purpose: 'selection' }),
+      invoker.invoke({
+        agent,
+        model,
+        prompt: attemptPrompt,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        env: ISOLATED_AGENT_ENV,
+        purpose: 'selection',
+      }),
     parse: parseSelectToolCalls,
     validate: acceptReply,
   });

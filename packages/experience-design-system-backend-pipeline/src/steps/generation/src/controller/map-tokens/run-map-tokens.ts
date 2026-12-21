@@ -18,7 +18,12 @@ import {
   replaceRawTokenNamePaths,
   updateStep,
 } from '../../../../../persistence/src/session/repositories/db.js';
-import { agentCallRecorder } from '../../../../../persistence/src/session/repositories/agent-calls.js';
+import { ISOLATED_AGENT_ENV } from '../../../../../agents/constants/isolated-agent-env.js';
+import {
+  agentCallRecorder,
+  type AgentCallScope,
+} from '../../../../../persistence/src/session/repositories/agent-calls.js';
+import { openAgentReplyStore } from '../../../../../persistence/src/agent-replies/agent-reply-store.js';
 import { binaryExists } from '../../../../../agents/helpers/resolution/binary-exists.js';
 import { applyMapTokenPropCalls } from './apply-map-token-prop-calls.js';
 import { countMappableProps } from '../../helpers/map-tokens/count-mappable-props.js';
@@ -167,16 +172,26 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     const stepId = createStep(db, sessionId, 'map tokens', { agent, model: request.model ?? '' });
     const prompt = await buildMapPrompt();
     const invoker = createLocalCliAgentInvoker();
+    const scope: AgentCallScope = { sessionId, agent: 'map-tokens', runtime: agent, model: request.model };
+    const replies = request.agentReplies && openAgentReplyStore(request.agentReplies);
     const outcome = await runAgentCall({
       subjectId: 'tokens',
       prompt,
       maxAttempts: 1,
-      record: agentCallRecorder(db, { sessionId, agent: 'map-tokens', runtime: agent, model: request.model }),
+      record: agentCallRecorder(db, scope),
+      reuse: replies?.reuse(scope),
       invoke: (attemptPrompt) =>
-        invoker.invoke({ agent, model: request.model, prompt: attemptPrompt, timeoutMs, purpose: 'map tokens' }),
+        invoker.invoke({
+          agent,
+          model: request.model,
+          prompt: attemptPrompt,
+          timeoutMs,
+          env: ISOLATED_AGENT_ENV,
+          purpose: 'map tokens',
+        }),
       parse: parseMapTokenPropToolCalls,
       validate: acceptReply,
-    });
+    }).finally(() => replies?.close());
 
     if (outcome.status !== 'accepted') {
       const error =

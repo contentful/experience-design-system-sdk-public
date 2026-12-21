@@ -79,6 +79,8 @@ export async function runImportGeneration(
       promptOverrides: appendGeneratePromptOverride(input),
       skillPath: input.componentsSkillPath,
       existingEntitiesPath: input.existingEntitiesPath,
+      ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
+      ...(input.spaceInventoryRoot ? { spaceInventoryRoot: input.spaceInventoryRoot } : {}),
       onProgress: (event) => onProgress({ kind: 'components', event }),
     });
   } catch (error) {
@@ -119,6 +121,7 @@ export async function runImportGeneration(
         agent: input.agent as AgentName,
         ...(input.agentModel ? { model: input.agentModel } : {}),
         skillPathOverride: input.mapTokensSkillPath,
+        ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
         ...mapTokensOptions,
       });
     } catch (error) {

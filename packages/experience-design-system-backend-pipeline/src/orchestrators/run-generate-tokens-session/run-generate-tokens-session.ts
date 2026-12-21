@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { basename, resolve as pathResolve } from 'node:path';
 import { buildPrompt } from '../../agents/prompts/build-prompt.js';
+import { ISOLATED_AGENT_ENV } from '../../agents/constants/isolated-agent-env.js';
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import { invokeAgentWithOutput } from '../../agents/services/invoke-agent-with-output.js';
 import { runAgentCall } from '../../agents/services/run-agent-call.js';
 import { parseTokenToolCalls } from '../../agents/parsers/parse-token-tool-calls.js';
-import { agentCallRecorder } from '../../persistence/src/session/repositories/agent-calls.js';
+import { agentCallRecorder, type AgentCallScope } from '../../persistence/src/session/repositories/agent-calls.js';
+import { openAgentReplyStore, type AgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
 import {
   applyTokenToolCalls,
   getOrCreateSession,
@@ -53,6 +55,7 @@ export async function runGenerateTokensSession(
     promptOverrides,
     skillPath,
     bedrock = false,
+    agentReplies,
     onProgress,
     onSessionCreated,
   } = request;
@@ -66,7 +69,9 @@ export async function runGenerateTokensSession(
   const rawTokensInline = await readFile(pathResolve(rawTokensPath), 'utf8');
 
   const db = openPipelineDb();
+  let replies: AgentReplyStore | undefined;
   try {
+    replies = agentReplies && openAgentReplyStore(agentReplies);
     const { sessionId: tokenSessionId } = getOrCreateSession(db, undefined, undefined, {
       command: 'generate tokens',
       inputPath: pathResolve(rawTokensPath),
@@ -92,17 +97,19 @@ export async function runGenerateTokensSession(
     });
 
     const invoker = createLocalCliAgentInvoker({});
+    const scope: AgentCallScope = {
+      sessionId: tokenSessionId,
+      agent: 'tokens',
+      runtime: agent,
+      model: agentModel,
+      bedrock,
+    };
     const outcome = await runAgentCall({
       subjectId: 'tokens',
       prompt,
       maxAttempts: 1,
-      record: agentCallRecorder(db, {
-        sessionId: tokenSessionId,
-        agent: 'tokens',
-        runtime: agent,
-        model: agentModel,
-        bedrock,
-      }),
+      record: agentCallRecorder(db, scope),
+      reuse: replies?.reuse(scope),
       invoke: async (attemptPrompt) =>
         (
           await invokeAgentWithOutput(
@@ -113,6 +120,7 @@ export async function runGenerateTokensSession(
               prompt: attemptPrompt,
               timeoutMs: TOKENS_TIMEOUT_MS,
               bedrock,
+              env: ISOLATED_AGENT_ENV,
               purpose: 'token definitions',
             },
             false,
@@ -143,6 +151,7 @@ export async function runGenerateTokensSession(
 
     return { tokenSessionId, tokensPath, tokenCount, warnings };
   } finally {
+    replies?.close();
     db.close();
   }
 }
