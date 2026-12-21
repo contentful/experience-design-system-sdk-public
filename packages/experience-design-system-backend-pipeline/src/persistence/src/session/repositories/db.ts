@@ -1177,7 +1177,7 @@ export function storeRawComponents(
   }
 }
 
-export type RawComponentWithId = RawComponentDefinition & {
+export type RawComponentWithId = Omit<RawComponentDefinition, 'sourcePath'> & {
   component_id: string;
 };
 

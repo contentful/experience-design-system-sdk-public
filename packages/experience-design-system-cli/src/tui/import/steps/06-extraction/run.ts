@@ -194,7 +194,7 @@ export async function runExtraction(
     try {
       deps.storeRemoteComponents(extracted.sessionId, remoteComponentIds);
     } catch (error) {
-      return fail('analyze extract', errorMessage(error));
+      return fail('fetch existing entities', errorMessage(error));
     }
   }
 
