@@ -44,6 +44,7 @@ import { SettingsScreen } from './src/tui/settings/PageContainer.js';
 import { ConfigurationScreen } from './src/tui/settings/configuration/ConfigurationScreen.js';
 import { OptInAnalyticsScreen } from './src/tui/settings/opt-in-analytics/screen.js';
 import { DebugModeScreen } from './src/tui/settings/debug-mode/screen.js';
+import { ExperimentalScreen } from './src/tui/settings/experimental/screen.js';
 import {
   readCredentials,
   writeCredentials,
@@ -58,7 +59,8 @@ export type Screen =
   | 'settings'
   | 'settings-configuration'
   | 'settings-opt-in-analytics'
-  | 'settings-debug-mode';
+  | 'settings-debug-mode'
+  | 'settings-experimental';
 
 /** What the import was started with: the paths the screens collected and the flags from the command line. */
 interface ImportLaunch extends Partial<ImportOptions> {
@@ -465,6 +467,8 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
         return <OptInAnalyticsScreen onDone={goToSettings} />;
       case 'settings-debug-mode':
         return <DebugModeScreen onDone={goToSettings} />;
+      case 'settings-experimental':
+        return <ExperimentalScreen onDone={goToSettings} />;
       case 'start':
         return <HomeScreen onNavigate={setScreen} />;
     }
