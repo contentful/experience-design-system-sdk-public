@@ -49,7 +49,7 @@ export async function runImportGeneration(
 ): Promise<ImportGenerationResult> {
   const accepted = input.decisions.accepted;
 
-  const handedOverNames = await input.cachedNames.catch((): string[] => {
+  const cachedIds = await input.cachedIds.catch((): string[] => {
     onProgress({ kind: 'cache-check', state: 'failed' });
     return [];
   });
@@ -78,14 +78,14 @@ export async function runImportGeneration(
   try {
     generated = await deps.runGenerate({
       sessionId: input.sessionId,
-      acceptedNames: accepted,
+      acceptedIds: accepted,
       agent: input.agent,
       ...(input.agentModel ? { agentModel: input.agentModel } : {}),
       promptOverrides: appendGeneratePromptOverride(input),
       skillPath: input.componentsSkillPath,
       noCache: input.noCache,
       existingEntitiesPath: input.existingEntitiesPath,
-      precomputedCachedNames: new Set(handedOverNames),
+      precomputedCachedIds: new Set(cachedIds),
       onProgress: (event) => onProgress({ kind: 'components', event }),
     });
   } catch (error) {

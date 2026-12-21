@@ -397,9 +397,7 @@ export class CapturedSourceWriter {
           .prepare('INSERT INTO session_captured_source_roots(envelope_id,descriptor_json) VALUES(?,?)')
           .run(descriptor.handle.envelopeId, JSON.stringify(descriptor));
       });
-      profileImportSync('extraction.publish.completion-writes', () =>
-        complete(descriptor.handle, { codec: authority.codec, observations: authority.observations }),
-      );
+      profileImportSync('extraction.publish.completion-writes', () => complete(descriptor.handle, authority));
       const row = this.db
         .prepare(
           `SELECT status,CASE WHEN length(CAST(outputs AS BLOB))<=65536 THEN outputs END AS outputs

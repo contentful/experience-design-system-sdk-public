@@ -25,7 +25,7 @@ import { StagedTextDigest } from './staged-text.js';
 import { SOURCE_UNIT_BYTES } from './types.js';
 import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
 
-export const SOURCE_LOOKUP_VERSION = 5;
+export const SOURCE_LOOKUP_VERSION = 6;
 const MIGRATION_LOCK_FILE = '.lookup-migration.sqlite';
 export const lookupKey = (value: string): string => JSON.stringify(value);
 export const lookupString = (value: unknown): string => JSON.parse(String(value)) as string;
@@ -87,6 +87,7 @@ export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts)
     CREATE INDEX owner_files ON owners(owner,file_ordinal);
     CREATE TABLE owner_refs (owner TEXT, file_ordinal INTEGER, ref_ordinal INTEGER, name TEXT);
     CREATE INDEX owner_membership ON owner_refs(owner,file_ordinal);
+    CREATE INDEX file_owners ON owner_refs(file_ordinal,owner);
     CREATE TABLE edges (ordinal INTEGER PRIMARY KEY, from_id TEXT, target_id TEXT, record_id TEXT);
     CREATE INDEX outgoing ON edges(from_id,ordinal);
     CREATE TABLE contexts (ordinal INTEGER PRIMARY KEY, context_id TEXT, record_id TEXT);

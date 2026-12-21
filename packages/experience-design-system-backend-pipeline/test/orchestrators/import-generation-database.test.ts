@@ -12,14 +12,16 @@ import {
 } from '../../src/index.js';
 import { prepareMapTokens } from '../../src/orchestrators/run-import-generation/helpers/prepare-map-tokens.js';
 import { saveDecisions } from '../../src/orchestrators/run-import-generation/helpers/save-decisions.js';
+import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 
-const raw = (name: string) => ({
+const raw = (name: string, source = `src/${name}.tsx`) => ({
   name,
-  source: `src/${name}.tsx`,
+  source,
   framework: 'react' as const,
   props: [],
   slots: [],
 });
+const id = (name: string, source = `src/${name}.tsx`) => deriveComponentId(name, source);
 const rejectReasons = (sessionId: string): Record<string, string | null> => {
   const db = openPipelineDb();
   try {
@@ -55,9 +57,33 @@ describe('the generation stage and the pipeline database', () => {
       storeRawComponents(db, sessionId, [raw('Button'), raw('Card'), raw('Helper')]);
       db.close();
 
-      await saveDecisions({ sessionId, decisions: { accepted: ['Button', 'Card'], rejected: ['Helper'] } });
+      await saveDecisions({ sessionId, decisions: { accepted: [id('Button'), id('Card')], rejected: [id('Helper')] } });
 
       expect(statuses(sessionId)).toEqual({ Button: 'generated', Card: 'generated', Helper: 'rejected' });
+    });
+
+    it('decides two components that share a name independently', async () => {
+      const sessionId = newSession();
+      const db = openPipelineDb();
+      storeRawComponents(db, sessionId, [raw('Button', 'src/Button.tsx'), raw('Button', 'src/legacy/Button.tsx')]);
+      db.close();
+
+      await saveDecisions({
+        sessionId,
+        decisions: { accepted: [id('Button', 'src/legacy/Button.tsx')], rejected: [id('Button', 'src/Button.tsx')] },
+      });
+
+      const check = openPipelineDb();
+      const bySource = Object.fromEntries(
+        (
+          check.prepare('SELECT source, status FROM raw_components WHERE session_id = ?').all(sessionId) as Array<{
+            source: string;
+            status: string;
+          }>
+        ).map((row) => [row.source, row.status]),
+      );
+      check.close();
+      expect(bySource).toEqual({ 'src/Button.tsx': 'rejected', 'src/legacy/Button.tsx': 'generated' });
     });
 
     it('does not reject something that is also accepted', async () => {
@@ -66,7 +92,7 @@ describe('the generation stage and the pipeline database', () => {
       storeRawComponents(db, sessionId, [raw('Button')]);
       db.close();
 
-      await saveDecisions({ sessionId, decisions: { accepted: ['Button'], rejected: ['Button'] } });
+      await saveDecisions({ sessionId, decisions: { accepted: [id('Button')], rejected: [id('Button')] } });
 
       expect(statuses(sessionId)).toEqual({ Button: 'generated' });
     });
@@ -80,7 +106,7 @@ describe('the generation stage and the pipeline database', () => {
       ).run(sessionId);
       db.close();
 
-      await saveDecisions({ sessionId, decisions: { accepted: ['Button'], rejected: ['Helper'] } });
+      await saveDecisions({ sessionId, decisions: { accepted: [id('Button')], rejected: [id('Helper')] } });
 
       expect(rejectReasons(sessionId)).toEqual({ Button: null, Helper: 'structural wrapper' });
     });
@@ -93,7 +119,7 @@ describe('the generation stage and the pipeline database', () => {
       storeRawComponents(db, second, [raw('Button')]);
       db.close();
 
-      await saveDecisions({ sessionId: first, decisions: { accepted: ['Button'], rejected: [] } });
+      await saveDecisions({ sessionId: first, decisions: { accepted: [id('Button')], rejected: [] } });
 
       expect(statuses(second).Button).not.toBe('generated');
     });

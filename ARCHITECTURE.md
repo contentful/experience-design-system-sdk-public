@@ -134,6 +134,7 @@ Main tables in `pipeline.db`:
 - `raw_token_groups`, `raw_tokens`: the session's DTCG input tokens.
 - `raw_prop_token_paths`, `raw_token_name_paths`: token-mapping sidecars. The first holds the ordered paths behind `$token.allowed` (source `agent` or `review`; review wins). The second maps an extracted source reference to a canonical DTCG path.
 - `scanned_files`, `slot_cycles`: files seen by extraction, and detected slot cycles with a suggested break edge.
+- `file_signals`: imports and module lookups extraction couldn't settle, keyed by the file's canonical path. Each row points at its resolution record in the captured source, or at `[fromPath, specifier]` in the extraction diagnostics. Which components a file belongs to stays in the captured source's lookup (`pathOwners`).
 - `select_cache`, `generation_cache`: content-hash caches, also keyed by CLI version and prompt hash. Unchanged inputs skip agent calls; a new CLI version or prompt invalidates them. `extract_cache` and `composition_cache` remain in the schema; extraction and composition are not cached.
 
 ## Data Formats

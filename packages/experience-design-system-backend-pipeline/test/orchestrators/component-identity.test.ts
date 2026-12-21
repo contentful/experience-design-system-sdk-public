@@ -114,10 +114,13 @@ describe('one persisted component ID', () => {
         })),
       );
       const joinIds = loadRawComponents(db, sessionId).map((c) => c.component_id);
+      const acceptedIds = loadRawComponents(db, sessionId)
+        .filter((c) => c.name !== 'Rejected')
+        .map((c) => c.component_id);
       const generate = () =>
         runGenerateComponentsSession({
           sessionId,
-          acceptedNames: ['Card', 'Panel', 'Badge'],
+          acceptedIds,
           agent: 'codex',
           promptOverrides: [],
           noCache: true,

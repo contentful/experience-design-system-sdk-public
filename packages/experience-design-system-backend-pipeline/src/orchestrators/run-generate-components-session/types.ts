@@ -101,7 +101,7 @@ export interface GeneratedComponentResult {
 export interface RunGenerateComponentsSessionRequest {
   sessionId: string;
 
-  acceptedNames: readonly string[];
+  acceptedIds: readonly string[];
 
   agent: string;
 
@@ -121,7 +121,7 @@ export interface RunGenerateComponentsSessionRequest {
 
   existingContentfulEntities?: ExistingContentfulEntities | null;
 
-  precomputedCachedNames?: ReadonlySet<string>;
+  precomputedCachedIds?: ReadonlySet<string>;
 
   onProgress?: (event: GenerateComponentsProgress) => void;
 }

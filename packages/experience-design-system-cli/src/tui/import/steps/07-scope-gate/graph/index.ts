@@ -22,7 +22,6 @@ export interface ScopeGraph {
   nodes: ComponentGraphNode[];
   /** Every slot cycle. A graph that cannot be searched for cycles has none, as in legacy. */
   cycles: SlotCycle[];
-  /** Names in at least one cycle. */
   cycleParticipants: Set<string>;
   /** For each cycle member, the whole set of members that has to be accepted or rejected with it. */
   cycleUnits: Map<string, Set<string>>;
@@ -32,6 +31,7 @@ export interface ScopeGraph {
 
 export interface SidebarItem {
   key: string;
+  label: string;
   entry: CDFComponentEntry;
   status: NodeStatus;
 }
@@ -39,7 +39,8 @@ export interface SidebarItem {
 /** What the sidebar draws a row from: an entry standing in for the component (its slots are what matter), and its status. */
 export function sidebarItems(components: ScopeComponent[]): SidebarItem[] {
   return components.map((c) => ({
-    key: c.name,
+    key: c.componentId,
+    label: c.name,
     entry: toSidebarEntry(c),
     status: isAiFlagged(c) ? 'warning' : 'ok',
   }));
@@ -47,7 +48,7 @@ export function sidebarItems(components: ScopeComponent[]): SidebarItem[] {
 
 function toSidebarEntry(c: ScopeComponent): CDFComponentEntry {
   const $slots: NonNullable<CDFComponentEntry['$slots']> = {};
-  for (const s of c.slots ?? []) $slots[s.name] = { $allowedComponents: s.allowedComponents };
+  for (const s of c.slots ?? []) $slots[s.name] = { $allowedComponents: s.allowedComponentIds };
   const entry: CDFComponentEntry = {
     $type: 'component',
     $properties: { __scopeGate: { $type: 'string', $category: 'content' } },
@@ -75,7 +76,6 @@ export function buildScopeGraph(components: ScopeComponent[]): ScopeGraph {
   };
 }
 
-/** Names that change when `target` is accepted. Pulls in everything it needs, whole cycles together. */
 export function acceptCascade(graph: ScopeGraph, target: string): string[] {
   return [...computeCycleAwareAcceptCascade(target, graph.nodes, graph.cycleUnits)];
 }
