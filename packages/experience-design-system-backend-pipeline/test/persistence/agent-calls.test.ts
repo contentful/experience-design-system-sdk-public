@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_MODELS } from '../../src/agents/constants/models.js';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
 import { agentCallKey, agentCallRecorder } from '../../src/persistence/src/session/repositories/agent-calls.js';
 import { replaceRemoteComponents } from '../../src/persistence/src/session/repositories/components.js';
@@ -43,6 +44,10 @@ const call = (
   });
 
 describe('agent calls', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('writes one row per attempt under its subject, and the final attempt is the highest', async () => {
     const { db, sessionId } = open();
     replaceRemoteComponents(db, sessionId, ['card']);
@@ -120,5 +125,40 @@ describe('agent calls', () => {
     expect(agentCallKey({ ...scope, model: undefined }, 'prompt')).not.toBe(key);
     expect(agentCallKey({ ...scope, runtime: 'codex' }, 'prompt')).not.toBe(key);
     expect(agentCallKey({ ...scope, agent: 'select' }, 'prompt')).not.toBe(key);
+  });
+  it('keeps the earlier rows when the first insert of a rerun fails', async () => {
+    const { db, sessionId } = open();
+    await call(db, sessionId, 'tokens', 'tokens', [reply('first')]);
+    db.exec("CREATE TEMP TRIGGER refuse BEFORE INSERT ON agent_calls BEGIN SELECT RAISE(ABORT, 'refused'); END");
+
+    await expect(call(db, sessionId, 'tokens', 'tokens', [reply('second')])).rejects.toThrow('refused');
+
+    expect(rows(db, sessionId).map(({ attempt, reply_text }) => [attempt, reply_text])).toEqual([[1, 'first']]);
+  });
+
+  it('keys on the model that runs, not the model the caller passed', () => {
+    vi.stubEnv('EDS_BEDROCK', '');
+    vi.stubEnv('EDS_AGENT_MODEL_CODEX', '');
+    vi.stubEnv('EDS_AGENT_MODEL_CLAUDE', '');
+    const scope = { agent: 'components' as const, runtime: 'codex' as const, model: undefined };
+    const key = agentCallKey(scope, 'prompt');
+
+    expect(agentCallKey({ ...scope }, 'prompt')).toBe(key);
+    expect(agentCallKey({ ...scope, runtime: 'claude', model: DEFAULT_MODELS.claude }, 'prompt')).toBe(
+      agentCallKey({ ...scope, runtime: 'claude' }, 'prompt'),
+    );
+    expect(agentCallKey({ ...scope, bedrock: true }, 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, bedrock: false }, 'prompt')).toBe(key);
+
+    vi.stubEnv('EDS_BEDROCK', '1');
+    expect(agentCallKey(scope, 'prompt')).toBe(agentCallKey({ ...scope, bedrock: true }, 'prompt'));
+
+    vi.stubEnv('EDS_BEDROCK', '');
+    vi.stubEnv('EDS_AGENT_MODEL_CODEX', 'override-1');
+    const overridden = agentCallKey(scope, 'prompt');
+    expect(overridden).not.toBe(key);
+    expect(agentCallKey(scope, 'prompt')).toBe(overridden);
+    vi.stubEnv('EDS_AGENT_MODEL_CODEX', 'override-2');
+    expect(agentCallKey(scope, 'prompt')).not.toBe(overridden);
   });
 });

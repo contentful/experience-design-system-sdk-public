@@ -96,7 +96,13 @@ export async function runGenerateTokensSession(
       subjectId: 'tokens',
       prompt,
       maxAttempts: 1,
-      record: agentCallRecorder(db, { sessionId: tokenSessionId, agent: 'tokens', runtime: agent, model: agentModel }),
+      record: agentCallRecorder(db, {
+        sessionId: tokenSessionId,
+        agent: 'tokens',
+        runtime: agent,
+        model: agentModel,
+        bedrock,
+      }),
       invoke: async (attemptPrompt) =>
         (
           await invokeAgentWithOutput(

@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { resolveBedrock } from '../../../../agents/helpers/bedrock/resolve-bedrock.js';
+import { resolveAgentModel } from '../../../../agents/helpers/resolution/resolve-agent-model.js';
 import type { AgentCallReply } from '../../../../agents/services/run-agent-call.js';
 import type { AgentName } from '../../../../agents/types/agent-name.js';
 import type { Skill } from '../../../../agents/types/prompts.js';
+import { withTransaction } from './shared/with-transaction.js';
 
 export const AGENT_CALLS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS agent_calls (
@@ -26,11 +29,14 @@ export interface AgentCallScope {
   agent: Skill;
   runtime: AgentName;
   model: string | undefined;
+  bedrock?: boolean;
 }
 
 export function agentCallKey(scope: Omit<AgentCallScope, 'sessionId'>, prompt: string): string {
+  const bedrock = resolveBedrock(scope.bedrock);
+  const model = resolveAgentModel(scope.runtime, scope.model, bedrock) ?? null;
   return createHash('sha256')
-    .update(JSON.stringify([scope.agent, scope.runtime, scope.model ?? null, prompt]))
+    .update(JSON.stringify([scope.agent, scope.runtime, model, bedrock, prompt]))
     .digest('hex');
 }
 
@@ -40,8 +46,7 @@ export function agentCallRecorder(db: DatabaseSync, scope: AgentCallScope): (rep
     `INSERT INTO agent_calls (session_id, agent, subject_id, attempt, status, cache_key, duration_ms, created_at, reply_text)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  return (reply) => {
-    if (reply.attempt === 1) clear.run(scope.sessionId, scope.agent, reply.subjectId);
+  const write = (reply: AgentCallReply) =>
     insert.run(
       scope.sessionId,
       scope.agent,
@@ -53,5 +58,11 @@ export function agentCallRecorder(db: DatabaseSync, scope: AgentCallScope): (rep
       new Date().toISOString(),
       reply.result.stdout,
     );
+  return (reply) => {
+    if (reply.attempt > 1) return void write(reply);
+    withTransaction(db, () => {
+      clear.run(scope.sessionId, scope.agent, reply.subjectId);
+      write(reply);
+    });
   };
 }
