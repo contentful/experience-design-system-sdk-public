@@ -2,14 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import { buildCDF, validateCDF } from '@contentful/experience-design-system-types';
 import {
-  copyComponentFromCache,
   getOrCreateSession,
   loadCDFComponents,
   loadRawComponents,
   openPipelineDb,
   storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
-import { storeGenerationReviewDraft } from '../../src/persistence/src/session/repositories/generation-review-drafts.js';
 import { runOneGenerateComponent } from '../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js';
 import { CONTINUE_PROMPT } from '../../src/orchestrators/run-generate-components-session/helpers/probe-agent-context.js';
 import type { AgentInvoker } from '../../src/agents/types/invoker.js';
@@ -72,13 +70,10 @@ function setup(
         tokensInline: undefined,
         tokenMapInline: undefined,
         verbose: false,
-        noCache: false,
         skillPathOverride: undefined,
         skillContentOverride: undefined,
-        promptHash: 'example-prompt',
         existingContentfulEntities: undefined,
         spaceInventory: undefined,
-        precomputedCachedIds: new Set(),
         allowedComponentNames: new Set(['Card']),
         onProgress: (event) => events.push(event),
       },
@@ -134,28 +129,6 @@ describe('generation agent preflight', () => {
     expect(loadCDFComponents(db, sessionId)[0]!.entry.$properties.label).toEqual({
       $type: 'boolean',
       $category: 'state',
-    });
-  });
-
-  it('replaces a retained invalid proposal when restoring a valid cached component', async () => {
-    const { db, sessionId, run } = setup([output(propCall())]);
-    await run();
-    const raw = loadRawComponents(db, sessionId);
-    const target = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
-    storeRawComponents(db, target, raw);
-    storeGenerationReviewDraft(db, target, raw[0]!.component_id, {
-      entry: { $type: 'component', $properties: {}, $slots: { invented: {} } },
-      error: 'Invalid slot',
-      agentOutput: '',
-    });
-    copyComponentFromCache(db, sessionId, target, raw[0]!.component_id);
-    expect(loadCDFComponents(db, target)[0]!.entry.$properties.label).toEqual({
-      $type: 'string',
-      $category: 'content',
-    });
-    expect(loadCDFComponents(db, target)[0]!.entry.$slots?.invented).toBeUndefined();
-    expect(db.prepare('SELECT cdf_schema FROM raw_components WHERE session_id = ?').get(target)).toEqual({
-      cdf_schema: null,
     });
   });
 
@@ -267,7 +240,6 @@ describe('generation agent preflight', () => {
       $category: 'content',
       '$token.kind': '',
     });
-    expect(db.prepare('SELECT * FROM generation_cache').all()).toEqual([]);
     expect(db.prepare('SELECT cdf_type FROM raw_props').get()).toEqual({ cdf_type: null });
     expect(events.some((event) => event.kind === 'component:completed')).toBe(false);
   });
@@ -289,7 +261,6 @@ describe('generation agent preflight', () => {
     const entry = loadCDFComponents(db, sessionId)[0]!.entry;
     expect(entry.$properties.label.$description).toBe('Last attempt');
     expect(entry.$slots?.invented?.$description).toBe('Last slot');
-    expect(db.prepare('SELECT * FROM generation_cache').all()).toEqual([]);
     expect(events.at(-1)?.kind).toBe('component:review-required');
   });
 
@@ -327,7 +298,6 @@ describe('generation agent preflight', () => {
     expect((await run()).failed).toBe(false);
     expect(loadCDFComponents(db, sessionId)[0]?.entry.$properties.label.$values).toEqual(['primary', 'secondary']);
     expect(db.prepare('SELECT cdf_schema FROM raw_components').get()).toEqual({ cdf_schema: null });
-    expect(db.prepare('SELECT * FROM generation_cache').all()).toHaveLength(1);
   });
 
   it('regenerates when a classification leaves the representation unresolved', async () => {

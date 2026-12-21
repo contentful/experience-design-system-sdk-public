@@ -14,10 +14,6 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
-vi.mock('../../src/persistence/src/session/helpers/cache-keys.js', async (original) => ({
-  ...(await original<object>()),
-  hashPromptForSkill: async () => 'example-prompt',
-}));
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js', () => ({
   runOneGenerateComponent: async (_context: unknown, component: { name: string; source: string }) => ({
     componentName: `${component.name}:${component.source}`,
@@ -53,7 +49,7 @@ describe('which components generation runs for', () => {
   });
 
   const generate = (acceptedIds: string[]) =>
-    runGenerateComponentsSession({ sessionId, acceptedIds, agent: 'codex', promptOverrides: [], noCache: true });
+    runGenerateComponentsSession({ sessionId, acceptedIds, agent: 'codex', promptOverrides: [] });
   const idOf = (source: string): string =>
     loadRawComponents(db, sessionId).find((component) => component.source === source)!.component_id;
 

@@ -16,8 +16,6 @@ export interface RunCdfGenerationServiceOptions {
   skillPathOverride?: string;
   skillContentOverride?: string;
   onProgress?: (componentName: string, index: number, total: number) => void;
-  onCacheLookup?: (inputHash: string, promptHash: string) => CDFComponentEntry | null;
-  onCacheStore?: (inputHash: string, promptHash: string, entry: CDFComponentEntry) => void;
   onWarning?: (message: string) => void;
 }
 

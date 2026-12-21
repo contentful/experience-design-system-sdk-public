@@ -7,21 +7,16 @@ import { resolveSkillPath } from '../../../../../agents/prompts/resolve-skill-pa
 import { parseMapTokenPropToolCalls } from '../../../../../agents/parsers/parse-map-token-prop-tool-calls.js';
 import type { AgentName } from '../../../../../agents/types/agent-name.js';
 import {
-  computeMapTokensInputHash,
-  copyMapTokensFromCache,
   createStep,
   findLatestSessionForCommand,
   loadCDFComponents,
   loadComponentSourceRefs,
   loadDTCGTokens,
   loadRawTokenNamePathRows,
-  lookupCache,
   openPipelineDb,
   replaceRawTokenNamePaths,
-  storeCache,
   updateStep,
 } from '../../../../../persistence/src/session/repositories/db.js';
-import { hashContent, hashPromptForSkill } from '../../../../../persistence/src/session/helpers/cache-keys.js';
 import { binaryExists } from '../../../../../agents/helpers/resolution/binary-exists.js';
 import { applyMapTokenPropCalls } from './apply-map-token-prop-calls.js';
 import { countMappableProps } from '../../helpers/map-tokens/count-mappable-props.js';
@@ -157,27 +152,6 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     }
 
     const agent = request.agent as AgentName;
-    const noCache = request.cache === false || process.env['EDS_NO_CACHE'] === '1';
-    const promptHash = await hashPromptForSkill(
-      'map-tokens',
-      agent,
-      request.model,
-      request.skillPathOverride,
-      request.existingEntitiesInline ? [hashContent(request.existingEntitiesInline)] : [],
-      request.skillContentOverride,
-    );
-    const inputHash = computeMapTokensInputHash(db, sessionId, componentSourceRefs);
-
-    if (!noCache) {
-      const cached = lookupCache(db, inputHash, 'token_mapping', '__map_tokens__', promptHash);
-      if (cached) {
-        const applied = copyMapTokensFromCache(db, cached.sourceSessionId, sessionId);
-        const stepId = createStep(db, sessionId, 'map tokens', { agent, model: request.model ?? '' });
-        updateStep(db, stepId, 'complete', { cached: 'true', applied: String(applied) });
-        return { type: 'cached', sessionId, applied, stepId };
-      }
-    }
-
     const binary = resolveBinary(agent);
     if (!(await binaryExists(binary))) {
       throw new MapTokensRunFailure({
@@ -202,9 +176,6 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     const { calls, warnings: parseWarnings } = parseMapTokenPropToolCalls(result.stdout);
     const { applied, warnings } = applyMapTokenPropCalls(db, sessionId, calls, parseWarnings);
 
-    if (!noCache) {
-      storeCache(db, inputHash, 'token_mapping', '__map_tokens__', sessionId, false, promptHash);
-    }
     updateStep(db, stepId, 'complete', { applied: String(applied), warnings: String(warnings.length) });
 
     return { type: 'applied', sessionId, applied, warnings, stepId };

@@ -92,7 +92,6 @@ export function generationLog({
     accepted: input.decisions.accepted.length,
     left_out: input.decisions.rejected.length,
     has_tokens: input.hasTokens,
-    cache: !input.noCache,
     prompt_overrides: input.promptOverrides.length,
     custom_generate_prompt: Boolean(input.generatePromptPath),
   };
@@ -100,7 +99,6 @@ export function generationLog({
     `Agent: ${AGENT_LABELS[input.agent as AgentName] ?? input.agent} (${agentModelLabel(input.agent, input.agentModel)})`,
     `To generate: ${settings.accepted} accepted, ${settings.left_out} left out`,
     `Design tokens: ${settings.has_tokens ? 'used' : 'none'}`,
-    `Cache: ${settings.cache ? 'on' : 'off'}`,
     `Prompt overrides: ${settings.prompt_overrides}`,
     `Custom generate prompt: ${settings.custom_generate_prompt ? 'yes' : 'no'}`,
   ];

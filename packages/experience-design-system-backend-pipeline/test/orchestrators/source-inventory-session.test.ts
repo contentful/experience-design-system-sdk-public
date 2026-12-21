@@ -67,7 +67,6 @@ it('completes and reopens a session with mixed frameworks and admitted non-compo
     evidenceFilePaths: [],
     agent: 'codex',
     promptOverrides: [],
-    noCache: true,
   });
   expect(result.components.map((component) => component.name).sort()).toEqual(['Panel', 'Surface']);
   expect(result.scannedFileCount).toBe(filePaths.length);
@@ -103,7 +102,6 @@ it('saves session components without their facts or candidates while returning t
     evidenceFilePaths: [],
     agent: 'codex',
     promptOverrides: [],
-    noCache: true,
   });
   expect(result.components[0]?.componentFacts).toBeDefined();
   const db = openPipelineDb();

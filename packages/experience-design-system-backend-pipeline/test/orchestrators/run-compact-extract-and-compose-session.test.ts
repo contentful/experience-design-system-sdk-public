@@ -61,7 +61,6 @@ const request = (): RunExtractAndComposeSessionRequest => ({
   outDir: join(root, 'output'),
   filePaths: [join(project, 'Card.tsx')],
   promptOverrides: [],
-  noCache: true,
 });
 async function discover() {
   const result = await discoverImportSource({ projectRoot: project });

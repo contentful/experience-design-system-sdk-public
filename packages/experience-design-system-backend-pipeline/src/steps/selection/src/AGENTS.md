@@ -20,7 +20,6 @@ Empty input short-circuits with no agent call. A timeout or a non-zero exit thro
 | `agent`                               | `AgentName?`                     | Defaults to `claude`                                    |
 | `model`                               | `string?`                        | Per-agent model override                                |
 | `promptText` / `promptPath`           | `string?`                        | Override the built-in `select` skill prompt             |
-| `onCacheLookup` / `onCacheStore`      | callbacks                        | See **Cache** below                                     |
 | `onWarning`                           | callback                         | Human-readable warnings                                 |
 
 ## Output
@@ -29,13 +28,7 @@ Empty input short-circuits with no agent call. A timeout or a non-zero exit thro
 
 ## Cache
 
-The service accepts `onCacheLookup` and `onCacheStore` but never calls them. The import does not use `selectComponents`: it runs its own selection in `packages/experience-design-system-cli/src/tui/import/steps/06-extraction/selection.ts`, which does the caching described here.
-
-- **Key:** `(componentHash, promptHash, cliVersion)`: the component hash, a hash of the prompt text plus agent and model, and the CLI version
-- **Value:** `{ decision, reason }`, one row per component in `selection_cache`
-- **Lookup:** per component, before agent invocation; `noCache` asks again for everything
-- **Store:** new decisions, in one transaction with the accept and reject writes to `raw_components`
-
+None. Every run calls the agent.
 
 ## External calls
 

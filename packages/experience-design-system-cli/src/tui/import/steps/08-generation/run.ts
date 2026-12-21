@@ -22,11 +22,6 @@ export async function runGeneration(
       mapTokensSkillPath: MAP_TOKENS_SKILL_PATH,
     },
     (event) => {
-      if (event.kind === 'cache-check') {
-        progress = { ...progress, cacheRestoreFailed: true };
-        onProgress(progress);
-        return;
-      }
       progress =
         event.kind === 'components'
           ? {
@@ -72,7 +67,7 @@ function applyProgressEvent(
   if (event.kind === 'component:started') {
     return { ...previous, done: previous?.done ?? 0, total: event.total || total, current: event.name, failed };
   }
-  if (event.kind === 'component:completed' || event.kind === 'component:failed' || event.kind === 'component:cached') {
+  if (event.kind === 'component:completed' || event.kind === 'component:failed') {
     return {
       ...previous,
       done: (previous?.done ?? 0) + 1,

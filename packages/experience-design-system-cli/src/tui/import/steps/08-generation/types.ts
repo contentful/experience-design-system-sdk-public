@@ -3,15 +3,10 @@ import type {
   ImportGenerationResult,
 } from '@contentful/experience-design-system-backend-pipeline';
 
-// The generation stage runs after the user confirms the scope. It saves the decisions, generates the accepted components
-// (or takes them from the cache), and maps tokens onto them. What it leaves behind is the generated session the review
-// screen opens, which is what `GenerationHandoff` carries to the wizard.
-
 export type GenerationInput = ImportGenerationInput & { hasTokens: boolean };
 
 /** One line per thing the screen shows, in the order it shows them. */
 export interface GenerationProgress {
-  cacheRestoreFailed?: boolean;
   /**
    * Components finished, out of the total, and the one being worked on. `failed` counts the finished ones that failed: the
    * run carries on through the rest. Null until the first progress line.

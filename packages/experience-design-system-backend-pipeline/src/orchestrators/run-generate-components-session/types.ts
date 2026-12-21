@@ -21,13 +21,6 @@ export type GenerateComponentsProgress =
       maxAttempts: number;
     }
   | {
-      kind: 'component:cached';
-      index: number;
-      total: number;
-      name: string;
-      pinned: boolean;
-    }
-  | {
       kind: 'component:completed';
       index: number;
       total: number;
@@ -92,9 +85,7 @@ export interface GeneratedComponentResult {
   failureKind?: 'preflight';
   reviewRequired?: boolean;
   error?: string;
-  cached: boolean;
   renamedSlotsCount: number;
-  /** Set when the agent was started for this component, so a result that came from the cache has none. */
   diagnostics?: ComponentDiagnostics;
 }
 
@@ -113,15 +104,12 @@ export interface RunGenerateComponentsSessionRequest {
 
   tokenMapInline?: string;
 
-  noCache: boolean;
   verbose?: boolean;
   skillPath?: string;
 
   existingEntitiesPath?: string | null;
 
   existingContentfulEntities?: ExistingContentfulEntities | null;
-
-  precomputedCachedIds?: ReadonlySet<string>;
 
   onProgress?: (event: GenerateComponentsProgress) => void;
 }

@@ -33,7 +33,7 @@ async function discovery(): Promise<ImportDiscoveryHandle> {
   if (!result.ok) throw new Error('Fixture discovery failed.');
   return (handle = result.discoveryHandle);
 }
-const request = () => ({ projectPath: root, outDir: join(root, 'output'), promptOverrides: [], noCache: true });
+const request = () => ({ projectPath: root, outDir: join(root, 'output'), promptOverrides: [] });
 
 it('redeems compact discovery only in the backend and preserves exact evidence path coverage', async () => {
   await expect(runExtractAndComposeSession({ ...request(), discoveryHandle: await discovery() })).rejects.toThrow(

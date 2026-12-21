@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { getPipelineDbPath, openPipelineDb } from '../src/session/repositories/db.js';
 import { configRoot } from '../src/session/helpers/config-root.js';
 
@@ -45,10 +46,26 @@ describe('openPipelineDb + schema', () => {
       expect(names).toContain('raw_components');
       expect(names).toContain('raw_props');
       expect(names).toContain('raw_slots');
-      expect(names).toContain('generation_cache');
-      expect(names).toContain('composition_cache');
-      expect(names).toContain('select_cache');
-      expect(names).toContain('extract_cache');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('drops the session cache tables an older version created', () => {
+    const path = join(dbDir, 'pipeline.db');
+    const retired = ['composition_cache', 'extract_cache', 'generation_cache', 'select_cache', 'selection_cache'];
+    const old = new DatabaseSync(path);
+    for (const name of retired) old.exec(`CREATE TABLE ${name} (input_hash TEXT PRIMARY KEY)`);
+    old.exec('CREATE INDEX idx_generation_cache_entity ON generation_cache(input_hash)');
+    old.close();
+
+    const db = openPipelineDb(path);
+    try {
+      const names = (
+        db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')").all() as Array<{ name: string }>
+      ).map((row) => row.name);
+      expect(names).toContain('sessions');
+      expect(names.filter((name) => name.includes('cache'))).toEqual([]);
     } finally {
       db.close();
     }

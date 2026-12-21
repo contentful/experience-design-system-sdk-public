@@ -14,7 +14,6 @@ const input = (overrides: Partial<ExtractionInput> = {}): ExtractionInput => ({
   credentials: { spaceId: 's', environmentId: 'e', cmaToken: 't', host: 'api.contentful.com' },
   agent: 'claude',
   promptOverrides: [],
-  noCache: false,
   ...overrides,
 });
 
@@ -151,13 +150,12 @@ describe('runExtraction — ordering', () => {
     expect(log.indexOf('selection')).toBeGreaterThan(log.indexOf('extract:exit'));
   });
 
-  it('passes the cache setting to extraction and selection', async () => {
+  it('passes the prompt overrides to extraction', async () => {
     const deps = makeDeps();
-    await runExtraction(input({ noCache: true, promptOverrides: ['x=y'] }), () => {}, deps);
+    await runExtraction(input({ promptOverrides: ['x=y'] }), () => {}, deps);
     expect(deps.runExtractAndComposeSession).toHaveBeenCalledWith(
-      expect.objectContaining({ noCache: true, promptOverrides: ['x=y'] }),
+      expect.objectContaining({ promptOverrides: ['x=y'] }),
     );
-    expect(deps.runSelection).toHaveBeenCalledWith(expect.objectContaining({ noCache: true }));
   });
 });
 

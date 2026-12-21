@@ -1,6 +1,5 @@
 export type CompositionCliOptions = {
   compositionRefresh?: boolean;
-  noCache?: boolean;
 };
 
 export type ResolvedCompositionSources = {
