@@ -105,6 +105,11 @@ export {
 } from './session/repositories/db.js';
 export type { RawComponentWithId } from './session/repositories/db.js';
 export { replaceRemoteComponents } from './session/repositories/components.js';
+export {
+  loadUnresolvedSlotChildren,
+  withUnresolvedSlotChildren,
+  type UnresolvedSlotChild,
+} from './session/repositories/component-signals.js';
 
 // --- CDF component storage ---
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './session/repositories/db.js';

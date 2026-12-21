@@ -26,9 +26,14 @@ export function deleteComponents(db: DatabaseSync, sessionId: string, origin: 'l
 }
 
 export function replaceRemoteComponents(db: DatabaseSync, sessionId: string, sysIds: Iterable<string>): void {
+  const ids = JSON.stringify([...new Set(sysIds)].map(remoteComponentId));
   withTransaction(db, () => {
-    deleteComponents(db, sessionId, 'remote');
-    const insert = prepareComponentInsert(db);
-    for (const sysId of new Set(sysIds)) insert(sessionId, remoteComponentId(sysId));
+    db.prepare(
+      "DELETE FROM components WHERE session_id = ? AND origin = 'remote' AND component_id NOT IN (SELECT value FROM json_each(?))",
+    ).run(sessionId, ids);
+    db.prepare('INSERT OR IGNORE INTO components (session_id, component_id) SELECT ?, value FROM json_each(?)').run(
+      sessionId,
+      ids,
+    );
   });
 }

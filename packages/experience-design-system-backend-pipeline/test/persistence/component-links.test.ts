@@ -16,6 +16,10 @@ import {
 } from '../../src/persistence/src/session/repositories/db.js';
 import { componentReferences } from '../../src/persistence/src/session/repositories/component-links.js';
 import { replaceRemoteComponents } from '../../src/persistence/src/session/repositories/components.js';
+import {
+  loadUnresolvedSlotChildren,
+  replaceComponentSignals,
+} from '../../src/persistence/src/session/repositories/component-signals.js';
 import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 import { detectSlotCycles } from '../../src/steps/apply/src/helpers/detect-slot-cycles.js';
 
@@ -40,7 +44,7 @@ describe('component links', () => {
   const references = () =>
     db
       .prepare(
-        "SELECT component_id, subject_name, pointer FROM component_signals WHERE session_id = ? AND category = 'reference' ORDER BY subject_name",
+        "SELECT component_id, subject_name, slot_name, pointer FROM component_signals WHERE session_id = ? AND category = 'reference' ORDER BY subject_name",
       )
       .all(sessionId);
   const cdfSlot = (name: string) =>
@@ -67,7 +71,9 @@ describe('component links', () => {
         decided_by: 'host',
       })),
     );
-    expect(references()).toEqual([{ component_id: id('Card'), subject_name: 'Missing', pointer: 'children' }]);
+    expect(references()).toEqual([
+      { component_id: id('Card'), subject_name: 'Missing', slot_name: 'children', pointer: null },
+    ]);
     expect(loadRawComponents(db, sessionId).find((c) => c.name === 'Card')!.slots[0]!.allowedComponents).toEqual([
       'Button',
     ]);
@@ -124,7 +130,9 @@ describe('component links', () => {
       { parent_id: id('Card'), kind: 'slot', slot_name: 'children', child_id: id('Badge'), decided_by: 'user' },
       { parent_id: id('Card'), kind: 'slot', slot_name: 'children', child_id: 'remote:hero-id', decided_by: 'user' },
     ]);
-    expect(references()).toEqual([{ component_id: id('Card'), subject_name: 'Typo', pointer: 'children' }]);
+    expect(references()).toEqual([
+      { component_id: id('Card'), subject_name: 'Typo', slot_name: 'children', pointer: null },
+    ]);
     expect(cdfSlot('Card')).toEqual(['Badge', 'Button', 'hero-id']);
   });
 
@@ -143,6 +151,60 @@ describe('component links', () => {
       { parent_id: id('Card'), kind: 'slot', slot_name: 'children', child_id: 'remote:hero-id', decided_by: 'host' },
     ]);
     expect(references()).toEqual([]);
+  });
+
+  it('holds a typed unknown review child for the push gate until a save resolves it', () => {
+    storeRawComponents(db, sessionId, [component('Card', ['Button']), component('Button')]);
+    const save = (allowed: string[]) =>
+      storeCDFComponents(db, sessionId, [
+        {
+          componentId: id('Card'),
+          key: 'Card',
+          entry: { $type: 'component', $properties: {}, $slots: { children: { $allowedComponents: allowed } } },
+        },
+      ]);
+    save(['Buton']);
+    expect(loadUnresolvedSlotChildren(db, sessionId)).toEqual([
+      { componentId: id('Card'), key: 'Card', slotName: 'children', name: 'Buton' },
+    ]);
+    save(['Button']);
+    expect(loadUnresolvedSlotChildren(db, sessionId)).toEqual([]);
+  });
+
+  it('keeps reference signals when the captured signals are replaced', () => {
+    storeRawComponents(db, sessionId, [component('Card', ['Missing'])]);
+    replaceComponentSignals(db, sessionId, []);
+    expect(references()).toEqual([
+      { component_id: id('Card'), subject_name: 'Missing', slot_name: 'children', pointer: null },
+    ]);
+  });
+
+  it('keeps links to space components that a later fetch still returns', () => {
+    storeRawComponents(db, sessionId, [component('Card', [])]);
+    replaceRemoteComponents(db, sessionId, ['hero-id', 'old-id']);
+    applyToolCalls(
+      db,
+      sessionId,
+      id('Card'),
+      'Card',
+      [{ tool: 'classify_slot', slot: 'children', allowed_components: ['hero-id', 'old-id'] }],
+      [],
+    );
+    replaceRemoteComponents(db, sessionId, ['hero-id', 'new-id']);
+    expect(links()).toEqual([
+      {
+        parent_id: id('Card'),
+        kind: 'slot',
+        slot_name: 'children',
+        child_id: 'remote:hero-id',
+        decided_by: 'generate',
+      },
+    ]);
+    expect(
+      db
+        .prepare("SELECT component_id FROM components WHERE session_id = ? AND origin = 'remote' ORDER BY 1")
+        .all(sessionId),
+    ).toEqual([{ component_id: 'remote:hero-id' }, { component_id: 'remote:new-id' }]);
   });
 
   it('finds the same cycle from link rows as from the extracted names', () => {
@@ -196,6 +258,46 @@ describe('component links migration', () => {
       ).toEqual([
         { child_id: id('Button'), decided_by: 'host' },
         { child_id: 'remote:hero-id', decided_by: 'host' },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('rebuilds a signals table whose pointer is required, moving a reference slot out of the pointer', () => {
+    dir = mkdtempSync(join(tmpdir(), 'component-signals-'));
+    const path = join(dir, 'pipeline.db');
+    let db = openPipelineDb(path);
+    const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    storeRawComponents(db, sessionId, [component('Card', [])]);
+    db.exec(`
+      DROP TABLE component_signals;
+      CREATE TABLE component_signals (
+        session_id TEXT NOT NULL, component_id TEXT NOT NULL, signal_id TEXT NOT NULL, category TEXT NOT NULL,
+        reason TEXT NOT NULL, certainty TEXT NOT NULL, subject_id TEXT, subject_name TEXT, pointer TEXT NOT NULL,
+        resolved_by TEXT, PRIMARY KEY (session_id, component_id, signal_id)) WITHOUT ROWID;
+    `);
+    const insert = db.prepare('INSERT INTO component_signals VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL)');
+    insert.run(sessionId, id('Card'), 'a', 'rejected-call', 'unknown-component', 'unknown', 'Tag', 'record-1');
+    insert.run(sessionId, id('Card'), 'b', 'reference', 'unknown-slot-child', 'unknown', 'Typo', 'children');
+    insert.run(sessionId, 'gone', 'c', 'caller-unknown', 'r', 'unknown', null, 'record-2');
+    db.close();
+    db = openPipelineDb(path);
+    try {
+      expect(
+        db.prepare('SELECT signal_id, slot_name, pointer FROM component_signals ORDER BY signal_id').all(),
+      ).toEqual([
+        { signal_id: 'a', slot_name: null, pointer: 'record-1' },
+        { signal_id: 'b', slot_name: 'children', pointer: null },
+      ]);
+      expect(
+        db
+          .prepare('PRAGMA foreign_key_list(component_signals)')
+          .all()
+          .map((row) => [row.table, row.from]),
+      ).toEqual([
+        ['components', 'session_id'],
+        ['components', 'component_id'],
       ]);
     } finally {
       db.close();

@@ -48,6 +48,7 @@ import { getRawTokenNamePaths } from './tokens/read.js';
 import { initializeCapturedSourceStore } from './source-evidence-store/schema.js';
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import {
+  componentSignalsTableSql,
   deleteReferenceSignals,
   prepareReferenceSignalWrite,
   replaceComponentSignals,
@@ -158,21 +159,7 @@ CREATE TABLE IF NOT EXISTS steps (
 
 ${COMPONENTS_TABLE_SQL}
 ${rawComponentsTableSql('raw_components')}
-CREATE TABLE IF NOT EXISTS component_signals (
-  session_id    TEXT NOT NULL,
-  component_id  TEXT NOT NULL,
-  signal_id     TEXT NOT NULL,
-  category      TEXT NOT NULL,
-  reason        TEXT NOT NULL,
-  certainty     TEXT NOT NULL,
-  subject_id    TEXT,
-  subject_name  TEXT,
-  pointer       TEXT NOT NULL,
-  resolved_by   TEXT,
-  PRIMARY KEY (session_id, component_id, signal_id),
-  FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
-) WITHOUT ROWID;
-
+${componentSignalsTableSql('component_signals')}
 CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
   session_id          TEXT NOT NULL,
   component_id        TEXT NOT NULL,
@@ -491,6 +478,32 @@ function applyDbMigrations(db: DatabaseSync): void {
   const rawSlotColsForRationale = db.prepare('PRAGMA table_info(raw_slots)').all() as Array<{ name: string }>;
   if (!rawSlotColsForRationale.some((c) => c.name === 'rationale')) {
     db.exec('ALTER TABLE raw_slots ADD COLUMN rationale TEXT');
+  }
+
+  const signalsDdl = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'component_signals'`)
+    .get() as { sql: string };
+  if (!signalsDdl.sql.includes('slot_name')) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      withTransaction(db, () =>
+        db.exec(`
+          ${componentSignalsTableSql('component_signals__new')}
+          INSERT INTO component_signals__new
+            (session_id, component_id, signal_id, category, reason, certainty, subject_id, subject_name, pointer, resolved_by,
+             slot_name)
+            SELECT s.session_id, s.component_id, s.signal_id, s.category, s.reason, s.certainty, s.subject_id,
+                   s.subject_name, CASE WHEN s.category = 'reference' THEN NULL ELSE s.pointer END, s.resolved_by,
+                   CASE WHEN s.category = 'reference' THEN s.pointer END
+            FROM component_signals s
+            WHERE EXISTS (SELECT 1 FROM components c WHERE c.session_id = s.session_id AND c.component_id = s.component_id);
+          DROP TABLE component_signals;
+          ALTER TABLE component_signals__new RENAME TO component_signals;
+        `),
+      );
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
   }
 
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_slot_allowed_components'").get()) {
@@ -2954,11 +2967,11 @@ export function filterUnknownSlotAllowedComponents(
   ).filter((link) => !allowed.has(link.child_id));
   const signals = db
     .prepare(
-      `SELECT s.component_id, p.name AS component_name, s.pointer AS slot_name, s.subject_name AS child_name
+      `SELECT s.component_id, p.name AS component_name, s.slot_name, s.subject_name AS child_name
        FROM component_signals s
        JOIN raw_components p ON p.session_id = s.session_id AND p.component_id = s.component_id
        WHERE s.session_id = ? AND s.category = 'reference'
-       ORDER BY s.component_id, s.pointer, s.subject_name`,
+       ORDER BY s.component_id, s.slot_name, s.subject_name`,
     )
     .all(sessionId) as Array<{ component_id: string; component_name: string; slot_name: string; child_name: string }>;
   if (links.length === 0 && signals.length === 0) return [];

@@ -294,6 +294,11 @@ export {
 export type { RawComponentWithId } from './persistence/src/index.js';
 export { replaceRemoteComponents } from './persistence/src/index.js';
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './persistence/src/index.js';
+export {
+  loadUnresolvedSlotChildren,
+  withUnresolvedSlotChildren,
+  type UnresolvedSlotChild,
+} from './persistence/src/index.js';
 export type { ScopeComponentRow } from './persistence/src/index.js';
 export {
   loadComponentReviewMetadata,
