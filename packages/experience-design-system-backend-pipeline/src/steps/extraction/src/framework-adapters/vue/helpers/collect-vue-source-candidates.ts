@@ -26,8 +26,8 @@ import {
   type VueReaderContext,
 } from './read-vue-runtime.js';
 import { readVueSlots } from './read-vue-slots.js';
+import { VIRTUAL_SUFFIX, virtualScriptPath } from './virtual-script-path.js';
 
-const VIRTUAL_SUFFIX = '.source-evidence.ts';
 const MAX_IMPORTED_VUE_DEPTH = 64;
 const MAX_IMPORTED_VUE_FILES = 256;
 const MAX_IMPORTED_VUE_FILE_BYTES = 256 * 1024;
@@ -42,10 +42,6 @@ export interface VueSfcCompilerInput {
 export interface VueSfcCompilerContexts {
   projectBySfcPath: ReadonlyMap<string, Project>;
   diagnostics: ExtractionDiagnostics;
-}
-
-export function virtualScriptPath(filePath: string): string {
-  return `${canonicalSourceFactPath(filePath)}${VIRTUAL_SUFFIX}`;
 }
 
 function vueScriptSource(source: string): string {
