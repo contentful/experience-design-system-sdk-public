@@ -130,6 +130,35 @@ describe('componentSignalRows', () => {
     ).toEqual([]);
   });
 
+  it('files a rejected call only under the same-name component whose file made the call', () => {
+    const rows = componentSignalRows(
+      [
+        {
+          category: 'rejected-call',
+          pointer: pointer('located-call'),
+          owner: { name: 'Button', sourcePath: '/src/a/Button.tsx' },
+          subject: 'Tag',
+          reason: 'unknown-component',
+          certainty: 'unknown',
+        },
+      ],
+      components,
+    );
+    expect(rows.map((row) => row.componentId)).toEqual(['id-button-a']);
+  });
+
+  it('keeps one row when byte-identical bodies share a pointer', () => {
+    const body: ComponentSignalBody = {
+      category: 'rejected-call',
+      pointer: pointer('same-body'),
+      owner: { name: 'Card', sourcePath: '/src/Card.tsx' },
+      subject: 'Tag',
+      reason: 'external-module',
+      certainty: 'unknown',
+    };
+    expect(componentSignalRows([body, structuredClone(body)], components)).toHaveLength(1);
+  });
+
   it('derives the same signal ids from the same bodies', () => {
     const bodies: ComponentSignalBody[] = [
       {
@@ -183,8 +212,17 @@ describe('replaceComponentSignals', () => {
         resolved_by: null,
       },
     ]);
+    db.prepare(
+      `INSERT INTO component_signals (session_id, component_id, signal_id, category, reason, certainty, pointer)
+       VALUES (?, 'id-card', 'other-writer', 'review', 'held', 'unknown', ?)`,
+    ).run(sessionId, pointer('review'));
     replaceComponentSignals(db, sessionId, []);
-    expect(db.prepare('SELECT count(*) AS n FROM component_signals').get()!.n).toBe(0);
+    expect(
+      db
+        .prepare('SELECT category FROM component_signals')
+        .all()
+        .map((row) => row.category),
+    ).toEqual(['review']);
     db.close();
   });
 });

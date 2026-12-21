@@ -1,0 +1,142 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { captureComposeAndPublishExtractionSource } from '../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
+import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
+import * as session from '../../src/persistence/src/session/repositories/db.js';
+import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
+import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
+
+let root: string;
+const card = (root: string) => join(root, 'Card.tsx');
+const otherCard = (root: string) => join(root, 'other', 'Card.tsx');
+const item = (root: string) => join(root, 'Item.tsx');
+
+beforeAll(() => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'component-signals-')));
+  mkdirSync(join(root, 'other'));
+  writeFileSync(
+    item(root),
+    'export interface ItemProps { label: string }\nexport function Item(props: ItemProps) { return <span>{props.label}</span>; }',
+  );
+  writeFileSync(
+    card(root),
+    [
+      "import { Children, isValidElement, type ReactElement } from 'react';",
+      "import { Tag } from 'external-lib';",
+      "import { Item, type ItemProps } from './Item';",
+      'export interface CardProps { a: boolean; children: ReactElement<ItemProps> | ReactElement<ItemProps>[]; actions?: ReactElement<ItemProps> | ReactElement<ItemProps>[] }',
+      'export function Card({ a, children, actions }: CardProps) {',
+      '  const items = Children.toArray(children).filter((child) => isValidElement(child) && child.type === Item);',
+      '  const extra = Children.toArray(actions).filter((child) => isValidElement(child) && child.type === Item);',
+      '  return <div>{a ? <Tag /> : <Tag />}<nav>{items}</nav><div>{extra}</div></div>;',
+      '}',
+    ].join('\n'),
+  );
+  writeFileSync(otherCard(root), 'export function Card(props: { title: string }) { return <p>{props.title}</p>; }');
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { jsx: 'preserve' } }));
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+async function publish() {
+  const filePaths = [card(root), item(root), otherCard(root)];
+  const extraction = await extractReactComponents(filePaths, undefined, { projectRoot: root, evidenceFilePaths: [] });
+  const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'component-signals-session-')));
+  const db = session.openPipelineDb(join(directory, 'pipeline.sqlite'));
+  const { sessionId } = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+  const stepId = session.createStep(db, sessionId, 'analyze extract', {});
+  const { components } = extraction;
+  session.storeRawComponents(db, sessionId, components, { extractionDiagnostics: extraction.extractionDiagnostics });
+  const options = { storageDirectory: join(directory, 'artifacts') };
+  const result = await captureComposeAndPublishExtractionSource(
+    db,
+    {
+      sessionId,
+      stepId,
+      components,
+      captureRequest: {
+        projectRoot: root,
+        filePaths,
+        evidenceFilePaths: [],
+        inventory: extraction.sourceInventory,
+        compilerSources: extraction.compilerSources,
+        components: components.map((component) => ({
+          componentId: deriveComponentId(component.name, component.source),
+          name: component.name,
+          sourcePath: component.sourcePath,
+        })),
+      },
+      scannedFiles: filePaths.map((path) => relative(root, path)),
+      extractionDiagnostics: extraction.extractionDiagnostics,
+    },
+    options,
+  );
+  const rows = db
+    .prepare('SELECT * FROM component_signals WHERE session_id=? ORDER BY category, component_id, signal_id')
+    .all(sessionId)
+    .map((row) => ({ ...row }) as Record<string, string | null>);
+  const opened = openCapturedSource(db, sessionId, result.sourceEvidenceHandle, options);
+  if (opened.readiness !== 'ready') throw new Error(opened.reason);
+  const bodies = new Map(
+    rows.map((row) => [
+      row.pointer!,
+      opened.authority.readBoundedRecord({ ref: row.pointer! }) as Record<string, unknown>,
+    ]),
+  );
+  opened.authority.close();
+  db.close();
+  rmSync(directory, { recursive: true, force: true });
+  return { rows, bodies };
+}
+
+describe('component signals from a published capture', () => {
+  let published: Awaited<ReturnType<typeof publish>>;
+  const cardId = () => deriveComponentId('Card', card(root));
+  const itemId = () => deriveComponentId('Item', item(root));
+  beforeAll(async () => {
+    published = await publish();
+  });
+
+  it('writes every family', () => {
+    expect(new Set(published.rows.map((row) => row.category))).toEqual(
+      new Set(['rejected-call', 'caller-unknown', 'composition-conflict']),
+    );
+  });
+
+  it('keeps one rejected-call row for two identical call sites, under the calling file only', () => {
+    const rows = published.rows.filter((row) => row.category === 'rejected-call');
+    expect(rows).toEqual([expect.objectContaining({ component_id: cardId(), subject_id: null, subject_name: 'Tag' })]);
+    expect(published.bodies.get(rows[0]!.pointer!)).toMatchObject({
+      parent: 'Card',
+      candidate: 'Tag',
+      sourcePath: card(root),
+    });
+  });
+
+  it('indexes a composition conflict by parent and child ids', () => {
+    const rows = published.rows.filter((row) => row.category === 'composition-conflict');
+    expect(rows).toEqual([
+      expect.objectContaining({ component_id: cardId(), subject_id: itemId(), subject_name: null }),
+    ]);
+    expect(published.bodies.get(rows[0]!.pointer!)).toMatchObject({ parent: 'Card', child: 'Item' });
+  });
+
+  it('indexes unknown caller coverage under the component it describes', () => {
+    const rows = published.rows.filter((row) => row.category === 'caller-unknown');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      const body = published.bodies.get(row.pointer!)!;
+      expect(body.outcome).toBe('unknown');
+      expect(row.component_id).toBe(deriveComponentId(String(body.name), String(body.sourcePath)));
+      expect([row.subject_id, row.subject_name]).toEqual([null, null]);
+    }
+  });
+
+  it('reproduces the same signal ids and pointers on re-extraction', async () => {
+    const again = await publish();
+    const keys = (rows: typeof published.rows) =>
+      rows.map(({ component_id, signal_id, pointer }) => ({ component_id, signal_id, pointer }));
+    expect(keys(again.rows)).toEqual(keys(published.rows));
+  });
+});

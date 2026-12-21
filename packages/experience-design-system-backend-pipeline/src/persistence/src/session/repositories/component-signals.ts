@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { EvidenceValue } from '../../../../source-evidence/indexed-evidence/types.js';
-import type { CapturedSourceReader } from './source-evidence-store/reader.js';
+import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
 import { requiredField } from './source-evidence-store/source-lookup.js';
 
@@ -47,7 +47,7 @@ export function componentSignalRows(
 ): ComponentSignalRow[] {
   const byName = new Map<string, SignalComponent[]>();
   for (const component of components) byName.set(component.name, [...(byName.get(component.name) ?? []), component]);
-  const rows: ComponentSignalRow[] = [];
+  const rows = new Map<string, ComponentSignalRow>();
   for (const body of bodies) {
     const named = byName.get(body.owner.name) ?? [];
     const located = named.filter((component) => component.sourcePath === body.owner.sourcePath);
@@ -59,10 +59,11 @@ export function componentSignalRows(
             { id: null, name: body.subject },
           ]);
     for (const owner of owners)
-      for (const subject of subjects)
-        rows.push({
+      for (const subject of subjects) {
+        const id = signalId(body.category, subject.id ?? subject.name, body.pointer);
+        rows.set(JSON.stringify([owner.componentId, id]), {
           componentId: owner.componentId,
-          signalId: signalId(body.category, subject.id ?? subject.name, body.pointer),
+          signalId: id,
           category: body.category,
           reason: body.reason,
           certainty: body.certainty,
@@ -70,11 +71,12 @@ export function componentSignalRows(
           subjectName: subject.name,
           pointer: body.pointer,
         });
+      }
   }
-  return rows;
+  return [...rows.values()];
 }
 
-export function* capturedComponentSignalBodies(reader: CapturedSourceReader): Generator<ComponentSignalBody> {
+export function* capturedComponentSignalBodies(reader: SealedCapturedSource): Generator<ComponentSignalBody> {
   const { codec } = reader;
   const text = (value: EvidenceValue, key: string): string | undefined => {
     const field = codec.field(value, key);
@@ -86,7 +88,7 @@ export function* capturedComponentSignalBodies(reader: CapturedSourceReader): Ge
     yield {
       category: 'rejected-call',
       pointer: recordId(value),
-      owner: { name: text(value, 'parent')! },
+      owner: { name: text(value, 'parent')!, sourcePath: text(value, 'sourcePath')! },
       subject: text(value, 'candidate')!,
       reason,
       certainty: reason === 'ambiguous-component' ? 'ambiguous' : 'unknown',
@@ -106,15 +108,18 @@ export function* capturedComponentSignalBodies(reader: CapturedSourceReader): Ge
     }
   const composition = codec.field(reader.observations, 'composition');
   if (composition !== undefined)
-    for (const { value } of codec.entries(requiredField(codec, composition, 'conflicts')))
+    for (const { value } of codec.entries(requiredField(codec, composition, 'conflicts'))) {
+      const [claim] = codec.entries(requiredField(codec, value, 'claims'));
+      const source = claim ? codec.field(claim.value, 'source') : undefined;
       yield {
         category: 'composition-conflict',
         pointer: recordId(value),
-        owner: { name: text(value, 'parent')! },
+        owner: { name: text(value, 'parent')!, sourcePath: source ? text(source, 'path') : undefined },
         subject: text(value, 'child')!,
         reason: 'multiple-slot-claims',
         certainty: 'ambiguous',
       };
+    }
 }
 
 export function replaceComponentSignals(
@@ -122,7 +127,9 @@ export function replaceComponentSignals(
   sessionId: string,
   rows: readonly ComponentSignalRow[],
 ): void {
-  db.prepare('DELETE FROM component_signals WHERE session_id=?').run(sessionId);
+  db.prepare(
+    `DELETE FROM component_signals WHERE session_id=? AND category IN (${COMPONENT_SIGNAL_CATEGORIES.map(() => '?').join(',')})`,
+  ).run(sessionId, ...COMPONENT_SIGNAL_CATEGORIES);
   const insert = db.prepare(
     `INSERT INTO component_signals
        (session_id, component_id, signal_id, category, reason, certainty, subject_id, subject_name, pointer)
@@ -142,7 +149,7 @@ export function replaceComponentSignals(
     );
 }
 
-export function storeCapturedComponentSignals(db: DatabaseSync, sessionId: string, reader: CapturedSourceReader): void {
+export function storeCapturedComponentSignals(db: DatabaseSync, sessionId: string, reader: SealedCapturedSource): void {
   const components = db
     .prepare(
       'SELECT component_id AS componentId, name, coalesce(source_path, source) AS sourcePath FROM raw_components WHERE session_id=?',
