@@ -1964,6 +1964,8 @@ function parseReviewReasons(raw: string | null | undefined): string[] {
   }
 }
 
+export type SavedCDFComponent = { componentId: string; key: string; entry: CDFComponentEntry };
+
 export function storeCDFComponents(
   db: DatabaseSync,
   sessionId: string,
@@ -2153,13 +2155,16 @@ function isEmptySourceDefault(value: string): boolean {
 export function loadCDFComponents(
   db: DatabaseSync,
   sessionId: string,
-): Array<{ key: string; entry: CDFComponentEntry }> {
+  componentIds?: readonly string[],
+): Array<SavedCDFComponent> {
+  const only = componentIds ? `AND component_id IN (${componentIds.map(() => '?').join(',')})` : '';
+  const ids = componentIds ?? [];
   const components = db
     .prepare(
       `SELECT component_id, name, description, cdf_schema FROM raw_components
-       WHERE session_id = ? AND status = 'generated' ORDER BY rowid`,
+       WHERE session_id = ? AND status = 'generated' ${only} ORDER BY rowid`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     name: string;
     description: string | null;
@@ -2173,10 +2178,10 @@ export function loadCDFComponents(
       `SELECT component_id, name, required, default_value, description,
               cdf_type, cdf_category, cdf_token_kind, cdf_structure, position
        FROM raw_props
-       WHERE session_id = ? AND cdf_type IS NOT NULL
+       WHERE session_id = ? AND cdf_type IS NOT NULL ${only}
        ORDER BY component_id, position`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     name: string;
     required: number;
@@ -2192,9 +2197,9 @@ export function loadCDFComponents(
   const allowedValues = db
     .prepare(
       `SELECT component_id, prop_name, value, position
-       FROM raw_prop_allowed_values WHERE session_id = ? ORDER BY component_id, prop_name, position`,
+       FROM raw_prop_allowed_values WHERE session_id = ? ${only} ORDER BY component_id, prop_name, position`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     prop_name: string;
     value: string;
@@ -2203,9 +2208,9 @@ export function loadCDFComponents(
 
   const slots = db
     .prepare(
-      `SELECT component_id, name, description, required FROM raw_slots WHERE session_id = ? ORDER BY component_id, position`,
+      `SELECT component_id, name, description, required FROM raw_slots WHERE session_id = ? ${only} ORDER BY component_id, position`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     name: string;
     description: string | null;
@@ -2215,9 +2220,9 @@ export function loadCDFComponents(
   const allowedComponents = db
     .prepare(
       `SELECT component_id, slot_name, allowed_component
-       FROM raw_slot_allowed_components WHERE session_id = ? ORDER BY component_id, slot_name, position`,
+       FROM raw_slot_allowed_components WHERE session_id = ? ${only} ORDER BY component_id, slot_name, position`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     slot_name: string;
     allowed_component: string;
@@ -2226,9 +2231,9 @@ export function loadCDFComponents(
   const tokenPaths = db
     .prepare(
       `SELECT component_id, prop_name, position, path
-       FROM raw_prop_token_paths WHERE session_id = ? ORDER BY component_id, prop_name, position`,
+       FROM raw_prop_token_paths WHERE session_id = ? ${only} ORDER BY component_id, prop_name, position`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     prop_name: string;
     position: number;
@@ -2258,7 +2263,7 @@ export function loadCDFComponents(
 
   return components.map(({ component_id, name, description, cdf_schema }) => {
     const draft = readGenerationReviewDraft(cdf_schema);
-    if (draft) return { key: name, entry: draft.entry };
+    if (draft) return { componentId: component_id, key: name, entry: draft.entry };
     const compProps = propsByComponent.get(component_id) ?? [];
 
     const $properties: CDFComponentEntry['$properties'] = {};
@@ -2315,7 +2320,7 @@ export function loadCDFComponents(
     const entry: CDFComponentEntry = { $type: 'component', $properties };
     if (description !== null) entry.$description = description;
     if (Object.keys($slots).length > 0) entry.$slots = $slots;
-    return { key: name, entry };
+    return { componentId: component_id, key: name, entry };
   });
 }
 
