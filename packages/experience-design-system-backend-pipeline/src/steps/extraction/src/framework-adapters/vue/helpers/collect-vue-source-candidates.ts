@@ -13,7 +13,7 @@ import {
   type CompilerContextResult,
   type CompilerProjectContext,
 } from '../../../compiler/context.js';
-import { canonicalSourceFactPath } from '../../../candidates/bind-source-candidates.js';
+import { canonicalSourceFactPath, virtualScriptPath, vueFilePath } from '../../../candidates/bind-source-candidates.js';
 import { parseVueObjectProps } from './extract-vue-object-props.js';
 import {
   isVueMacroCall,
@@ -26,7 +26,6 @@ import {
   type VueReaderContext,
 } from './read-vue-runtime.js';
 import { readVueSlots } from './read-vue-slots.js';
-import { VIRTUAL_SUFFIX, virtualScriptPath } from './virtual-script-path.js';
 
 const MAX_IMPORTED_VUE_DEPTH = 64;
 const MAX_IMPORTED_VUE_FILES = 256;
@@ -181,7 +180,7 @@ function collectImportedOptionsProps(
   diagnostics.used.vueImportedFiles ??= 0;
   diagnostics.used.vueImportedBytes ??= 0;
 
-  const currentPath = sourceFile.getFilePath().replace(VIRTUAL_SUFFIX, '');
+  const currentPath = vueFilePath(sourceFile.getFilePath());
   const imports = new Map<string, string>();
   for (const importDeclaration of sourceFile.getImportDeclarations()) {
     const defaultImport = importDeclaration.getDefaultImport();

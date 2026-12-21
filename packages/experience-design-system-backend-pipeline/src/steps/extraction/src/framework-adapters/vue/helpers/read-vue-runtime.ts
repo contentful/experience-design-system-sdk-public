@@ -16,7 +16,7 @@ import {
   observeRawProps,
 } from '../../../candidates/source-candidates.js';
 import { getValueTargetDeclarations } from '../../shared/helpers/tsx-shared.js';
-import { vueFilePath } from './virtual-script-path.js';
+import { vueFilePath } from '../../../candidates/bind-source-candidates.js';
 
 export interface VueReaderContext {
   sourcePath: string;

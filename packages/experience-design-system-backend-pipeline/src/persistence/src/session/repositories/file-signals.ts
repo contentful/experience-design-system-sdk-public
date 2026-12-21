@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
 import type { SourceResolutionOutcome } from '../../../../steps/extraction/source-evidence/types.js';
-import { canonicalSourceFactPath } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
-import { vueFilePath } from '../../../../steps/extraction/src/framework-adapters/vue/helpers/virtual-script-path.js';
+import {
+  canonicalSourceFactPath,
+  vueFilePath,
+} from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import type { CapturedSourceReader } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
 import { requiredField } from './source-evidence-store/source-lookup.js';
@@ -87,11 +89,14 @@ export function capturedImportOutcomes(reader: CapturedSourceReader): ImportOutc
   if (unsettled.size === 0) return [];
   const outcomes: ImportOutcome[] = [];
   for (const entry of codec.entries(requiredField(codec, capture, 'files'))) {
-    const edges = unsettled.get(text(entry.value, 'fileId'));
+    const fileId = text(entry.value, 'fileId');
+    const edges = unsettled.get(fileId);
     if (!edges) continue;
+    unsettled.delete(fileId);
     const path = text(entry.value, 'canonicalPath');
     for (const edge of edges) outcomes.push({ path, ...edge });
   }
+  if (unsettled.size > 0) throw new Error('Captured resolution names a file outside the capture');
   return outcomes;
 }
 

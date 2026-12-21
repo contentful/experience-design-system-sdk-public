@@ -7,7 +7,7 @@ import { createSortedExtractionResult } from '../shared/helpers/file-processing/
 import { parse as parseSFC } from '@vue/compiler-sfc';
 import { resolveVueComponentName } from './helpers/resolve-vue-component-name.js';
 import { collectVueSourceCandidates, forEachVueSfcCompilerContext } from './helpers/collect-vue-source-candidates.js';
-import { virtualScriptPath } from './helpers/virtual-script-path.js';
+import { virtualScriptPath } from '../../candidates/bind-source-candidates.js';
 import { vueDiagnostic, type VueReaderContext } from './helpers/read-vue-runtime.js';
 import type { ExtractorOptions } from '../../types/options.js';
 

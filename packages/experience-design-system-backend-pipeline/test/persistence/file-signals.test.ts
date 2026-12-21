@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
 import { fileSignalRows } from '../../src/persistence/src/session/repositories/file-signals.js';
 import { captureSourceEvidence } from '../../src/steps/extraction/source-evidence/capture.js';
+import { hashCaptureJson } from '../../src/steps/extraction/source-evidence/json-fragments.js';
+import type { SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import { encodeCapturedSource } from '../../src/steps/extraction/source-evidence/captured-source-producer/index.js';
 import { beginCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/index.js';
 import type { ExtractionDiagnostics } from '../../src/steps/extraction/src/candidates/types.js';
@@ -62,6 +64,7 @@ async function extract(
     withSource?: boolean;
     resume?: { db: DatabaseSync; sessionId: string };
     files?: ReturnType<typeof project>;
+    resolution?: SourceCapture['resolution'];
   } = {},
 ) {
   const files = options.files ?? project();
@@ -78,11 +81,14 @@ async function extract(
     props: [],
     slots: [],
   };
-  const capture = await captureSourceEvidence({
+  const captured = await captureSourceEvidence({
     projectRoot: files.directory,
     filePaths: [files.surface],
     components: [{ componentId: 'surface-id', name: 'Surface', sourcePath: files.surface }],
   });
+  const { digest: _digest, ...unsealed } = captured;
+  const original = { ...unsealed, resolution: [...unsealed.resolution, ...(options.resolution ?? [])] };
+  const capture = options.resolution ? { ...original, digest: hashCaptureJson(original) } : captured;
   const writer = beginCapturedSource(db, { sessionId, extractionStepId: stepId, storageDirectory: files.directory });
   const descriptor = encodeCapturedSource(writer, { capture, observations: { accepted: [], rejected: [] } });
   writer.publish(descriptor, (handle, capturedSource) =>
@@ -188,6 +194,12 @@ describe('file signals at extraction completion', () => {
     const ids = (run: typeof first) => loadFileSignals(run.db, run.sessionId).map((row) => row.signalId);
     expect(ids(first)).toHaveLength(1);
     expect(ids(second)).toEqual(ids(first));
+  });
+
+  it('fails the completion when an unsettled import names a file outside the capture', async () => {
+    await expect(
+      extract([], { resolution: [{ fromFileId: 'outside-capture', specifier: './gone', outcome: 'unresolved' }] }),
+    ).rejects.toThrow('Captured resolution names a file outside the capture');
   });
 
   it('replaces earlier rows and writes none without a captured source', async () => {
