@@ -264,8 +264,7 @@ export type {
   MapTokensRunResult,
   MapTokensRunError,
 } from './steps/generation/src/types/map-tokens-run.js';
-export { collectFiles, openSession, generateSessionId } from './persistence/src/index.js';
-export type { OpenSessionOptions, SelectionDecision, SessionHandle } from './persistence/src/index.js';
+export { collectFiles, generateSessionId } from './persistence/src/index.js';
 export {
   openPipelineDb,
   getPipelineDbPath,

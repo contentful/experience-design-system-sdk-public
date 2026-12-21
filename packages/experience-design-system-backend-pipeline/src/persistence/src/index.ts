@@ -63,9 +63,7 @@ export type {
   ReviewSessionPaths,
 } from './review-session/index.js';
 
-// --- Session (SessionHandle + openSession for cache callbacks) ---
-export { generateSessionId, openSession } from './session/index.js';
-export type { OpenSessionOptions, SelectionDecision, SessionHandle } from './types/contract.js';
+export { generateSessionId } from './session/index.js';
 
 // --- DB infra + schema + migrations ---
 export { openPipelineDb, getPipelineDbPath } from './session/repositories/db.js';
