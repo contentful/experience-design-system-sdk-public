@@ -55,6 +55,10 @@ export type SourceCallSiteRejection = {
 };
 
 export type SourceCallerCoverage = Omit<SharedSourceCallerCoverage, 'components'> & {
+  coverage: 'partial';
+  files: Array<{ path: string; status: 'analyzed' | 'unsupported' | 'parse-error' }>;
+  unresolvedReferences: number;
+  unownedReferences: number;
   components: Array<
     SharedSourceCallerCoverage['components'][number] & {
       outcome: 'observed' | 'not-observed' | 'unknown';
@@ -98,7 +102,7 @@ export function collectStandaloneSourceCallSiteEvidence(
       allowJs: true,
     },
   });
-  const fileCoverage: SharedSourceCallerCoverage['files'] = [];
+  const fileCoverage: SourceCallerCoverage['files'] = [];
   for (const file of files) {
     if (!/\.[cm]?[jt]sx?$/i.test(file.path)) {
       fileCoverage.push({ path: file.path, status: 'unsupported' });

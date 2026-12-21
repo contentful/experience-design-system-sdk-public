@@ -303,11 +303,15 @@ describe('splitCapturedObservationStatus', () => {
         components: [coverage('observed', 'A'), coverage('not-observed', 'B'), coverage('unknown', 'C')],
       },
     });
-    expect(result.callerCoverage!.components).toEqual([
-      { name: 'A', sourcePath: '/src/A.tsx', referenceCount: 1 },
-      { name: 'B', sourcePath: '/src/B.tsx', referenceCount: 0 },
-      { name: 'C', sourcePath: '/src/C.tsx', referenceCount: 0 },
-    ]);
+    expect(result.callerCoverage).toEqual({
+      scope: 'admitted-source',
+      analysis: 'configured-lexical-references',
+      components: [
+        { name: 'A', sourcePath: '/src/A.tsx', referenceCount: 1 },
+        { name: 'B', sourcePath: '/src/B.tsx', referenceCount: 0 },
+        { name: 'C', sourcePath: '/src/C.tsx', referenceCount: 0 },
+      ],
+    });
     expect(result.statuses).toEqual([
       {
         category: 'caller-unknown',
@@ -329,12 +333,41 @@ describe('splitCapturedObservationStatus', () => {
     expect(JSON.stringify(result.referenceIndexes)).not.toContain('reasons');
     expect(result.statuses).toEqual([
       {
+        category: 'omission',
+        path: ['referenceIndexes', 0],
+        owner: { name: 'Card', sourcePaths: ['/src/Card.tsx'] },
+        reason: 'coverage-partial',
+        certainty: 'unknown',
+      },
+      {
         category: 'observation',
         path: ['referenceIndexes', 0, 'references', 0],
         owner: { name: 'Card', sourcePaths: ['/src/Card.tsx'] },
         reason: 'target-unresolved',
         certainty: 'unknown',
       },
+    ]);
+  });
+
+  it('files reference index coverage and omissions as omission statuses on the stored index', () => {
+    const known = {
+      ...referenceIndex('/src/Card.tsx', []),
+      coverage: 'complete-within-declared-bound',
+      omissions: [
+        { reason: 'max-reference-nodes', location: null, count: 2 },
+        { reason: 'mutation-scan-budget', location: location('/src/Card.tsx', 3), count: 1 },
+        { reason: 'max-reference-nodes', location: location('/src/Card.tsx', 4), count: 1 },
+      ],
+    } as SourceReferenceIndex;
+    const result = split({
+      referenceIndexes: [known],
+      owners: new Map([[known.componentDeclarationId, { name: 'Card', source: '/src/Card.tsx' }]]),
+    });
+    expect(result.referenceIndexes[0]).not.toHaveProperty('coverage');
+    expect(result.referenceIndexes[0]).not.toHaveProperty('omissions');
+    expect(result.statuses.map(({ category, path, reason }) => [category, path, reason])).toEqual([
+      ['omission', ['referenceIndexes', 0], 'max-reference-nodes'],
+      ['omission', ['referenceIndexes', 0], 'mutation-scan-budget'],
     ]);
   });
 

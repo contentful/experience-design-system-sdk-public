@@ -5,7 +5,7 @@ import type { StoredSourceReferenceIndex } from '../../../../../steps/extraction
 
 export const SOURCE_UNIT_BYTES = 8 * 1024 * 1024;
 export const SOURCE_PAGE_BYTES = 64 * 1024;
-export const CAPTURED_SOURCE_REVISION = 'source-evidence-v2';
+export const CAPTURED_SOURCE_REVISION = 'source-evidence-v3';
 export interface CapturedSourceHandle extends SourceEvidenceHandle {
   storageVersion: 1;
   sessionId: string;
