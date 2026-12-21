@@ -13,6 +13,7 @@ function entry(allowed: string[]): CDFComponentEntry {
 function rowsFor(edges: Record<string, string[]>, cycleParticipants = new Set<string>()) {
   const items = Object.entries(edges).map(([key, allowed]) => ({
     key,
+    label: key,
     entry: entry(allowed),
     status: 'ok' as const,
   }));
@@ -30,5 +31,31 @@ describe('buildVisibleRows nesting', () => {
     const rows = rowsFor({ A: ['B'], B: ['A', 'C'], C: [] }, new Set(['A', 'B']));
     const cycleChildren = rows.filter((r) => r.key.startsWith('cycle-child:A:'));
     expect(cycleChildren.map((r) => r.key)).toEqual(['cycle-child:A:B']);
+  });
+});
+
+describe('buildVisibleRows labels', () => {
+  it('shows each component by its label and orders the rows by label, not by key', () => {
+    const items = [
+      { key: 'id-2', label: 'Badge', entry: entry([]), status: 'ok' as const },
+      { key: 'id-1', label: 'Card', entry: entry(['id-2']), status: 'ok' as const },
+      { key: 'id-3', label: 'Avatar', entry: entry([]), status: 'ok' as const },
+    ];
+    const rows = buildVisibleRows({
+      items,
+      cycleParticipants: new Set(),
+      expandedGroups: new Set(),
+      alwaysExpanded: true,
+      graph: buildComponentGraph(items),
+    });
+    expect(rows.map((r) => r.label)).toEqual(['▾ Card (1 dep)', '└─ Badge', 'Avatar']);
+    const flat = buildVisibleRows({
+      items,
+      cycleParticipants: new Set(),
+      expandedGroups: new Set(),
+      viewMode: 'flat',
+      graph: buildComponentGraph(items),
+    });
+    expect(flat.map((r) => r.label)).toEqual(['Avatar', 'Badge', 'Card (1 dep)']);
   });
 });
