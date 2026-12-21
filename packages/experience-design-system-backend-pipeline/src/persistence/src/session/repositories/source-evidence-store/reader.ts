@@ -506,6 +506,24 @@ export class CapturedSourceReader {
       (row) => ({ componentId: lookupString(row.owner), role: lookupString(row.role), file: this.lookup.file(row) }),
     );
   }
+  pathOwners(path: string, { role, offset = 0, limit = 20 }: { role?: string; offset?: number; limit?: number } = {}) {
+    const refRoles = 'o.owner=r.owner AND o.file_ordinal=r.file_ordinal AND o.ref_ordinal=r.ref_ordinal';
+    return this.pageRows(
+      `FROM (SELECT r.owner, r.name, r.ref_ordinal AS ordinal,
+          (SELECT json_group_array(json(o.role)) FROM owners o WHERE ${refRoles}) AS roles
+        FROM owner_refs r JOIN files f ON f.ordinal=r.file_ordinal
+        WHERE f.canonical_path=?${role === undefined ? '' : ` AND EXISTS(SELECT 1 FROM owners o WHERE ${refRoles} AND o.role=?)`})`,
+      [lookupKey(canonicalSourceFactPath(path)), ...(role === undefined ? [] : [lookupKey(role)])],
+      'owner,name,roles',
+      offset,
+      limit,
+      (row) => ({
+        componentId: lookupString(row.owner),
+        name: lookupString(row.name),
+        roles: (JSON.parse(String(row.roles)) as string[]).sort(),
+      }),
+    );
+  }
   section(value: EvidenceValue, offset = 0, limit = 20) {
     this.assertCurrent();
     limits(offset, limit);

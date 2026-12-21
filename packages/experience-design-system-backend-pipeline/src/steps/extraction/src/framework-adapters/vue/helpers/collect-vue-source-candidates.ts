@@ -13,7 +13,7 @@ import {
   type CompilerContextResult,
   type CompilerProjectContext,
 } from '../../../compiler/context.js';
-import { canonicalSourceFactPath } from '../../../candidates/bind-source-candidates.js';
+import { canonicalSourceFactPath, virtualScriptPath, vueFilePath } from '../../../candidates/bind-source-candidates.js';
 import { parseVueObjectProps } from './extract-vue-object-props.js';
 import {
   isVueMacroCall,
@@ -27,7 +27,6 @@ import {
 } from './read-vue-runtime.js';
 import { readVueSlots } from './read-vue-slots.js';
 
-const VIRTUAL_SUFFIX = '.source-evidence.ts';
 const MAX_IMPORTED_VUE_DEPTH = 64;
 const MAX_IMPORTED_VUE_FILES = 256;
 const MAX_IMPORTED_VUE_FILE_BYTES = 256 * 1024;
@@ -42,10 +41,6 @@ export interface VueSfcCompilerInput {
 export interface VueSfcCompilerContexts {
   projectBySfcPath: ReadonlyMap<string, Project>;
   diagnostics: ExtractionDiagnostics;
-}
-
-export function virtualScriptPath(filePath: string): string {
-  return `${canonicalSourceFactPath(filePath)}${VIRTUAL_SUFFIX}`;
 }
 
 function vueScriptSource(source: string): string {
@@ -185,7 +180,7 @@ function collectImportedOptionsProps(
   diagnostics.used.vueImportedFiles ??= 0;
   diagnostics.used.vueImportedBytes ??= 0;
 
-  const currentPath = sourceFile.getFilePath().replace(VIRTUAL_SUFFIX, '');
+  const currentPath = vueFilePath(sourceFile.getFilePath());
   const imports = new Map<string, string>();
   for (const importDeclaration of sourceFile.getImportDeclarations()) {
     const defaultImport = importDeclaration.getDefaultImport();

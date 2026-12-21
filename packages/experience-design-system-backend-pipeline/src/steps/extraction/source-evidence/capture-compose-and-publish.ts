@@ -110,7 +110,7 @@ export async function captureComposeAndPublishExtractionSource(
       retryDatabaseWrite(
         () => {
           try {
-            const handle = writer.publish(descriptor, (handle) =>
+            const handle = writer.publish(descriptor, (handle, capturedSource) =>
               writePreparedExtractionCompletion(db, {
                 sessionId: input.sessionId,
                 stepId: input.stepId,
@@ -118,6 +118,7 @@ export async function captureComposeAndPublishExtractionSource(
                 cycles,
                 scannedFiles: input.scannedFiles,
                 extractionDiagnostics,
+                capturedSource,
                 outputs: {
                   sessionId: input.sessionId,
                   sourceEnvelopeId: handle.envelopeId,
