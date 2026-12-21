@@ -857,40 +857,72 @@ describe('captured source record authority', () => {
       fixture.authority.close();
     }
   });
-  it('lists every component in one file through the path index, including roleless owners', () => {
-    const shared = file('shared');
-    shared.componentRefs = [
-      { componentId: 'owner-b', name: 'Beta', roles: ['binding', 'reference'] },
-      { componentId: 'owner-a', name: 'Alpha', roles: [] },
+  it('lists the components in one file with their roles, filtered by role, through indexes only', () => {
+    const defining = file('defining');
+    defining.componentRefs = [{ componentId: 'button', name: 'Button', roles: ['definition'] }];
+    const applying = file('applying');
+    applying.componentRefs = [
+      { componentId: 'card', name: 'Card', roles: ['definition'] },
+      { componentId: 'button', name: 'Button', roles: ['application', 'reference'] },
+      { componentId: 'unused', name: 'Unused', roles: [] },
     ];
-    const fixture = publish(capture([file('one'), shared]));
+    const fixture = publish(capture([defining, applying]));
+    const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
     try {
-      expect(fixture.authority.pathOwners('/example/shared.ts').entries).toEqual([
-        { componentId: 'owner-b', name: 'Beta' },
-        { componentId: 'owner-a', name: 'Alpha' },
+      expect(fixture.authority.pathOwners('/example/defining.ts').entries).toEqual([
+        { componentId: 'button', name: 'Button', roles: ['definition'] },
       ]);
-      expect(fixture.authority.pathOwners('/example/one.ts').entries).toEqual([
-        { componentId: 'owner-a', name: 'owner-a' },
+      expect(fixture.authority.pathOwners('/example/applying.ts').entries).toEqual([
+        { componentId: 'card', name: 'Card', roles: ['definition'] },
+        { componentId: 'button', name: 'Button', roles: ['application', 'reference'] },
+        { componentId: 'unused', name: 'Unused', roles: [] },
       ]);
+      expect(fixture.authority.pathOwners('/example/applying.ts', { role: 'definition' })).toMatchObject({
+        entries: [{ componentId: 'card', name: 'Card', roles: ['definition'] }],
+        total: 1,
+      });
+      expect(fixture.authority.pathOwners('/example/applying.ts', { role: 'application' }).entries).toEqual([
+        { componentId: 'button', name: 'Button', roles: ['application', 'reference'] },
+      ]);
+      expect(fixture.authority.pathOwners('/example/defining.ts', { role: 'application' })).toMatchObject({
+        entries: [],
+        total: 0,
+      });
       expect(fixture.authority.pathOwners('/example/missing.ts')).toMatchObject({ entries: [], total: 0 });
-      expect(() => fixture.authority.pathOwners('/example/one.ts', 0, 101)).toThrow('page bounds');
+      expect(fixture.authority.pathOwners('/example/applying.ts', { offset: 1, limit: 1 })).toMatchObject({
+        entries: [{ componentId: 'button' }],
+        total: 3,
+        nextOffset: 2,
+      });
+      expect(() => fixture.authority.pathOwners('/example/applying.ts', { limit: 101 })).toThrow('page bounds');
+      const queries = [
+        ...new Set(
+          prepared.mock.calls.map(([sql]) => sql).filter((sql) => sql.startsWith('SELECT owner,name,roles FROM')),
+        ),
+      ];
+      expect(queries).toHaveLength(2);
+      prepared.mockRestore();
       const index = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
       try {
         expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(6);
-        const plan = index
-          .prepare(
-            `EXPLAIN QUERY PLAN SELECT o.owner FROM owner_refs o JOIN files f ON f.ordinal=o.file_ordinal
-            WHERE f.canonical_path=?`,
-          )
-          .all('"/example/one.ts"')
-          .map((row) => String(row.detail))
-          .join('\n');
-        expect(plan).toContain('file_owners');
-        expect(plan).not.toMatch(/SCAN o\b/);
+        for (const sql of queries) {
+          const plan = index
+            .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+            .all(
+              ...(sql.includes('o.role=?')
+                ? ['"/example/applying.ts"', '"definition"', 20, 0]
+                : ['"/example/applying.ts"', 20, 0]),
+            )
+            .map((row) => String(row.detail));
+          expect(plan.join('\n')).toContain('file_owners');
+          expect(plan.join('\n')).toContain('owner_files');
+          expect(plan.filter((detail) => /^SCAN /.test(detail))).toEqual([]);
+        }
       } finally {
         index.close();
       }
     } finally {
+      prepared.mockRestore();
       fixture.authority.close();
     }
   });
