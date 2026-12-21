@@ -79,6 +79,8 @@ function seedSession(db: DatabaseSync) {
   return sessionId;
 }
 
+const promoCardId = (db: DatabaseSync, sessionId: string) => loadRawComponents(db, sessionId)[0]!.component_id;
+
 function setup(outputs: ReturnType<typeof output>[], db = openPipelineDb(':memory:')) {
   databases.push(db);
   const sessionId = seedSession(db);
@@ -110,7 +112,7 @@ function setup(outputs: ReturnType<typeof output>[], db = openPipelineDb(':memor
       0,
       1,
     );
-  return { db, sessionId, invoke, run };
+  return { db, sessionId, component, invoke, run };
 }
 
 const properties = (db: DatabaseSync, sessionId: string) => loadCDFComponents(db, sessionId)[0]!.entry.$properties;
@@ -126,10 +128,11 @@ describe('object props generated as Record and Array<Record>', () => {
   });
 
   it('drops the stored structure when a later classification excludes the prop', async () => {
-    const { db, sessionId, run } = setup([output(imageCall, linksCall)]);
+    const { db, sessionId, component, run } = setup([output(imageCall, linksCall)]);
     await run();
     storeCDFComponents(db, sessionId, [
       {
+        componentId: component.component_id,
         key: 'PromoCard',
         entry: { $type: 'component', $properties: { image: { $type: 'string', $category: 'content' }, links } },
       },
@@ -184,7 +187,7 @@ describe('stored Record and Array<Record> structure', () => {
     const db = openPipelineDb(':memory:');
     databases.push(db);
     const sessionId = seedSession(db);
-    storeCDFComponents(db, sessionId, [{ key: 'PromoCard', entry }]);
+    storeCDFComponents(db, sessionId, [{ componentId: promoCardId(db, sessionId), key: 'PromoCard', entry }]);
     return { db, sessionId };
   }
 
@@ -226,7 +229,7 @@ describe('stored Record and Array<Record> structure', () => {
     const db = openPipelineDb(path);
     databases.push(db);
     const sessionId = seedSession(db);
-    storeCDFComponents(db, sessionId, [{ key: 'PromoCard', entry }]);
+    storeCDFComponents(db, sessionId, [{ componentId: promoCardId(db, sessionId), key: 'PromoCard', entry }]);
     expect(properties(db, sessionId)).toEqual({ image, links });
   });
 });

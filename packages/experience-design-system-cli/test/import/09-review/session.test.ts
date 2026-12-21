@@ -5,7 +5,12 @@ import { createReviewHistorySnapshot } from '../../../src/tui/import/steps/09-re
 import type { CdfReviewEntry, ReviewComponentStatus } from '../../../src/tui/import/steps/09-review/types.js';
 
 const entry: CDFComponentEntry = { $type: 'component', $properties: {} };
-const review = (key: string, status: CdfReviewEntry['status']): CdfReviewEntry => ({ key, entry, status });
+const review = (key: string, status: CdfReviewEntry['status']): CdfReviewEntry => ({
+  componentId: `id-${key}`,
+  key,
+  entry,
+  status,
+});
 
 describe('review history', () => {
   describe('createReviewHistorySnapshot', () => {
@@ -29,4 +34,17 @@ it('restores warning metadata through cloned undo and redo snapshots', () => {
   history.push(createReviewHistorySnapshot([review('Button', 'reviewed')]), 'repair');
   expect(history.undo()?.components[0]).toMatchObject({ generationError: 'Unknown slot' });
   expect(history.redo()?.components[0]).not.toHaveProperty('generationError');
+});
+
+it('keeps the id of each same-name component through undo', () => {
+  const pair = [
+    { ...review('Button', 'accepted'), componentId: 'primary' },
+    { ...review('Button', 'rejected'), componentId: 'legacy' },
+  ];
+  const history = createHistoryStack(createReviewHistorySnapshot(pair));
+  history.push(createReviewHistorySnapshot([]), 'clear');
+  expect(history.undo()?.components.map((component) => [component.componentId, component.status])).toEqual([
+    ['primary', 'accepted'],
+    ['legacy', 'rejected'],
+  ]);
 });

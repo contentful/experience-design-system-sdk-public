@@ -49,7 +49,7 @@ import {
 } from '../07-scope-gate/graph/search-neighborhood.js';
 import { computeSidebarWidth } from './helpers/sidebar-width.js';
 import { useTerminalSize } from '../07-scope-gate/sidebar/hooks/use-terminal-size.js';
-import { computeAcceptCascade, computeRejectCascade } from './graph/selection-cascade.js';
+import { acceptFrom, rejectFrom } from './graph/selection-cascade.js';
 import { computeCycleAutoRejectTargets } from './graph/cycle-auto-reject.js';
 import { useOverlayPanel } from '../07-scope-gate/sidebar/hooks/useOverlayPanel.js';
 import { GotoBanner } from '../07-scope-gate/sidebar/components/GotoBanner.js';
@@ -668,6 +668,7 @@ function GenerateReviewStepView({
 
   const applyHistorySnapshot = (snap: HistorySnapshot): void => {
     const restored: CdfReviewEntry[] = snap.components.map((c) => ({
+      componentId: c.componentId,
       key: c.key,
       entry: c.entry,
       status: c.status,
@@ -923,27 +924,17 @@ function GenerateReviewStepView({
       },
     };
     const next = components.map((component) =>
-      component.key === target.key ? { ...component, entry: nextEntry } : component,
+      component.componentId === target.componentId ? { ...component, entry: nextEntry } : component,
     );
     setComponents(next);
-    saveGeneratedReviewComponent(extractSessionId, target.key, nextEntry);
+    saveGeneratedReviewComponent(extractSessionId, target, nextEntry);
     recomputeCycles(next);
     livePreviewHook.trigger();
     pushHistorySnapshot(next, 'break-cycle-edge');
   };
 
-  const handleRejectComponent = (key: string): void => {
-    const rejectCascade = computeRejectCascade(key, componentGraph);
-    const acceptCascade = computeAcceptCascade(key, componentGraph);
-    const next = components.map((c) => {
-      if (rejectCascade.has(c.key)) {
-        return { ...c, status: 'rejected' as ReviewComponentStatus };
-      }
-      if (acceptCascade.has(c.key) && c.key !== key) {
-        return { ...c, status: 'needs-review' as ReviewComponentStatus };
-      }
-      return c;
-    });
+  const handleRejectComponent = (target: CdfReviewEntry): void => {
+    const next = rejectFrom(components, target, componentGraph);
     setComponents(next);
     recomputeCycles(next);
     pushHistorySnapshot(next, 'reject-cascade');
@@ -1274,10 +1265,7 @@ function GenerateReviewStepView({
     if (input === 'a') {
       const current = components[selectedIdx];
       if (!current) return;
-      const cascade = computeAcceptCascade(current.key, componentGraph);
-      const next = components.map((c) =>
-        cascade.has(c.key) ? { ...c, status: 'accepted' as ReviewComponentStatus } : c,
-      );
+      const next = acceptFrom(components, current, componentGraph);
       setComponents(next);
       setFinalizeError(null);
       recomputeCycles(next);
@@ -1287,7 +1275,7 @@ function GenerateReviewStepView({
     if (input === 'r') {
       const current = components[selectedIdx];
       if (!current) return;
-      handleRejectComponent(current.key);
+      handleRejectComponent(current);
       return;
     }
     if (input === 'A') {
