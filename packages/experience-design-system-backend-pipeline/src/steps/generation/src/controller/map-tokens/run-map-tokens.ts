@@ -18,6 +18,7 @@ import {
   replaceRawTokenNamePaths,
   updateStep,
 } from '../../../../../persistence/src/session/repositories/db.js';
+import { agentCallRecorder } from '../../../../../persistence/src/session/repositories/agent-calls.js';
 import { binaryExists } from '../../../../../agents/helpers/resolution/binary-exists.js';
 import { applyMapTokenPropCalls } from './apply-map-token-prop-calls.js';
 import { countMappableProps } from '../../helpers/map-tokens/count-mappable-props.js';
@@ -170,6 +171,7 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
       subjectId: 'tokens',
       prompt,
       maxAttempts: 1,
+      record: agentCallRecorder(db, { sessionId, agent: 'map-tokens', runtime: agent, model: request.model }),
       invoke: (attemptPrompt) =>
         invoker.invoke({ agent, model: request.model, prompt: attemptPrompt, timeoutMs, purpose: 'map tokens' }),
       parse: parseMapTokenPropToolCalls,

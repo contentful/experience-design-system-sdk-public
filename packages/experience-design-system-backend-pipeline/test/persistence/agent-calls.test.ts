@@ -1,0 +1,164 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_MODELS } from '../../src/agents/constants/models.js';
+import * as session from '../../src/persistence/src/session/repositories/db.js';
+import { agentCallKey, agentCallRecorder } from '../../src/persistence/src/session/repositories/agent-calls.js';
+import { replaceRemoteComponents } from '../../src/persistence/src/session/repositories/components.js';
+import { acceptReply, runAgentCall, type AgentReplyCheck } from '../../src/agents/services/run-agent-call.js';
+import type { AgentRunResult } from '../../src/agents/types/agent-run.js';
+import type { Skill } from '../../src/agents/types/prompts.js';
+
+const reply = (stdout: string, exitCode = 0): AgentRunResult => ({ exitCode, stdout, stderr: '', timedOut: false });
+
+const open = () => {
+  const db = session.openPipelineDb(':memory:');
+  const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'generate components' });
+  return { db, sessionId };
+};
+
+const rows = (db: DatabaseSync, sessionId: string) =>
+  db
+    .prepare(
+      'SELECT agent, subject_id, attempt, status, reply_text, cache_key, component_id FROM agent_calls WHERE session_id = ? ORDER BY agent, subject_id, attempt',
+    )
+    .all(sessionId)
+    .map((row) => ({ ...row }));
+
+const call = (
+  db: DatabaseSync,
+  sessionId: string,
+  agent: Skill,
+  subjectId: string,
+  replies: AgentRunResult[],
+  validate: (parsed: string) => AgentReplyCheck<string> = acceptReply,
+) =>
+  runAgentCall({
+    subjectId,
+    prompt: `${agent} task`,
+    maxAttempts: replies.length,
+    invoke: async () => replies.shift()!,
+    parse: (stdout) => stdout,
+    validate,
+    retryPrompt: (feedback) => `${agent} task\n${feedback}`,
+    record: agentCallRecorder(db, { sessionId, agent, runtime: 'claude', model: 'm1' }),
+  });
+
+describe('agent calls', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('writes one row per attempt under its subject, and the final attempt is the highest', async () => {
+    const { db, sessionId } = open();
+    replaceRemoteComponents(db, sessionId, ['card']);
+    const needsDone = (parsed: string): AgentReplyCheck<string> =>
+      parsed === 'done' ? { ok: true, value: parsed } : { ok: false, feedback: 'finish' };
+
+    await call(db, sessionId, 'components', 'remote:card', [reply('', 1), reply('draft'), reply('done')], needsDone);
+
+    const written = rows(db, sessionId);
+    expect(
+      written.map(({ subject_id, attempt, status, reply_text }) => [subject_id, attempt, status, reply_text]),
+    ).toEqual([
+      ['remote:card', 1, 'failed', ''],
+      ['remote:card', 2, 'rejected', 'draft'],
+      ['remote:card', 3, 'accepted', 'done'],
+    ]);
+    expect(new Set(written.map((row) => row.cache_key)).size).toBe(1);
+    const final = db
+      .prepare(
+        'SELECT attempt, status FROM agent_calls WHERE session_id = ? AND agent = ? AND subject_id = ? ORDER BY attempt DESC LIMIT 1',
+      )
+      .get(sessionId, 'components', 'remote:card');
+    expect({ ...final }).toEqual({ attempt: 3, status: 'accepted' });
+  });
+
+  it('keeps the tokens and map tokens calls apart although both use the tokens subject', async () => {
+    const { db, sessionId } = open();
+
+    await call(db, sessionId, 'tokens', 'tokens', [reply('set tokens')]);
+    await call(db, sessionId, 'map-tokens', 'tokens', [reply('map props')]);
+    await call(db, sessionId, 'select', 'selection', [reply('accept all')]);
+
+    expect(
+      rows(db, sessionId).map(({ agent, subject_id, reply_text, component_id }) => [
+        agent,
+        subject_id,
+        reply_text,
+        component_id,
+      ]),
+    ).toEqual([
+      ['map-tokens', 'tokens', 'map props', null],
+      ['select', 'selection', 'accept all', null],
+      ['tokens', 'tokens', 'set tokens', null],
+    ]);
+  });
+
+  it('replaces the earlier rows of a subject when the call runs again', async () => {
+    const { db, sessionId } = open();
+
+    await call(db, sessionId, 'tokens', 'tokens', [reply('', 1), reply('first')]);
+    await call(db, sessionId, 'tokens', 'tokens', [reply('second')]);
+
+    expect(rows(db, sessionId).map(({ attempt, reply_text }) => [attempt, reply_text])).toEqual([[1, 'second']]);
+  });
+
+  it('ties a component subject to its component and drops its rows with it', async () => {
+    const { db, sessionId } = open();
+    replaceRemoteComponents(db, sessionId, ['card']);
+
+    await expect(call(db, sessionId, 'components', 'missing', [reply('x')])).rejects.toThrow(/FOREIGN KEY/);
+    await call(db, sessionId, 'components', 'remote:card', [reply('x')]);
+    expect(rows(db, sessionId).map((row) => row.component_id)).toEqual(['remote:card']);
+
+    replaceRemoteComponents(db, sessionId, []);
+    expect(rows(db, sessionId)).toEqual([]);
+  });
+
+  it('derives a stable cache key that changes with the prompt, model, runtime or agent', () => {
+    const scope = { agent: 'components' as const, runtime: 'claude' as const, model: 'm1' };
+    const key = agentCallKey(scope, 'prompt');
+
+    expect(agentCallKey({ ...scope }, 'prompt')).toBe(key);
+    expect(agentCallKey(scope, 'prompt 2')).not.toBe(key);
+    expect(agentCallKey({ ...scope, model: 'm2' }, 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, model: undefined }, 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, runtime: 'codex' }, 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, agent: 'select' }, 'prompt')).not.toBe(key);
+  });
+  it('keeps the earlier rows when the first insert of a rerun fails', async () => {
+    const { db, sessionId } = open();
+    await call(db, sessionId, 'tokens', 'tokens', [reply('first')]);
+    db.exec("CREATE TEMP TRIGGER refuse BEFORE INSERT ON agent_calls BEGIN SELECT RAISE(ABORT, 'refused'); END");
+
+    await expect(call(db, sessionId, 'tokens', 'tokens', [reply('second')])).rejects.toThrow('refused');
+
+    expect(rows(db, sessionId).map(({ attempt, reply_text }) => [attempt, reply_text])).toEqual([[1, 'first']]);
+  });
+
+  it('keys on the model that runs, not the model the caller passed', () => {
+    vi.stubEnv('EDS_BEDROCK', '');
+    vi.stubEnv('EDS_AGENT_MODEL_CODEX', '');
+    vi.stubEnv('EDS_AGENT_MODEL_CLAUDE', '');
+    const scope = { agent: 'components' as const, runtime: 'codex' as const, model: undefined };
+    const key = agentCallKey(scope, 'prompt');
+
+    expect(agentCallKey({ ...scope }, 'prompt')).toBe(key);
+    expect(agentCallKey({ ...scope, runtime: 'claude', model: DEFAULT_MODELS.claude }, 'prompt')).toBe(
+      agentCallKey({ ...scope, runtime: 'claude' }, 'prompt'),
+    );
+    expect(agentCallKey({ ...scope, bedrock: true }, 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, bedrock: false }, 'prompt')).toBe(key);
+
+    vi.stubEnv('EDS_BEDROCK', '1');
+    expect(agentCallKey(scope, 'prompt')).toBe(agentCallKey({ ...scope, bedrock: true }, 'prompt'));
+
+    vi.stubEnv('EDS_BEDROCK', '');
+    vi.stubEnv('EDS_AGENT_MODEL_CODEX', 'override-1');
+    const overridden = agentCallKey(scope, 'prompt');
+    expect(overridden).not.toBe(key);
+    expect(agentCallKey(scope, 'prompt')).toBe(overridden);
+    vi.stubEnv('EDS_AGENT_MODEL_CODEX', 'override-2');
+    expect(agentCallKey(scope, 'prompt')).not.toBe(overridden);
+  });
+});
