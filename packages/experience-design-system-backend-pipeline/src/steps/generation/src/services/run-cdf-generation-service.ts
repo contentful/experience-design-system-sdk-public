@@ -1,6 +1,7 @@
 import { buildPrompt, createLocalCliAgentInvoker, parseToolCalls, type ToolCall } from '../../../../agents/index.js';
 import { toPromptComponent } from '../../../../agents/prompts/helpers/to-prompt-component.js';
 import { acceptReply, runAgentCall } from '../../../../agents/services/run-agent-call.js';
+import { ISOLATED_AGENT_ENV } from '../../../../agents/constants/isolated-agent-env.js';
 import { deriveComponentId } from '../../../../persistence/src/session/helpers/components/derive-component-id.js';
 import type { RawComponentDefinition } from '../../../extraction/src/types/component.js';
 import type { CDFComponentEntry, CDFPropertyDefinition, CDFSlotDefinition } from '../../../shared/index.js';
@@ -93,6 +94,7 @@ async function generateOne(
           model,
           prompt: attemptPrompt,
           timeoutMs: AGENT_TIMEOUT_MS,
+          env: ISOLATED_AGENT_ENV,
           purpose: `generate ${component.name}`,
         }),
       parse: parseToolCalls,

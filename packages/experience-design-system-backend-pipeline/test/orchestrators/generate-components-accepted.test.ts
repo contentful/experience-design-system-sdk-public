@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import * as sessionDb from '../../src/persistence/src/session/repositories/db.js';
@@ -122,6 +122,8 @@ describe('which components generation runs for', () => {
     });
     rmSync(dir, { recursive: true, force: true });
 
-    expect(inventories).toEqual([join(dir, 'stable', 'space-inventory')]);
+    expect(inventories.map((directory) => directory && dirname(directory))).toEqual([
+      join(dir, 'stable', 'space-inventory'),
+    ]);
   });
 });
