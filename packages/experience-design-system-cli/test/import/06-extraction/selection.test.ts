@@ -113,7 +113,9 @@ describe('runSelection', () => {
   it('builds the same prompt whether or not the saved components carry source facts', async () => {
     const path = join(dir, 'Card.tsx');
     await writeFile(path, 'export function Card({ title }: { title: string }) { return <h2>{title}</h2>; }');
-    const [extracted] = (await extractComponents({ filePaths: [path], projectRoot: dir })).components;
+    const [fresh] = (await extractComponents({ filePaths: [path], projectRoot: dir })).components;
+    const { sourceClosure: _closure, sourceObservations: _observations, ...facts } = fresh!.componentFacts!;
+    const extracted: typeof fresh = { ...fresh!, componentFacts: facts };
     const { componentFacts: _facts, sourceCandidates: _candidates, ...plain } = extracted!;
     const promptFor = async (saved: typeof extracted): Promise<string | undefined> => {
       const db = openPipelineDb();

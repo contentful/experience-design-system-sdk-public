@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runExtractAndComposeSession } from '../../src/orchestrators/run-extract-and-compose-session/run-extract-and-compose-session.js';
-import { openPipelineDb, loadCompletedSourceEvidence } from '../../src/persistence/src/session/repositories/db.js';
+import { openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
+import { readSavedSource } from '../helpers/captured-extraction.js';
 import { runAgent } from '../../src/agents/services/run-agent.js';
 import { emitPreClassificationExclusions } from '../../src/orchestrators/run-extract-and-compose-session/helpers/emit-pre-classification-exclusions.js';
 
@@ -74,12 +75,10 @@ it('completes and reopens a session with mixed frameworks and admitted non-compo
   filePaths.forEach((path) => rmSync(path));
   const db = openPipelineDb();
   try {
-    const saved = loadCompletedSourceEvidence(db, result.sessionId, result.sourceEvidenceHandle);
-    expect(saved.readiness).toBe('ready');
-    if (saved.readiness !== 'ready') throw new Error('Completed source missing');
-    expect(saved.envelope.capture.inventory?.selectedSourcePaths).toEqual([...filePaths].sort());
-    expect(saved.envelope.capture.coverage).toBe('partial');
-    expect(saved.envelope.capture.files.find((file) => file.canonicalPath === filePaths[0])?.captured).toEqual({
+    const saved = readSavedSource(db, result.sessionId, result.sourceEvidenceHandle);
+    expect(saved.capture.inventory?.selectedSourcePaths).toEqual([...filePaths].sort());
+    expect(saved.capture.coverage).toBe('partial');
+    expect(saved.capture.files.find((file) => file.canonicalPath === filePaths[0])?.captured).toEqual({
       kind: 'full',
       text: sources['Surface.tsx'],
     });

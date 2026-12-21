@@ -1,5 +1,4 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { CompletedSourceEvidence } from '../../src/persistence/src/session/repositories/db.js';
 import { bindSavedSourceReferences } from '../../src/persistence/src/session/repositories/source-reference-binding.js';
 import { validateSavedInputOutput } from '../../src/persistence/src/session/repositories/input-output-binding.js';
 import { createCapturedLocationBinder } from '../../src/persistence/src/session/repositories/captured-file-lookup.js';
@@ -57,7 +56,7 @@ const evidence: SourceInputOutputEvidence = {
   omissions: [],
   used: { nodes: 1, maxDepth: 0, witnesses: 0 },
 };
-const saved = { readiness: 'ready', envelope: { capture: { files } } } as CompletedSourceEvidence;
+const saved = createCapturedLocationBinder(files);
 
 it('binds a reference by its captured canonical path without resolving it again', () => {
   const result = bindSavedSourceReferences(index, files);

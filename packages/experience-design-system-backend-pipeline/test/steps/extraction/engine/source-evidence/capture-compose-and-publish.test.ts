@@ -24,8 +24,7 @@ vi.mock('node:crypto', async (original) => {
     randomUUID: (...args: Parameters<typeof actual.randomUUID>) => {
       const caller = new Error().stack?.split('\n')[2] ?? '';
       if (caller.includes('captureSourceEvidenceCore')) return '00000000-0000-4000-8000-000000000001';
-      if (caller.includes('new CapturedSourceWriter') || caller.includes('completeExtractionWithSourceEvidence'))
-        return '00000000-0000-4000-8000-000000000002';
+      if (caller.includes('new CapturedSourceWriter')) return '00000000-0000-4000-8000-000000000002';
       return actual.randomUUID(...args);
     },
   };

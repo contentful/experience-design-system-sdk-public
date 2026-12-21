@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { composeComponents, runExtractAndComposeSession } from '../../../src/index.js';
 import { runAgent } from '../../../src/agents/services/run-agent.js';
 import { loadRawComponents, openPipelineDb } from '../../../src/persistence/src/session/repositories/db.js';
+import { readSavedSource } from '../../helpers/captured-extraction.js';
 import { extractSvelteComponents } from '../../../src/steps/extraction/src/framework-adapters/svelte/extractor.js';
 
 vi.mock('../../../src/agents/services/run-agent.js', () => ({ runAgent: vi.fn() }));
@@ -124,12 +125,11 @@ it('saves typed snippet restrictions and empty Svelte call-site evidence from an
     expect(loadRawComponents(db, response.sessionId).find(({ name }) => name === 'Card')!.slots).toEqual(
       expectedCardSlots,
     );
-    const step = db.prepare('SELECT status, outputs FROM steps WHERE session_id = ?').get(response.sessionId) as {
+    const step = db.prepare('SELECT status FROM steps WHERE session_id = ?').get(response.sessionId) as {
       status: string;
-      outputs: string;
     };
     expect(step.status).toBe('complete');
-    expect(JSON.parse(step.outputs)).toMatchObject({ compositionEvidence: '[]' });
+    expect(readSavedSource(db, response.sessionId).observations.accepted).toEqual([]);
   } finally {
     db.close();
   }

@@ -12,7 +12,6 @@ import { deriveComponentId } from '../src/session/helpers/components/derive-comp
 import {
   createStep,
   getOrCreateSession,
-  loadCompletedSourceEvidence,
   loadRawComponents,
   openPipelineDb,
   storeRawComponents,
@@ -96,33 +95,12 @@ function session() {
   return { db, sessionId, extractionStepId };
 }
 
-function logicalEnvelope(
-  context: ReturnType<typeof session>,
-  envelopeId: string,
-  source: SourceCapture,
-  candidateDigests: Record<string, string>,
-) {
-  return {
-    schemaVersion: 1 as const,
-    envelopeId,
-    sessionId: context.sessionId,
-    extractionStepId: context.extractionStepId,
-    revision: 'source-evidence-v1' as const,
-    candidateDigests,
-    readiness: 'ready' as const,
-    extractionByteBinding: source.extractionByteBinding,
-    capture: source,
-    observations: { accepted: [], rejected: [] },
-  };
-}
-
 function publishManaged(context: ReturnType<typeof session>, candidateDigests: Record<string, string>) {
   const source = capture();
   const writer = beginCapturedSource(context.db, { ...context, envelopeId: 'source-managed' });
-  const logical = logicalEnvelope(context, writer.envelopeId, source, candidateDigests);
   const descriptor = finalizeCapturedSource(writer, {
     capture: writer.encode(source),
-    observations: writer.encode(logical.observations),
+    observations: writer.encode({ accepted: [], rejected: [] }),
     candidateDigests: writer.encode(candidateDigests),
     extractionByteBinding: source.extractionByteBinding,
   });
@@ -140,28 +118,18 @@ function publishManaged(context: ReturnType<typeof session>, candidateDigests: R
       { withinTransaction: true },
     ),
   );
+  return writer.directory;
 }
 
-function publishNative(
-  context: ReturnType<typeof session>,
-  candidateDigests: Record<string, string>,
-  saved: (payload: object) => object = (payload) => payload,
-) {
-  const payload = logicalEnvelope(context, 'source-native', capture(), candidateDigests);
+function publishJsonEnvelope(context: ReturnType<typeof session>) {
+  const payload = { schemaVersion: 1, envelopeId: 'source-json', capture: capture() };
   const digest = hash(JSON.stringify(payload));
   context.db
     .prepare(
       `INSERT INTO session_source_envelopes(envelope_id,session_id,step_id,digest,payload_json,created_at)
       VALUES(?,?,?,?,?,?)`,
     )
-    .run(
-      payload.envelopeId,
-      context.sessionId,
-      context.extractionStepId,
-      digest,
-      JSON.stringify({ ...saved(payload), digest }),
-      'now',
-    );
+    .run(payload.envelopeId, context.sessionId, context.extractionStepId, digest, JSON.stringify(payload), 'now');
   updateStep(context.db, context.extractionStepId, 'complete', {
     sourceEnvelopeId: payload.envelopeId,
     sourceEnvelopeDigest: digest,
@@ -185,10 +153,7 @@ describe('saved source candidates', () => {
     }
   });
 
-  it.each([
-    ['managed', publishManaged],
-    ['native', publishNative],
-  ] as const)('checks candidates against the %s capture digest', (_kind, publish) => {
+  it('checks candidates against the captured source digest', () => {
     for (const [digest, status] of [
       [candidateEvidenceDigest(component), 'available'],
       [hash('other'), 'corrupt'],
@@ -196,10 +161,7 @@ describe('saved source candidates', () => {
       const context = session();
       try {
         storeRawComponents(context.db, context.sessionId, [component]);
-        publish(context, { [componentId]: digest });
-        expect(loadCompletedSourceEvidence(context.db, context.sessionId).readiness).toBe(
-          publish === publishNative ? 'ready' : 'unavailable',
-        );
+        publishManaged(context, { [componentId]: digest });
         const saved = loadRawComponents(context.db, context.sessionId)[0]!;
         expect(saved.sourceEvidenceReadStatus).toBe(status);
         expect(saved.sourceCandidates).toEqual(status === 'available' ? [candidate] : undefined);
@@ -235,39 +197,29 @@ describe('saved source candidates', () => {
   });
 
   it.each([
-    ['completed-extraction-step-unavailable', () => {}],
     [
-      'completed-step-source-identity-mismatch',
-      (context: ReturnType<typeof session>) =>
-        updateStep(context.db, context.extractionStepId, 'complete', { sourceEnvelopeId: 'missing' }),
+      'a session saved with a JSON source envelope',
+      'legacy-source-envelope-requires-admitted-expansion',
+      (context: ReturnType<typeof session>) => publishJsonEnvelope(context),
     ],
     [
-      'saved-source-envelope-unavailable',
-      (context: ReturnType<typeof session>) =>
-        updateStep(context.db, context.extractionStepId, 'complete', {
-          sourceEnvelopeId: 'missing',
-          sourceEnvelopeDigest: 'missing',
-          sourceExtractionStepId: String(context.extractionStepId),
-        }),
+      'a captured source whose records are gone',
+      'unable to open database file',
+      (context: ReturnType<typeof session>) => rmSync(publishManaged(context, {}), { recursive: true, force: true }),
     ],
-  ] as const)('reports a completed source as %s', (reason, prepare) => {
+  ] as const)('refuses %s and asks for extraction again', (_name, reason, prepare) => {
     const context = session();
     try {
+      storeRawComponents(context.db, context.sessionId, [component]);
       prepare(context);
-      expect(loadCompletedSourceEvidence(context.db, context.sessionId)).toEqual({ readiness: 'unavailable', reason });
-    } finally {
-      context.db.close();
-    }
-  });
-
-  it('rejects a native envelope whose payload no longer matches its digest', () => {
-    const context = session();
-    try {
-      publishNative(context, {}, (payload) => ({ ...payload, candidateDigests: { [componentId]: hash('other') } }));
-      expect(loadCompletedSourceEvidence(context.db, context.sessionId)).toEqual({
-        readiness: 'unavailable',
-        reason: 'saved-source-envelope-corrupt',
-      });
+      expect(() => loadRawComponents(context.db, context.sessionId)).toThrow(
+        expect.objectContaining({
+          name: 'SourceStoreUnavailableError',
+          sessionId: context.sessionId,
+          reason: expect.stringContaining(reason),
+          message: expect.stringContaining('Run extraction again.'),
+        }),
+      );
     } finally {
       context.db.close();
     }

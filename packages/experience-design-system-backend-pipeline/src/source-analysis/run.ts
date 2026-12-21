@@ -42,7 +42,7 @@ export async function runSourceAnalysis<K extends keyof SourceAnalysisTasks>(
   if (isGenerationMemoryObservation() && isExtractionSourceOperation(kind))
     return withBoundedEvidenceMemory(() => runSourceAnalysis(kind, input, options));
   throwIfAborted(options.signal);
-  const writesSession = ['extractAndComposeImport', 'publishExtraction', 'storeExtraction'].includes(kind);
+  const writesSession = ['extractAndComposeImport', 'storeExtraction'].includes(kind);
   return profileImportAsync(
     'source-analysis.dispatch',
     async () => {
@@ -61,7 +61,6 @@ export async function runSourceAnalysis<K extends keyof SourceAnalysisTasks>(
         'composition',
         'indexExploration',
         'deduplicatePrompt',
-        'publishExtraction',
         'storeExtraction',
       ].includes(kind);
       const memory = await evidenceWorkerCapacity.acquire(

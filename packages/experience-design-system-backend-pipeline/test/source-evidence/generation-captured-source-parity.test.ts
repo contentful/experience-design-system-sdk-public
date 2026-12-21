@@ -14,10 +14,13 @@ import {
   getOrCreateSession,
   openPipelineDb,
   updateStep,
-  type SessionSourceEnvelope,
 } from '../../src/persistence/src/session/repositories/db.js';
 import { createCapturedLocationBinder } from '../../src/persistence/src/session/repositories/captured-file-lookup.js';
-import { buildSharedSource, findSourceOwnerFile } from '../../src/source-evidence/shared-source.js';
+import {
+  buildSharedSource,
+  findSourceOwnerFile,
+  type SharedSourceEnvelope,
+} from '../../src/source-evidence/shared-source.js';
 import type { CapturedSourceFile, SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import {
   storedReferenceIndex,
@@ -52,7 +55,7 @@ function file(id: string, owner = ''): CapturedSourceFile {
 function publish(
   files: CapturedSourceFile[],
   configure?: (capture: SourceCapture) => void,
-  observations: SessionSourceEnvelope['observations'] = { accepted: [], rejected: [] },
+  observations: SharedSourceEnvelope['observations'] = { accepted: [], rejected: [] },
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'generation-source-parity-'));
   const db = openPipelineDb(join(directory, 'pipeline.db'));
@@ -128,7 +131,7 @@ function publish(
     source,
     authority: opened.authority,
     capture,
-    envelope: { ...logical, revision: 'source-evidence-v1' as const, digest: descriptor.handle.digest },
+    envelope: { ...logical, digest: descriptor.handle.digest },
   };
 }
 

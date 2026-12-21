@@ -9,13 +9,8 @@ import { createCapturedLocationBinder } from '../../src/persistence/src/session/
 import { bindSavedSourceReferences } from '../../src/persistence/src/session/repositories/source-reference-binding.js';
 import { readComponentFacts } from '../../src/persistence/src/session/repositories/component-facts-validation.js';
 import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
-import {
-  completeExtractionWithSourceEvidence,
-  createStep,
-  getOrCreateSession,
-  loadCompletedSourceEvidence,
-  openPipelineDb,
-} from '../../src/persistence/src/session/repositories/db.js';
+import { createStep, getOrCreateSession, openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
+import { publishCapturedExtraction, readSavedSource, type CapturedExtraction } from '../helpers/captured-extraction.js';
 import { loadExtractionSourceDiagnostics } from '../../src/persistence/src/session/repositories/extraction-diagnostics-read.js';
 import {
   bindCompilerReadsToCapture,
@@ -39,7 +34,7 @@ import { RawComponentDefinition } from '../../src/steps/extraction/src/types/com
 import { SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import { SourceClosureCaptureBinding } from '../../src/steps/extraction/source-closure/source-evidence.js';
 
-type Input = Parameters<typeof completeExtractionWithSourceEvidence>[1] & completion.ExtractionSourceCompletionInput;
+type Input = CapturedExtraction & completion.ExtractionSourceCompletionInput & { scannedFiles: string[] };
 const identity: SourceClosureCaptureBinding = {
   captureId: 'capture-example',
   captureDigest: 'capture-digest-example',
@@ -81,7 +76,6 @@ export function Surface(props: { label: string; mode?: 'a' | 'b'; children?: unk
     capture,
     observations: { accepted: [{ component: 'Surface', source: 'call-site' }], rejected: [] },
     extractionDiagnostics: result.extractionDiagnostics,
-    cycles: [],
     scannedFiles: ['Surface.tsx', 'Caller.tsx'],
   };
   expect(readComponentFacts(native.components[0]!.componentFacts).status).toBe('available');
@@ -307,16 +301,6 @@ describe('detached extraction source completion', () => {
     );
   });
 
-  it('retains existing observation references when no component reference index replaces them', () => {
-    const input = { ...native, components: [] };
-    const index = native.components[0]!.componentFacts!.sourceObservations!.referenceIndex!;
-    input.observations = { ...input.observations, referenceIndexes: [index] };
-    const prepared = completion.prepareExtractionSourceCompletion(input, { kind: 'capture', capture: native.capture });
-    expect(prepared.observations.referenceIndexes).toBe(input.observations.referenceIndexes);
-    expect(prepared.candidateDigests).toEqual({});
-    expect(prepared.components).toEqual([]);
-  });
-
   it.each(['changed', 'null', 'excerpts', 'unavailable', 'missing', 'duplicate', 'range', 'alias'] as const)(
     'delegates %s capture/reference outcomes to the existing canonical policy',
     (kind) => {
@@ -410,21 +394,17 @@ describe('detached extraction source completion', () => {
     expect(JSON.stringify(original(input).components)).not.toBe(JSON.stringify(stableRows));
   });
 
-  it('matches the actual native completion envelope, SQL sidecars and persisted diagnostics', () => {
+  it('matches the published source store, SQL sidecars and persisted diagnostics', () => {
     const db = openPipelineDb(join(root, 'parity.db'));
     try {
       const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
       const stepId = createStep(db, sessionId, 'analyze extract', {});
       const input = { ...native, sessionId, stepId };
       const prepared = completion.prepareExtractionSourceCompletion(input, { kind: 'capture', capture: input.capture });
-      const handle = completeExtractionWithSourceEvidence(db, input);
-      const saved = loadCompletedSourceEvidence(db, sessionId, handle);
-      expect(saved.readiness).toBe('ready');
-      if (saved.readiness !== 'ready') throw new Error(saved.reason);
-      expect(JSON.stringify(prepared.candidateDigests)).toBe(JSON.stringify(saved.envelope.candidateDigests));
-      expect(JSON.stringify(prepared.observations)).toBe(
-        JSON.stringify(storedObservations(saved.envelope.observations)),
-      );
+      const handle = publishCapturedExtraction(db, input, { storageDirectory: root });
+      const saved = readSavedSource(db, sessionId, handle, { storageDirectory: root });
+      expect(JSON.stringify(prepared.candidateDigests)).toBe(JSON.stringify(saved.candidateDigests));
+      expect(JSON.stringify(prepared.observations)).toBe(JSON.stringify(saved.observations));
       const finalRows = prepared.components;
       const stored = db
         .prepare(

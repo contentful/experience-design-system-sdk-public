@@ -8,6 +8,7 @@ import {
 import { runSourceAnalysis } from '../../source-analysis/run.js';
 import { resolveImportDiscovery } from '../../import-discovery/run.js';
 import { runExtractAndComposeSessionCore } from './run-extract-and-compose-session-core.js';
+import { captureComposeAndPublishExtractionSource } from '../../steps/extraction/source-evidence/capture-compose-and-publish.js';
 import type { RunExtractAndComposeSessionRequest, RunExtractAndComposeSessionResponse } from './types.js';
 
 export type {
@@ -23,6 +24,7 @@ export async function runExtractAndComposeSession(
 ): Promise<RunExtractAndComposeSessionResponse> {
   return runExtractAndComposeSessionCore(request, {
     dbPath: getPipelineDbPath(),
+    captureComposeAndPublish: captureComposeAndPublishExtractionSource,
     resolveDiscovery: resolveImportDiscovery,
     run: runSourceAnalysis,
     analytics: {

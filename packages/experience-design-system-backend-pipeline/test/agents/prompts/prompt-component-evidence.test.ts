@@ -82,7 +82,8 @@ describe('component evidence in prompts', () => {
     const db = openPipelineDb(join(root, 'pipeline.db'));
     const reloaded: RawComponentDefinition[] = [];
     try {
-      for (const component of [withEvidence, withoutEvidence]) {
+      const { componentFacts: _facts, ...withCandidates } = withEvidence;
+      for (const component of [withCandidates, withoutEvidence]) {
         const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
         storeRawComponents(db, sessionId, [component]);
         reloaded.push(loadRawComponents(db, sessionId)[0]!);

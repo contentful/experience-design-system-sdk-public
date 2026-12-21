@@ -215,11 +215,13 @@ export async function runExtraction(
         : 'idle',
     compositionPhase: extracted.compositionPhase,
   };
-  const imported = await readImportBreakdown({
-    filePaths: input.filePaths,
-    components: 'components' in extracted ? extracted.components : savedComponents(extracted.sessionId),
-    existingEntitiesPath,
-  });
+  let components: Parameters<typeof readImportBreakdown>[0]['components'];
+  try {
+    components = 'components' in extracted ? extracted.components : savedComponents(extracted.sessionId);
+  } catch (error) {
+    return fail('analyze extract', errorMessage(error));
+  }
+  const imported = await readImportBreakdown({ filePaths: input.filePaths, components, existingEntitiesPath });
   return {
     ok: true,
     extraction,

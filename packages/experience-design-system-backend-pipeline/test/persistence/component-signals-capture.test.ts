@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { captureComposeAndPublishExtractionSource } from '../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
+import { SourceStoreUnavailableError } from '../../src/persistence/src/session/repositories/managed-raw-source-read.js';
 import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 
@@ -51,7 +52,7 @@ async function publish(
   const stepId = session.createStep(db, sessionId, 'analyze extract', {});
   const { components } = extraction;
   session.storeRawComponents(db, sessionId, components, { extractionDiagnostics: extraction.extractionDiagnostics });
-  const options = { storageDirectory: join(directory, 'artifacts') };
+  const options = {};
   const result = await run(
     db,
     {
@@ -82,9 +83,15 @@ async function publish(
     .all(sessionId)
     .map((row) => ({ ...row }) as Record<string, string | null>);
   if (reopened.readiness !== 'ready') {
+    let loadError: unknown;
+    try {
+      session.loadRawComponents(db, sessionId);
+    } catch (error) {
+      loadError = error;
+    }
     db.close();
     rmSync(directory, { recursive: true, force: true });
-    return { rows, bodies: new Map<string, Record<string, unknown>>(), readiness: reopened };
+    return { rows, bodies: new Map<string, Record<string, unknown>>(), readiness: reopened, loadError };
   }
   const opened = openCapturedSource(db, sessionId, result.sourceEvidenceHandle, options);
   if (opened.readiness !== 'ready') throw new Error(opened.reason);
@@ -220,7 +227,7 @@ describe('a composition conflict shared by same-name components', () => {
 });
 
 describe('a store written at an older revision', () => {
-  it('opens as unavailable so the session is extracted again', async () => {
+  it('refuses to load the session and asks for extraction again', async () => {
     vi.resetModules();
     vi.doMock('../../src/persistence/src/session/repositories/source-evidence-store/types.js', async (original) => ({
       ...(await original<object>()),
@@ -228,12 +235,17 @@ describe('a store written at an older revision', () => {
     }));
     try {
       const older = await import('../../src/steps/extraction/source-evidence/capture-compose-and-publish.js');
-      const { readiness } = await publish(
+      const { readiness, loadError } = await publish(
         root,
         [card(root), item(root)],
         older.captureComposeAndPublishExtractionSource,
       );
       expect(readiness).toEqual({ readiness: 'unavailable', reason: 'Invalid logical source envelope identity' });
+      expect(loadError).toBeInstanceOf(SourceStoreUnavailableError);
+      expect(loadError).toMatchObject({
+        reason: 'Invalid logical source envelope identity',
+        message: expect.stringContaining('Run extraction again.'),
+      });
     } finally {
       vi.doUnmock('../../src/persistence/src/session/repositories/source-evidence-store/types.js');
       vi.resetModules();
