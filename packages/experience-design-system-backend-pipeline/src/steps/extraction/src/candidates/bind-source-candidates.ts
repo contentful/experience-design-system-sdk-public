@@ -57,6 +57,17 @@ function canonicalPath(path: string): string {
 }
 export { canonicalPath as canonicalSourceFactPath };
 
+export const VIRTUAL_SCRIPT_SUFFIX = '.source-evidence.ts';
+const VIRTUAL_VUE_SCRIPT_SUFFIX = `.vue${VIRTUAL_SCRIPT_SUFFIX}`;
+
+export function virtualScriptPath(filePath: string): string {
+  return `${canonicalPath(filePath)}${VIRTUAL_SCRIPT_SUFFIX}`;
+}
+
+export function vueFilePath(path: string): string {
+  return path.endsWith(VIRTUAL_VUE_SCRIPT_SUFFIX) ? path.slice(0, -VIRTUAL_SCRIPT_SUFFIX.length) : path;
+}
+
 function bindGraph(graph: SourceTypeGraph, binding: SourceBinding): SourceTypeGraph {
   return {
     ...graph,
