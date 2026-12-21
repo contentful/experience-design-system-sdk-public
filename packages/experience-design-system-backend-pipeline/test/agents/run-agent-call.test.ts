@@ -1,0 +1,244 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { acceptReply, runAgentCall, type AgentReplyCheck } from '../../src/agents/services/run-agent-call.js';
+import type { AgentRunResult } from '../../src/agents/types/agent-run.js';
+
+const reply = (stdout: string, overrides: Partial<AgentRunResult> = {}): AgentRunResult => ({
+  exitCode: 0,
+  stdout,
+  stderr: '',
+  timedOut: false,
+  ...overrides,
+});
+
+const scripted = (...results: AgentRunResult[]) => {
+  const prompts: string[] = [];
+  const invoke = vi.fn(async (prompt: string) => {
+    prompts.push(prompt);
+    const next = results.shift();
+    if (!next) throw new Error('no scripted reply left');
+    return next;
+  });
+  return { invoke, prompts };
+};
+
+const lines = (stdout: string): string[] => stdout.split('\n').filter(Boolean);
+const requireDone = (parsed: string[]): AgentReplyCheck<number> =>
+  parsed.includes('done') ? { ok: true, value: parsed.length } : { ok: false, feedback: 'Finish with done.' };
+
+describe('runAgentCall', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('returns the validated value of a first-try reply with its attempt and timing', async () => {
+    const agent = scripted(reply('a\ndone'));
+
+    const outcome = await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+    });
+
+    expect(outcome.status).toBe('accepted');
+    expect(outcome.status === 'accepted' && outcome.value).toBe(2);
+    expect(outcome.subjectId).toBe('c1');
+    expect(outcome.attempts).toHaveLength(1);
+    expect(outcome.last).toMatchObject({ attempt: 1, prompt: 'task', result: { stdout: 'a\ndone' } });
+    expect(outcome.last.durationMs).toBeGreaterThanOrEqual(0);
+    expect(agent.invoke).toHaveBeenCalledWith('task', 1);
+  });
+
+  it('passes the parsed reply through unchanged with acceptReply', async () => {
+    const agent = scripted(reply('x\ny'));
+
+    const outcome = await runAgentCall({
+      subjectId: 'selection',
+      prompt: 'task',
+      maxAttempts: 1,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: acceptReply,
+    });
+
+    expect(outcome.status === 'accepted' && outcome.value).toEqual(['x', 'y']);
+  });
+
+  it('retries a reply the parser could not use, with the feedback in the next prompt and no backoff', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const agent = scripted(reply('not json'), reply('{"tool":"done"}'));
+    const parseJsonLines = (stdout: string) => {
+      const invalid: string[] = [];
+      const calls = lines(stdout).flatMap((line) => {
+        try {
+          return [JSON.parse(line) as { tool: string }];
+        } catch {
+          invalid.push(`Invalid line: ${line}`);
+          return [];
+        }
+      });
+      return { calls, invalid };
+    };
+    const rejected: Array<[string, number]> = [];
+
+    const outcome = await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      retryBackoffMs: 5_000,
+      invoke: agent.invoke,
+      parse: parseJsonLines,
+      validate: ({ calls, invalid }): AgentReplyCheck<number> =>
+        invalid.length > 0 ? { ok: false, feedback: invalid.join('\n') } : { ok: true, value: calls.length },
+      retryPrompt: (feedback) => `task\n\n${feedback}\nTry again.`,
+      onRejected: (feedback, attempt) => rejected.push([feedback, attempt]),
+    });
+
+    expect(outcome.status === 'accepted' && outcome.value).toBe(1);
+    expect(agent.prompts).toEqual(['task', 'task\n\nInvalid line: not json\nTry again.']);
+    expect(rejected).toEqual([['Invalid line: not json', 1]]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('retries a reply that fails validation and accepts the corrected one', async () => {
+    const agent = scripted(reply('a'), reply('a\ndone'));
+
+    const outcome = await runAgentCall({
+      subjectId: 'tokens',
+      prompt: 'task',
+      maxAttempts: 2,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+      retryPrompt: (feedback) => `task\n${feedback}`,
+    });
+
+    expect(outcome.status).toBe('accepted');
+    expect(outcome.attempts.map((attempt) => attempt.prompt)).toEqual(['task', 'task\nFinish with done.']);
+  });
+
+  it('returns the last feedback once every attempt is rejected', async () => {
+    const agent = scripted(reply('a'), reply('b'));
+    const onRejected = vi.fn();
+
+    const outcome = await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+      onRejected,
+    });
+
+    expect(outcome.status).toBe('rejected');
+    expect(outcome.status === 'rejected' && outcome.feedback).toBe('Finish with done.');
+    expect(outcome.last).toMatchObject({ attempt: 2, prompt: 'task', result: { stdout: 'b' } });
+    expect(onRejected).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits the backoff after a failed exit, then reruns the same prompt', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const agent = scripted(reply('', { exitCode: 1 }), reply('done'));
+
+    const pending = runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      retryBackoffMs: 5_000,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+    });
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(agent.invoke).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const outcome = await pending;
+
+    expect(outcome.status).toBe('accepted');
+    expect(agent.prompts).toEqual(['task', 'task']);
+  });
+
+  it('returns failed with the last reply once every attempt exits non-zero', async () => {
+    const agent = scripted(reply('', { exitCode: 1 }), reply('', { exitCode: 2, stderr: 'boom' }));
+
+    const outcome = await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+    });
+
+    expect(outcome.status).toBe('failed');
+    expect(outcome.last.result).toMatchObject({ exitCode: 2, stderr: 'boom' });
+    expect(outcome.attempts).toHaveLength(2);
+  });
+
+  it('stops at a timeout without retrying or parsing', async () => {
+    const agent = scripted(reply('done', { timedOut: true }), reply('done'));
+    const parse = vi.fn(lines);
+
+    const outcome = await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      invoke: agent.invoke,
+      parse,
+      validate: requireDone,
+    });
+
+    expect(outcome.status).toBe('timed-out');
+    expect(agent.invoke).toHaveBeenCalledTimes(1);
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it('runs a single attempt when maxAttempts is 1', async () => {
+    const agent = scripted(reply('', { exitCode: 1 }), reply('done'));
+
+    const outcome = await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 1,
+      retryBackoffMs: 5_000,
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+    });
+
+    expect(outcome.status).toBe('failed');
+    expect(agent.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets an invoke or validate error propagate unchanged', async () => {
+    const broken = new Error('database is locked');
+
+    await expect(
+      runAgentCall({
+        subjectId: 'c1',
+        prompt: 'task',
+        maxAttempts: 2,
+        invoke: async () => reply('done'),
+        parse: lines,
+        validate: () => {
+          throw broken;
+        },
+      }),
+    ).rejects.toBe(broken);
+    await expect(
+      runAgentCall({
+        subjectId: 'c1',
+        prompt: 'task',
+        maxAttempts: 2,
+        invoke: async () => {
+          throw broken;
+        },
+        parse: lines,
+        validate: requireDone,
+      }),
+    ).rejects.toBe(broken);
+  });
+});

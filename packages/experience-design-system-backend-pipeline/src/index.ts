@@ -198,6 +198,8 @@ export {
   buildUserAgent,
   invokeAgentWithOutput,
   type InvokeAgentWithOutputResult,
+  acceptReply,
+  runAgentCall,
   OutputFormatter,
   formatToolCall,
 } from './agents/index.js';
