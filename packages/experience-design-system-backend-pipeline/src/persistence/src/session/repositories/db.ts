@@ -15,6 +15,8 @@ import { readSourceInventory } from '../../../../steps/extraction/source-evidenc
 import { readSourceReferences } from '../../../../steps/extraction/src/component-facts/source-reference-validation.js';
 import { readComponentFacts, type ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
+import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
+import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -83,6 +85,32 @@ export type CommandName =
   | 'fetch existing entities'
   | 'import';
 
+const rawComponentsTableSql = (table: string): string => `
+CREATE TABLE IF NOT EXISTS ${table} (
+  session_id                       TEXT NOT NULL,
+  component_id                     TEXT NOT NULL,
+  name                             TEXT NOT NULL,
+  source                           TEXT NOT NULL,
+  framework                        TEXT NOT NULL,
+  extracted_at                     TEXT NOT NULL,
+  status                           TEXT NOT NULL DEFAULT 'extracted',
+  cdf_schema                       TEXT,
+  description                      TEXT,
+  extraction_confidence            INTEGER,
+  review_reasons                   TEXT NOT NULL DEFAULT '[]',
+  needs_review                     INTEGER NOT NULL DEFAULT 0,
+  reject_reason                    TEXT,
+  component_description_rationale  TEXT,
+  props_rationale                  TEXT,
+  slots_rationale                  TEXT,
+  PRIMARY KEY (session_id, component_id),
+  FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
+);
+`;
+
+const RAW_COMPONENTS_COLUMNS =
+  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, review_reasons, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale';
+
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -112,26 +140,10 @@ CREATE TABLE IF NOT EXISTS steps (
   updated_at    TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS raw_components (
-  session_id             TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  component_id           TEXT NOT NULL,
-  name                   TEXT NOT NULL,
-  source                 TEXT NOT NULL,
-  framework              TEXT NOT NULL,
-  extracted_at           TEXT NOT NULL,
-  status                 TEXT NOT NULL DEFAULT 'extracted',
-  cdf_schema             TEXT,
-  description            TEXT,
-  extraction_confidence  INTEGER,
-  review_reasons         TEXT NOT NULL DEFAULT '[]',
-  needs_review           INTEGER NOT NULL DEFAULT 0,
-  source_path            TEXT,
-  reject_reason          TEXT,
-  PRIMARY KEY (session_id, component_id)
-);
-
+${COMPONENTS_TABLE_SQL}
+${rawComponentsTableSql('raw_components')}
 CREATE TABLE IF NOT EXISTS component_signals (
-  session_id    TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  session_id    TEXT NOT NULL,
   component_id  TEXT NOT NULL,
   signal_id     TEXT NOT NULL,
   category      TEXT NOT NULL,
@@ -141,7 +153,8 @@ CREATE TABLE IF NOT EXISTS component_signals (
   subject_name  TEXT,
   pointer       TEXT NOT NULL,
   resolved_by   TEXT,
-  PRIMARY KEY (session_id, component_id, signal_id)
+  PRIMARY KEY (session_id, component_id, signal_id),
+  FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
@@ -345,9 +358,6 @@ function applyDbMigrations(db: DatabaseSync): void {
     db.exec('ALTER TABLE raw_components ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0');
   }
 
-  if (!rawCompColNames.has('source_path')) {
-    db.exec('ALTER TABLE raw_components ADD COLUMN source_path TEXT');
-  }
   const rawPropCols = db.prepare('PRAGMA table_info(raw_props)').all() as Array<{ name: string }>;
   const rawPropColNames = new Set(rawPropCols.map((c) => c.name));
   if (!rawPropColNames.has('rationale')) {
@@ -449,6 +459,28 @@ function applyDbMigrations(db: DatabaseSync): void {
   if (!rawCompColNames.has('slots_rationale')) {
     db.exec('ALTER TABLE raw_components ADD COLUMN slots_rationale TEXT');
   }
+  const rawComponentsDdl = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'raw_components'`)
+    .get() as { sql: string };
+  if (!rawComponentsDdl.sql.includes('REFERENCES components')) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      withTransaction(db, () =>
+        db.exec(`
+          INSERT OR IGNORE INTO components (session_id, component_id)
+            SELECT session_id, component_id FROM raw_components;
+          ${rawComponentsTableSql('raw_components__new')}
+          INSERT INTO raw_components__new (${RAW_COMPONENTS_COLUMNS})
+            SELECT ${RAW_COMPONENTS_COLUMNS} FROM raw_components;
+          DROP TABLE raw_components;
+          ALTER TABLE raw_components__new RENAME TO raw_components;
+          CREATE INDEX IF NOT EXISTS idx_raw_components_session ON raw_components(session_id);
+        `),
+      );
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
   const rawSlotColsForRationale = db.prepare('PRAGMA table_info(raw_slots)').all() as Array<{ name: string }>;
   if (!rawSlotColsForRationale.some((c) => c.name === 'rationale')) {
     db.exec('ALTER TABLE raw_slots ADD COLUMN rationale TEXT');
@@ -495,8 +527,8 @@ export function loadComponentReviewMetadata(
   componentId: string,
 ): ComponentReviewMetadata | null {
   const compRow = db
-    .prepare(`SELECT component_id, source, source_path FROM raw_components WHERE session_id = ? AND component_id = ?`)
-    .get(sessionId, componentId) as { component_id: string; source: string; source_path: string | null } | undefined;
+    .prepare(`SELECT component_id, source FROM raw_components WHERE session_id = ? AND component_id = ?`)
+    .get(sessionId, componentId) as { component_id: string; source: string } | undefined;
   if (!compRow) return null;
 
   const propRows = db
@@ -519,21 +551,15 @@ export function loadComponentReviewMetadata(
     };
   }
 
-  // raw_components.source historically stores the file path, not the file
-  // text. For the source-view panel to render real lines, prefer reading
-  // the file from disk via source_path. Fall back to whatever's in `source`
-  // (handles in-memory fixtures and tests).
-  let componentSource: string | null = compRow.source ?? null;
-  if (compRow.source_path) {
-    try {
-      componentSource = readFileSync(compRow.source_path, 'utf8');
-    } catch {
-      // File no longer exists or unreadable — leave fallback.
-    }
+  let componentSource: string;
+  try {
+    componentSource = readFileSync(compRow.source, 'utf8');
+  } catch {
+    componentSource = compRow.source;
   }
 
   return {
-    sourcePath: compRow.source_path,
+    sourcePath: compRow.source || null,
     componentSource,
     props,
   };
@@ -881,9 +907,10 @@ export function storeRawComponents(
   const now = new Date().toISOString();
 
   const insertComp = db.prepare(
-    `INSERT INTO raw_components (session_id, component_id, name, source, framework, extracted_at, extraction_confidence, review_reasons, needs_review, source_path)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO raw_components (session_id, component_id, name, source, framework, extracted_at, extraction_confidence, review_reasons, needs_review)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
+  const insertIdentity = prepareComponentInsert(db);
   const insertSourceEvidence = db.prepare(
     `INSERT INTO raw_component_source_evidence
        (session_id, component_id, fact_schema_version, candidates_json, alternate_sources_json, component_facts_json)
@@ -971,10 +998,11 @@ export function storeRawComponents(
         .all(sessionId) as StatusSnapshot[];
     }
 
-    db.prepare('DELETE FROM raw_components WHERE session_id = ?').run(sessionId);
+    deleteComponents(db, sessionId, 'local');
 
     for (const comp of components) {
       const componentId = deriveComponentId(comp.name, comp.source);
+      insertIdentity(sessionId, componentId);
       insertComp.run(
         sessionId,
         componentId,
@@ -985,7 +1013,6 @@ export function storeRawComponents(
         comp.extractionConfidence ?? null,
         JSON.stringify(comp.reviewReasons ?? []),
         comp.needsReview ? 1 : 0,
-        comp.sourcePath ?? null,
       );
 
       if (
@@ -1193,9 +1220,8 @@ function loadRawComponentsCore(
       extraction_confidence: number | null;
       review_reasons: string;
       needs_review: number;
-      source_path: string | null;
     }>(
-      `SELECT component_id, name, source, framework, extraction_confidence, review_reasons, needs_review, source_path
+      `SELECT component_id, name, source, framework, extraction_confidence, review_reasons, needs_review
      FROM raw_components WHERE ${admission.where} ORDER BY rowid`,
     );
     const props = rows<{
@@ -1452,7 +1478,6 @@ function loadRawComponentsCore(
           extractionConfidence: c.extraction_confidence ?? null,
           reviewReasons: parseReviewReasons(c.review_reasons),
           needsReview: Boolean(c.needs_review),
-          sourcePath: c.source_path ?? undefined,
           componentEvidenceReadStatus: componentFactsByComponent.get(c.component_id)?.status ?? 'unknown-legacy',
           ...(componentFactsByComponent.get(c.component_id)?.status === 'available'
             ? { componentFacts: componentFactsByComponent.get(c.component_id)!.facts! }
@@ -1753,13 +1778,12 @@ export async function loadComponentSourceRef(
 export async function loadComponentSourceRefs(db: DatabaseSync, sessionId: string): Promise<ComponentSourceRef[]> {
   const rows = db
     .prepare(
-      `SELECT component_id, name, source, source_path FROM raw_components WHERE session_id = ? AND status = 'generated' ORDER BY rowid`,
+      `SELECT component_id, name, source FROM raw_components WHERE session_id = ? AND status = 'generated' ORDER BY rowid`,
     )
     .all(sessionId) as Array<{
     component_id: string;
     name: string;
     source: string;
-    source_path: string | null;
   }>;
   const propsFor = db.prepare(
     `SELECT name, type FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position`,
@@ -1773,7 +1797,7 @@ export async function loadComponentSourceRefs(db: DatabaseSync, sessionId: strin
       }>;
       return loadComponentSourceRef(
         r.name,
-        r.source_path ?? r.source,
+        r.source,
         props.map((p) => p.name),
         props.map((p) => p.type),
       );
@@ -1845,6 +1869,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
   const updateComp = db.prepare(
     `UPDATE raw_components SET status = 'generated', description = ? WHERE session_id = ? AND component_id = ?`,
   );
+  const insertIdentity = prepareComponentInsert(db);
   const updateProp = db.prepare(
     `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
@@ -1959,6 +1984,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
           }
         }
       } else {
+        insertIdentity(sessionId, componentId);
         db.prepare(
           `INSERT INTO raw_components (session_id, component_id, name, source, framework, extracted_at, status, description)
            VALUES (?, ?, ?, '', 'react', ?, 'generated', ?)`,

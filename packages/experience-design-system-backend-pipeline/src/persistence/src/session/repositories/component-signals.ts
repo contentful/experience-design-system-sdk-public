@@ -155,9 +155,7 @@ export function replaceComponentSignals(
 
 export function storeCapturedComponentSignals(db: DatabaseSync, sessionId: string, reader: SealedCapturedSource): void {
   const components = db
-    .prepare(
-      'SELECT component_id AS componentId, name, coalesce(source_path, source) AS sourcePath FROM raw_components WHERE session_id=?',
-    )
+    .prepare('SELECT component_id AS componentId, name, source AS sourcePath FROM raw_components WHERE session_id=?')
     .all(sessionId) as unknown as SignalComponent[];
   replaceComponentSignals(
     db,

@@ -194,6 +194,7 @@ describe('raw component read admission', () => {
       };
     };
     const small = measure();
+    const insertIdentity = prepare('INSERT INTO components(session_id,component_id) VALUES(?,?)');
     const insertComponent = prepare(
       'INSERT INTO raw_components(session_id,component_id,name,source,framework,extracted_at) VALUES(?,?,?,?,?,?)',
     );
@@ -204,6 +205,7 @@ describe('raw component read admission', () => {
     db.exec('BEGIN');
     try {
       for (let i = 0; i < 1000; i++) {
+        insertIdentity.run(sessionId, `other-${i}`);
         insertComponent.run(sessionId, `other-${i}`, `Other${i}`, `src/${i}.tsx`, 'react', '2000-01-01');
         insertProp.run(sessionId, `other-${i}`, 'label', 'string', 0, 0, value);
       }

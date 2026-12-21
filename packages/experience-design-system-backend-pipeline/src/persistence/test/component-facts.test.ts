@@ -215,7 +215,6 @@ describe('saved component facts', () => {
         extractionConfidence: null,
         reviewReasons: [],
         needsReview: false,
-        sourcePath: plain.sourcePath,
         props: plain.props,
         slots: [],
       });
