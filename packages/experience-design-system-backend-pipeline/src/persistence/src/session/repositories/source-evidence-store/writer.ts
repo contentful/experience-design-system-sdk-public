@@ -17,6 +17,7 @@ import {
   capturedStorePath,
   CapturedSourceReader,
   removeDeletedCapturedStores,
+  type SealedCapturedSource,
 } from './reader.js';
 import type {
   CapturedSourceDescriptor,
@@ -346,7 +347,7 @@ export class CapturedSourceWriter {
   }
   publish(
     descriptor: CapturedSourceDescriptor,
-    complete: (handle: CapturedSourceHandle, source: CapturedSourceReader) => void,
+    complete: (handle: CapturedSourceHandle, source: SealedCapturedSource) => void,
   ): CapturedSourceHandle {
     const sealed = this.sealed;
     if (this.state !== 'sealed' || !sealed || JSON.stringify(descriptor) !== sealed.descriptor)

@@ -753,6 +753,8 @@ export class CapturedSourceReader {
   }
 }
 
+export type SealedCapturedSource = Pick<CapturedSourceReader, 'codec' | 'observations' | 'capture'>;
+
 export function upgradeCaptureHash(db: DatabaseSync, descriptor: CapturedSourceDescriptor): CapturedSourceDescriptor {
   const { handle } = descriptor;
   if (handle.digest === handle.rootRecordId) return descriptor;

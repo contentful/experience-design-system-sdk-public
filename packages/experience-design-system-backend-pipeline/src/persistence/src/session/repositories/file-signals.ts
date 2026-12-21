@@ -6,7 +6,7 @@ import {
   canonicalSourceFactPath,
   vueFilePath,
 } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
-import type { CapturedSourceReader } from './source-evidence-store/reader.js';
+import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
 import { requiredField } from './source-evidence-store/source-lookup.js';
 
@@ -75,7 +75,7 @@ export function fileSignalRows(
   return rows;
 }
 
-export function capturedImportOutcomes(reader: CapturedSourceReader): ImportOutcome[] {
+export function capturedImportOutcomes(reader: SealedCapturedSource): ImportOutcome[] {
   const { codec, capture } = reader;
   const text = (value: Parameters<typeof codec.field>[0], key: string): string =>
     String(codec.materialize(requiredField(codec, value, key)));
