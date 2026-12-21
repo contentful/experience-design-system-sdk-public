@@ -45,6 +45,8 @@ import { getOrCreateSessionForCommand, type SessionResolution } from '../service
 import { getRawTokenNamePaths, type RawTokenNamePathSource } from './tokens/read.js';
 import { type RawPropTokenPathSource } from './tokens/write.js';
 import { initializeCapturedSourceStore } from './source-evidence-store/schema.js';
+import type { CapturedSourceReader } from './source-evidence-store/reader.js';
+import { storeCapturedComponentSignals } from './component-signals.js';
 import { jsonValueIssue } from '@contentful/experience-design-system-types';
 import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
 import {
@@ -130,6 +132,20 @@ CREATE TABLE IF NOT EXISTS raw_components (
   reject_reason          TEXT,
   PRIMARY KEY (session_id, component_id)
 );
+
+CREATE TABLE IF NOT EXISTS component_signals (
+  session_id    TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  component_id  TEXT NOT NULL,
+  signal_id     TEXT NOT NULL,
+  category      TEXT NOT NULL,
+  reason        TEXT NOT NULL,
+  certainty     TEXT NOT NULL,
+  subject_id    TEXT,
+  subject_name  TEXT,
+  pointer       TEXT NOT NULL,
+  resolved_by   TEXT,
+  PRIMARY KEY (session_id, component_id, signal_id)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
   session_id          TEXT NOT NULL,
@@ -2912,6 +2928,7 @@ export interface ExtractionCompletionWrite {
   scannedFiles: string[];
   extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
+  capturedSource?: CapturedSourceReader;
 }
 
 export function writePreparedExtractionCompletion(
@@ -2929,6 +2946,12 @@ export function writePreparedExtractionCompletion(
       extractionDiagnostics: input.extractionDiagnostics,
     }),
   );
+  if (input.capturedSource) {
+    const source = input.capturedSource;
+    profileImportSync('extraction.persist.component-signals', () =>
+      storeCapturedComponentSignals(db, input.sessionId, source),
+    );
+  }
   profileImportSync('extraction.persist.cycles', () =>
     storeSlotCycles(db, input.sessionId, input.cycles, { withinTransaction: true }),
   );

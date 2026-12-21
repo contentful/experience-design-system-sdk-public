@@ -32,7 +32,7 @@ Legacy `agent`, `forceAgent`, `promptOverride`, `onCacheLookup` and `onCacheStor
 
 `collectSourceCallSiteEvidence(files, components)` projects the compiler reference index that extraction records in `componentFacts` (React components today). Supplied bytes must match indexed source hashes; components without an index keep unknown caller coverage, so Svelte, Vue and other template callers are reported as unknown rather than absent. References inside nested functions and callbacks stay visible and are labeled `lexical-reference`; they do not prove execution or constrain a slot allowlist. The module's standalone collector is a diagnostic utility and is not used by the pipeline.
 
-`resolveMapping` keeps copies of source observations and rejections, plus caller coverage, separately from deterministic edges. Observations never create slot restrictions. The extraction/session orchestrator returns them and saves them as JSON strings in the completed step outputs (`compositionEvidence`, `compositionRejections` and `compositionCallerCoverage`), including explicit empty arrays.
+`resolveMapping` keeps copies of source observations and rejections, plus caller coverage, separately from deterministic edges. Observations never create slot restrictions. The extraction/session orchestrator returns them and saves them in the captured-source `observations`. Rejected calls, unknown caller coverage and composition conflicts are also indexed by component id in `component_signals`, each row pointing at its captured body by record id.
 
 ## Cache
 
