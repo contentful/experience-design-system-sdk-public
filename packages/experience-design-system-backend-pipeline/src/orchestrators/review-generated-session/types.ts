@@ -4,6 +4,7 @@ import type { StoredSlotCycle } from '../../persistence/src/index.js';
 import type { ReviewComponentStatus } from '../../persistence/src/review-session/types/review-component.js';
 
 export type GeneratedReviewEntry = {
+  componentId: string;
   key: string;
   entry: CDFComponentEntry;
   status: ReviewComponentStatus;

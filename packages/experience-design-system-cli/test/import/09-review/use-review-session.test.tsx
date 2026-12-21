@@ -16,6 +16,7 @@ import type { CdfReviewEntry } from '../../../src/tui/import/steps/09-review/typ
 
 const entry: CDFComponentEntry = { $type: 'component', $properties: {} };
 const review = (key: string, status: CdfReviewEntry['status'] = 'needs-review'): CdfReviewEntry => ({
+  componentId: `id-${key}`,
   key,
   entry,
   status,

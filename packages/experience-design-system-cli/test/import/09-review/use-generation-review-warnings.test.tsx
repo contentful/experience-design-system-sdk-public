@@ -14,6 +14,7 @@ afterEach(() => {
 
 const components = [
   {
+    componentId: 'id-Button',
     key: 'Button',
     entry: { $type: 'component' as const, $properties: {} },
     status: 'needs-review' as const,

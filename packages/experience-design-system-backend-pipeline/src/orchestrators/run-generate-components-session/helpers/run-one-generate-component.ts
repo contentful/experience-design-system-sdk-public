@@ -296,7 +296,7 @@ export async function runOneGenerateComponent(
       applied = applyToolCalls(db, sessionId, component.component_id, component.name, calls, warnings, {
         allowedComponentNames,
         validateBeforeCommit: () => {
-          const generated = loadCDFComponents(db, sessionId).find((entry) => entry.key === component.name);
+          const [generated] = loadCDFComponents(db, sessionId, [component.component_id]);
           if (!generated) throw new Error(`Generated component "${component.name}" was not found.`);
           validateGeneratedCDF(generated);
         },
@@ -317,7 +317,7 @@ export async function runOneGenerateComponent(
         error: lastError,
       });
       if (attempt === maxAttempts) {
-        const base = loadCDFComponents(db, sessionId).find((entry) => entry.key === component.name)?.entry ?? {
+        const base = loadCDFComponents(db, sessionId, [component.component_id])[0]?.entry ?? {
           $type: 'component' as const,
           $properties: {},
         };

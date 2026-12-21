@@ -138,6 +138,7 @@ describe('the generation stage and the pipeline database', () => {
       try {
         storeCDFComponents(db, sessionId, [
           {
+            componentId: 'card',
             key: 'Card',
             entry: {
               $type: 'component',
