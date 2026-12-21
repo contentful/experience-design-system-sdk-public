@@ -98,11 +98,25 @@ function makeDeps(overrides: Partial<ExtractionDeps> = {}, log: string[] = []): 
     runSelection: vi.fn(async () => {
       log.push('selection');
     }),
+    storeRemoteComponents: vi.fn(),
     ...overrides,
   };
 }
 
 describe('runExtraction — the happy path', () => {
+  it('stores the fetched space component ids in the extracted session', async () => {
+    const deps = makeDeps({
+      fetchEntities: vi.fn(async () => ({
+        ok: true as const,
+        path: '/proj/.contentful/.existing-entities.json',
+        durationMs: 5,
+        entities: { components: [{ sys: { id: 'card' } }, { sys: { id: 'hero' } }], tokens: [] },
+      })) as unknown as ExtractionDeps['fetchEntities'],
+    });
+    await runExtraction(input(), () => {}, deps);
+    expect(deps.storeRemoteComponents).toHaveBeenCalledWith('sess-1', ['card', 'hero']);
+  });
+
   it('hands the wizard everything it needs to start at the scope gate', async () => {
     const result = await runExtraction(input(), () => {}, makeDeps());
 
@@ -189,6 +203,24 @@ describe('runExtraction — failures', () => {
     expect(result.ok && result.extraction.existingEntitiesStatus).toBe('failed');
     expect(result.ok && result.extraction.existingEntitiesPath).toBeNull();
     expect(result.ok && result.diagnostics?.existingEntities).toEqual(failure);
+  });
+
+  it('stores no space ids when the entities fetch fails', async () => {
+    const deps = makeDeps({
+      fetchEntities: vi.fn().mockResolvedValue({ ok: false, durationMs: 1, stage: 'client', error: 'offline' }),
+    });
+    await runExtraction(input(), () => {}, deps);
+    expect(deps.storeRemoteComponents).not.toHaveBeenCalled();
+  });
+
+  it('fails the extraction when the space ids cannot be stored', async () => {
+    const deps = makeDeps({
+      storeRemoteComponents: vi.fn(() => {
+        throw new Error('database is locked');
+      }),
+    });
+    const result = await runExtraction(input(), () => {}, deps);
+    expect(result).toEqual({ ok: false, step: 'analyze extract', message: 'database is locked' });
   });
 
   it('keeps no entities failure when the fetch succeeds', async () => {
