@@ -506,6 +506,17 @@ export class CapturedSourceReader {
       (row) => ({ componentId: lookupString(row.owner), role: lookupString(row.role), file: this.lookup.file(row) }),
     );
   }
+  pathOwners(path: string, offset = 0, limit = 20) {
+    return this.pageRows(
+      `FROM (SELECT o.owner, o.name, o.ref_ordinal AS ordinal FROM owner_refs o
+        JOIN files f ON f.ordinal=o.file_ordinal WHERE f.canonical_path=?)`,
+      [lookupKey(canonicalSourceFactPath(path))],
+      'owner,name',
+      offset,
+      limit,
+      (row) => ({ componentId: lookupString(row.owner), name: lookupString(row.name) }),
+    );
+  }
   section(value: EvidenceValue, offset = 0, limit = 20) {
     this.assertCurrent();
     limits(offset, limit);

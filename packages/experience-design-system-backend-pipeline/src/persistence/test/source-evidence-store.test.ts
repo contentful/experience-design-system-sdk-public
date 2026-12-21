@@ -857,6 +857,43 @@ describe('captured source record authority', () => {
       fixture.authority.close();
     }
   });
+  it('lists every component in one file through the path index, including roleless owners', () => {
+    const shared = file('shared');
+    shared.componentRefs = [
+      { componentId: 'owner-b', name: 'Beta', roles: ['binding', 'reference'] },
+      { componentId: 'owner-a', name: 'Alpha', roles: [] },
+    ];
+    const fixture = publish(capture([file('one'), shared]));
+    try {
+      expect(fixture.authority.pathOwners('/example/shared.ts').entries).toEqual([
+        { componentId: 'owner-b', name: 'Beta' },
+        { componentId: 'owner-a', name: 'Alpha' },
+      ]);
+      expect(fixture.authority.pathOwners('/example/one.ts').entries).toEqual([
+        { componentId: 'owner-a', name: 'owner-a' },
+      ]);
+      expect(fixture.authority.pathOwners('/example/missing.ts')).toMatchObject({ entries: [], total: 0 });
+      expect(() => fixture.authority.pathOwners('/example/one.ts', 0, 101)).toThrow('page bounds');
+      const index = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
+      try {
+        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(6);
+        const plan = index
+          .prepare(
+            `EXPLAIN QUERY PLAN SELECT o.owner FROM owner_refs o JOIN files f ON f.ordinal=o.file_ordinal
+            WHERE f.canonical_path=?`,
+          )
+          .all('"/example/one.ts"')
+          .map((row) => String(row.detail))
+          .join('\n');
+        expect(plan).toContain('file_owners');
+        expect(plan).not.toMatch(/SCAN o\b/);
+      } finally {
+        index.close();
+      }
+    } finally {
+      fixture.authority.close();
+    }
+  });
   it('finalizes reference lookups larger than the record index page cache', () => {
     const owner = file('one');
     const location = {
