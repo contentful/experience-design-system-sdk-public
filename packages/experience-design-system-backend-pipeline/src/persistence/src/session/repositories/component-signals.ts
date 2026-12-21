@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { EvidenceValue } from '../../../../source-evidence/indexed-evidence/types.js';
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
 import { requiredField } from './source-evidence-store/source-lookup.js';
+import { signalId } from './shared/signal-id.js';
 
 export const COMPONENT_SIGNAL_CATEGORIES = ['rejected-call', 'caller-unknown', 'composition-conflict'] as const;
 export type ComponentSignalCategory = (typeof COMPONENT_SIGNAL_CATEGORIES)[number];
@@ -33,12 +33,6 @@ export interface SignalComponent {
   componentId: string;
   name: string;
   sourcePath: string;
-}
-
-function signalId(category: ComponentSignalCategory, subject: string | null, pointer: string): string {
-  return createHash('sha256')
-    .update(JSON.stringify([category, subject, pointer]))
-    .digest('hex');
 }
 
 export function componentSignalRows(
