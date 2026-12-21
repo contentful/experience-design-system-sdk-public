@@ -3026,10 +3026,6 @@ export function completeExtractionWithSourceEvidence(
   const outputs = {
     sessionId: input.sessionId,
     compositionEvidence: JSON.stringify(input.observations.accepted),
-    compositionRejections: JSON.stringify(input.observations.rejected),
-    ...(input.observations.callerCoverage
-      ? { compositionCallerCoverage: JSON.stringify(input.observations.callerCoverage) }
-      : {}),
     sourceEnvelopeId: envelope.envelopeId,
     sourceEnvelopeDigest: envelope.digest,
     sourceExtractionStepId: String(input.stepId),

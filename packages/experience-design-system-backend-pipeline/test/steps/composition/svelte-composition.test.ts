@@ -130,7 +130,7 @@ it('saves typed snippet restrictions and empty Svelte call-site evidence from an
       outputs: string;
     };
     expect(step.status).toBe('complete');
-    expect(JSON.parse(step.outputs)).toMatchObject({ compositionEvidence: '[]', compositionRejections: '[]' });
+    expect(JSON.parse(step.outputs)).toMatchObject({ compositionEvidence: '[]' });
   } finally {
     db.close();
   }

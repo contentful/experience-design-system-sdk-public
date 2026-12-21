@@ -151,7 +151,8 @@ describe('source call-site production wiring', () => {
       const outputs = JSON.parse(step.outputs);
       expect(outputs.sessionId).toBe(response.sessionId);
       expect(JSON.parse(outputs.compositionEvidence)).toEqual(response.sourceCallSiteEvidence);
-      expect(JSON.parse(outputs.compositionRejections)).toEqual(response.sourceCallSiteRejections);
+      expect(outputs).not.toHaveProperty('compositionRejections');
+      expect(outputs).not.toHaveProperty('compositionCallerCoverage');
       expect(response.sourceCallSiteEvidence).toEqual([
         expect.objectContaining({ parent: 'Card', child: 'Button', execution: 'lexical-reference' }),
       ]);
@@ -232,7 +233,7 @@ describe('source call-site production wiring', () => {
       const step = db.prepare('SELECT outputs FROM steps WHERE session_id = ?').get(response.sessionId) as {
         outputs: string;
       };
-      expect(JSON.parse(step.outputs)).toMatchObject({ compositionEvidence: '[]', compositionRejections: '[]' });
+      expect(JSON.parse(step.outputs)).toMatchObject({ compositionEvidence: '[]' });
     } finally {
       db.close();
     }
