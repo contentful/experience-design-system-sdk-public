@@ -107,6 +107,7 @@ export {
   renameEmptySlots,
 } from './session/repositories/db.js';
 export type { RawComponentWithId } from './session/repositories/db.js';
+export { replaceRemoteComponents } from './session/repositories/components.js';
 
 // --- CDF component storage ---
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './session/repositories/db.js';

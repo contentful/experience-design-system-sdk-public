@@ -195,6 +195,7 @@ describe('replaceComponentSignals', () => {
   it('replaces the session rows and reads them back by component id', () => {
     const db = session.openPipelineDb(':memory:');
     const { sessionId } = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    db.prepare(`INSERT INTO components (session_id, component_id) VALUES (?, 'id-card')`).run(sessionId);
     const rows = componentSignalRows(
       [
         {

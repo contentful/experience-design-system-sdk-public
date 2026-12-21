@@ -115,9 +115,10 @@ describe('transaction-neutral extraction completion', () => {
 
   it('clears extraction signal rows when no captured source is published', () => {
     const { db, input } = setup();
+    db.prepare(`INSERT INTO components (session_id, component_id) VALUES (?, 'remote:stale')`).run(input.sessionId);
     db.prepare(
       `INSERT INTO component_signals (session_id, component_id, signal_id, category, reason, certainty, pointer)
-       VALUES (?, 'stale', 'stale', 'rejected-call', 'unknown-component', 'unknown', 'stale')`,
+       VALUES (?, 'remote:stale', 'stale', 'rejected-call', 'unknown-component', 'unknown', 'stale')`,
     ).run(input.sessionId);
     db.exec('BEGIN');
     session.writePreparedExtractionCompletion(db, input);

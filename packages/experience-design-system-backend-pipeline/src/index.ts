@@ -300,6 +300,7 @@ export {
   renameEmptySlots,
 } from './persistence/src/index.js';
 export type { RawComponentWithId } from './persistence/src/index.js';
+export { replaceRemoteComponents } from './persistence/src/index.js';
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './persistence/src/index.js';
 export type { ScopeComponentRow } from './persistence/src/index.js';
 export {
