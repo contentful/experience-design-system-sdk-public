@@ -17,6 +17,7 @@ import {
   capturedStorePath,
   CapturedSourceReader,
   removeDeletedCapturedStores,
+  type SealedCapturedSource,
 } from './reader.js';
 import type {
   CapturedSourceDescriptor,
@@ -346,7 +347,7 @@ export class CapturedSourceWriter {
   }
   publish(
     descriptor: CapturedSourceDescriptor,
-    complete: (handle: CapturedSourceHandle, source: CapturedSourceReader) => void,
+    complete: (handle: CapturedSourceHandle, source: SealedCapturedSource) => void,
   ): CapturedSourceHandle {
     const sealed = this.sealed;
     if (this.state !== 'sealed' || !sealed || JSON.stringify(descriptor) !== sealed.descriptor)
@@ -396,7 +397,9 @@ export class CapturedSourceWriter {
           .prepare('INSERT INTO session_captured_source_roots(envelope_id,descriptor_json) VALUES(?,?)')
           .run(descriptor.handle.envelopeId, JSON.stringify(descriptor));
       });
-      profileImportSync('extraction.publish.completion-writes', () => complete(descriptor.handle, authority));
+      profileImportSync('extraction.publish.completion-writes', () =>
+        complete(descriptor.handle, { codec: authority.codec, observations: authority.observations }),
+      );
       const row = this.db
         .prepare(
           `SELECT status,CASE WHEN length(CAST(outputs AS BLOB))<=65536 THEN outputs END AS outputs

@@ -45,8 +45,8 @@ import { getOrCreateSessionForCommand, type SessionResolution } from '../service
 import { getRawTokenNamePaths, type RawTokenNamePathSource } from './tokens/read.js';
 import { type RawPropTokenPathSource } from './tokens/write.js';
 import { initializeCapturedSourceStore } from './source-evidence-store/schema.js';
-import type { CapturedSourceReader } from './source-evidence-store/reader.js';
-import { storeCapturedComponentSignals } from './component-signals.js';
+import type { SealedCapturedSource } from './source-evidence-store/reader.js';
+import { replaceComponentSignals, storeCapturedComponentSignals } from './component-signals.js';
 import { jsonValueIssue } from '@contentful/experience-design-system-types';
 import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
 import {
@@ -2928,7 +2928,7 @@ export interface ExtractionCompletionWrite {
   scannedFiles: string[];
   extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
-  capturedSource?: CapturedSourceReader;
+  capturedSource?: SealedCapturedSource;
 }
 
 export function writePreparedExtractionCompletion(
@@ -2946,12 +2946,12 @@ export function writePreparedExtractionCompletion(
       extractionDiagnostics: input.extractionDiagnostics,
     }),
   );
-  if (input.capturedSource) {
-    const source = input.capturedSource;
-    profileImportSync('extraction.persist.component-signals', () =>
-      storeCapturedComponentSignals(db, input.sessionId, source),
-    );
-  }
+  const source = input.capturedSource;
+  profileImportSync('extraction.persist.component-signals', () =>
+    source
+      ? storeCapturedComponentSignals(db, input.sessionId, source)
+      : replaceComponentSignals(db, input.sessionId, []),
+  );
   profileImportSync('extraction.persist.cycles', () =>
     storeSlotCycles(db, input.sessionId, input.cycles, { withinTransaction: true }),
   );
