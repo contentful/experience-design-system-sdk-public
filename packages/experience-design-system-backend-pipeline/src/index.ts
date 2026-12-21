@@ -62,7 +62,6 @@ export type {
   SourceCallerInput,
 } from './steps/composition/src/helpers/edges/source-call-site-evidence.js';
 export { loadPrompt } from './steps/composition/src/helpers/prompt/prompt-loader.js';
-export { buildCompositionInputHash } from './steps/composition/src/helpers/candidates/composition-cache-key.js';
 export { resolveCompositionSources } from './steps/composition/src/helpers/edges/resolve-composition-sources.js';
 export type {
   CompositionCliOptions,
@@ -358,7 +357,6 @@ export type {
   SourceFileEntry,
   RawComponentsDb,
 } from './persistence/src/index.js';
-export { parsePrecomputedCachedNames } from './persistence/src/index.js';
 export type { CandidateFile } from './steps/shared/index.js';
 export { storeDtcgTokens as storeDTCGTokens } from './persistence/src/index.js';
 export type {

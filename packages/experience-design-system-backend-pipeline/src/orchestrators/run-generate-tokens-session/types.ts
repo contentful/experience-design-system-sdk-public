@@ -47,6 +47,6 @@ export interface RunGenerateTokensSessionResponse {
   tokensPath: string;
   /** Count of DTCG tokens produced. */
   tokenCount: number;
-  /** Warnings from the agent run (empty on cache hit). */
+  /** Warnings from the agent run. */
   warnings: string[];
 }

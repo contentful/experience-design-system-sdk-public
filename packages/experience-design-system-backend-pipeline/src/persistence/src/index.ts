@@ -47,7 +47,6 @@ export {
   createReviewSessionSummary,
   createReviewSessionDetail,
   countValidationIssues,
-  parsePrecomputedCachedNames,
 } from './review-session/index.js';
 export type {
   LoadReviewInputOptions,
