@@ -102,7 +102,7 @@ function setup(outputs: ReturnType<typeof output>[], db = openPipelineDb(':memor
         promptHash: 'example-prompt',
         existingContentfulEntities: undefined,
         spaceInventory: undefined,
-        precomputedCachedNames: new Set(),
+        precomputedCachedIds: new Set(),
         allowedComponentNames: new Set(['PromoCard']),
         onProgress: () => {},
       },

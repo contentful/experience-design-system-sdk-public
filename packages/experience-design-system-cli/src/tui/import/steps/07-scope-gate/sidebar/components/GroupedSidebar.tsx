@@ -17,6 +17,7 @@ import { WindowFooter, WindowedPanel } from './windowed-panel.js';
 
 export interface GroupedSidebarItem {
   key: string;
+  label?: string;
   entry: CDFComponentEntry;
   status: NodeStatus;
 }
@@ -115,6 +116,14 @@ export function buildVisibleRows(props: {
   filterVisibleKeys?: Set<string>;
 }): VisibleRow[] {
   const { items, cycleParticipants, alwaysExpanded, showFlatTier, viewMode, graph, filterVisibleKeys } = props;
+  const labelByKey = new Map(items.map((it) => [it.key, it.label ?? it.key]));
+  const labelOf = (key: string): string => labelByKey.get(key) ?? key;
+  const byLabel = (a: string, b: string): number => {
+    const x = labelOf(a);
+    const y = labelOf(b);
+    if (x !== y) return x < y ? -1 : 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  };
 
   if (viewMode === 'flat') {
     const rows: VisibleRow[] = [];
@@ -126,8 +135,8 @@ export function buildVisibleRows(props: {
       if (cycleParticipants.has(it.key)) cycleKeys.push(it.key);
       else otherKeys.push(it.key);
     }
-    cycleKeys.sort();
-    otherKeys.sort();
+    cycleKeys.sort(byLabel);
+    otherKeys.sort(byLabel);
     const otherKeySet = new Set(otherKeys);
     const flatGraph = graph.filter((n) => otherKeySet.has(n.name));
     const depCountByKey = new Map<string, number>();
@@ -143,7 +152,7 @@ export function buildVisibleRows(props: {
       rows.push({
         kind: 'cycle',
         key: `cycle:${key}`,
-        label: `${GLYPH_WARN} ${key} (cycle)`,
+        label: `${GLYPH_WARN} ${labelOf(key)} (cycle)`,
         indent: 0,
         itemIdx: rec.idx,
       });
@@ -156,7 +165,7 @@ export function buildVisibleRows(props: {
       rows.push({
         kind: 'flat',
         key: `flat:${key}`,
-        label: `${key}${suffix}`,
+        label: `${labelOf(key)}${suffix}`,
         indent: 0,
         itemIdx: rec.idx,
       });
@@ -180,8 +189,8 @@ export function buildVisibleRows(props: {
     else otherKeys.push(it.key);
   }
 
-  cycleKeys.sort();
-  emptyKeys.sort();
+  cycleKeys.sort(byLabel);
+  emptyKeys.sort(byLabel);
 
   const seenCycleTierChildOccurrence = new Set<string>();
 
@@ -191,7 +200,7 @@ export function buildVisibleRows(props: {
     if (!parentItem) return out;
     const slotTargets = [...new Set(allowedComponentNames(parentItem.entry))]
       .filter((target) => target !== root && itemByKey.has(target))
-      .sort();
+      .sort(byLabel);
     for (const target of slotTargets) {
       out.push({ name: target, depth: 1, isCycleMember: cycleParticipants.has(target) });
     }
@@ -206,7 +215,7 @@ export function buildVisibleRows(props: {
     rows.push({
       kind: 'cycle',
       key: `cycle:${key}`,
-      label: `${glyphExpand} ${GLYPH_WARN} ${key} (cycle)`,
+      label: `${glyphExpand} ${GLYPH_WARN} ${labelOf(key)} (cycle)`,
       indent: 0,
       itemIdx: rec.idx,
       rootName: key,
@@ -230,7 +239,7 @@ export function buildVisibleRows(props: {
       else seenCycleTierChildOccurrence.add(child.name);
       const childRec = itemByKey.get(child.name);
       const indent = '  '.repeat(Math.max(0, child.depth - 1));
-      const labelName = child.isCycleMember ? `${GLYPH_WARN} ${child.name} (cycle)` : child.name;
+      const labelName = child.isCycleMember ? `${GLYPH_WARN} ${labelOf(child.name)} (cycle)` : labelOf(child.name);
       rows.push({
         kind: 'group-child',
         key: `cycle-child:${key}:${child.name}`,
@@ -249,7 +258,7 @@ export function buildVisibleRows(props: {
     rows.push({
       kind: 'empty',
       key: `empty:${key}`,
-      label: `${key} (empty)`,
+      label: `${labelOf(key)} (empty)`,
       indent: 0,
       itemIdx: rec.idx,
     });
@@ -264,7 +273,7 @@ export function buildVisibleRows(props: {
     ...findRoots(subgraph),
     ...subgraph.filter((n) => hasDirectChild(n)).map((n) => n.name),
   ]);
-  for (const name of [...parentNames].sort()) {
+  for (const name of [...parentNames].sort(byLabel)) {
     const full = computeClosure(name, subgraph);
     closures.set(name, { ...full, nodes: full.nodes.filter((n) => n.depth <= 1) });
   }
@@ -279,7 +288,7 @@ export function buildVisibleRows(props: {
     return false;
   };
 
-  const rootNames = [...closures.keys()].sort();
+  const rootNames = [...closures.keys()].sort(byLabel);
   const standaloneRoots: string[] = [];
   const groupRoots: string[] = [];
   for (const root of rootNames) {
@@ -316,7 +325,7 @@ export function buildVisibleRows(props: {
     rows.push({
       kind: 'group-root',
       key: `root:${root}`,
-      label: `${glyphExpand} ${root} (${depCount} dep${depCount === 1 ? '' : 's'})${aggregate ? ' ' + aggregate : ''}`,
+      label: `${glyphExpand} ${labelOf(root)} (${depCount} dep${depCount === 1 ? '' : 's'})${aggregate ? ' ' + aggregate : ''}`,
       indent: 0,
       aggregateGlyph: aggregate,
       itemIdx: rec.idx,
@@ -328,7 +337,7 @@ export function buildVisibleRows(props: {
     const closureChildren = closure.nodes
       .filter((n) => n.name !== root)
       .slice()
-      .sort((a, b) => a.depth - b.depth || a.name.localeCompare(b.name));
+      .sort((a, b) => a.depth - b.depth || labelOf(a.name).localeCompare(labelOf(b.name)) || byLabel(a.name, b.name));
 
     type ChildRow = {
       name: string;
@@ -383,7 +392,7 @@ export function buildVisibleRows(props: {
       }
       const childRec = itemByKey.get(child.name);
       const indent = '  '.repeat(Math.max(0, child.depth - 1));
-      const labelName = child.isCycleChild ? `${GLYPH_WARN} ${child.name} (cycle)` : child.name;
+      const labelName = child.isCycleChild ? `${GLYPH_WARN} ${labelOf(child.name)} (cycle)` : labelOf(child.name);
       rows.push({
         kind: 'group-child',
         key: `child:${root}:${child.name}`,
@@ -403,7 +412,7 @@ export function buildVisibleRows(props: {
     rows.push({
       kind: 'standalone',
       key: `stand:${name}`,
-      label: name,
+      label: labelOf(name),
       indent: 0,
       itemIdx: rec.idx,
     });
@@ -412,7 +421,7 @@ export function buildVisibleRows(props: {
   const nodeByName = new Map(subgraph.map((n) => [n.name, n]));
   const sharedLeafNames = [...sharedDeps.keys()]
     .filter((name) => (nodeByName.get(name)?.slots.length ?? 0) === 0)
-    .sort();
+    .sort(byLabel);
   const seenStandaloneNames = new Set(standaloneRoots);
   for (const name of sharedLeafNames) {
     if (seenStandaloneNames.has(name)) continue;
@@ -421,7 +430,7 @@ export function buildVisibleRows(props: {
     rows.push({
       kind: 'standalone',
       key: `shared-standalone:${name}`,
-      label: `${name} (shared)`,
+      label: `${labelOf(name)} (shared)`,
       indent: 0,
       sharedSuffix: true,
       itemIdx: rec.idx,
@@ -429,7 +438,7 @@ export function buildVisibleRows(props: {
   }
 
   if (showFlatTier) {
-    const flatNames = otherKeys.slice().sort();
+    const flatNames = otherKeys.slice().sort(byLabel);
     if (flatNames.length > 0) {
       rows.push({
         kind: 'flat-header',
@@ -444,7 +453,7 @@ export function buildVisibleRows(props: {
         rows.push({
           kind: 'flat',
           key: `flat:${name}`,
-          label: name,
+          label: labelOf(name),
           indent: 0,
           itemIdx: rec.idx,
         });

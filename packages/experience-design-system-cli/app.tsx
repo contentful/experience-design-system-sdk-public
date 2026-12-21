@@ -274,7 +274,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
     setGenerationInput({
       sessionId: produced.sessionId,
       decisions: scopeFlow.decisions,
-      cachedNames: scopeFlow.cachedNames,
+      cachedIds: scopeFlow.cachedIds,
       tokensPath: produced.tokensPath,
       tokenSessionId: produced.tokenSessionId,
       existingEntitiesPath: produced.existingEntitiesPath,

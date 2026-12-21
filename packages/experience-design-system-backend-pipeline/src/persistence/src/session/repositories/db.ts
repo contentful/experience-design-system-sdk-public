@@ -2322,22 +2322,24 @@ export function loadCDFComponents(
 export type ScopeComponentRow = {
   name: string;
   componentId: string;
+  source: string;
   aiDecision: 'accepted' | 'rejected' | null;
   aiReason: string | null;
   needsReview: boolean;
-  slots: Array<{ name: string; allowedComponents: string[] }>;
+  slots: Array<{ name: string; allowedComponentIds: string[] }>;
 };
 
 export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeComponentRow[] {
   const rows = db
     .prepare(
-      `SELECT name, component_id, status, reject_reason, review_reasons, needs_review FROM raw_components
+      `SELECT name, component_id, source, status, reject_reason, review_reasons, needs_review FROM raw_components
        WHERE session_id = ? AND status IN ('extracted', 'accepted', 'rejected')
-       ORDER BY name`,
+       ORDER BY name, component_id`,
     )
     .all(sessionId) as Array<{
     name: string;
     component_id: string;
+    source: string;
     status: string;
     reject_reason: string | null;
     review_reasons: string;
@@ -2370,6 +2372,7 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
 
   const slotsByComponent = indexRowsByKey(slotRows, (s) => s.component_id);
   const allowedBySlot = indexRowsByKey(allowedRows, (a) => `${a.component_id}::${a.slot_name}`);
+  const idsByName = indexRowsByKey(rows, (r) => r.name);
 
   return rows.map((r) => {
     const reviewReasons = parseReviewReasons(r.review_reasons);
@@ -2378,12 +2381,15 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
     return {
       name: r.name,
       componentId: r.component_id,
+      source: r.source,
       aiDecision: r.status === 'accepted' ? 'accepted' : r.status === 'rejected' ? 'rejected' : null,
       aiReason: r.reject_reason ?? nonAuthorableReason?.slice('non-authorable:'.length) ?? null,
       needsReview: Boolean(r.needs_review),
       slots: (slotsByComponent.get(r.component_id) ?? []).map((s) => ({
         name: s.name,
-        allowedComponents: (allowedBySlot.get(`${r.component_id}::${s.name}`) ?? []).map((a) => a.allowed_component),
+        allowedComponentIds: (allowedBySlot.get(`${r.component_id}::${s.name}`) ?? []).flatMap((a) =>
+          (idsByName.get(a.allowed_component) ?? []).map((row) => row.component_id),
+        ),
       })),
     };
   });
@@ -2405,18 +2411,17 @@ export function applyScopeDecisions(
   const now = new Date().toISOString();
   const acceptedSet = new Set(decisions.accepted);
   const accepted = [...acceptedSet];
-  const rejected = [...new Set(decisions.rejected)].filter((n) => !acceptedSet.has(n));
+  const rejected = [...new Set(decisions.rejected)].filter((id) => !acceptedSet.has(id));
   if (rejected.length > 0) {
     const placeholders = rejected.map(() => '?').join(',');
-    db.prepare(`UPDATE raw_components SET status = 'rejected' WHERE session_id = ? AND name IN (${placeholders})`).run(
-      sessionId,
-      ...rejected,
-    );
+    db.prepare(
+      `UPDATE raw_components SET status = 'rejected' WHERE session_id = ? AND component_id IN (${placeholders})`,
+    ).run(sessionId, ...rejected);
   }
   if (accepted.length > 0) {
     const placeholders = accepted.map(() => '?').join(',');
     db.prepare(
-      `UPDATE raw_components SET status = 'generated', reject_reason = NULL WHERE session_id = ? AND name IN (${placeholders})`,
+      `UPDATE raw_components SET status = 'generated', reject_reason = NULL WHERE session_id = ? AND component_id IN (${placeholders})`,
     ).run(sessionId, ...accepted);
   }
   db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
