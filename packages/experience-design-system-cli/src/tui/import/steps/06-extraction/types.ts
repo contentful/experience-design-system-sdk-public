@@ -37,6 +37,7 @@ type ExtractionStepName =
   | 'selection agent'
   | 'generate tokens'
   | 'print tokens'
+  | 'fetch existing entities'
   | `${string} auth check`;
 
 /**
