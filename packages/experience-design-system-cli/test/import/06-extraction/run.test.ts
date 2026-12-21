@@ -211,14 +211,14 @@ describe('runExtraction — failures', () => {
     expect(deps.storeRemoteComponents).not.toHaveBeenCalled();
   });
 
-  it('fails the extraction when the space ids cannot be stored', async () => {
+  it('fails at the entities step when the space ids cannot be stored', async () => {
     const deps = makeDeps({
       storeRemoteComponents: vi.fn(() => {
         throw new Error('database is locked');
       }),
     });
     const result = await runExtraction(input(), () => {}, deps);
-    expect(result).toEqual({ ok: false, step: 'analyze extract', message: 'database is locked' });
+    expect(result).toEqual({ ok: false, step: 'fetch existing entities', message: 'database is locked' });
   });
 
   it('keeps no entities failure when the fetch succeeds', async () => {

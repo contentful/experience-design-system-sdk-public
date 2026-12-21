@@ -117,7 +117,7 @@ export async function runOneGenerateComponent(
   ]);
   const sourceRef = await loadComponentSourceRef(
     component.name,
-    component.sourcePath ?? component.source,
+    component.source,
     component.props.map((p) => p.name),
     component.props.map((p) => p.type),
   );
