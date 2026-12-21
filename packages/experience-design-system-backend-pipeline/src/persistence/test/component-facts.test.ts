@@ -6,7 +6,6 @@ import { Project, ts } from 'ts-morph';
 import { afterEach, describe, expect, it } from 'vitest';
 import { assembleComponentFacts } from '../../steps/extraction/src/component-facts/assemble-component-facts.js';
 import { collectComponentSourceObservations } from '../../steps/extraction/src/component-facts/collect-component-source-observations.js';
-import type { SourceFactLocation } from '../../steps/extraction/src/candidates/types.js';
 import type { ComponentFacts } from '../../steps/extraction/src/types/component-facts.js';
 import type { RawComponentDefinition } from '../../steps/extraction/src/types/component.js';
 import { toPromptComponent } from '../../agents/prompts/helpers/to-prompt-component.js';
@@ -169,12 +168,6 @@ function collectedFacts(root: string): {
   };
 }
 
-function locations(value: unknown): SourceFactLocation[] {
-  if (!value || typeof value !== 'object') return [];
-  if ('binding' in value && 'canonicalPath' in value) return [value as SourceFactLocation];
-  return Object.values(value).flatMap(locations);
-}
-
 describe('saved component facts', () => {
   it('retains component-only evidence without requiring a prop candidate schema', () => {
     const { component, facts, dbPath } = fixture();
@@ -281,54 +274,23 @@ describe('saved component facts', () => {
     }
   });
 
-  it('withholds captured-location claims for saved observations when no saved source capture exists', () => {
+  it('refuses saved observations when no saved source capture exists', () => {
     const { dbPath } = fixture();
     const { component, facts } = collectedFacts(directory);
-    expect(facts.sourceClosure).toBeDefined();
-    expect(facts.sourceObservations?.inputOutput).toBeDefined();
-    expect(facts.sourceObservations?.referenceIndex).toBeDefined();
-    expect(facts.sourceObservations?.fieldSemantics?.relationalReplay).toBeDefined();
+    expect(facts.sourceObservations).toBeDefined();
     const db = openPipelineDb(dbPath);
     try {
       const { sessionId } = getOrCreateSession(db, 'new', undefined, {
         command: 'analyze extract',
       });
       storeRawComponents(db, sessionId, [component]);
-      const saved = loadRawComponents(db, sessionId)[0]!;
-      expect(saved.componentEvidenceReadStatus).toBe('available');
-      const closure = saved.componentFacts!.sourceClosure!;
-      expect(closure).toMatchObject({
-        status: 'unavailable',
-        binding: 'unavailable',
-        reason: 'completed-extraction-step-unavailable',
-      });
-      expect(closure.nodes.every((node) => node.location.binding === 'unavailable')).toBe(true);
-      const observations = saved.componentFacts!.sourceObservations!;
-      const bound = locations(observations);
-      expect(bound.length).toBe(locations(facts.sourceObservations).length);
-      expect(bound.every((location) => location.binding === 'unavailable' && location.fileId === null)).toBe(true);
-      expect(observations.inputOutput!.coverage).toBe('partial');
-      expect(
-        observations.inputOutput!.summaries.every(
-          (summary) => summary.state === 'open' && summary.reasons.includes('saved-flow-binding-unavailable'),
-        ),
-      ).toBe(true);
-      expect(observations.referenceIndex!.coverage).toBe('partial');
-      expect(observations.referenceIndex!.omissions).toContainEqual({
-        reason: 'saved-reference-binding-unavailable',
-        location: null,
-        count: 1,
-      });
-      const replay = observations.fieldSemantics!.relationalReplay!;
-      expect(replay.status).toBe('unavailable');
-      expect(
-        replay.results.every(
-          (result) =>
-            result.valueIndependence.status === 'unknown' &&
-            result.omissionSafety.status === 'unknown' &&
-            result.reasons.includes('paired-replay-unavailable'),
-        ),
-      ).toBe(true);
+      expect(() => loadRawComponents(db, sessionId)).toThrow(
+        expect.objectContaining({
+          name: 'SourceStoreUnavailableError',
+          reason: 'completed-extraction-step-unavailable',
+          message: expect.stringContaining('Run extraction again.'),
+        }),
+      );
       expect(component.componentFacts).toEqual(facts);
     } finally {
       db.close();

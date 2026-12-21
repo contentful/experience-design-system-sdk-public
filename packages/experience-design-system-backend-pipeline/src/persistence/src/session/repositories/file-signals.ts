@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
 import type { SourceResolutionOutcome } from '../../../../steps/extraction/source-evidence/types.js';
@@ -9,6 +8,7 @@ import {
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
 import { requiredField } from './source-evidence-store/source-lookup.js';
+import { signalId } from './shared/signal-id.js';
 
 type ModuleDiagnostic = ExtractionDiagnostics['modules'][number];
 
@@ -52,10 +52,7 @@ function categoryOf<T extends Record<string, string | undefined>>(categories: T,
 }
 
 function row(category: FileSignalCategory, path: string, pointer: string): FileSignalRow {
-  const signalId = createHash('sha256')
-    .update(JSON.stringify([category, path, pointer]))
-    .digest('hex');
-  return { path, signalId, category, pointer };
+  return { path, signalId: signalId(category, path, pointer), category, pointer };
 }
 
 export function fileSignalRows(

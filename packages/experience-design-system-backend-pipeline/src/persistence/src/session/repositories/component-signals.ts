@@ -1,21 +1,116 @@
-import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { CDFComponentEntry, SharedSourceCallerCoverage } from '@contentful/experience-design-system-types';
 import type { EvidenceValue } from '../../../../source-evidence/indexed-evidence/types.js';
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
 import { requiredField } from './source-evidence-store/source-lookup.js';
+import { signalId } from './shared/signal-id.js';
+import type {
+  SourceCallerCoverage,
+  SourceCallSiteRejection,
+} from '../../../../steps/composition/src/helpers/edges/source-call-site-evidence.js';
+import {
+  storedReferenceIndex,
+  type SourceReferenceIndex,
+  type StoredSourceReferenceIndex,
+} from '../../../../steps/extraction/src/types/source-references.js';
 
-export const COMPONENT_SIGNAL_CATEGORIES = ['rejected-call', 'caller-unknown', 'composition-conflict'] as const;
+export const CAPTURED_SIGNAL_CATEGORIES = [
+  'rejected-call',
+  'caller-unknown',
+  'composition-conflict',
+  'observation',
+] as const;
+export const COMPONENT_SIGNAL_CATEGORIES = [...CAPTURED_SIGNAL_CATEGORIES, 'reference'] as const;
 export type ComponentSignalCategory = (typeof COMPONENT_SIGNAL_CATEGORIES)[number];
 export type ComponentSignalCertainty = 'ambiguous' | 'unknown';
 
+export const componentSignalsTableSql = (table: string): string => `
+CREATE TABLE IF NOT EXISTS ${table} (
+  session_id    TEXT NOT NULL,
+  component_id  TEXT NOT NULL,
+  signal_id     TEXT NOT NULL,
+  category      TEXT NOT NULL,
+  reason        TEXT NOT NULL,
+  certainty     TEXT NOT NULL,
+  subject_id    TEXT,
+  subject_name  TEXT,
+  slot_name     TEXT,
+  pointer       TEXT,
+  resolved_by   TEXT,
+  PRIMARY KEY (session_id, component_id, signal_id),
+  FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
+) WITHOUT ROWID;
+`;
+
 export interface ComponentSignalBody {
-  category: ComponentSignalCategory;
+  category: (typeof CAPTURED_SIGNAL_CATEGORIES)[number];
   pointer: string;
   owner: { name: string; sourcePaths: readonly string[] };
   subject?: string;
   reason: string;
   certainty: ComponentSignalCertainty;
+}
+
+export type CapturedSignalStatus = Omit<ComponentSignalBody, 'pointer'> & { path: ReadonlyArray<string | number> };
+
+export type StoredSourceCallSiteRejection = Omit<SourceCallSiteRejection, 'reason' | 'compilerReasons'>;
+
+export interface CapturedObservationStatus {
+  rejected: StoredSourceCallSiteRejection[];
+  callerCoverage?: SharedSourceCallerCoverage;
+  referenceIndexes: StoredSourceReferenceIndex[];
+  statuses: CapturedSignalStatus[];
+}
+
+export function splitCapturedObservationStatus(input: {
+  rejected: readonly SourceCallSiteRejection[];
+  callerCoverage?: SourceCallerCoverage;
+  referenceIndexes: readonly SourceReferenceIndex[];
+  owners: ReadonlyMap<string, { name: string; source: string }>;
+}): CapturedObservationStatus {
+  const statuses: CapturedSignalStatus[] = [];
+  const rejected = input.rejected.map(({ reason, compilerReasons: _compilerReasons, ...body }, position) => {
+    statuses.push({
+      category: 'rejected-call',
+      path: ['rejected', position],
+      owner: { name: body.parent, sourcePaths: [body.sourcePath] },
+      subject: body.candidate,
+      reason,
+      certainty: reason === 'ambiguous-component' ? 'ambiguous' : 'unknown',
+    });
+    return body;
+  });
+  const callerCoverage = input.callerCoverage && {
+    ...input.callerCoverage,
+    components: input.callerCoverage.components.map(({ outcome, reason, ...body }, position) => {
+      if (outcome === 'unknown')
+        statuses.push({
+          category: 'caller-unknown',
+          path: ['callerCoverage', 'components', position],
+          owner: { name: body.name, sourcePaths: [body.sourcePath] },
+          reason,
+          certainty: 'unknown',
+        });
+      return body;
+    }),
+  };
+  const referenceIndexes = input.referenceIndexes.map((index, position) => {
+    const stored = storedReferenceIndex(index);
+    const owner = input.owners.get(index.componentDeclarationId);
+    if (!owner) throw new Error('Reference index has no owning component');
+    for (const item of stored.reasons)
+      for (const reason of item.reasons)
+        statuses.push({
+          category: 'observation',
+          path: ['referenceIndexes', position, ...item.path],
+          owner: { name: owner.name, sourcePaths: [owner.source] },
+          reason,
+          certainty: 'unknown',
+        });
+    return stored.index;
+  });
+  return { rejected, ...(callerCoverage ? { callerCoverage } : {}), referenceIndexes, statuses };
 }
 
 export interface ComponentSignalRow {
@@ -33,12 +128,6 @@ export interface SignalComponent {
   componentId: string;
   name: string;
   sourcePath: string;
-}
-
-function signalId(category: ComponentSignalCategory, subject: string | null, pointer: string): string {
-  return createHash('sha256')
-    .update(JSON.stringify([category, subject, pointer]))
-    .digest('hex');
 }
 
 export function componentSignalRows(
@@ -60,7 +149,7 @@ export function componentSignalRows(
           ]);
     for (const owner of owners)
       for (const subject of subjects) {
-        const id = signalId(body.category, subject.id ?? subject.name, body.pointer);
+        const id = signalId(body.category, subject.id ?? subject.name, `${body.pointer}:${body.reason}`);
         rows.set(JSON.stringify([owner.componentId, id]), {
           componentId: owner.componentId,
           signalId: id,
@@ -76,36 +165,35 @@ export function componentSignalRows(
   return [...rows.values()];
 }
 
-export function* capturedComponentSignalBodies(reader: SealedCapturedSource): Generator<ComponentSignalBody> {
+function capturedBodyAt(reader: SealedCapturedSource): (path: ReadonlyArray<string | number>) => EvidenceValue {
+  const { codec } = reader;
+  const children = new Map<string, Map<string, EvidenceValue>>();
+  const child = (value: EvidenceValue, key: string | number): EvidenceValue => {
+    const id = recordId(value);
+    let entries = children.get(id);
+    if (!entries) {
+      entries = new Map([...codec.entries(value)].map((entry) => [entry.key, entry.value]));
+      children.set(id, entries);
+    }
+    const found = entries.get(String(key));
+    if (found === undefined) throw new Error('Missing captured source entry');
+    return found;
+  };
+  return (path) => path.reduce<EvidenceValue>(child, reader.observations);
+}
+
+export function* capturedComponentSignalBodies(
+  reader: SealedCapturedSource,
+  statuses: readonly CapturedSignalStatus[],
+): Generator<ComponentSignalBody> {
   const { codec } = reader;
   const text = (value: EvidenceValue, key: string): string | undefined => {
     const field = codec.field(value, key);
     const read = field === undefined ? undefined : codec.materialize(field);
     return typeof read === 'string' ? read : undefined;
   };
-  for (const { value } of codec.entries(requiredField(codec, reader.observations, 'rejected'))) {
-    const reason = text(value, 'reason')!;
-    yield {
-      category: 'rejected-call',
-      pointer: recordId(value),
-      owner: { name: text(value, 'parent')!, sourcePaths: [text(value, 'sourcePath')!] },
-      subject: text(value, 'candidate')!,
-      reason,
-      certainty: reason === 'ambiguous-component' ? 'ambiguous' : 'unknown',
-    };
-  }
-  const coverage = codec.field(reader.observations, 'callerCoverage');
-  if (coverage !== undefined)
-    for (const { value } of codec.entries(requiredField(codec, coverage, 'components'))) {
-      if (text(value, 'outcome') !== 'unknown') continue;
-      yield {
-        category: 'caller-unknown',
-        pointer: recordId(value),
-        owner: { name: text(value, 'name')!, sourcePaths: [text(value, 'sourcePath')!] },
-        reason: text(value, 'reason')!,
-        certainty: 'unknown',
-      };
-    }
+  const bodyAt = capturedBodyAt(reader);
+  for (const { path, ...status } of statuses) yield { ...status, pointer: recordId(bodyAt(path)) };
   const composition = codec.field(reader.observations, 'composition');
   if (composition !== undefined)
     for (const { value } of codec.entries(requiredField(codec, composition, 'conflicts'))) {
@@ -132,8 +220,8 @@ export function replaceComponentSignals(
   rows: readonly ComponentSignalRow[],
 ): void {
   db.prepare(
-    `DELETE FROM component_signals WHERE session_id=? AND category IN (${COMPONENT_SIGNAL_CATEGORIES.map(() => '?').join(',')})`,
-  ).run(sessionId, ...COMPONENT_SIGNAL_CATEGORIES);
+    `DELETE FROM component_signals WHERE session_id=? AND category IN (${CAPTURED_SIGNAL_CATEGORIES.map(() => '?').join(',')})`,
+  ).run(sessionId, ...CAPTURED_SIGNAL_CATEGORIES);
   const insert = db.prepare(
     `INSERT INTO component_signals
        (session_id, component_id, signal_id, category, reason, certainty, subject_id, subject_name, pointer)
@@ -153,13 +241,85 @@ export function replaceComponentSignals(
     );
 }
 
-export function storeCapturedComponentSignals(db: DatabaseSync, sessionId: string, reader: SealedCapturedSource): void {
+export function storeCapturedComponentSignals(
+  db: DatabaseSync,
+  sessionId: string,
+  reader: SealedCapturedSource,
+  statuses: readonly CapturedSignalStatus[],
+): void {
   const components = db
     .prepare('SELECT component_id AS componentId, name, source AS sourcePath FROM raw_components WHERE session_id=?')
     .all(sessionId) as unknown as SignalComponent[];
   replaceComponentSignals(
     db,
     sessionId,
-    reader.codec.withStableCache(() => componentSignalRows(capturedComponentSignalBodies(reader), components)),
+    reader.codec.withStableCache(() =>
+      componentSignalRows(capturedComponentSignalBodies(reader, statuses), components),
+    ),
   );
+}
+
+export function prepareReferenceSignalWrite(
+  db: DatabaseSync,
+): (sessionId: string, componentId: string, slotName: string, name: string) => void {
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO component_signals
+       (session_id, component_id, signal_id, category, reason, certainty, subject_name, slot_name)
+     VALUES (?, ?, ?, 'reference', 'unknown-slot-child', 'unknown', ?, ?)`,
+  );
+  return (sessionId, componentId, slotName, name) => {
+    insert.run(sessionId, componentId, signalId('reference', name, slotName), name, slotName);
+  };
+}
+
+export function deleteReferenceSignals(
+  db: DatabaseSync,
+  sessionId: string,
+  componentId: string,
+  slotName?: string,
+): void {
+  if (slotName === undefined)
+    db.prepare(
+      "DELETE FROM component_signals WHERE session_id = ? AND component_id = ? AND category = 'reference'",
+    ).run(sessionId, componentId);
+  else
+    db.prepare(
+      "DELETE FROM component_signals WHERE session_id = ? AND component_id = ? AND category = 'reference' AND slot_name = ?",
+    ).run(sessionId, componentId, slotName);
+}
+
+export interface UnresolvedSlotChild {
+  componentId: string;
+  key: string;
+  slotName: string;
+  name: string;
+}
+
+export function loadUnresolvedSlotChildren(db: DatabaseSync, sessionId: string): UnresolvedSlotChild[] {
+  return db
+    .prepare(
+      `SELECT s.component_id AS componentId, p.name AS key, s.slot_name AS slotName, s.subject_name AS name
+       FROM component_signals s
+       JOIN raw_components p ON p.session_id = s.session_id AND p.component_id = s.component_id
+       WHERE s.session_id = ? AND s.category = 'reference' AND p.status = 'generated'
+       ORDER BY p.name, s.slot_name, s.subject_name`,
+    )
+    .all(sessionId) as unknown as UnresolvedSlotChild[];
+}
+
+export function withUnresolvedSlotChildren<T extends { key: string; entry: CDFComponentEntry }>(
+  components: readonly T[],
+  unresolved: readonly Pick<UnresolvedSlotChild, 'key' | 'slotName' | 'name'>[],
+): T[] {
+  if (unresolved.length === 0) return [...components];
+  return components.map((component) => {
+    const held = unresolved.filter((child) => child.key === component.key);
+    if (held.length === 0) return component;
+    const $slots = { ...component.entry.$slots };
+    for (const { slotName, name } of held) {
+      const slot = $slots[slotName] ?? {};
+      $slots[slotName] = { ...slot, $allowedComponents: [...(slot.$allowedComponents ?? []), name] };
+    }
+    return { ...component, entry: { ...component.entry, $slots } };
+  });
 }

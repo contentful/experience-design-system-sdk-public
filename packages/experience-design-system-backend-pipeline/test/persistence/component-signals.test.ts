@@ -4,8 +4,10 @@ import * as session from '../../src/persistence/src/session/repositories/db.js';
 import {
   componentSignalRows,
   replaceComponentSignals,
+  splitCapturedObservationStatus,
   type ComponentSignalBody,
 } from '../../src/persistence/src/session/repositories/component-signals.js';
+import type { SourceReferenceIndex } from '../../src/steps/extraction/src/types/source-references.js';
 
 const pointer = (seed: string) => createHash('sha256').update(seed).digest('hex');
 const components = [
@@ -14,9 +16,9 @@ const components = [
   { componentId: 'id-button-a', name: 'Button', sourcePath: '/src/a/Button.tsx' },
   { componentId: 'id-button-b', name: 'Button', sourcePath: '/src/b/Button.tsx' },
 ];
-const signalId = (category: string, subject: string | null, body: string) =>
+const signalId = (category: string, subject: string | null, body: string, reason: string) =>
   createHash('sha256')
-    .update(JSON.stringify([category, subject, body]))
+    .update(JSON.stringify([category, subject, `${body}:${reason}`]))
     .digest('hex');
 
 describe('componentSignalRows', () => {
@@ -32,7 +34,7 @@ describe('componentSignalRows', () => {
     expect(componentSignalRows([body], components)).toEqual([
       {
         componentId: 'id-card',
-        signalId: signalId('rejected-call', 'Tag', pointer('rejected')),
+        signalId: signalId('rejected-call', 'Tag', pointer('rejected'), 'injected-or-dynamic'),
         category: 'rejected-call',
         reason: 'injected-or-dynamic',
         certainty: 'unknown',
@@ -58,7 +60,9 @@ describe('componentSignalRows', () => {
       components,
     );
     expect(row).toMatchObject({ componentId: 'id-card', subjectId: 'id-header', subjectName: null });
-    expect(row!.signalId).toBe(signalId('composition-conflict', 'id-header', pointer('conflict')));
+    expect(row!.signalId).toBe(
+      signalId('composition-conflict', 'id-header', pointer('conflict'), 'multiple-slot-claims'),
+    );
   });
 
   it('gives one row per match when the owner or subject name is ambiguous', () => {
@@ -189,6 +193,156 @@ describe('componentSignalRows', () => {
     ];
     expect(componentSignalRows(bodies, components)).toEqual(componentSignalRows(structuredClone(bodies), components));
   });
+
+  it('gives one row per reason when one body holds several', () => {
+    const body: ComponentSignalBody = {
+      category: 'observation',
+      pointer: pointer('reference'),
+      owner: { name: 'Card', sourcePaths: [] },
+      reason: 'target-unresolved',
+      certainty: 'unknown',
+    };
+    const rows = componentSignalRows([body, { ...body, reason: 'unknown-spread-keys' }], components);
+    expect(rows.map((row) => row.reason)).toEqual(['target-unresolved', 'unknown-spread-keys']);
+    expect(new Set(rows.map((row) => row.signalId)).size).toBe(2);
+  });
+});
+
+const location = (path: string, start: number) => ({
+  canonicalPath: path,
+  displayPath: path,
+  textHash: 'a'.repeat(64),
+  startOffset: start,
+  endOffset: start + 1,
+  startLine: 1,
+  endLine: 1,
+});
+const coverage = (outcome: 'observed' | 'not-observed' | 'unknown', name: string) => ({
+  name,
+  sourcePath: `/src/${name}.tsx`,
+  referenceCount: outcome === 'observed' ? 1 : 0,
+  outcome,
+  reason: `${outcome} reason`,
+});
+function referenceIndex(declaration: string, reasons: string[]): SourceReferenceIndex {
+  const declared = location(declaration, 0);
+  const id = `${declaration}:${declared.textHash}:0:1`;
+  return {
+    schemaVersion: 1,
+    semantics: 'lexical-reference-observations',
+    componentDeclarationId: id,
+    declaration: declared,
+    files: [],
+    references: [
+      {
+        id: `${declaration}:${declared.textHash}:5:6:jsx`,
+        kind: 'jsx',
+        location: location(declaration, 5),
+        expression: '<Card />',
+        owner: null,
+        ancestors: [],
+        conditions: [],
+        targets: [],
+        inputs: [],
+        history: [],
+        arguments: [],
+        reasons,
+      },
+    ],
+    summaries: [],
+    coverage: 'partial',
+    limits: { maxNodes: 1, maxReferences: 1, maxDepth: 1 },
+    used: { nodes: 1, references: 1, files: 0, depth: 0 },
+    omissions: [],
+  } as unknown as SourceReferenceIndex;
+}
+
+describe('splitCapturedObservationStatus', () => {
+  const split = (input: Partial<Parameters<typeof splitCapturedObservationStatus>[0]>) =>
+    splitCapturedObservationStatus({ rejected: [], referenceIndexes: [], owners: new Map(), ...input });
+
+  it('strips rejected-call reasons and keeps them as statuses pointing at the stored body', () => {
+    const result = split({
+      rejected: [
+        {
+          parent: 'Card',
+          candidate: 'Tag',
+          sourcePath: '/src/Card.tsx',
+          startLine: 1,
+          endLine: 1,
+          excerpt: '<Tag />',
+          reason: 'ambiguous-component',
+          compilerReasons: ['target-unresolved'],
+        },
+      ],
+    });
+    expect(result.rejected).toEqual([
+      { parent: 'Card', candidate: 'Tag', sourcePath: '/src/Card.tsx', startLine: 1, endLine: 1, excerpt: '<Tag />' },
+    ]);
+    expect(result.statuses).toEqual([
+      {
+        category: 'rejected-call',
+        path: ['rejected', 0],
+        owner: { name: 'Card', sourcePaths: ['/src/Card.tsx'] },
+        subject: 'Tag',
+        reason: 'ambiguous-component',
+        certainty: 'ambiguous',
+      },
+    ]);
+  });
+
+  it('keeps only unknown caller coverage as a status and strips every outcome', () => {
+    const result = split({
+      callerCoverage: {
+        scope: 'admitted-source',
+        analysis: 'configured-lexical-references',
+        coverage: 'partial',
+        files: [],
+        unresolvedReferences: 0,
+        unownedReferences: 0,
+        components: [coverage('observed', 'A'), coverage('not-observed', 'B'), coverage('unknown', 'C')],
+      },
+    });
+    expect(result.callerCoverage!.components).toEqual([
+      { name: 'A', sourcePath: '/src/A.tsx', referenceCount: 1 },
+      { name: 'B', sourcePath: '/src/B.tsx', referenceCount: 0 },
+      { name: 'C', sourcePath: '/src/C.tsx', referenceCount: 0 },
+    ]);
+    expect(result.statuses).toEqual([
+      {
+        category: 'caller-unknown',
+        path: ['callerCoverage', 'components', 2],
+        owner: { name: 'C', sourcePaths: ['/src/C.tsx'] },
+        reason: 'unknown reason',
+        certainty: 'unknown',
+      },
+    ]);
+    expect(split({}).callerCoverage).toBeUndefined();
+  });
+
+  it('files reference index reasons under the indexed component', () => {
+    const known = referenceIndex('/src/Card.tsx', ['target-unresolved']);
+    const result = split({
+      referenceIndexes: [known],
+      owners: new Map([[known.componentDeclarationId, { name: 'Card', source: '/src/Card.tsx' }]]),
+    });
+    expect(JSON.stringify(result.referenceIndexes)).not.toContain('reasons');
+    expect(result.statuses).toEqual([
+      {
+        category: 'observation',
+        path: ['referenceIndexes', 0, 'references', 0],
+        owner: { name: 'Card', sourcePaths: ['/src/Card.tsx'] },
+        reason: 'target-unresolved',
+        certainty: 'unknown',
+      },
+    ]);
+  });
+
+  it('refuses a reference index without an owning component instead of dropping its reasons', () => {
+    expect(() => split({ referenceIndexes: [referenceIndex('/src/Other.tsx', ['target-unresolved'])] })).toThrow(
+      'Reference index has no owning component',
+    );
+  });
 });
 
 describe('replaceComponentSignals', () => {
@@ -226,6 +380,7 @@ describe('replaceComponentSignals', () => {
         certainty: 'unknown',
         subject_id: null,
         subject_name: 'Tag',
+        slot_name: null,
         pointer: pointer('first'),
         resolved_by: null,
       },

@@ -1,10 +1,11 @@
 import type { EvidenceValue, EvidenceEncodedPage } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { SourceCapture, CapturedSourceFile } from '../../../../../steps/extraction/source-evidence/types.js';
 import type { SourceEvidenceHandle } from '../db.js';
-import type { SourceReferenceIndex } from '../../../../../steps/extraction/src/types/source-references.js';
+import type { StoredSourceReferenceIndex } from '../../../../../steps/extraction/src/types/source-references.js';
 
 export const SOURCE_UNIT_BYTES = 8 * 1024 * 1024;
 export const SOURCE_PAGE_BYTES = 64 * 1024;
+export const CAPTURED_SOURCE_REVISION = 'source-evidence-v2';
 export interface CapturedSourceHandle extends SourceEvidenceHandle {
   storageVersion: 1;
   sessionId: string;
@@ -44,7 +45,7 @@ export interface CapturedSourceFinalization {
   observations: EvidenceValue;
   candidateDigests?: EvidenceValue;
   extractionByteBinding: SourceCapture['extractionByteBinding'];
-  referenceIndexes?: readonly SourceReferenceIndex[];
+  referenceIndexes?: readonly StoredSourceReferenceIndex[];
 }
 export type CapturedSourceSectionPage = EvidenceEncodedPage;
 

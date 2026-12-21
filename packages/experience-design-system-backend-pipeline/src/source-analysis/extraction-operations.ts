@@ -4,12 +4,7 @@ import { captureSourceEvidence } from '../steps/extraction/index.js';
 import { extractComponents } from '../steps/extraction/src/controller/extract-components-endpoint.js';
 import { collectManifestDocEdges } from '../steps/composition/src/helpers/edges/manifest-doc-evidence.js';
 import { collectSourceCallSiteEvidence } from '../steps/composition/src/helpers/edges/source-call-site-evidence.js';
-import {
-  openPipelineDb,
-  storeRawComponents,
-  completeExtractionWithSourceEvidence,
-} from '../persistence/src/session/repositories/db.js';
-import { retryDatabaseWrite } from '../orchestrators/run-extract-and-compose-session/helpers/retry-database-write.js';
+import { openPipelineDb, storeRawComponents } from '../persistence/src/session/repositories/db.js';
 import { throwIfAborted } from '../helpers/abort.js';
 import type { ExtractionOperation } from '../orchestrators/run-extract-and-compose-session/run-extract-and-compose-session-core.js';
 
@@ -46,14 +41,6 @@ export async function executeExtractionOperation(
         db.close();
       }
       return;
-    }
-    case 'publishExtraction': {
-      const db = openPipelineDb(task.input.dbPath);
-      try {
-        return await retryDatabaseWrite(() => completeExtractionWithSourceEvidence(db, task.input.extraction));
-      } finally {
-        db.close();
-      }
     }
   }
 }

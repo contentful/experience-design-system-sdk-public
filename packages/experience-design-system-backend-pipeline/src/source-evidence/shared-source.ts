@@ -4,7 +4,6 @@ import type {
   SharedSourceFile,
   ExplorationSourceInput,
 } from '@contentful/experience-design-system-types';
-import type { SessionSourceEnvelope } from '../persistence/src/session/repositories/db.js';
 
 export function findSourceOwnerFile(
   capture: SourceCapture,
@@ -77,7 +76,17 @@ export function sharedSourceFromExploration(source: ExplorationSourceInput): Sha
   };
 }
 
-export function buildSharedSource(envelope: SessionSourceEnvelope, componentIds?: readonly string[]): SharedSource {
+export interface SharedSourceEnvelope {
+  envelopeId: string;
+  digest: string;
+  sessionId: string;
+  extractionStepId: number;
+  extractionByteBinding: SourceCapture['extractionByteBinding'];
+  capture: SourceCapture;
+  observations: NonNullable<SharedSource['observations']>;
+}
+
+export function buildSharedSource(envelope: SharedSourceEnvelope, componentIds?: readonly string[]): SharedSource {
   const { capture } = envelope;
   const wanted = componentIds ? new Set(componentIds) : undefined;
   const selected = new Set(
@@ -193,53 +202,4 @@ export function projectSharedSource(source: SharedSource): SharedSource {
   const projected = structuredClone(source);
   delete projected.projectionBounds;
   return projected;
-}
-
-export function projectExplorationSource(
-  envelope: SessionSourceEnvelope,
-  compilerDiagnostics?: unknown,
-): ExplorationSourceInput {
-  const index = buildSharedSource(envelope);
-  const result: ExplorationSourceInput = {
-    captureId: envelope.capture.captureId,
-    captureDigest: envelope.capture.digest,
-    envelopeId: envelope.envelopeId,
-    envelopeDigest: envelope.digest,
-    coverage: envelope.capture.coverage,
-    promptCoverage: envelope.capture.coverage,
-    extractionByteBinding: envelope.extractionByteBinding,
-    files: envelope.capture.files.map((file) => ({
-      fileId: file.fileId,
-      ...(file.compilerContextId ? { compilerContextId: file.compilerContextId } : {}),
-      path: file.canonicalPath,
-      textHash: file.textHash,
-      ranges: capturedRanges(file),
-      coverage:
-        file.captured.kind === 'full'
-          ? 'complete-within-declared-bound'
-          : file.captured.kind === 'excerpts'
-            ? 'partial'
-            : 'unavailable',
-      roles: [...file.roles],
-      componentRefs: file.componentRefs.map((ref) => ({ ...ref, roles: [...ref.roles] })),
-    })),
-    components: index.components,
-    ...(index.compilerContexts ? { compilerContexts: index.compilerContexts } : {}),
-    omittedFiles: 0,
-    diagnostics: [
-      ...envelope.capture.diagnostics,
-      ...(compilerDiagnostics ? [{ kind: 'compiler-run', diagnostics: compilerDiagnostics }] : []),
-    ],
-    observations: envelope.observations,
-    ...(index.inventory ? { inventory: index.inventory } : {}),
-  };
-  return projectExplorationSourceInput(result);
-}
-
-function projectExplorationSourceInput(source: ExplorationSourceInput): ExplorationSourceInput {
-  const result = structuredClone(source);
-  delete result.projectionBounds;
-  if (result.files.some((file) => file.coverage !== 'complete-within-declared-bound'))
-    result.promptCoverage = 'partial';
-  return result;
 }

@@ -19,7 +19,7 @@ export class GenerationPreflightError extends Error {
 export function validateGenerationCalls(
   component: Pick<RawComponentDefinition, 'props' | 'slots'>,
   calls: ToolCall[],
-  allowedComponentNames: ReadonlySet<string>,
+  allowedComponentNames: Pick<ReadonlySet<string>, 'has'>,
   invalidCalls: string[],
 ): void {
   const errors = [...invalidCalls];

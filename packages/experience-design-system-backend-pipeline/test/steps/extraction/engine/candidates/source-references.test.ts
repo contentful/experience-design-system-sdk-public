@@ -3,10 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { extractReactComponents } from '../../../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
-import { readSourceReferences } from '../../../../../src/steps/extraction/src/component-facts/source-reference-validation.js';
 import {
-  compactStoredReferenceIndex,
+  readSourceReferences,
+  readStoredSourceReferences,
+} from '../../../../../src/steps/extraction/src/component-facts/source-reference-validation.js';
+import {
   expandStoredReferenceIndex,
+  storedReferenceIndex,
 } from '../../../../../src/steps/extraction/src/types/source-references.js';
 
 const roots: string[] = [];
@@ -299,14 +302,81 @@ it('stores reference indexes without omitted or spread-provided filler and resto
     `import { Surface } from './Surface'; export const A = (rest: Record<string, never>) => <><Surface label="x" mode="a" /><Surface {...rest} label="y" /><Surface label="z" /></>;`,
   );
   const index = component.componentFacts!.sourceObservations!.referenceIndex!;
-  const stored = compactStoredReferenceIndex(index);
-  const inputs = (value: typeof index) => value.references.flatMap((reference) => reference.inputs);
-  expect(inputs(stored).some((input) => input.reasons.includes('unknown-spread-may-provide'))).toBe(false);
-  expect(inputs(stored).some((input) => input.state === 'omitted')).toBe(false);
+  const { index: stored } = storedReferenceIndex(index);
+  const inputs = stored.references.flatMap((reference) => reference.inputs);
+  expect(inputs.some((input) => input.state === 'omitted')).toBe(false);
   expect(stored.references.some((reference) => (reference as { unknownSpread?: boolean }).unknownSpread)).toBe(true);
-  expect(JSON.stringify(expandStoredReferenceIndex(stored))).toBe(JSON.stringify(index));
-  expect(expandStoredReferenceIndex(index)).toBe(index);
+  expect(JSON.stringify(expandStoredReferenceIndex(stored))).toBe(JSON.stringify(withoutReasons(index)));
+  const plain = storedReferenceIndex({ ...index, references: index.references.slice(0, 1) }).index;
+  expect(expandStoredReferenceIndex(plain)).toBe(plain);
 });
+it('moves every reference, caller value and summary reason out of the stored index to the body that holds it', async () => {
+  const { component } = await fixture(
+    `import { Surface } from '@surface'; declare const unknown: Record<string, unknown>; declare const open: string; const one = <Surface label={open} {...unknown} mode="a"/>; const two = <Surface {...unknown} label="fixed" mode="b"/>;`,
+  );
+  const index = component.componentFacts!.sourceObservations!.referenceIndex!;
+  const { index: stored, reasons } = storedReferenceIndex(index);
+  expect(JSON.stringify(stored)).not.toContain('"reasons"');
+  expect(reasons.length).toBeGreaterThan(0);
+  const at = (path: ReadonlyArray<string | number>) =>
+    path.reduce<unknown>((value, key) => (value as Record<string | number, unknown>)[key], stored);
+  for (const { path, reasons: list } of reasons) {
+    expect(at(path)).toBeTypeOf('object');
+    expect(new Set(list).size).toBe(list.length);
+    expect(new Set(list)).toEqual(new Set(originalReasons(index, stored, path)));
+  }
+  const moved = new Set(reasons.flatMap((item) => item.reasons));
+  expect(moved).toEqual(new Set(allReasons(index)));
+  expect(readStoredSourceReferences(expandStoredReferenceIndex(stored)).status).toBe('available');
+  expect(readSourceReferences(expandStoredReferenceIndex(stored)).status).toBe('corrupt');
+  expect(readStoredSourceReferences(index).status).toBe('corrupt');
+});
+it('keeps an omitted or unknown input that carries its own reasons out of the filler compaction', async () => {
+  const { component } = await fixture(
+    `import { Surface } from './Surface'; export const A = (rest: Record<string, never>) => <><Surface label="x" mode="a" /><Surface {...rest} label="y" /></>;`,
+  );
+  const index = structuredClone(component.componentFacts!.sourceObservations!.referenceIndex!);
+  const position = index.references.findIndex(
+    (reference) =>
+      storedReferenceIndex({ ...index, references: [reference] }).index.references[0]!.inputs.length <
+      reference.inputs.length,
+  );
+  expect(position).toBeGreaterThanOrEqual(0);
+  const reference = index.references[position]!;
+  const last = reference.inputs.at(-1)!;
+  last.reasons = [...last.reasons, 'value-unresolved'];
+  const { index: stored, reasons } = storedReferenceIndex(index);
+  const inputs = stored.references[position]!.inputs;
+  expect(inputs.at(-1)!.name).toBe(last.name);
+  expect(reasons).toContainEqual({
+    path: ['references', position, 'inputs', reference.inputs.length - 1],
+    reasons: last.reasons,
+  });
+  expect(JSON.stringify(expandStoredReferenceIndex(stored))).toBe(JSON.stringify(withoutReasons(index)));
+});
+function at(value: unknown, path: ReadonlyArray<string | number>): unknown {
+  return path.reduce<unknown>((item, key) => (item as Record<string | number, unknown>)?.[key], value);
+}
+function originalReasons(
+  index: unknown,
+  stored: { references: Array<{ inputs: unknown[] }> },
+  path: ReadonlyArray<string | number>,
+): string[] {
+  const own = ((at(index, path) as { reasons?: string[] }).reasons ?? []) as string[];
+  if (path.length !== 2 || path[0] !== 'references') return own;
+  const inputs = (at(index, [...path, 'inputs']) as Array<{ reasons: string[] }>).slice(
+    stored.references[path[1] as number]!.inputs.length,
+  );
+  return [...own, ...inputs.flatMap((input) => input.reasons)];
+}
+function withoutReasons(value: unknown): unknown {
+  return JSON.parse(JSON.stringify(value, (key, item: unknown) => (key === 'reasons' ? undefined : item)));
+}
+function allReasons(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(allReasons);
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, item]) => (key === 'reasons' ? (item as string[]) : allReasons(item)));
+}
 it('scans every project file and never visits node_modules or declaration files', async () => {
   const libs = Array.from({ length: 300 }, (_, i) => `lib${i}`);
   const project = Array.from({ length: 300 }, (_, i) => `p${String(i).padStart(3, '0')}`);

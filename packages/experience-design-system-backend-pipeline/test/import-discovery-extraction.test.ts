@@ -9,7 +9,7 @@ const extraction = vi.hoisted(() => vi.fn());
 vi.mock('../src/orchestrators/run-extract-and-compose-session/helpers/extract-session-components.js', () => ({
   extractSessionComponents: extraction,
 }));
-import { runExtractAndComposeSession } from '../src/orchestrators/run-extract-and-compose-session/run-extract-and-compose-session.js';
+import { runExtractAndComposeInProcess as runExtractAndComposeSession } from './helpers/run-extraction-in-process.js';
 
 let root: string;
 let handle: ImportDiscoveryHandle | undefined;
