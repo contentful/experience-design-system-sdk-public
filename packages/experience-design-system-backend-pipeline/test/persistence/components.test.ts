@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -115,6 +115,29 @@ describe('components', () => {
         )
         .run(sessionId),
     ).toThrow(/FOREIGN KEY/);
+  });
+
+  it('shows the file text in the review panel when the source is a file, and the source string otherwise', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'components-review-'));
+    dirs.push(dir);
+    const file = join(dir, 'Card.tsx');
+    writeFileSync(file, 'export const Card = () => null;');
+    const db = session.openPipelineDb(':memory:');
+    const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'analyze extract' });
+    session.storeRawComponents(db, sessionId, [
+      { ...component('Card'), source: file },
+      { ...component('Panel'), source: 'Panel and PanelBody' },
+    ]);
+    const [card, panel] = session.loadRawComponents(db, sessionId);
+
+    expect(session.loadComponentReviewMetadata(db, sessionId, card!.component_id)).toMatchObject({
+      sourcePath: file,
+      componentSource: 'export const Card = () => null;',
+    });
+    expect(session.loadComponentReviewMetadata(db, sessionId, panel!.component_id)).toMatchObject({
+      sourcePath: 'Panel and PanelBody',
+      componentSource: 'Panel and PanelBody',
+    });
   });
 
   it('stores no source_path column', () => {
