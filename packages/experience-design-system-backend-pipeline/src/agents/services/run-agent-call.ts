@@ -9,9 +9,16 @@ export interface AgentCallAttempt {
   durationMs: number;
 }
 
+export type AgentAttemptStatus = 'accepted' | 'rejected' | 'failed' | 'timed-out';
+
+export interface AgentCallReply extends AgentCallAttempt {
+  subjectId: string;
+  callPrompt: string;
+  status: AgentAttemptStatus;
+}
+
 interface AgentCallRecord {
   subjectId: string;
-  attempts: AgentCallAttempt[];
   last: AgentCallAttempt;
 }
 
@@ -33,6 +40,7 @@ export interface RunAgentCallOptions<P, V> {
   retryPrompt?: (feedback: string) => string;
   retryBackoffMs?: number;
   onRejected?: (feedback: string, attempt: number) => void;
+  record?: (reply: AgentCallReply) => void;
 }
 
 export function acceptReply<P>(parsed: P): AgentReplyCheck<P> {
@@ -40,29 +48,43 @@ export function acceptReply<P>(parsed: P): AgentReplyCheck<P> {
 }
 
 export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Promise<AgentCallOutcome<V>> {
-  const { subjectId, maxAttempts, invoke, parse, validate, retryPrompt, retryBackoffMs = 0, onRejected } = options;
-  const attempts: AgentCallAttempt[] = [];
+  const {
+    subjectId,
+    maxAttempts,
+    invoke,
+    parse,
+    validate,
+    retryPrompt,
+    retryBackoffMs = 0,
+    onRejected,
+    record,
+  } = options;
   let prompt = options.prompt;
 
   for (let attempt = 1; ; attempt++) {
     const startedAt = Date.now();
     const result = await invoke(prompt, attempt);
     const last: AgentCallAttempt = { attempt, prompt, result, durationMs: Date.now() - startedAt };
-    attempts.push(last);
-    const record: AgentCallRecord = { subjectId, attempts, last };
+    const call: AgentCallRecord = { subjectId, last };
+    const settle = (status: AgentAttemptStatus) => record?.({ ...last, subjectId, callPrompt: options.prompt, status });
 
-    if (result.timedOut) return { ...record, status: 'timed-out' };
+    if (result.timedOut) {
+      settle('timed-out');
+      return { ...call, status: 'timed-out' };
+    }
 
     if (result.exitCode !== 0) {
-      if (attempt >= maxAttempts) return { ...record, status: 'failed' };
+      settle('failed');
+      if (attempt >= maxAttempts) return { ...call, status: 'failed' };
       if (retryBackoffMs > 0) await new Promise((resolve) => setTimeout(resolve, retryBackoffMs));
       continue;
     }
 
     const check = validate(parse(result.stdout));
-    if (check.ok) return { ...record, status: 'accepted', value: check.value };
+    settle(check.ok ? 'accepted' : 'rejected');
+    if (check.ok) return { ...call, status: 'accepted', value: check.value };
     onRejected?.(check.feedback, attempt);
-    if (attempt >= maxAttempts) return { ...record, status: 'rejected', feedback: check.feedback };
+    if (attempt >= maxAttempts) return { ...call, status: 'rejected', feedback: check.feedback };
     if (retryPrompt) prompt = retryPrompt(check.feedback);
   }
 }

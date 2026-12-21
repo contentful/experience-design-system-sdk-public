@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { acceptReply, runAgentCall, type AgentReplyCheck } from '../../src/agents/services/run-agent-call.js';
+import {
+  acceptReply,
+  runAgentCall,
+  type AgentCallReply,
+  type AgentReplyCheck,
+} from '../../src/agents/services/run-agent-call.js';
 import type { AgentRunResult } from '../../src/agents/types/agent-run.js';
 
 const reply = (stdout: string, overrides: Partial<AgentRunResult> = {}): AgentRunResult => ({
@@ -45,7 +50,6 @@ describe('runAgentCall', () => {
     expect(outcome.status).toBe('accepted');
     expect(outcome.status === 'accepted' && outcome.value).toBe(2);
     expect(outcome.subjectId).toBe('c1');
-    expect(outcome.attempts).toHaveLength(1);
     expect(outcome.last).toMatchObject({ attempt: 1, prompt: 'task', result: { stdout: 'a\ndone' } });
     expect(outcome.last.durationMs).toBeGreaterThanOrEqual(0);
     expect(agent.invoke).toHaveBeenCalledWith('task', 1);
@@ -104,6 +108,7 @@ describe('runAgentCall', () => {
 
   it('retries a reply that fails validation and accepts the corrected one', async () => {
     const agent = scripted(reply('a'), reply('a\ndone'));
+    const replies: AgentCallReply[] = [];
 
     const outcome = await runAgentCall({
       subjectId: 'tokens',
@@ -113,10 +118,30 @@ describe('runAgentCall', () => {
       parse: lines,
       validate: requireDone,
       retryPrompt: (feedback) => `task\n${feedback}`,
+      record: (recorded) => replies.push(recorded),
     });
 
     expect(outcome.status).toBe('accepted');
-    expect(outcome.attempts.map((attempt) => attempt.prompt)).toEqual(['task', 'task\nFinish with done.']);
+    expect(
+      replies.map(({ attempt, prompt, callPrompt, status, subjectId, result }) => ({
+        attempt,
+        prompt,
+        callPrompt,
+        status,
+        subjectId,
+        stdout: result.stdout,
+      })),
+    ).toEqual([
+      { attempt: 1, prompt: 'task', callPrompt: 'task', status: 'rejected', subjectId: 'tokens', stdout: 'a' },
+      {
+        attempt: 2,
+        prompt: 'task\nFinish with done.',
+        callPrompt: 'task',
+        status: 'accepted',
+        subjectId: 'tokens',
+        stdout: 'a\ndone',
+      },
+    ]);
   });
 
   it('returns the last feedback once every attempt is rejected', async () => {
@@ -163,6 +188,7 @@ describe('runAgentCall', () => {
 
   it('returns failed with the last reply once every attempt exits non-zero', async () => {
     const agent = scripted(reply('', { exitCode: 1 }), reply('', { exitCode: 2, stderr: 'boom' }));
+    const record = vi.fn();
 
     const outcome = await runAgentCall({
       subjectId: 'c1',
@@ -171,16 +197,21 @@ describe('runAgentCall', () => {
       invoke: agent.invoke,
       parse: lines,
       validate: requireDone,
+      record,
     });
 
     expect(outcome.status).toBe('failed');
     expect(outcome.last.result).toMatchObject({ exitCode: 2, stderr: 'boom' });
-    expect(outcome.attempts).toHaveLength(2);
+    expect(record.mock.calls.map(([recorded]) => [recorded.attempt, recorded.status])).toEqual([
+      [1, 'failed'],
+      [2, 'failed'],
+    ]);
   });
 
   it('stops at a timeout without retrying or parsing', async () => {
     const agent = scripted(reply('done', { timedOut: true }), reply('done'));
     const parse = vi.fn(lines);
+    const record = vi.fn();
 
     const outcome = await runAgentCall({
       subjectId: 'c1',
@@ -189,9 +220,11 @@ describe('runAgentCall', () => {
       invoke: agent.invoke,
       parse,
       validate: requireDone,
+      record,
     });
 
     expect(outcome.status).toBe('timed-out');
+    expect(record.mock.calls.map(([recorded]) => recorded.status)).toEqual(['timed-out']);
     expect(agent.invoke).toHaveBeenCalledTimes(1);
     expect(parse).not.toHaveBeenCalled();
   });
