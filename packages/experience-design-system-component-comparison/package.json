@@ -1,5 +1,6 @@
 {
   "name": "@contentful/experience-design-system-component-comparison",
+  "private": true,
   "version": "3.3.0",
   "license": "MIT",
   "type": "module",
@@ -13,13 +14,6 @@
       "node": "./dist/src/index.js"
     }
   },
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://npm.pkg.github.com/"
-  },
-  "files": [
-    "dist/"
-  ],
   "scripts": {
     "build": "nx build experience-design-system-component-comparison",
     "typecheck": "nx typecheck experience-design-system-component-comparison",
