@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import {
   getOrCreateSession,
   loadCDFComponents,
@@ -282,12 +282,15 @@ describe('stored export names', () => {
     }
   });
 
-  it('leaves an unrelated space component alone when a qualified key would match it', () => {
-    const { db, sessionId, bind, id } = setup([remote('FormsButton')]);
+  it('binds a space component whose id is a qualified key the collider could have exported', () => {
+    const { db, bind, id } = setup([remote('FormsButton')]);
     try {
-      const { exportKeys } = bind();
-      expect(exportKeys.get(id('src/forms/Button.tsx'))).not.toBe('FormsButton');
-      expect(new Set(loadCDFComponents(db, sessionId).map(({ key }) => key)).has('FormsButton')).toBe(false);
+      const { exportKeys, bindings } = bind();
+      expect(bindings).toEqual([
+        { componentId: id('src/forms/Button.tsx'), remoteComponentId: 'remote:FormsButton', basis: 'name' },
+      ]);
+      expect(exportKeys.get(id('src/forms/Button.tsx'))).toBe('FormsButton');
+      expect(exportKeys.get(id('src/nav/Button.tsx'))).toBe('Button');
     } finally {
       db.close();
     }
@@ -365,5 +368,155 @@ describe('stored export names', () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe('re-import after an export of same-name components', () => {
+  type Local = { source: string; props: string[] };
+  const db = openPipelineDb(':memory:');
+  afterAll(() => db.close());
+
+  const importSession = (locals: Local[], spaceComponents: ExistingComponent[]) => {
+    const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    storeRawComponents(
+      db,
+      sessionId,
+      locals.map(({ source, props }) => ({
+        name: 'Button',
+        source,
+        framework: 'react' as const,
+        props: props.map((name) => ({ name, type: 'string', required: false })),
+        slots: [],
+      })),
+    );
+    replaceRemoteEntities(db, sessionId, space(spaceComponents));
+    const plan = bindRemoteComponents(
+      db,
+      sessionId,
+      loadRawComponents(db, sessionId),
+      loadRemoteEntities(db, sessionId)?.components ?? [],
+    );
+    const bySource = (source: string) => {
+      const componentId = loadRawComponents(db, sessionId).find((c) => c.source === source)!.component_id;
+      return {
+        key: plan.exportKeys.get(componentId),
+        remote: plan.bindings.find((binding) => binding.componentId === componentId)?.remoteComponentId,
+      };
+    };
+    return { plan, bySource };
+  };
+
+  const plain = { source: 'src/Button.tsx', props: ['label'] };
+  const forms = { source: 'src/forms/Button.tsx', props: ['type'] };
+  const exported = (locals: Local[]) => {
+    const { plan, bySource } = importSession(locals, []);
+    return {
+      keys: Object.fromEntries(locals.map(({ source }) => [source, bySource(source).key])),
+      space: locals.map(({ source, props }) => remote(bySource(source).key!, props)),
+      plan,
+    };
+  };
+
+  it('keeps each collider bound to the space component its export created', () => {
+    const first = exported([plain, forms]);
+    expect(first.keys).toEqual({ 'src/Button.tsx': 'Button', 'src/forms/Button.tsx': 'FormsButton' });
+    for (let run = 0; run < 2; run++) {
+      const { plan, bySource } = importSession([plain, forms], first.space);
+      expect(bySource(plain.source)).toEqual({ key: 'Button', remote: 'remote:Button' });
+      expect(bySource(forms.source)).toEqual({ key: 'FormsButton', remote: 'remote:FormsButton' });
+      expect(plan.held).toEqual([]);
+    }
+  });
+
+  it('keeps the qualified collider on its space component when the bound one is removed locally', () => {
+    const first = exported([plain, forms]);
+    const { plan, bySource } = importSession([forms], first.space);
+    expect(bySource(forms.source)).toEqual({ key: 'FormsButton', remote: 'remote:FormsButton' });
+    expect(plan.bindings).toHaveLength(1);
+    expect(plan.held).toEqual([]);
+  });
+
+  it('keeps both bindings when the source order is swapped and the shapes now point the other way', () => {
+    const first = exported([plain, forms]);
+    const swapped = [
+      { source: forms.source, props: plain.props },
+      { source: plain.source, props: forms.props },
+    ];
+    const results = [0, 1].map(() => {
+      const { bySource } = importSession(swapped, first.space);
+      return [bySource(plain.source), bySource(forms.source)];
+    });
+    expect(results[0]).toEqual([
+      { key: 'Button', remote: 'remote:Button' },
+      { key: 'FormsButton', remote: 'remote:FormsButton' },
+    ]);
+    expect(results[1]).toEqual(results[0]);
+  });
+
+  it('leaves a collider that only shares a parent key to the name-only match', () => {
+    const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    const sources = ['src/Card.tsx', 'src/Card.jsx', 'src/CardGrid.tsx'];
+    storeRawComponents(
+      db,
+      sessionId,
+      sources.map((source, index) => ({
+        name: index === 2 ? 'CardGrid' : 'Card',
+        source,
+        framework: 'react' as const,
+        props: [{ name: ['title', 'img', 'items'][index]!, type: 'string', required: false }],
+        slots: [],
+      })),
+    );
+    const components = loadRawComponents(db, sessionId);
+    const id = (source: string) => components.find((component) => component.source === source)!.component_id;
+    for (const child of sources.slice(0, 2))
+      db.prepare(
+        `INSERT INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+         VALUES (?, ?, 'slot', 'children', ?, 'host')`,
+      ).run(sessionId, id('src/CardGrid.tsx'), id(child));
+    replaceRemoteEntities(
+      db,
+      sessionId,
+      space([remote('Card', ['title']), remote('CardGridCard', ['img']), remote('CardGrid', ['items'])]),
+    );
+    const plan = bindRemoteComponents(
+      db,
+      sessionId,
+      loadRawComponents(db, sessionId),
+      loadRemoteEntities(db, sessionId)?.components ?? [],
+    );
+    expect(plan.bindings.map(({ componentId, remoteComponentId }) => [componentId, remoteComponentId]).sort()).toEqual(
+      [
+        [id('src/Card.jsx'), 'remote:CardGridCard'],
+        [id('src/Card.tsx'), 'remote:Card'],
+        [id('src/CardGrid.tsx'), 'remote:CardGrid'],
+      ].sort(),
+    );
+    expect(plan.held).toEqual([]);
+  });
+
+  it('finds a collider exported under its id hash', () => {
+    const twins = [
+      { source: 'src/Button.tsx', props: ['label'] },
+      { source: 'src/Button.jsx', props: ['label'] },
+    ];
+    const first = exported(twins);
+    const hashed = first.space.find((component) => component.sys.id !== 'Button')!.sys.id;
+    expect(hashed).toMatch(/^[A-P][a-p]{5}Button$/);
+    const { bySource } = importSession(twins, first.space);
+    expect(twins.map(({ source }) => bySource(source).key).sort()).toEqual(Object.values(first.keys).sort());
+    expect(twins.every(({ source }) => bySource(source).remote === `remote:${bySource(source).key}`)).toBe(true);
+  });
+
+  it('holds two colliders that both match one space component by qualified key', () => {
+    const { plan } = importSession(
+      [
+        { source: 'a/forms/Button.tsx', props: ['label'] },
+        { source: 'b/forms/Button.tsx', props: ['label'] },
+      ],
+      [remote('FormsButton', ['label'])],
+    );
+    expect(plan.bindings).toEqual([]);
+    expect(plan.held.map((held) => held.remoteComponentId)).toEqual(['remote:FormsButton', 'remote:FormsButton']);
   });
 });
