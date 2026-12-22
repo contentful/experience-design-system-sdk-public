@@ -39,6 +39,7 @@ export function createProgram(): Command {
   registerReadCommand(program);
 
   program.hook('preAction', async (_thisCommand, actionCommand) => {
+    if (actionCommand.name() === 'read') return;
     const chain: string[] = [];
     for (let c: Command | null = actionCommand; c && c.parent; c = c.parent) chain.unshift(c.name());
     const commandChain = chain.join(' ') || actionCommand.name();
@@ -50,7 +51,8 @@ export function createProgram(): Command {
     noteCommandStart(commandChain);
   });
 
-  program.hook('postAction', async () => {
+  program.hook('postAction', async (_thisCommand, actionCommand) => {
+    if (actionCommand.name() === 'read') return;
     await completeActiveCommand();
     await flushAnalytics();
   });

@@ -12,9 +12,11 @@ export function registerReadCommand(program: Command): void {
     .option('--session <id>', 'Session to read; defaults to EDS_SESSION_ID')
     .action((args: string[], options: { session?: string }) => {
       if (options.session) process.env.EDS_SESSION_ID = options.session;
-      const { stdout, stderr, exitCode } = readCommand(args);
-      process.stdout.write(stdout);
-      process.stderr.write(stderr);
-      process.exitCode = exitCode;
+      process.exitCode = readCommand(args, {
+        write: ({ stdout, stderr }) => {
+          process.stdout.write(stdout);
+          process.stderr.write(stderr);
+        },
+      }).exitCode;
     });
 }

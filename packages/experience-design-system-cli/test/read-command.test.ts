@@ -11,7 +11,16 @@ import {
   openPipelineDb,
   storeRawComponents,
 } from '@contentful/experience-design-system-backend-pipeline';
+import { createProgram } from '../program.js';
 import { registerReadCommand } from '../src/commands/read.js';
+
+const analytics = vi.hoisted(() => ({ start: vi.fn(), complete: vi.fn(), setting: vi.fn() }));
+vi.mock('@contentful/experience-design-system-backend-pipeline', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  noteCommandStart: analytics.start,
+  completeActiveCommand: analytics.complete,
+}));
+vi.mock('../src/tui/settings/opt-in-analytics/analytics-store.js', () => ({ readAnalyticsSetting: analytics.setting }));
 
 const binary = join(
   dirname(createRequire(import.meta.url).resolve('@contentful/experience-design-system-backend-pipeline')),
@@ -80,4 +89,16 @@ it('prints what the read binary prints, for a result and for an error', async ()
   expect(JSON.parse((await runCli(['tree', ids.Card!, '--session', sessionId])).stdout).down).toEqual([
     { depth: 1, parent: ids.Card, kind: 'slot', slot: 'children', child: ids.Item },
   ]);
+});
+
+it('exits non-zero on a failed read without reporting a command', async () => {
+  vi.stubEnv('EDS_PIPELINE_DB_PATH', dbPath);
+  vi.stubEnv('EDS_SESSION_ID', sessionId);
+  vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  await createProgram().exitOverride().parseAsync(['node', 'experiences', 'read', 'component', 'unknown-id']);
+  expect(process.exitCode).toBe(1);
+  expect(analytics.setting).not.toHaveBeenCalled();
+  expect(analytics.start).not.toHaveBeenCalled();
+  expect(analytics.complete).not.toHaveBeenCalled();
 });
