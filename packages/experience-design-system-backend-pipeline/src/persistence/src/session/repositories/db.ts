@@ -6,6 +6,7 @@ export type { RawComponentReadOptions } from './raw-component-read-admission.js'
 import { candidateEvidenceDigest } from './extraction-source-completion.js';
 import type { ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
+import type { StoredPropCandidates } from './representation-candidates.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { withTransaction } from './shared/with-transaction.js';
@@ -434,11 +435,10 @@ function applyDbMigrations(db: DatabaseSync): void {
     ['source_end_offset', 'INTEGER'],
     ['source_location_json', 'TEXT'],
     ['source_reuses_json', 'TEXT'],
+    ['representation_candidates_json', 'TEXT'],
+    ['source_defaults_json', 'TEXT'],
   ])
     if (!rebuiltPropCols.some((c) => c.name === column)) db.exec(`ALTER TABLE raw_props ADD COLUMN ${column} ${type}`);
-  if (!rebuiltPropCols.some((c) => c.name === 'representation_candidates_json')) {
-    db.exec('ALTER TABLE raw_props ADD COLUMN representation_candidates_json TEXT');
-  }
 
   const tokenPathCols = db.prepare('PRAGMA table_info(raw_prop_token_paths)').all() as Array<{ name: string }>;
   if (tokenPathCols.length > 0 && !tokenPathCols.some((c) => c.name === 'source')) {
@@ -939,7 +939,7 @@ export function storeRawComponents(
     withinTransaction?: boolean;
     extractionDiagnostics?: ExtractionDiagnostics;
     sourceTypeGraphs?: PreparedSourceTypeGraphs;
-    representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+    representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
   },
 ): void {
   const now = new Date().toISOString();
@@ -956,8 +956,8 @@ export function storeRawComponents(
   );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, representation_candidates_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, representation_candidates_json, source_defaults_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1108,7 +1108,8 @@ export function storeRawComponents(
           sourceGraph?.endOffset ?? null,
           sourceGraph?.locationJson ?? null,
           sourceGraph?.reusesJson ?? null,
-          candidates?.get(prop.name) ?? null,
+          candidates?.get(prop.name)?.candidates ?? null,
+          candidates?.get(prop.name)?.defaults ?? null,
         );
         if (prop.allowedValues) {
           prop.allowedValues.forEach((v, j) => insertAllowedValue.run(sessionId, componentId, prop.name, j, v));
@@ -2600,7 +2601,7 @@ export interface ExtractionCompletionWrite {
   extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
   sourceTypeGraphs?: PreparedSourceTypeGraphs;
-  representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
   capturedSource?: SealedCapturedSource;
   capturedSignals?: readonly CapturedSignalStatus[];
 }

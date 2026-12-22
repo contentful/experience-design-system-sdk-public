@@ -9,7 +9,13 @@ import { extractReactComponents } from '../src/steps/extraction/src/framework-ad
 import { writeIndexedEvidence } from '../src/source-evidence/indexed-evidence/write.js';
 import { readEvidenceBatch } from '../src/source-evidence/indexed-evidence/read.js';
 import type { RawComponentDefinition } from '../src/steps/extraction/src/types/component.js';
-import { expandRepresentationCandidates } from '../src/steps/generation/src/services/property/source-property-model.js';
+import { expandRepresentationCandidates } from '../src/persistence/src/session/repositories/representation-candidates.js';
+import {
+  capturedSourceTypeGraphFiles,
+  loadPropSourceGraph,
+} from '../src/persistence/src/session/repositories/source-type-graphs.js';
+import { openCapturedSource } from '../src/persistence/src/session/repositories/source-evidence-store/index.js';
+import type { SourceCapture } from '../src/steps/extraction/source-evidence/types.js';
 
 let root: string;
 let evidence: string;
@@ -151,20 +157,36 @@ it('find_symbol pages components under one exact name', () => {
 
 it('candidates returns the representation candidates stored at extraction', () => {
   const component = extracted[buttonIndex]!;
+  const componentId = deriveComponentId(component.name, component.source);
   const rows = db
-    .prepare('SELECT name, representation_candidates_json FROM raw_props WHERE session_id = ? AND component_id = ?')
-    .all(fixtureSessionId, deriveComponentId(component.name, component.source)) as Array<{
+    .prepare(
+      'SELECT name, representation_candidates_json, source_defaults_json FROM raw_props WHERE session_id = ? AND component_id = ?',
+    )
+    .all(fixtureSessionId, componentId) as Array<{
     name: string;
     representation_candidates_json: string | null;
+    source_defaults_json: string | null;
   }>;
+  const opened = openCapturedSource(db, fixtureSessionId);
+  if (opened.readiness !== 'ready') throw new Error(opened.reason);
+  const capture = opened.authority.readBoundedRecord({ ref: opened.authority.handle.rootRecordId }) as {
+    capture: SourceCapture;
+  };
+  opened.authority.close();
+  const files = capturedSourceTypeGraphFiles(capture.capture.files);
   expect(rows.map(({ name }) => name).sort()).toEqual(['label', 'tone']);
-  for (const { name, representation_candidates_json } of rows) {
-    expect(representation_candidates_json).not.toBeNull();
-    expect(read({ op: 'candidates', pointer: button(), name })).toEqual(
+  for (const { name, representation_candidates_json, source_defaults_json } of rows) {
+    const stored = JSON.parse(representation_candidates_json!);
+    expect(stored).not.toHaveProperty('logicalGraph');
+    const result = read({ op: 'candidates', pointer: button(), name });
+    expect(result.logicalGraph.nodes.length).toBeGreaterThan(0);
+    expect(result).toEqual(
       expandRepresentationCandidates(
-        JSON.parse(representation_candidates_json!),
-        deriveComponentId(component.name, component.source),
+        stored,
+        source_defaults_json === null ? null : JSON.parse(source_defaults_json),
+        componentId,
         name,
+        loadPropSourceGraph(db, fixtureSessionId, componentId, name, files)!,
       ),
     );
   }
@@ -186,5 +208,26 @@ it('candidates asks for a re-run when the session was extracted before candidate
     );
   } finally {
     db.prepare('UPDATE raw_props SET representation_candidates_json = ?' + where).run(stored, ...key);
+  }
+});
+
+it('candidates asks for a re-run when the session predates stored source graphs', () => {
+  const component = extracted[buttonIndex]!;
+  const key = [fixtureSessionId, deriveComponentId(component.name, component.source), 'label'] as const;
+  const where = ' WHERE session_id = ? AND component_id = ? AND name = ?';
+  const { stored, root } = db
+    .prepare('SELECT representation_candidates_json AS stored, source_root_id AS root FROM raw_props' + where)
+    .get(...key) as { stored: string; root: string };
+  db.prepare('UPDATE raw_props SET representation_candidates_json = NULL, source_root_id = NULL' + where).run(...key);
+  try {
+    expect(() => read({ op: 'candidates', pointer: button(), name: 'label' })).toThrow(
+      'Source graph unavailable for this input; re-run extraction if this session predates stored source graphs',
+    );
+  } finally {
+    db.prepare('UPDATE raw_props SET representation_candidates_json = ?, source_root_id = ?' + where).run(
+      stored,
+      root,
+      ...key,
+    );
   }
 });

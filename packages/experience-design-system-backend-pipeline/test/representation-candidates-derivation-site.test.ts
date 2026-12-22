@@ -16,6 +16,6 @@ it('derives representation candidates in exactly one source file', () => {
     )
     .map((path) => relative(packages, path));
   expect(callers).toEqual([
-    'experience-design-system-backend-pipeline/src/steps/generation/src/services/property/source-property-model.ts',
+    'experience-design-system-backend-pipeline/src/persistence/src/session/repositories/representation-candidates.ts',
   ]);
 });

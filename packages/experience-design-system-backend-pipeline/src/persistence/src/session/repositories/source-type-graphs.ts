@@ -101,6 +101,45 @@ export function capturedSourceTypeGraphFiles(files: SourceCapture['files']): Sou
   return { fileById: (fileId) => byId.get(fileId), bindLocation: createCapturedLocationBinder(files) };
 }
 
+const capturedLocation = (
+  bindLocation: CapturedLocationBinder,
+  location: Pick<
+    SourceFactLocation,
+    'canonicalPath' | 'textHash' | 'startLine' | 'endLine' | 'startOffset' | 'endOffset'
+  >,
+): SourceFactLocation =>
+  bindLocation({
+    fileId: null,
+    canonicalPath: location.canonicalPath,
+    textHash: location.textHash,
+    startLine: location.startLine,
+    endLine: location.endLine,
+    startOffset: location.startOffset ?? null,
+    endOffset: location.endOffset ?? null,
+    binding: 'unverified',
+  });
+
+export function bindSourceTypeGraph(graph: SourceTypeGraph, bindLocation: CapturedLocationBinder): SourceTypeGraph {
+  const bind = (location: SourceFactLocation) => capturedLocation(bindLocation, location);
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => ({
+      ...node,
+      declarations: node.declarations.map(bind),
+      ...(node.renderContract
+        ? { renderContract: { ...node.renderContract, declaration: bind(node.renderContract.declaration) } }
+        : {}),
+      ...(node.fields
+        ? {
+            fields: node.fields.map((field) =>
+              field.declarations ? { ...field, declarations: field.declarations.map(bind) } : field,
+            ),
+          }
+        : {}),
+    })),
+  };
+}
+
 const contentIdOf = (node: SourceTypeNode): string => {
   const id = node.compilerIdentity?.typeId;
   if (!id) throw new Error('Source type node has no content identity');
@@ -269,6 +308,22 @@ WITH RECURSIVE reach(node_id) AS (
   SELECT e.child_id FROM type_edges e JOIN reach r ON e.parent_id = r.node_id WHERE e.session_id = ?
 )`;
 
+export const PROP_SOURCE_GRAPH_COLUMNS =
+  'name, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, source_start_line, source_end_line';
+
+export interface PropSourceGraphRow {
+  name: string;
+  source_root_id: string | null;
+  source_required: number | null;
+  source_file_id: string | null;
+  source_start_offset: number | null;
+  source_end_offset: number | null;
+  source_location_json: string | null;
+  source_reuses_json: string | null;
+  source_start_line: number | null;
+  source_end_line: number | null;
+}
+
 type LoadStatements = ReturnType<typeof prepareLoad>;
 const loadStatements = new WeakMap<DatabaseSync, LoadStatements>();
 
@@ -276,9 +331,7 @@ function prepareLoad(db: DatabaseSync) {
   try {
     return {
       prop: db.prepare(
-        `SELECT source_root_id, source_required, source_file_id, source_start_offset, source_end_offset,
-          source_location_json, source_reuses_json, source_start_line, source_end_line
-         FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?`,
+        `SELECT ${PROP_SOURCE_GRAPH_COLUMNS} FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?`,
       ),
       files: db.prepare('SELECT file_key, canonical_path, text_hash FROM type_files WHERE session_id = ?'),
       nodes: db.prepare(
@@ -406,21 +459,19 @@ export function loadPropSourceGraph(
   name: string,
   files: SourceTypeGraphFiles,
 ): SourceTypeGraph | undefined {
+  const prop = cachedLoad(db).prop.get(sessionId, componentId, name) as PropSourceGraphRow | undefined;
+  return prop && loadSourceGraphFromRow(db, sessionId, prop, files);
+}
+
+export function loadSourceGraphFromRow(
+  db: DatabaseSync,
+  sessionId: string,
+  prop: PropSourceGraphRow,
+  files: SourceTypeGraphFiles,
+): SourceTypeGraph | undefined {
   const statements = cachedLoad(db);
-  const prop = statements.prop.get(sessionId, componentId, name) as
-    | {
-        source_root_id: string | null;
-        source_required: number | null;
-        source_file_id: string | null;
-        source_start_offset: number | null;
-        source_end_offset: number | null;
-        source_location_json: string | null;
-        source_reuses_json: string | null;
-        source_start_line: number | null;
-        source_end_line: number | null;
-      }
-    | undefined;
-  if (!prop?.source_root_id) return undefined;
+  const name = prop.name;
+  if (!prop.source_root_id) return undefined;
   const typeFiles = new Map(
     (
       statements.files.all(sessionId) as Array<{
@@ -447,15 +498,13 @@ export function loadPropSourceGraph(
           : row.canonical_path;
       textHash = row.text_hash;
     }
-    return files.bindLocation({
-      fileId: null,
+    return capturedLocation(files.bindLocation, {
       canonicalPath,
       textHash,
       startLine,
       endLine,
       startOffset,
       endOffset,
-      binding: 'unverified',
     });
   };
   const rows = new Map(

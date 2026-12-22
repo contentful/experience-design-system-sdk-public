@@ -5,9 +5,15 @@ import { join } from 'node:path';
 import { shellArgument } from '../../helpers/shell-argument.js';
 import { deriveComponentId } from '../../persistence/src/session/helpers/components/derive-component-id.js';
 import {
+  loadSourceGraphFromRow,
+  PROP_SOURCE_GRAPH_COLUMNS,
+  type PropSourceGraphRow,
+} from '../../persistence/src/session/repositories/source-type-graphs.js';
+import {
   expandRepresentationCandidates,
   type StoredRepresentationCandidates,
-} from '../../steps/generation/src/services/property/source-property-model.js';
+  type StoredSourceDefaults,
+} from '../../persistence/src/session/repositories/representation-candidates.js';
 import type {
   EvidenceManifest,
   EvidenceReadBatchResult,
@@ -583,36 +589,35 @@ export class IndexedEvidenceReader {
   candidates(pointer: string, name: string): unknown {
     const captured = this.capturedView();
     const componentId = this.componentIdentity(pointer);
+    const sessionId = captured.reference.binding.sessionId;
     const row = captured.db
       .prepare(
-        'SELECT representation_candidates_json FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?',
+        `SELECT representation_candidates_json, source_defaults_json, ${PROP_SOURCE_GRAPH_COLUMNS} FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?`,
       )
-      .get(captured.reference.binding.sessionId, componentId, name) as
-      | { representation_candidates_json: string | null }
+      .get(sessionId, componentId, name) as
+      | (PropSourceGraphRow & { representation_candidates_json: string | null; source_defaults_json: string | null })
       | undefined;
     if (!row) throw new Error('Expected one exact source input');
-    if (row.representation_candidates_json === null)
+    if (row.representation_candidates_json === null && row.source_root_id === null)
       throw new Error(
-        this.hasSourceGraph(pointer, name)
-          ? 'Representation candidates were not stored for this input; re-run extraction'
-          : 'Source graph unavailable for this input',
+        'Source graph unavailable for this input; re-run extraction if this session predates stored source graphs',
       );
+    const reader = captured.reader;
+    const graph =
+      row.representation_candidates_json === null
+        ? undefined
+        : loadSourceGraphFromRow(captured.db, sessionId, row, {
+            fileById: (fileId) => reader.fileById(fileId),
+            bindLocation: (location) => reader.bindLocation(location),
+          });
+    if (!graph) throw new Error('Representation candidates were not stored for this input; re-run extraction');
     return expandRepresentationCandidates(
-      JSON.parse(row.representation_candidates_json) as StoredRepresentationCandidates,
+      JSON.parse(row.representation_candidates_json!) as StoredRepresentationCandidates,
+      row.source_defaults_json === null ? null : (JSON.parse(row.source_defaults_json) as StoredSourceDefaults),
       componentId,
       name,
+      graph,
     );
-  }
-  private hasSourceGraph(pointer: string, name: string): boolean {
-    const all = this.record(this.value(`${pointer}/sourceCandidates`));
-    if (all.kind !== 'array') return false;
-    const index = all.entries.findIndex((value) => {
-      const candidate = this.record(value);
-      return candidate.kind === 'object' && candidate.entries.name === name;
-    });
-    if (index < 0) return false;
-    const facts = this.record(this.value(`${pointer}/sourceCandidates/${index}/facts`));
-    return facts.kind === 'object' && !!facts.entries.sourceGraph;
   }
   private capturedView() {
     if (!this.captured) throw new Error('Captured source evidence unavailable');

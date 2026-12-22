@@ -21,7 +21,7 @@ import { readComponentFacts, type ComponentFactsRead } from './component-facts-v
 import { bindSavedSourceReferences } from './source-reference-binding.js';
 import { createCapturedLocationBinder, type CapturedLocationBinder } from './captured-file-lookup.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
-import { serializeRepresentationCandidates } from '../../../../steps/generation/src/services/property/source-property-model.js';
+import { serializeRepresentationCandidates, type StoredPropCandidates } from './representation-candidates.js';
 import { splitCapturedObservationStatus, type CapturedSignalStatus } from './component-signals.js';
 import { prepareSourceTypeGraphs, type PreparedSourceTypeGraphs } from './source-type-graphs.js';
 import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
@@ -55,7 +55,7 @@ export interface PreparedExtractionSourceCompletion {
   components: RawComponentDefinition[];
   candidateDigests: Record<string, string>;
   sourceTypeGraphs: PreparedSourceTypeGraphs;
-  representationCandidates: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  representationCandidates: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
   observations: NonNullable<SharedSource['observations']>;
   extractionDiagnostics: ExtractionSourceCompletionInput['extractionDiagnostics'];
   referenceIndexes: StoredSourceReferenceIndex[];
@@ -164,25 +164,31 @@ export function prepareExtractionSourceCompletion(
       ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
       : component,
   );
-  const representationCandidates = profileImportSync(
-    'extraction.representation-candidates',
-    () =>
-      new Map(
-        components.map((component, index) => {
-          const componentId = deriveComponentId(component.name, component.source);
-          const read = factsReads[index]!;
-          const boundRead =
-            read.status === 'available' ? { status: read.status, facts: component.componentFacts } : read;
-          return [componentId, serializeRepresentationCandidates(component, componentId, boundRead)] as const;
-        }),
-      ),
+  const bindLocation = createCapturedLocationBinder(capturedLocations);
+  const sourceTypeGraphs = profileImportSync('extraction.bind.type-graphs', () =>
+    withinCurrent(() => prepareSourceTypeGraphs(boundComponents, bindLocation)),
+  );
+  const representationCandidates = profileImportSync('extraction.representation-candidates', () =>
+    withinCurrent(
+      () =>
+        new Map(
+          components.map((component, index) => {
+            const componentId = deriveComponentId(component.name, component.source);
+            const read = factsReads[index]!;
+            const boundRead =
+              read.status === 'available' ? { status: read.status, facts: component.componentFacts } : read;
+            return [
+              componentId,
+              serializeRepresentationCandidates(component, componentId, boundRead, bindLocation),
+            ] as const;
+          }),
+        ),
+    ),
   );
   return {
     components,
     candidateDigests,
-    sourceTypeGraphs: profileImportSync('extraction.bind.type-graphs', () =>
-      withinCurrent(() => prepareSourceTypeGraphs(boundComponents, createCapturedLocationBinder(capturedLocations))),
-    ),
+    sourceTypeGraphs,
     representationCandidates,
     observations: withStoryEvidence(
       {

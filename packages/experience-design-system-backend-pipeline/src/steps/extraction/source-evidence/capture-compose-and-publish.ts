@@ -93,18 +93,24 @@ export async function captureComposeAndPublishExtractionSource(
         maximumFileBytes: options.maximumCompilerFileBytes,
       }),
     );
-    const { descriptor, components, sourceTypeGraphs, representationCandidates, extractionDiagnostics, capturedSignals } =
-      prepareAndFinalizeCapture(writer, recorded, {
-        composition,
-        extractionDiagnostics: input.extractionDiagnostics,
-        bindings,
-        signal,
-        onProgress: options.onProgress,
-        releaseBindings: () => {
-          bindings?.close();
-          bindings = undefined;
-        },
-      });
+    const {
+      descriptor,
+      components,
+      sourceTypeGraphs,
+      representationCandidates,
+      extractionDiagnostics,
+      capturedSignals,
+    } = prepareAndFinalizeCapture(writer, recorded, {
+      composition,
+      extractionDiagnostics: input.extractionDiagnostics,
+      bindings,
+      signal,
+      onProgress: options.onProgress,
+      releaseBindings: () => {
+        bindings?.close();
+        bindings = undefined;
+      },
+    });
     throwIfAborted(signal);
     const sourceEvidenceHandle = await profileImportAsync('extraction.publish', () =>
       retryDatabaseWrite(

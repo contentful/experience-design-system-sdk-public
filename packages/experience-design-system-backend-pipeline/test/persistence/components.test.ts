@@ -151,16 +151,20 @@ describe('components', () => {
     };
     const id = deriveComponentId(card.name, card.source);
     session.storeRawComponents(db, sessionId, [card], {
-      representationCandidates: new Map([[id, new Map([['label', '{"status":"prepared"}']])]]),
+      representationCandidates: new Map([
+        [id, new Map([['label', { candidates: '{"status":"prepared"}', defaults: '{"state":"value","value":"x"}' }]])],
+      ]),
     });
     expect(
       db
-        .prepare('SELECT name, representation_candidates_json AS candidates FROM raw_props ORDER BY name')
+        .prepare(
+          'SELECT name, representation_candidates_json AS candidates, source_defaults_json AS defaults FROM raw_props ORDER BY name',
+        )
         .all()
         .map((row) => ({ ...row })),
     ).toEqual([
-      { name: 'label', candidates: '{"status":"prepared"}' },
-      { name: 'tone', candidates: null },
+      { name: 'label', candidates: '{"status":"prepared"}', defaults: '{"state":"value","value":"x"}' },
+      { name: 'tone', candidates: null, defaults: null },
     ]);
   });
 

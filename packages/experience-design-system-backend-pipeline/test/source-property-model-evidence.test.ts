@@ -18,9 +18,17 @@ import {
 } from '../src/persistence/src/session/repositories/db.js';
 import { publishCapturedExtraction, readSavedSource } from './helpers/captured-extraction.js';
 import {
+  bindComponentSourceGraphs,
   expandRepresentationCandidates,
   prepareSourcePropertyModels,
-} from '../src/steps/generation/src/services/property/source-property-model.js';
+  serializeRepresentationCandidates,
+  sourceDefaultPathKey,
+  sourceRevision,
+} from '../src/persistence/src/session/repositories/representation-candidates.js';
+import {
+  capturedSourceTypeGraphFiles,
+  loadPropSourceGraph,
+} from '../src/persistence/src/session/repositories/source-type-graphs.js';
 
 const directories: string[] = [];
 const databases: ReturnType<typeof openPipelineDb>[] = [];
@@ -215,20 +223,152 @@ it('preserves a known conditional positive beside unrelated open receiver output
   });
 });
 
-it('stores representation candidates at extraction equal to on-demand derivation from the saved component', async () => {
-  const { db, sessionId, saved } = await fixture(conditional);
-  const models = prepareSourcePropertyModels(saved, saved.component_id);
+function storedCandidates(
+  db: ReturnType<typeof openPipelineDb>,
+  sessionId: string,
+  saved: RawComponentDefinition & { component_id: string },
+  handle: Parameters<typeof readSavedSource>[2],
+) {
+  const files = capturedSourceTypeGraphFiles(readSavedSource(db, sessionId, handle).capture.files);
   const rows = db
-    .prepare('SELECT name, representation_candidates_json FROM raw_props WHERE session_id = ? AND component_id = ?')
-    .all(sessionId, saved.component_id) as Array<{ name: string; representation_candidates_json: string | null }>;
+    .prepare(
+      'SELECT name, representation_candidates_json, source_defaults_json FROM raw_props WHERE session_id = ? AND component_id = ?',
+    )
+    .all(sessionId, saved.component_id) as Array<{
+    name: string;
+    representation_candidates_json: string | null;
+    source_defaults_json: string | null;
+  }>;
+  const models = prepareSourcePropertyModels(bindComponentSourceGraphs(saved, files.bindLocation), saved.component_id);
+  return rows.map((row) => {
+    const stored = JSON.parse(row.representation_candidates_json!);
+    const defaults = row.source_defaults_json === null ? null : JSON.parse(row.source_defaults_json);
+    const graph = loadPropSourceGraph(db, sessionId, saved.component_id, row.name, files)!;
+    return {
+      name: row.name,
+      stored,
+      defaults,
+      graph,
+      expanded: expandRepresentationCandidates(stored, defaults, saved.component_id, row.name, graph),
+      extracted: prepareAnalysisRepresentationCandidates(models.model(row.name)!),
+    };
+  });
+}
+
+it('stores representation candidates at extraction equal to on-demand derivation from the saved component', async () => {
+  const { db, sessionId, saved, handle } = await fixture(conditional);
+  const rows = storedCandidates(db, sessionId, saved as RawComponentDefinition & { component_id: string }, handle);
   expect(rows.map(({ name }) => name).sort()).toEqual(['gate', 'input']);
-  for (const { name, representation_candidates_json } of rows) {
-    const stored = JSON.parse(representation_candidates_json!);
-    expect(Object.keys(stored.identity).sort()).toEqual(['nodeId', 'sourceRevision']);
-    expect(stored).not.toHaveProperty('selectedCandidateId');
-    expect(stored.candidates.every((candidate: object) => !('requires' in candidate))).toBe(true);
-    expect(expandRepresentationCandidates(stored, saved.component_id, name)).toEqual(
-      prepareAnalysisRepresentationCandidates(models.model(name)!),
+  for (const { stored, defaults, graph, expanded, extracted } of rows) {
+    expect(Object.keys(stored).sort()).toEqual(['candidateSetHash', 'candidates']);
+    expect(stored.candidates.every((candidate: object) => Object.keys(candidate).sort().join() === 'id,strategy')).toBe(
+      true,
     );
+    expect(defaults).toBeNull();
+    expect(sourceRevision(graph)).toBe(extracted.identity.sourceRevision);
+    expect(expanded).toEqual(extracted);
+  }
+});
+
+it('stores the source revision only when the stored graph cannot rebuild it', () => {
+  const graph = {
+    nodes: [
+      {
+        declarations: [{ canonicalPath: '/a.ts', textHash: 'h1' }],
+        fields: [{ declarations: [{ canonicalPath: '/b.ts', textHash: 'h2' }] }],
+      },
+    ],
+  };
+  expect(sourceRevision(graph)).toBe('/a.ts:h1|/b.ts:h2');
+  expect(sourceRevision(graph, [{ canonicalPath: '/a.ts', textHash: 'h1' }])).toBe(sourceRevision(graph));
+  expect(sourceRevision(graph, [{ canonicalPath: '/c.ts', textHash: 'h3' }])).toBe('/a.ts:h1|/b.ts:h2|/c.ts:h3');
+});
+
+it('keeps a source revision that names declarations outside the graph', async () => {
+  const { db, sessionId, saved, handle } = await fixture(conditional);
+  const files = capturedSourceTypeGraphFiles(readSavedSource(db, sessionId, handle).capture.files);
+  const outside = {
+    fileId: null,
+    canonicalPath: '/elsewhere.ts',
+    textHash: 'other',
+    startLine: 1,
+    endLine: 1,
+    binding: 'unverified' as const,
+  };
+  const component = {
+    ...saved,
+    sourceCandidates: saved.sourceCandidates!.map((candidate) =>
+      candidate.name === 'input'
+        ? { ...candidate, facts: { ...candidate.facts!, declarations: [...candidate.facts!.declarations, outside] } }
+        : candidate,
+    ),
+  };
+  const stored = serializeRepresentationCandidates(component, saved.component_id, undefined, files.bindLocation);
+  const input = JSON.parse(stored.get('input')!.candidates!);
+  const gate = JSON.parse(stored.get('gate')!.candidates!);
+  expect(input.sourceRevision).toContain('/elsewhere.ts:other');
+  expect(gate).not.toHaveProperty('sourceRevision');
+  const graph = loadPropSourceGraph(db, sessionId, saved.component_id, 'input', files)!;
+  const model = prepareSourcePropertyModels(
+    bindComponentSourceGraphs(component, files.bindLocation),
+    saved.component_id,
+  ).model('input')!;
+  expect(expandRepresentationCandidates(input, null, saved.component_id, 'input', graph)).toEqual(
+    prepareAnalysisRepresentationCandidates(model),
+  );
+});
+
+it('takes the root default from the prop model, not a later same-named candidate', async () => {
+  const { saved } = await fixture(conditional);
+  const input = saved.sourceCandidates!.find((candidate) => candidate.name === 'input')!;
+  const component = {
+    ...saved,
+    sourceCandidates: [
+      ...saved.sourceCandidates!,
+      {
+        ...input,
+        facts: {
+          ...input.facts!,
+          sourceGraph: undefined,
+          sourceDefault: { expression: 'true', location: null, state: 'value' as const, value: true },
+        },
+      },
+    ],
+  };
+  expect(serializeRepresentationCandidates(component, saved.component_id).get('input')).not.toHaveProperty('defaults');
+});
+
+it('stores per-node source defaults once and restores every default intent on read', async () => {
+  const { db, sessionId, saved, handle } = await fixture(`type Options = { size: 'sm' | 'md'; label?: string };
+export function Surface({ tone = 'info', options = { size: 'md' }, plain }: { tone?: 'info' | 'warn'; options?: Options; plain?: string }) {
+  return <span data-tone={tone} data-size={options.size}>{plain}</span>;
+}`);
+  const rows = storedCandidates(db, sessionId, saved as RawComponentDefinition & { component_id: string }, handle);
+  const byName = new Map(rows.map((row) => [row.name, row]));
+  expect(byName.get('plain')!.defaults).toBeNull();
+  expect(byName.get('tone')!.defaults).toEqual({
+    state: 'value',
+    value: 'info',
+    reason: null,
+    paths: [sourceDefaultPathKey([{ kind: 'union', key: 0 }])],
+  });
+  expect(byName.get('options')!.defaults).toMatchObject({
+    state: 'value',
+    value: { size: 'md' },
+    paths: [
+      sourceDefaultPathKey([{ kind: 'field', key: 'size' }]),
+      sourceDefaultPathKey([
+        { kind: 'field', key: 'size' },
+        { kind: 'union', key: 1 },
+      ]),
+    ],
+  });
+  expect(sourceDefaultPathKey([{ kind: 'field', key: 'size' }])).toBe(
+    sourceDefaultPathKey([{ key: 'size', kind: 'field' } as { kind: 'field'; key: string }]),
+  );
+  for (const { name, expanded, extracted } of rows) {
+    expect(expanded).toEqual(extracted);
+    if (name !== 'plain')
+      expect(expanded.logicalGraph!.nodes.filter((node) => node.defaultIntent).length).toBeGreaterThan(0);
   }
 });

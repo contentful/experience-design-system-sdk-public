@@ -4,7 +4,7 @@ import * as factsValidation from '../src/persistence/src/session/repositories/co
 import {
   prepareSourcePropertyModels,
   serializeRepresentationCandidates,
-} from '../src/steps/generation/src/services/property/source-property-model.js';
+} from '../src/persistence/src/session/repositories/representation-candidates.js';
 
 function owner(count = 8): RawComponentDefinition & { component_id: string } {
   const location = {
