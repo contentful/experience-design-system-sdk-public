@@ -1,10 +1,5 @@
 import type { SourceAnalysisTask, SourceAnalysisTasks } from './types.js';
 import type { ExtractionEndpointProgress } from '../steps/extraction/src/types/contract.js';
-import { captureSourceEvidence } from '../steps/extraction/index.js';
-import { extractComponents } from '../steps/extraction/src/controller/extract-components-endpoint.js';
-import { collectManifestDocEdges } from '../steps/composition/src/helpers/edges/manifest-doc-evidence.js';
-import { collectSourceCallSiteEvidence } from '../steps/composition/src/helpers/edges/source-call-site-evidence.js';
-import { openPipelineDb, storeRawComponents } from '../persistence/src/session/repositories/db.js';
 import { throwIfAborted } from '../helpers/abort.js';
 import type { ExtractionOperation } from '../orchestrators/run-extract-and-compose-session/run-extract-and-compose-session-core.js';
 
@@ -19,11 +14,19 @@ export async function executeExtractionOperation(
 ): Promise<SourceAnalysisTasks[ExtractionOperation]['output']> {
   throwIfAborted(options.signal);
   switch (task.kind) {
-    case 'extract':
+    case 'extract': {
+      const { extractComponents } = await import('../steps/extraction/src/controller/extract-components-endpoint.js');
       return extractComponents({ ...task.input, onProgress: options.onProgress });
-    case 'capture':
+    }
+    case 'capture': {
+      const { captureSourceEvidence } = await import('../steps/extraction/index.js');
       return captureSourceEvidence({ ...task.input, signal: options.signal });
+    }
     case 'composition': {
+      const [{ collectManifestDocEdges }, { collectSourceCallSiteEvidence }] = await Promise.all([
+        import('../steps/composition/src/helpers/edges/manifest-doc-evidence.js'),
+        import('../steps/composition/src/helpers/edges/source-call-site-evidence.js'),
+      ]);
       const { files, components } = task.input;
       options.onActivity?.('Reading declared relationships from manifests and documentation…');
       const extraEdges = collectManifestDocEdges(files, components, new Set(components.map(({ name }) => name)));
@@ -32,11 +35,10 @@ export async function executeExtractionOperation(
       return { extraEdges, sourceCallSites };
     }
     case 'storeExtraction': {
+      const { openPipelineDb, storeRawComponents } = await import('../persistence/src/session/repositories/db.js');
       const db = openPipelineDb(task.input.dbPath);
       try {
-        storeRawComponents(db, task.input.sessionId, task.input.components, {
-          extractionDiagnostics: task.input.extractionDiagnostics,
-        });
+        storeRawComponents(db, task.input.sessionId, task.input.components);
       } finally {
         db.close();
       }

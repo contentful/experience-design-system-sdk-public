@@ -3,8 +3,15 @@ import type { MapTokenPropCall } from '../../../../../agents/types/tool-calls.js
 import {
   openPipelineDb,
   getOrCreateSession,
+  loadRawComponents,
   storeRawComponents,
 } from '../../../../../persistence/src/session/repositories/db.js';
+import {
+  loadRemoteEntities,
+  replaceRemoteEntities,
+} from '../../../../../persistence/src/session/repositories/remote-entities.js';
+import { bindRemoteComponents } from '../../../../../persistence/src/session/services/component-identity.js';
+import { spaceWithComponents } from '../../../../../../test/helpers/space-entities.js';
 import { applyMapTokenPropCalls } from '../../../src/controller/map-tokens/apply-map-token-prop-calls.js';
 import type { RawComponentDefinition } from '../../../../extraction/src/types/component.js';
 
@@ -41,6 +48,29 @@ function seedToken(db: ReturnType<typeof openPipelineDb>, sessionId: string, pat
 }
 
 describe('applyMapTokenPropCalls', () => {
+  it('finds a bound component by the space id it exports under', () => {
+    const db = openPipelineDb(':memory:');
+    try {
+      const { sessionId } = getOrCreateSession(db, undefined, undefined, { command: 'map tokens' });
+      seedComponentWithTokenProp(db, sessionId, 'Button', 'color', 'color');
+      seedToken(db, sessionId, 'colors.brand.primary', 'color');
+      replaceRemoteEntities(db, sessionId, spaceWithComponents(['button']));
+      bindRemoteComponents(
+        db,
+        sessionId,
+        loadRawComponents(db, sessionId),
+        loadRemoteEntities(db, sessionId)!.components,
+      );
+
+      const calls: MapTokenPropCall[] = [
+        { tool: 'map_token_prop', component: 'button', prop: 'color', token_allowed: ['colors.brand.primary'] },
+      ];
+      expect(applyMapTokenPropCalls(db, sessionId, calls, [])).toMatchObject({ applied: 1, warnings: [] });
+    } finally {
+      db.close();
+    }
+  });
+
   it('writes allowed token paths for a valid call', () => {
     const db = openPipelineDb(':memory:');
     try {

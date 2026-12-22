@@ -23,7 +23,6 @@ export interface SourceAnalysisTasks extends ImportDiscoveryTasks {
       dbPath: string;
       sessionId: string;
       components: RawComponentDefinition[];
-      extractionDiagnostics?: import('../steps/extraction/src/candidates/types.js').ExtractionDiagnostics;
     };
     output: void;
   };

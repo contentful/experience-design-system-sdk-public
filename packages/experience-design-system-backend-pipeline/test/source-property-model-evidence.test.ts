@@ -2,7 +2,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { validateUnionAuthoringSource, type ClassifiedPropertyCall } from '@contentful/experience-design-system-types';
+import {
+  prepareAnalysisRepresentationCandidates,
+  validateUnionAuthoringSource,
+  type ClassifiedPropertyCall,
+} from '@contentful/experience-design-system-types';
 import { captureSourceEvidence } from '../src/steps/extraction/index.js';
 import { extractReactComponents } from '../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import type { RawComponentDefinition } from '../src/steps/extraction/src/types/component.js';
@@ -13,7 +17,19 @@ import {
   openPipelineDb,
 } from '../src/persistence/src/session/repositories/db.js';
 import { publishCapturedExtraction, readSavedSource } from './helpers/captured-extraction.js';
-import { sourcePropertyModel } from '../src/steps/generation/src/services/property/source-property-model.js';
+import { prepareExtractionSourceCompletion } from '../src/persistence/src/session/repositories/extraction-source-completion.js';
+import {
+  bindComponentSourceGraphs,
+  expandRepresentationCandidates,
+  prepareSourcePropertyModels,
+  serializeRepresentationCandidates,
+  sourceDefaultPathKey,
+  sourceRevision,
+} from '../src/persistence/src/session/repositories/representation-candidates.js';
+import {
+  capturedSourceTypeGraphFiles,
+  loadPropSourceGraph,
+} from '../src/persistence/src/session/repositories/source-type-graphs.js';
 
 const directories: string[] = [];
 const databases: ReturnType<typeof openPipelineDb>[] = [];
@@ -34,7 +50,21 @@ async function fixture(code: string) {
   const path = join(root, 'Surface.tsx');
   writeFileSync(path, code);
   const extraction = await extractReactComponents([path], undefined, { projectRoot: root });
-  const fresh = extraction.components.find((component) => component.name === 'Surface')!;
+  return extraction.components.find((component) => component.name === 'Surface')!;
+}
+
+async function storedFixture(code: string) {
+  const root = mkdtempSync(join(tmpdir(), 'source-use-evidence-'));
+  directories.push(root);
+  const path = join(root, 'Surface.tsx');
+  writeFileSync(path, code);
+  const extraction = await extractReactComponents([path], undefined, { projectRoot: root });
+  const capture = await captureSourceEvidence({
+    projectRoot: root,
+    filePaths: [path],
+    inventory: extraction.sourceInventory,
+    compilerSources: extraction.compilerSources,
+  });
   const db = openPipelineDb(join(root, 'pipeline.db'));
   databases.push(db);
   const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
@@ -42,16 +72,14 @@ async function fixture(code: string) {
     sessionId,
     stepId: createStep(db, sessionId, 'analyze extract', {}),
     components: extraction.components,
-    scannedFiles: [path],
-    capture: await captureSourceEvidence({
-      projectRoot: root,
-      filePaths: [path],
-      inventory: extraction.sourceInventory,
-      compilerSources: extraction.compilerSources,
-    }),
+    capture,
   });
-  const load = () => loadRawComponents(db, sessionId).find((component) => component.name === 'Surface')!;
-  return { db, sessionId, handle, fresh, load, saved: load() };
+  const bound = prepareExtractionSourceCompletion(
+    { components: extraction.components, observations: { rejected: [] } },
+    { kind: 'capture', capture },
+  ).components.find((component) => component.name === 'Surface')!;
+  const { component_id } = loadRawComponents(db, sessionId).find((component) => component.name === 'Surface')!;
+  return { db, sessionId, handle, saved: { ...bound, component_id } };
 }
 
 function outputWitness(component: RawComponentDefinition) {
@@ -62,7 +90,7 @@ function outputWitness(component: RawComponentDefinition) {
 }
 
 function judgmentFor(component: RawComponentDefinition, reference: string) {
-  const model = sourcePropertyModel(component, 'input')!;
+  const model = prepareSourcePropertyModels(component).model('input')!;
   const union = model.source.graph.nodes.find((node) => node.kind === 'union')!;
   const members = union.alternatives!.map((id) => model.source.graph.nodes.find((node) => node.id === id)!);
   const booleans = members.filter((node) => node.kind === 'boolean');
@@ -109,80 +137,39 @@ it.each([
   `export function Surface(props: { input: Value }) { return props.input ? 'a' : 'b'; }`,
   `export function Surface(props: { input: Value }) { if (props.input) return 'a'; return 'b'; }`,
 ])('keeps guard and delegated-input observations separate from output use: %s', async (body) => {
-  const { saved } = await fixture(`${valueType}${body}`);
-  const flow = saved.componentFacts!.sourceObservations!.inputOutput!;
+  const component = await fixture(`${valueType}${body}`);
+  const flow = component.componentFacts!.sourceObservations!.inputOutput!;
   expect(flow.summaries.find((summary) => summary.inputName === 'input')).toMatchObject({
     state: 'absent',
     witnessIds: [],
   });
   const witness = flow.witnesses.find((item) => item.inputName === 'input')!;
-  expectRejectedUse(saved, witness.id);
+  expectRejectedUse(component, witness.id);
 });
-
-it.each(['location', 'via', 'condition', 'destination', 'enclosing'] as const)(
-  'rejects a stale saved %s endpoint despite complete bound property declarations',
-  async (endpoint) => {
-    const f = await fixture(conditional);
-    const facts = structuredClone(f.saved.componentFacts!);
-    const witness = outputWitness({ ...f.saved, componentFacts: facts });
-    const location = {
-      location: witness.location,
-      via: witness.via[0]!,
-      condition: witness.conditions[0]!.location,
-      destination: witness.destination!.location,
-      enclosing: witness.enclosing[0]!.location,
-    }[endpoint];
-    location.textHash = 'changed-captured-hash';
-    f.db
-      .prepare(
-        'UPDATE raw_component_source_evidence SET component_facts_json = ? WHERE session_id = ? AND component_id = ?',
-      )
-      .run(JSON.stringify(facts), f.sessionId, f.saved.component_id);
-    const saved = f.load();
-    const rebound = outputWitness(saved);
-    const originalFacts = JSON.stringify(saved.componentFacts);
-    expect(() => readSavedSource(f.db, f.sessionId, f.handle)).not.toThrow();
-    expect(saved.componentFacts!.sourceObservations!.inputOutput!.summaries).toContainEqual(
-      expect.objectContaining({ inputName: 'input', state: 'open', reasons: ['saved-flow-binding-unavailable'] }),
-    );
-    expect(
-      {
-        location: rebound.location,
-        via: rebound.via[0]!,
-        condition: rebound.conditions[0]!.location,
-        destination: rebound.destination!.location,
-        enclosing: rebound.enclosing[0]!.location,
-      }[endpoint].binding,
-    ).toBe('changed');
-    expectRejectedUse(saved, witness.id);
-    expect(JSON.stringify(saved.componentFacts)).toBe(originalFacts);
-  },
-);
 
 it.each(['corrupt', 'unsupported', 'unknown-legacy'] as const)(
   'withholds output-use promotion when saved component evidence status is %s',
   async (status) => {
-    const { saved } = await fixture(conditional);
-    saved.componentEvidenceReadStatus = status;
-    expectRejectedUse(saved, outputWitness(saved).id);
+    const component = await fixture(conditional);
+    component.componentEvidenceReadStatus = status;
+    expectRejectedUse(component, outputWitness(component).id);
   },
 );
 
 it.each(['obsolete-version', 'missing-summary-member'] as const)(
   'withholds canonical inadmissible flow records: %s',
   async (mode) => {
-    const { saved } = await fixture(conditional);
-    const witness = outputWitness(saved);
-    const flow = saved.componentFacts!.sourceObservations!.inputOutput!;
+    const component = await fixture(conditional);
+    const witness = outputWitness(component);
+    const flow = component.componentFacts!.sourceObservations!.inputOutput!;
     if (mode === 'obsolete-version') Object.assign(flow, { schemaVersion: 1 });
     else flow.summaries.find((summary) => summary.inputName === 'input')!.witnessIds = [];
-    expectRejectedUse(saved, witness.id);
+    expectRejectedUse(component, witness.id);
   },
 );
 
-it.each(['fresh', 'saved'] as const)('preserves admitted conditional output use in %s evidence', async (mode) => {
-  const f = await fixture(conditional);
-  const component = mode === 'fresh' ? f.fresh : f.saved;
+it('preserves admitted conditional output use in extracted evidence', async () => {
+  const component = await fixture(conditional);
   const snapshot = JSON.stringify(component);
   const witness = outputWitness(component);
   const { model, judgment } = judgmentFor(component, witness.id);
@@ -193,17 +180,167 @@ it.each(['fresh', 'saved'] as const)('preserves admitted conditional output use 
 });
 
 it('preserves a known conditional positive beside unrelated open receiver output', async () => {
-  const { saved } = await fixture(`${valueType}
+  const component = await fixture(`${valueType}
   declare function Unavailable(): unknown;
   export function Surface(props: { input: Value; gate: boolean }) {
     return <section>{props.gate ? <span aria-atomic={props.input} /> : null}<Unavailable /></section>;
   }`);
-  const flow = saved.componentFacts!.sourceObservations!.inputOutput!;
-  const witness = outputWitness(saved);
+  const flow = component.componentFacts!.sourceObservations!.inputOutput!;
+  const witness = outputWitness(component);
   expect(flow.coverage).toBe('partial');
   expect(flow.summaries.find((summary) => summary.inputName === 'input')?.state).toBe('positive');
-  expect(sourcePropertyModel(saved, 'input')!.source.useEvidence).toContainEqual({
+  expect(prepareSourcePropertyModels(component).model('input')!.source.useEvidence).toContainEqual({
     reference: witness.id,
     status: 'output-flow-found',
   });
+});
+
+function storedCandidates(
+  db: ReturnType<typeof openPipelineDb>,
+  sessionId: string,
+  saved: RawComponentDefinition & { component_id: string },
+  handle: Parameters<typeof readSavedSource>[2],
+) {
+  const files = capturedSourceTypeGraphFiles(readSavedSource(db, sessionId, handle).capture.files);
+  const rows = db
+    .prepare(
+      'SELECT name, representation_candidates_json, source_defaults_json FROM raw_props WHERE session_id = ? AND component_id = ?',
+    )
+    .all(sessionId, saved.component_id) as Array<{
+    name: string;
+    representation_candidates_json: string | null;
+    source_defaults_json: string | null;
+  }>;
+  const models = prepareSourcePropertyModels(bindComponentSourceGraphs(saved, files.bindLocation), saved.component_id);
+  return rows.map((row) => {
+    const stored = JSON.parse(row.representation_candidates_json!);
+    const defaults = row.source_defaults_json === null ? null : JSON.parse(row.source_defaults_json);
+    const graph = loadPropSourceGraph(db, sessionId, saved.component_id, row.name, files)!;
+    return {
+      name: row.name,
+      stored,
+      defaults,
+      graph,
+      expanded: expandRepresentationCandidates(stored, defaults, saved.component_id, row.name, graph),
+      extracted: prepareAnalysisRepresentationCandidates(models.model(row.name)!),
+    };
+  });
+}
+
+it('stores representation candidates at extraction equal to on-demand derivation from the saved component', async () => {
+  const { db, sessionId, saved, handle } = await storedFixture(conditional);
+  const rows = storedCandidates(db, sessionId, saved as RawComponentDefinition & { component_id: string }, handle);
+  expect(rows.map(({ name }) => name).sort()).toEqual(['gate', 'input']);
+  for (const { stored, defaults, graph, expanded, extracted } of rows) {
+    expect(Object.keys(stored).sort()).toEqual(['candidateSetHash', 'candidates']);
+    expect(stored.candidates.every((candidate: object) => Object.keys(candidate).sort().join() === 'id,strategy')).toBe(
+      true,
+    );
+    expect(defaults).toBeNull();
+    expect(sourceRevision(graph)).toBe(extracted.identity.sourceRevision);
+    expect(expanded).toEqual(extracted);
+  }
+});
+
+it('stores the source revision only when the stored graph cannot rebuild it', () => {
+  const graph = {
+    nodes: [
+      {
+        declarations: [{ canonicalPath: '/a.ts', textHash: 'h1' }],
+        fields: [{ declarations: [{ canonicalPath: '/b.ts', textHash: 'h2' }] }],
+      },
+    ],
+  };
+  expect(sourceRevision(graph)).toBe('/a.ts:h1|/b.ts:h2');
+  expect(sourceRevision(graph, [{ canonicalPath: '/a.ts', textHash: 'h1' }])).toBe(sourceRevision(graph));
+  expect(sourceRevision(graph, [{ canonicalPath: '/c.ts', textHash: 'h3' }])).toBe('/a.ts:h1|/b.ts:h2|/c.ts:h3');
+});
+
+it('keeps a source revision that names declarations outside the graph', async () => {
+  const { db, sessionId, saved, handle } = await storedFixture(conditional);
+  const files = capturedSourceTypeGraphFiles(readSavedSource(db, sessionId, handle).capture.files);
+  const outside = {
+    fileId: null,
+    canonicalPath: '/elsewhere.ts',
+    textHash: 'other',
+    startLine: 1,
+    endLine: 1,
+    binding: 'unverified' as const,
+  };
+  const component = {
+    ...saved,
+    sourceCandidates: saved.sourceCandidates!.map((candidate) =>
+      candidate.name === 'input'
+        ? { ...candidate, facts: { ...candidate.facts!, declarations: [...candidate.facts!.declarations, outside] } }
+        : candidate,
+    ),
+  };
+  const stored = serializeRepresentationCandidates(component, saved.component_id, undefined, files.bindLocation);
+  const input = JSON.parse(stored.get('input')!.candidates!);
+  const gate = JSON.parse(stored.get('gate')!.candidates!);
+  expect(input.sourceRevision).toContain('/elsewhere.ts:other');
+  expect(gate).not.toHaveProperty('sourceRevision');
+  const graph = loadPropSourceGraph(db, sessionId, saved.component_id, 'input', files)!;
+  const model = prepareSourcePropertyModels(
+    bindComponentSourceGraphs(component, files.bindLocation),
+    saved.component_id,
+  ).model('input')!;
+  expect(expandRepresentationCandidates(input, null, saved.component_id, 'input', graph)).toEqual(
+    prepareAnalysisRepresentationCandidates(model),
+  );
+});
+
+it('takes the root default from the prop model, not a later same-named candidate', async () => {
+  const { saved } = await storedFixture(conditional);
+  const input = saved.sourceCandidates!.find((candidate) => candidate.name === 'input')!;
+  const component = {
+    ...saved,
+    sourceCandidates: [
+      ...saved.sourceCandidates!,
+      {
+        ...input,
+        facts: {
+          ...input.facts!,
+          sourceGraph: undefined,
+          sourceDefault: { expression: 'true', location: null, state: 'value' as const, value: true },
+        },
+      },
+    ],
+  };
+  expect(serializeRepresentationCandidates(component, saved.component_id).get('input')).not.toHaveProperty('defaults');
+});
+
+it('stores per-node source defaults once and restores every default intent on read', async () => {
+  const { db, sessionId, saved, handle } = await storedFixture(`type Options = { size: 'sm' | 'md'; label?: string };
+export function Surface({ tone = 'info', options = { size: 'md' }, plain }: { tone?: 'info' | 'warn'; options?: Options; plain?: string }) {
+  return <span data-tone={tone} data-size={options.size}>{plain}</span>;
+}`);
+  const rows = storedCandidates(db, sessionId, saved as RawComponentDefinition & { component_id: string }, handle);
+  const byName = new Map(rows.map((row) => [row.name, row]));
+  expect(byName.get('plain')!.defaults).toBeNull();
+  expect(byName.get('tone')!.defaults).toEqual({
+    state: 'value',
+    value: 'info',
+    reason: null,
+    paths: [sourceDefaultPathKey([{ kind: 'union', key: 0 }])],
+  });
+  expect(byName.get('options')!.defaults).toMatchObject({
+    state: 'value',
+    value: { size: 'md' },
+    paths: [
+      sourceDefaultPathKey([{ kind: 'field', key: 'size' }]),
+      sourceDefaultPathKey([
+        { kind: 'field', key: 'size' },
+        { kind: 'union', key: 1 },
+      ]),
+    ],
+  });
+  expect(sourceDefaultPathKey([{ kind: 'field', key: 'size' }])).toBe(
+    sourceDefaultPathKey([{ key: 'size', kind: 'field' } as { kind: 'field'; key: string }]),
+  );
+  for (const { name, expanded, extracted } of rows) {
+    expect(expanded).toEqual(extracted);
+    if (name !== 'plain')
+      expect(expanded.logicalGraph!.nodes.filter((node) => node.defaultIntent).length).toBeGreaterThan(0);
+  }
 });

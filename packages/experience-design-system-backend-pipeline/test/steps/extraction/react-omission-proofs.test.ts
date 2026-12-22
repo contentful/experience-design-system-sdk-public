@@ -182,7 +182,6 @@ describe('omission proofs at extraction', () => {
           sessionId,
           stepId: createStep(db, sessionId, 'analyze extract', {}),
           components: extraction.components,
-          scannedFiles: [path],
           capture,
         });
         const row = db.prepare("SELECT omission_proof_json FROM raw_props WHERE name = 'onClose'").get() as {

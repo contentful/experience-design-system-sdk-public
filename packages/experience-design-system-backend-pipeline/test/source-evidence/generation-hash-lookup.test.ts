@@ -2,25 +2,28 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  createGenerationHashBindings,
-  type GenerationHashBindings,
-} from '../../src/source-evidence/generation-captured-source/hash-lookup.js';
-import type { CapturedFileHandle } from '../../src/persistence/src/session/repositories/source-evidence-store/types.js';
+import { createUnpublishedCaptureHashBindings } from '../../src/source-evidence/generation-captured-source/hash-lookup.js';
+import type { RecordedCaptureResult } from '../../src/steps/extraction/source-evidence/capture-records.js';
 import {
   bindSourceCandidatesToCapture,
   bindSourceCandidatesWithBindings,
   bindSourceClosureToCapture,
-  bindCompilerReadsToCapture,
 } from '../../src/steps/extraction/src/candidates/bind-source-candidates.js';
-import type { SourceFactLocation, ExtractionDiagnostics } from '../../src/steps/extraction/src/candidates/types.js';
+import type { SourceFactLocation } from '../../src/steps/extraction/src/candidates/types.js';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 import type { SourceClosureEvidence } from '../../src/steps/extraction/source-closure/source-evidence.js';
 
-const bindings: GenerationHashBindings[] = [],
+const active = vi.hoisted(() => vi.fn());
+vi.mock('../../src/steps/extraction/source-evidence/capture-records.js', async (original) => ({
+  ...(await original<typeof import('../../src/steps/extraction/source-evidence/capture-records.js')>()),
+  assertRecordedCaptureActive: active,
+}));
+
+type HashBindings = ReturnType<typeof createUnpublishedCaptureHashBindings>;
+const bindings: HashBindings[] = [],
   directories: string[] = [];
 afterEach(() => {
-  vi.restoreAllMocks();
+  active.mockReset();
   bindings.splice(0).forEach((value) => value.close());
   directories.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }));
 });
@@ -29,38 +32,15 @@ function root() {
   directories.push(path);
   return path;
 }
-function authority(paths: Array<{ canonicalPath: string; textHash: string | null }>) {
-  const files: CapturedFileHandle[] = paths.map((value, ordinal) => ({
-    ...value,
-    ordinal,
-    recordId: `record-${ordinal}`,
-    fileId: `file-${ordinal}`,
-    displayPath: `example-${ordinal}.ts`,
-    kind: ordinal % 3 === 0 ? 'full' : ordinal % 3 === 1 ? 'excerpts' : 'unavailable',
-  }));
-  return {
-    handle: {
-      envelopeId: 'example',
-      digest: 'a'.repeat(64),
-      extractionStepId: 1,
-      coverage: 'partial' as const,
-      readiness: 'ready' as const,
-      sessionId: 'example',
-      storageVersion: 1 as const,
-      storeId: 'store',
-      rootRecordId: 'root',
-    },
-    assertCurrent: vi.fn(),
-    pageFiles: vi.fn((offset = 0, limit = 20) => ({
-      entries: files.slice(offset, offset + limit),
-      offset,
-      total: files.length,
-      nextOffset: offset + limit < files.length ? offset + limit : null,
-    })),
-  };
+function authority(paths: Array<{ canonicalPath: string; textHash: string | null }>, fileCount = paths.length) {
+  const recorded = { fileCount, evidence: { files: () => paths.values() } } as unknown as RecordedCaptureResult;
+  return { recorded, assertCurrent: active };
 }
-function open(source: ReturnType<typeof authority>, options: Parameters<typeof createGenerationHashBindings>[1] = {}) {
-  const value = createGenerationHashBindings(source, options);
+function open(
+  source: ReturnType<typeof authority>,
+  options: Parameters<typeof createUnpublishedCaptureHashBindings>[1] = {},
+) {
+  const value = createUnpublishedCaptureHashBindings(source.recorded, options);
   bindings.push(value);
   return value;
 }
@@ -124,7 +104,6 @@ it('preserves canonical-last keys and distinct first/last normalized fallback wi
   expect(disk.closure.captured.get(target)).toBe('last');
   expect(disk.candidate.captured.get(alias)).toBe('last');
   expect(disk.closure.captured.get(alias)).toBe('first');
-  expect(disk.compiler.captured.get(alias)).toBeUndefined();
   const nullable = open(
     authority([
       { canonicalPath: alias, textHash: 'first' },
@@ -133,11 +112,10 @@ it('preserves canonical-last keys and distinct first/last normalized fallback wi
   );
   expect(nullable.candidate.captured.get(target)).toBeNull();
   expect(nullable.closure.captured.get(target)).toBeNull();
-  expect(nullable.compiler.captured.get(target)).toBeNull();
 });
 
 it.each(['exact', 'changed', null])(
-  'retains complete original candidate/closure/compiler outputs for location hash %s',
+  'retains complete original candidate and closure outputs for location hash %s',
   (hash) => {
     const files = [
       { canonicalPath: '/example/component.ts', textHash: 'exact' },
@@ -152,53 +130,30 @@ it.each(['exact', 'changed', null])(
     expect(bindSourceClosureToCapture(closure(loc), [], null, disk.closure)).toEqual(
       bindSourceClosureToCapture(closure(loc), files),
     );
-    const diagnostics: ExtractionDiagnostics = {
-      schemaVersion: 1,
-      projects: [],
-      modules: [],
-      references: [],
-      used: {},
-      coverage: 'partial',
-      limits: {},
-      reads: [
-        { path: loc.canonicalPath!, kind: 'compiler', outcome: 'read', textHash: hash, byteLength: 4, reason: null },
-      ],
-    };
-    expect(bindCompilerReadsToCapture(diagnostics, [], disk.compiler)).toEqual(
-      bindCompilerReadsToCapture(diagnostics, files),
-    );
     expect(inputs[0]!.componentFacts!.members![0]!.location?.binding).toBe('unverified');
   },
 );
 
-it.each([130, 1300])(
-  'consumes all %i authenticated metadata entries in bounded pages without a disk cache',
-  (count) => {
-    const source = authority(
-      Array.from({ length: count }, (_, index) => ({
+it('counts every captured file and closes idempotently', () => {
+  const disk = open(
+    authority(
+      Array.from({ length: 130 }, (_, index) => ({
         canonicalPath: `/example/file-${index}.ts`,
         textHash: String(index),
       })),
-    );
-    const disk = open(source);
-    expect(disk.fileCount).toBe(count);
-    expect(disk.candidate.captured.get(`/example/file-${count - 1}.ts`)).toBe(String(count - 1));
-    expect(source.pageFiles.mock.calls.every((call) => call[1] === 20)).toBe(true);
-    expect(source.pageFiles.mock.calls).toHaveLength(Math.ceil(count / 20));
-    disk.close();
-    disk.close();
-    expect(() => disk.candidate.captured.get('/example/file-0.ts')).toThrow(/closed/i);
-  },
-);
+    ),
+  );
+  expect(disk.fileCount).toBe(130);
+  expect(disk.candidate.captured.get('/example/file-129.ts')).toBe('129');
+  disk.close();
+  disk.close();
+  expect(() => disk.candidate.captured.get('/example/file-0.ts')).toThrow(/closed/i);
+});
 
-it('rejects incomplete metadata inventory or changed authority and cleans construction failures', () => {
-  const source = authority([{ canonicalPath: '/example/component.ts', textHash: 'exact' }]);
-  source.pageFiles.mockImplementation(() => ({ entries: [], offset: 0, total: 1, nextOffset: null }));
-  expect(() => createGenerationHashBindings(source)).toThrow(/incomplete/i);
-  const valid = authority([{ canonicalPath: '/example/component.ts', textHash: 'exact' }]),
-    disk = open(valid);
-  valid.handle.rootRecordId = 'changed';
-  expect(() => disk.candidate.captured.get('/example/component.ts')).toThrow(/identity/i);
+it('rejects an incomplete captured file inventory', () => {
+  const files = [{ canonicalPath: '/example/component.ts', textHash: 'exact' }];
+  expect(() => createUnpublishedCaptureHashBindings(authority([], 1).recorded)).toThrow(/incomplete/i);
+  expect(() => createUnpublishedCaptureHashBindings(authority(files, 0).recorded)).toThrow(/incomplete/i);
 });
 
 it('joins operation cancellation before returning a cached canonical resolution', () => {
@@ -220,7 +175,7 @@ it('preserves complete Unicode metadata keys and refuses stale authoritative sou
     throw new Error('Stale captured source authority');
   });
   expect(() => disk.closure.captured.get(path)).toThrow(/stale/i);
-  expect(() => disk.compiler.canonicalPath(path)).toThrow(/stale/i);
+  expect(() => disk.candidate.canonicalPath(path)).toThrow(/stale/i);
 });
 
 it('refreshes symlink resolutions between operations while preserving each existing operation cache', () => {

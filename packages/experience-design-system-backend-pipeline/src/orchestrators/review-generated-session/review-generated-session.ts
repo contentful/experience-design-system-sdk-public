@@ -21,6 +21,7 @@ import {
   withUnresolvedSlotChildren,
 } from '../../persistence/src/session/repositories/component-signals.js';
 import { sessionComponentReferences } from '../../persistence/src/session/repositories/component-links.js';
+import { boundKeySql } from '../../persistence/src/session/repositories/remote-bindings.js';
 import {
   loadCDFComponents,
   loadRawComponents,
@@ -136,8 +137,10 @@ function revalidateReviewWarnings(
 ): GeneratedReviewEntry[] {
   const raw = new Map(loadRawComponents(db, sessionId).map((item) => [item.component_id, item]));
   const rows = db
-    .prepare('SELECT component_id, name, cdf_schema, status FROM raw_components WHERE session_id = ?')
-    .all(sessionId) as Array<{ component_id: string; name: string; cdf_schema: string | null; status: string }>;
+    .prepare(
+      `SELECT c.component_id, ${boundKeySql('c')} AS key, c.cdf_schema, c.status FROM raw_components c WHERE c.session_id = ?`,
+    )
+    .all(sessionId) as Array<{ component_id: string; key: string; cdf_schema: string | null; status: string }>;
   const drafts = new Map(rows.map((row) => [row.component_id, readGenerationReviewDraft(row.cdf_schema)]));
   const knownNames = new Set([...sessionComponentReferences(db, sessionId).keys(), ...components.map((c) => c.key)]);
   return components.map((component) => {
@@ -172,7 +175,7 @@ function revalidateReviewWarnings(
         calls,
         new Set(
           draft.allowedComponentNames ??
-            rows.filter((row) => !['rejected', 'generate-rejected'].includes(row.status)).map((row) => row.name),
+            rows.filter((row) => !['rejected', 'generate-rejected'].includes(row.status)).map((row) => row.key),
         ),
         [],
       );

@@ -108,7 +108,6 @@ const operations: EvidenceReadRequest[] = [
   { id: 'list', op: 'list', pointer: '/items', offset: 1, limit: 1 },
   { id: 'inputs', op: 'inputs', pointer: '/components/0', offset: 1, limit: 1 },
   { id: 'source', op: 'source', pointer: '/sourceInput/files/0', start: 1, end: 7 },
-  { id: 'candidates', op: 'candidates', pointer: '/components/0', name: 'label' },
 ];
 
 describe('structured batched evidence reads', () => {
@@ -124,7 +123,6 @@ describe('structured batched evidence reads', () => {
         reader.list('/items', 1, 1),
         reader.inputs('/components/0', 1, 1),
         reader.source('/sourceInput/files/0', 1, 7),
-        reader.candidates('/components/0', 'label'),
       ];
     } finally {
       reader.close();
@@ -180,7 +178,7 @@ describe('structured batched evidence reads', () => {
     const requests = [
       { id: 'first', op: 'exact', pointer: '/items/0' },
       { id: 'missing', op: 'exact', pointer: '/components/foreign' },
-      { id: 'wrong-input', op: 'candidates', pointer: '/components/0', name: 'foreign' },
+      { id: 'uncaptured', op: 'candidates', pointer: '/components/0', name: 'label' },
       { id: 'last', op: 'exact', pointer: '/items/2' },
     ];
     expect(batchApi.readEvidenceBatch(directory, { operations: requests }).results).toMatchObject([
@@ -192,10 +190,10 @@ describe('structured batched evidence reads', () => {
         error: { code: 'EVIDENCE_READ_FAILED', message: 'Evidence key not found: foreign' },
       },
       {
-        id: 'wrong-input',
+        id: 'uncaptured',
         op: 'candidates',
         ok: false,
-        error: { code: 'EVIDENCE_READ_FAILED', message: 'Expected one exact source input' },
+        error: { code: 'EVIDENCE_READ_FAILED', message: 'Captured source evidence unavailable' },
       },
       { id: 'last', op: 'exact', ok: true, result: 3 },
     ]);

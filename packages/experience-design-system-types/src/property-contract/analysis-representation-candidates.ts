@@ -19,13 +19,23 @@ export interface AnalysisRepresentationCandidates {
   diagnostics: string[];
 }
 
+export function representationProfileDigest(
+  profile: JsonValue = LOCAL_NATIVE_PROPERTY_PROFILE as unknown as JsonValue,
+): string {
+  return contentDigest(profile);
+}
+
+export function logicalSourceGraphDiagnostics(graph: LogicalSourceGraph): string[] {
+  return graph.coverage === 'complete-within-declared-bound' ? [] : ['Source coverage remains bounded or incomplete'];
+}
+
 export function prepareAnalysisRepresentationCandidates(
   model: Pick<PropertyModel, 'identity' | 'source'>,
   profile: JsonValue = LOCAL_NATIVE_PROPERTY_PROFILE as unknown as JsonValue,
 ): AnalysisRepresentationCandidates {
   const common = {
     identity: cloneJson(model.identity),
-    profileDigest: contentDigest(profile),
+    profileDigest: representationProfileDigest(profile),
     selectedCandidateId: null,
   };
   let result: Omit<AnalysisRepresentationCandidates, 'candidateSetHash'>;
@@ -51,10 +61,7 @@ export function prepareAnalysisRepresentationCandidates(
         strategy,
         requires: 'category-and-representation-decision',
       })),
-      diagnostics:
-        logicalGraph.coverage === 'complete-within-declared-bound'
-          ? []
-          : ['Source coverage remains bounded or incomplete'],
+      diagnostics: logicalSourceGraphDiagnostics(logicalGraph),
     };
   } catch (error) {
     result = {

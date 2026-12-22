@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { isRemoteComponentId, remoteComponentId } from './components.js';
+import { isRemoteComponentId, remoteSysId, remoteSysIdSql } from './components.js';
+import { boundKeySql } from './remote-bindings.js';
 
 export const COMPONENT_LINKS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS component_links (
@@ -22,7 +23,7 @@ export type ComponentReferences = ReadonlyMap<string, readonly string[]>;
 
 export const SLOT_LINKS_SQL = `
 SELECT l.session_id, l.parent_id AS component_id, l.slot_name, l.child_id, l.decided_by,
-  COALESCE(c.name, substr(l.child_id, 8)) AS child_name
+  COALESCE(${boundKeySql('c')}, ${remoteSysIdSql('l.child_id')}) AS child_name
 FROM component_links l
 JOIN components p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.origin = 'local'
 LEFT JOIN raw_components c ON c.session_id = l.session_id AND c.component_id = l.child_id
@@ -55,14 +56,22 @@ export function remoteComponentReferences(
     .all(sessionId) as Array<{ component_id: string; name: string }>;
   return rows.flatMap((row) => [
     [row.name, row.component_id] as const,
-    [row.component_id.slice(remoteComponentId('').length), row.component_id] as const,
+    [remoteSysId(row.component_id), row.component_id] as const,
   ]);
 }
 
 export function sessionComponentReferences(db: DatabaseSync, sessionId: string): Map<string, string[]> {
   const local = db
-    .prepare('SELECT name, component_id FROM raw_components WHERE session_id = ? ORDER BY rowid')
-    .all(sessionId) as Array<{ name: string; component_id: string }>;
+    .prepare(
+      `SELECT name, component_id FROM (
+         SELECT name, component_id, rowid AS position, 0 AS bound FROM raw_components WHERE session_id = ?
+         UNION ALL
+         SELECT ${remoteSysIdSql('b.remote_component_id')}, b.component_id, c.rowid, 1
+         FROM remote_bindings b JOIN raw_components c ON c.session_id = b.session_id AND c.component_id = b.component_id
+         WHERE b.session_id = ?
+       ) ORDER BY bound, position`,
+    )
+    .all(sessionId, sessionId) as Array<{ name: string; component_id: string }>;
   return componentReferences(
     local.map((row) => [row.name, row.component_id]),
     remoteComponentReferences(db, sessionId),
