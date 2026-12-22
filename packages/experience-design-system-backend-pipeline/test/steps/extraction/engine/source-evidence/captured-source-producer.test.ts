@@ -17,6 +17,7 @@ import {
   updateStep,
 } from '../../../../../src/persistence/src/session/repositories/db.js';
 import type { SourceCapture, CapturedSourceFile } from '../../../../../src/steps/extraction/source-evidence/types.js';
+import { CAPTURED_SOURCE_REVISION } from '../../../../../src/persistence/src/session/repositories/source-evidence-store/types.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const directories: string[] = [];
@@ -83,7 +84,7 @@ function logical(
     envelopeId: context.writer.envelopeId,
     sessionId: context.sessionId,
     extractionStepId: context.extractionStepId,
-    revision: 'source-evidence-v1',
+    revision: CAPTURED_SOURCE_REVISION,
     ...(candidates !== undefined ? { candidateDigests: candidates } : {}),
     readiness: 'ready',
     extractionByteBinding: source.extractionByteBinding,
@@ -112,7 +113,7 @@ describe('detached captured source producer', () => {
   it('encodes a large captured text without submitting the complete capture or observations to unit encoding', () => {
     const context = setup();
     const source = capture('a'.repeat(3 * 1024 * 1024));
-    const observations = { accepted: [], rejected: [] };
+    const observations = {};
     const encode = vi.spyOn(context.writer, 'encode');
     const originalText = context.writer.text.bind(context.writer);
     let largestChunk = 0;
@@ -189,8 +190,7 @@ describe('detached captured source producer', () => {
       ['owner-example', hash('owner')],
     ]);
     const observations = {
-      accepted: [],
-      rejected: [],
+      composition: { claims: [], conflicts: [] },
       metadata: { later: undefined, 10: 'ten', 2: 'two', values: [undefined, NaN, Infinity, -0] },
     };
     const descriptor = encodeCapturedSource(context.writer, {
@@ -221,9 +221,7 @@ describe('detached captured source producer', () => {
       throw new Error('getter invoked');
     });
     Object.defineProperty(source, 'unexpected', { enumerable: true, get: getter });
-    expect(() =>
-      encodeCapturedSource(context.writer, { capture: source, observations: { accepted: [], rejected: [] } }),
-    ).toThrow();
+    expect(() => encodeCapturedSource(context.writer, { capture: source, observations: {} })).toThrow();
     expect(getter).not.toHaveBeenCalled();
     expect(existsSync(context.writer.directory)).toBe(false);
     expect(context.db.prepare('SELECT count(*) AS n FROM session_source_envelopes').get()!.n).toBe(0);
@@ -243,7 +241,7 @@ describe('detached captured source producer', () => {
       else if (kind === 'custom-serialization') metadata.toJSON = () => 'replacement';
       else Object.setPrototypeOf(metadata, { inherited: true });
       const encode = vi.spyOn(context.writer, 'encode');
-      const observations = { accepted: [], rejected: [], metadata };
+      const observations = { composition: { claims: [], conflicts: [] }, metadata };
       expect(() =>
         encodeCapturedSource(context.writer, {
           capture: source,
@@ -264,8 +262,6 @@ describe('detached captured source producer', () => {
       encodeCapturedSource(context.writer, {
         capture: capture('small'),
         observations: {
-          accepted: [],
-          rejected: [],
           referenceIndexes: [reference as never],
         },
       }),
@@ -294,7 +290,7 @@ describe('detached captured source producer', () => {
     expect(() =>
       encodeCapturedSource(context.writer, {
         capture: capture('x'.repeat(20000)),
-        observations: { accepted: [], rejected: [] },
+        observations: {},
         signal: controller.signal,
       }),
     ).toThrow();
@@ -309,9 +305,7 @@ describe('detached captured source producer', () => {
     const context = setup();
     const source = capture('small');
     const observations = {
-      accepted: [{ owner: 'unselected', value: 1 }],
-      rejected: [{ owner: 'other' }],
-      composition: { claims: [], conflicts: [] },
+      composition: { claims: [{ owner: 'other' }, { owner: 'unselected', value: 1 }], conflicts: [] },
     };
     const descriptor = encodeCapturedSource(context.writer, { capture: source, observations: observations as never });
     const codec = new ExactSourceCodec(context.writer.directory);

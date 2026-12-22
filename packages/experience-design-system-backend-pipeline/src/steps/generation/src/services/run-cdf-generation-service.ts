@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { buildPrompt, createLocalCliAgentInvoker, parseToolCalls, type ToolCall } from '../../../../agents/index.js';
 import { toPromptComponent } from '../../../../agents/prompts/helpers/to-prompt-component.js';
 import type { RawComponentDefinition } from '../../../extraction/src/types/component.js';
@@ -11,10 +10,6 @@ import type {
 
 const DEFAULT_CONCURRENCY = 3;
 const AGENT_TIMEOUT_MS = 120_000;
-
-function hashString(s: string): string {
-  return createHash('sha256').update(s).digest('hex');
-}
 
 function toolCallsToEntry(component: RawComponentDefinition, calls: ToolCall[]): CDFComponentEntry {
   const properties: Record<string, CDFPropertyDefinition> = {};
@@ -67,13 +62,11 @@ async function generateOne(
   index: number,
   total: number,
 ): Promise<{ entry?: CDFComponentEntry; failure?: CdfGenerationFailure; warnings: string[] }> {
-  const { agent, model, skillPathOverride, skillContentOverride, onCacheLookup, onCacheStore, onProgress, onWarning } =
-    options;
+  const { agent, model, skillPathOverride, skillContentOverride, onProgress, onWarning } = options;
 
   onProgress?.(component.name, index, total);
 
   const rawComponentsInline = JSON.stringify(toPromptComponent(component));
-  const inputHash = hashString(rawComponentsInline);
 
   const prompt = await buildPrompt({
     skill: 'components',
@@ -84,11 +77,6 @@ async function generateOne(
     skillPathOverride,
     skillContentOverride,
   });
-
-  const promptHash = hashString(prompt);
-
-  const cached = onCacheLookup?.(inputHash, promptHash);
-  if (cached) return { entry: cached, warnings: [] };
 
   const invoker = createLocalCliAgentInvoker();
   let agentResult;
@@ -118,7 +106,6 @@ async function generateOne(
   for (const w of warnings) onWarning?.(`${component.name}: ${w}`);
 
   const entry = toolCallsToEntry(component, calls);
-  onCacheStore?.(inputHash, promptHash, entry);
 
   return { entry, warnings };
 }

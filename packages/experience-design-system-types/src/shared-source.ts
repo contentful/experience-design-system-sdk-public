@@ -1,21 +1,5 @@
 export type SharedSourceCoverage = 'complete-within-declared-bound' | 'partial' | 'unavailable';
 
-export interface SharedSourceCallerCoverage {
-  scope: 'admitted-source';
-  analysis: 'lexical-jsx-in-known-component-bodies' | 'configured-lexical-references';
-  coverage: 'partial';
-  files: Array<{ path: string; status: 'analyzed' | 'unsupported' | 'parse-error' }>;
-  unresolvedReferences: number;
-  unownedReferences: number;
-  components: Array<{
-    name: string;
-    sourcePath: string;
-    referenceCount: number;
-    outcome: 'observed' | 'not-observed' | 'unknown';
-    reason: string;
-  }>;
-}
-
 export interface SharedSourceRange {
   startLine: number;
   endLine: number;
@@ -87,10 +71,8 @@ export interface SharedSource {
   omittedObservations?: number;
   diagnostics?: unknown[];
   observations?: {
-    accepted: unknown[];
-    rejected: unknown[];
-    callerCoverage?: SharedSourceCallerCoverage;
     referenceIndexes?: unknown[];
+    modules?: unknown[];
     storyEvidence?: unknown[];
     composition?: { claims: unknown[]; conflicts: unknown[] };
   };

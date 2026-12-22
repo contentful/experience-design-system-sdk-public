@@ -120,7 +120,7 @@ export function useReviewMetadata({ components, selectedIdx, extractSessionId }:
       return;
     }
 
-    const { metadata, rationale } = loadGeneratedReviewMetadata(extractSessionId, current.key);
+    const { metadata, rationale } = loadGeneratedReviewMetadata(extractSessionId, current.componentId);
     setReviewMetadata(metadata);
     setComponentRationale(rationale);
   }, [components, extractSessionId, selectedIdx]);

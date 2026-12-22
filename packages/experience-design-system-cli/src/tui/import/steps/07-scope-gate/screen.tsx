@@ -22,6 +22,7 @@ import { useScopeGate } from './use-scope-gate.js';
 interface ScopeGateScreenProps {
   components: ScopeComponent[];
   tokensPath?: string;
+  projectPath?: string;
   onConfirm: (decisions: ScopeDecisions) => void;
   onQuit: () => void;
 }
@@ -69,6 +70,7 @@ const HELP_SECTIONS: HelpSection[] = [
 export function ScopeGateScreen({
   components,
   tokensPath,
+  projectPath,
   onConfirm,
   onQuit,
 }: ScopeGateScreenProps): React.ReactElement {
@@ -86,13 +88,14 @@ export function ScopeGateScreen({
     components,
     tokenCount: tokens.length,
     tokensWidth: longest.path + longest.value + 10,
+    projectPath,
     onConfirm: (decisions) => {
-      const { summary, data } = scopeGateLog({ components, tokenCount: tokens.length, decisions });
+      const { summary, data } = scopeGateLog({ components, tokenCount: tokens.length, decisions, projectPath });
       void finishDebugRun({ summary, outputs: data, status: 'success', exitMethod: 'saved' });
       onConfirm(decisions);
     },
     onQuit: () => {
-      const { summary, data } = scopeGateLog({ components, tokenCount: tokens.length, decisions: null });
+      const { summary, data } = scopeGateLog({ components, tokenCount: tokens.length, decisions: null, projectPath });
       void finishDebugRun({ summary, outputs: data, status: 'success', exitMethod: 'discarded' });
       onQuit();
     },
@@ -182,7 +185,9 @@ export function ScopeGateScreen({
           )}
         </Box>
 
-        {gate.cyclesPanelOpen && <CyclesPanel cycles={gate.slotCycles} cursor={gate.cyclesCursor} />}
+        {gate.cyclesPanelOpen && (
+          <CyclesPanel cycles={gate.slotCycles} cursor={gate.cyclesCursor} labelOf={gate.labelOf} />
+        )}
         {gate.pendingRejectCascade && <RejectPrompt pending={gate.pendingRejectCascade} />}
 
         <SearchMatchSummary

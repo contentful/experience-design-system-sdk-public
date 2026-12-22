@@ -17,7 +17,6 @@ import {
   type ResolveCompositionResult,
 } from '../../../orchestrators/run-extract-and-compose-session/helpers/resolve-composition.js';
 import { calculateSlotCycles } from '../../../orchestrators/run-extract-and-compose-session/helpers/persist-slot-cycles.js';
-import { withoutComponentFacts } from '../../../orchestrators/run-extract-and-compose-session/helpers/without-component-facts.js';
 import { retryDatabaseWrite } from '../../../orchestrators/run-extract-and-compose-session/helpers/retry-database-write.js';
 import type { ExtractAndComposeProgress } from '../../../orchestrators/run-extract-and-compose-session/types.js';
 import type { RawComponentDefinition } from '../src/types/component.js';
@@ -28,14 +27,12 @@ import { createRecordedExtractionBindings, type RecordedExtractionBindings } fro
 import { collectRecordedCompositionEvidence } from './recorded-composition-evidence.js';
 import { profileImportWork } from '../../../profiling/work-timing.js';
 import { encodeCaptureValue } from './captured-source-producer/encode-capture.js';
-import { compactStoredReferenceIndex } from '../src/types/source-references.js';
 
 export interface CaptureComposeAndPublishExtractionInput {
   sessionId: string;
   stepId: number;
   captureRequest: CaptureSourceEvidenceRequest;
   components: RawComponentDefinition[];
-  scannedFiles: string[];
   extractionDiagnostics?: ExtractionDiagnostics;
 }
 export interface CaptureComposeAndPublishExtractionOptions {
@@ -94,7 +91,7 @@ export async function captureComposeAndPublishExtractionSource(
         maximumFileBytes: options.maximumCompilerFileBytes,
       }),
     );
-    const { descriptor, components, extractionDiagnostics } = prepareAndFinalizeCapture(writer, recorded, {
+    const { descriptor, components, capturedSignals } = prepareAndFinalizeCapture(writer, recorded, {
       composition,
       extractionDiagnostics: input.extractionDiagnostics,
       bindings,
@@ -110,14 +107,14 @@ export async function captureComposeAndPublishExtractionSource(
       retryDatabaseWrite(
         () => {
           try {
-            const handle = writer.publish(descriptor, (handle) =>
+            const handle = writer.publish(descriptor, (handle, capturedSource) =>
               writePreparedExtractionCompletion(db, {
                 sessionId: input.sessionId,
                 stepId: input.stepId,
                 components,
                 cycles,
-                scannedFiles: input.scannedFiles,
-                extractionDiagnostics,
+                capturedSource,
+                capturedSignals,
                 outputs: {
                   sessionId: input.sessionId,
                   sourceEnvelopeId: handle.envelopeId,
@@ -185,7 +182,6 @@ function prepareAndFinalizeCapture(
         components: composition.components,
         observations: {
           composition: composition.sourceComposition,
-          accepted: composition.sourceCallSiteEvidence,
           rejected: composition.sourceCallSiteRejections,
           ...(composition.sourceCallSiteCoverage ? { callerCoverage: composition.sourceCallSiteCoverage } : {}),
         },
@@ -194,7 +190,6 @@ function prepareAndFinalizeCapture(
       { kind: 'producer', bindings: input.bindings },
     ),
   );
-  prepared.components = withoutComponentFacts(prepared.components);
   input.releaseBindings();
   throwIfAborted(signal);
   input.onProgress?.({ kind: 'source', phase: 'publishing', activity: 'Publishing captured source evidence…' });
@@ -203,16 +198,7 @@ function prepareAndFinalizeCapture(
     writer.finalize({
       capture: recorded.capture,
       observations: profileImportWork('extraction.finalize.encode-observations', () =>
-        encodeCaptureValue(
-          writer,
-          prepared.referenceIndexes.length
-            ? {
-                ...prepared.observations,
-                referenceIndexes: prepared.referenceIndexes.map(compactStoredReferenceIndex),
-              }
-            : prepared.observations,
-          signal,
-        ),
+        encodeCaptureValue(writer, prepared.observations, signal),
       ),
       candidateDigests: profileImportSync('extraction.finalize.encode-candidate-digests', () =>
         encodeCaptureValue(writer, prepared.candidateDigests, signal),
@@ -221,5 +207,9 @@ function prepareAndFinalizeCapture(
       referenceIndexes: prepared.referenceIndexes,
     }),
   );
-  return { descriptor, components: prepared.components, extractionDiagnostics: prepared.extractionDiagnostics };
+  return {
+    descriptor,
+    components: prepared.components,
+    capturedSignals: prepared.capturedSignals,
+  };
 }

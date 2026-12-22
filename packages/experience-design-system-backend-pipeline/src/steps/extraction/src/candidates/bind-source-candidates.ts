@@ -4,13 +4,7 @@ import { mapSourceClosureLocations } from '../../source-closure/source-evidence.
 import type { RawComponentDefinition } from '../types/component.js';
 import { mapSourceObservationLocations } from '../component-facts/map-source-observation-locations.js';
 import type { ComponentFacts } from '../types/component-facts.js';
-import type {
-  ExtractionDiagnostics,
-  SourceCandidate,
-  SourceCandidateSource,
-  SourceFactLocation,
-  SourceTypeGraph,
-} from './types.js';
+import type { SourceCandidate, SourceCandidateSource, SourceFactLocation, SourceTypeGraph } from './types.js';
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 
@@ -56,6 +50,17 @@ function canonicalPath(path: string): string {
   }
 }
 export { canonicalPath as canonicalSourceFactPath };
+
+export const VIRTUAL_SCRIPT_SUFFIX = '.source-evidence.ts';
+const VIRTUAL_VUE_SCRIPT_SUFFIX = `.vue${VIRTUAL_SCRIPT_SUFFIX}`;
+
+export function virtualScriptPath(filePath: string): string {
+  return `${canonicalPath(filePath)}${VIRTUAL_SCRIPT_SUFFIX}`;
+}
+
+export function vueFilePath(path: string): string {
+  return path.endsWith(VIRTUAL_VUE_SCRIPT_SUFFIX) ? path.slice(0, -VIRTUAL_SCRIPT_SUFFIX.length) : path;
+}
 
 function bindGraph(graph: SourceTypeGraph, binding: SourceBinding): SourceTypeGraph {
   return {
@@ -353,36 +358,6 @@ export function bindSourceCandidatesWithBindings<T extends RawComponentDefinitio
         }
       : {}),
   }));
-}
-
-export function bindCompilerReadsToCapture(
-  diagnostics: ExtractionDiagnostics | undefined,
-  capturedFiles: readonly CapturedSourceHash[],
-  admittedBinding?: CapturedSourceHashBinding,
-): ExtractionDiagnostics | undefined {
-  if (!diagnostics) return undefined;
-  const binding = admittedBinding ?? createSourceBinding(capturedFiles);
-  return {
-    ...diagnostics,
-    ...(diagnostics.reads
-      ? {
-          reads: diagnostics.reads.map((read) => {
-            const saved = binding.captured.get(binding.canonicalPath(read.path));
-            const status =
-              read.outcome !== 'read' || !read.textHash
-                ? 'unavailable'
-                : saved === undefined
-                  ? 'unavailable'
-                  : saved === null
-                    ? 'unverified'
-                    : saved === read.textHash
-                      ? 'verified'
-                      : 'changed';
-            return { ...read, binding: status };
-          }),
-        }
-      : {}),
-  };
 }
 
 export function stampSourceCandidatesWithBindings<T extends RawComponentDefinition>(

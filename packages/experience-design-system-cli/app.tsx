@@ -117,20 +117,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
   const tokensOnly = useTokensOnly(tokensOnlyRun?.tokens);
   const [tokenReview, setTokenReview] = useState<{ tokensPath: string; onContinue: () => void }>();
   const [scopeRun, setScopeRun] = useState<ScopeRun>();
-  const scopeFlow = useScopeGateFlow(
-    scopeRun && {
-      sessionId: scopeRun.extraction.sessionId,
-      cache: {
-        sessionId: scopeRun.extraction.sessionId,
-        tokensPath: scopeRun.extraction.tokensPath,
-        agent: scopeRun.input.agent,
-        ...(scopeRun.input.agentModel ? { agentModel: scopeRun.input.agentModel } : {}),
-        promptOverrides: scopeRun.input.promptOverrides,
-        existingEntitiesPath: scopeRun.extraction.existingEntitiesPath,
-        noCache: scopeRun.input.noCache,
-      },
-    },
-  );
+  const scopeFlow = useScopeGateFlow(scopeRun?.extraction.sessionId);
   // The user's choices are made; generation runs for them before the legacy wizard starts.
   const [generationInput, setGenerationInput] = useState<GenerationInput>();
   const generation = useGeneration(generationInput);
@@ -203,8 +190,6 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
         agent,
         ...(agentModel ? { agentModel } : {}),
         promptOverrides: launch.prompt ?? [],
-        // Every import generates new results: no stage restores an earlier run's output from the cache.
-        noCache: true,
       },
     };
   };
@@ -230,7 +215,6 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
         agent: input.agent,
         ...(input.agentModel ? { agentModel: input.agentModel } : {}),
         promptOverrides: input.promptOverrides,
-        noCache: input.noCache,
       },
     });
   };
@@ -266,22 +250,18 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
     setScopeRun({ ...extractionRun, extraction: extraction.result.extraction });
   }, [extraction, extractionRun]);
 
-  // A confirmed scope starts generation, once. The cache check that ran at the gate is handed over so generation can
-  // wait for it before it saves the decisions.
   useEffect(() => {
     if (!scopeRun || scopeFlow?.status !== 'confirmed' || generationInput) return;
     const { extraction: produced, input, generatePromptPath } = scopeRun;
     setGenerationInput({
       sessionId: produced.sessionId,
       decisions: scopeFlow.decisions,
-      cachedNames: scopeFlow.cachedNames,
       tokensPath: produced.tokensPath,
       tokenSessionId: produced.tokenSessionId,
       existingEntitiesPath: produced.existingEntitiesPath,
       agent: input.agent,
       ...(input.agentModel ? { agentModel: input.agentModel } : {}),
       promptOverrides: input.promptOverrides,
-      noCache: input.noCache,
       hasTokens: produced.tokensPath !== '',
       ...(generatePromptPath ? { generatePromptPath } : {}),
     });
@@ -442,6 +422,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
             return (
               <ScopeGateScreen
                 components={scopeFlow.load.components}
+                projectPath={scopeRun.input.projectPath}
                 {...(scopeRun.extraction.tokensPath ? { tokensPath: scopeRun.extraction.tokensPath } : {})}
                 onConfirm={scopeFlow.confirm}
                 onQuit={leaveImport}

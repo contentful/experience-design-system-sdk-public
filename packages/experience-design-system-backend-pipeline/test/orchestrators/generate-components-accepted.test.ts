@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import * as sessionDb from '../../src/persistence/src/session/repositories/db.js';
-import { getOrCreateSession, storeRawComponents } from '../../src/persistence/src/session/repositories/db.js';
+import {
+  getOrCreateSession,
+  loadRawComponents,
+  storeRawComponents,
+} from '../../src/persistence/src/session/repositories/db.js';
 import { runGenerateComponentsSession } from '../../src/orchestrators/run-generate-components-session/run-generate-components-session.js';
 
 vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
@@ -10,13 +14,9 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
-vi.mock('../../src/persistence/src/session/helpers/cache-keys.js', async (original) => ({
-  ...(await original<object>()),
-  hashPromptForSkill: async () => 'example-prompt',
-}));
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js', () => ({
-  runOneGenerateComponent: async (_context: unknown, component: { name: string }) => ({
-    componentName: component.name,
+  runOneGenerateComponent: async (_context: unknown, component: { name: string; source: string }) => ({
+    componentName: `${component.name}:${component.source}`,
     failed: false,
     renamedSlotsCount: 0,
   }),
@@ -34,7 +34,12 @@ describe('which components generation runs for', () => {
     storeRawComponents(
       db,
       sessionId,
-      ['Button', 'Card', 'Helper'].map((name) => ({ name, source: name, framework: 'react', props: [], slots: [] })),
+      [
+        ['Button', 'Button'],
+        ['Card', 'Card'],
+        ['Helper', 'Helper'],
+        ['Button', 'legacy/Button'],
+      ].map(([name, source]) => ({ name: name!, source: source!, framework: 'react', props: [], slots: [] })),
     );
   });
 
@@ -43,13 +48,28 @@ describe('which components generation runs for', () => {
     db.close();
   });
 
-  const generate = (acceptedNames: string[]) =>
-    runGenerateComponentsSession({ sessionId, acceptedNames, agent: 'codex', promptOverrides: [], noCache: true });
+  const generate = (acceptedIds: string[]) =>
+    runGenerateComponentsSession({ sessionId, acceptedIds, agent: 'codex', promptOverrides: [] });
+  const idOf = (source: string): string =>
+    loadRawComponents(db, sessionId).find((component) => component.source === source)!.component_id;
 
   it('generates exactly the accepted components', async () => {
-    const response = await generate(['Card', 'Button']);
-    expect(response.results.map((result) => result.componentName)).toEqual(['Button', 'Card']);
+    const response = await generate([idOf('Card'), idOf('Button')]);
+    expect(response.results.map((result) => result.componentName).sort()).toEqual(['Button:Button', 'Card:Card']);
     expect(response.emptySession).toBe(false);
+  });
+
+  it('generates one of two components that share a name when only that one is accepted', async () => {
+    const response = await generate([idOf('legacy/Button')]);
+    expect(response.results.map((result) => result.componentName)).toEqual(['Button:legacy/Button']);
+  });
+
+  it('generates both components that share a name when both are accepted', async () => {
+    const response = await generate([idOf('Button'), idOf('legacy/Button')]);
+    expect(response.results.map((result) => result.componentName).sort()).toEqual([
+      'Button:Button',
+      'Button:legacy/Button',
+    ]);
   });
 
   it('generates nothing when nothing was accepted', async () => {

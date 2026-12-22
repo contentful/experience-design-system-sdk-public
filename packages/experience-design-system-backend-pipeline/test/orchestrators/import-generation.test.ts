@@ -9,13 +9,11 @@ import type { ImportGenerationInput as GenerationInput } from '../../src/orchest
 const input = (overrides: Partial<GenerationInput> = {}): GenerationInput => ({
   sessionId: 'extract-1',
   decisions: { accepted: ['Button', 'Card'], rejected: ['Helper'] },
-  cachedNames: Promise.resolve([]),
   tokensPath: '/p/.contentful/tokens.json',
   tokenSessionId: 'tok-1',
   existingEntitiesPath: null,
   agent: 'claude',
   promptOverrides: [],
-  noCache: false,
   ...overrides,
 });
 
@@ -31,7 +29,6 @@ const generatedResponse = (
       slots: 0,
       warnings: [],
       failed: false,
-      cached: false,
       renamedSlotsCount: 0,
     },
     {
@@ -41,7 +38,6 @@ const generatedResponse = (
       slots: 0,
       warnings: [],
       failed: false,
-      cached: false,
       renamedSlotsCount: 0,
     },
   ],
@@ -116,47 +112,7 @@ describe('runGeneration', () => {
     it('generates exactly the components accepted at the scope gate', async () => {
       const { deps } = fakes();
       await runGeneration(input(), () => {}, deps);
-      expect(deps.runGenerate).toHaveBeenCalledWith(expect.objectContaining({ acceptedNames: ['Button', 'Card'] }));
-    });
-
-    it('forwards the handed-over cache names to the orchestrator', async () => {
-      const { deps } = fakes();
-      await runGeneration(input({ cachedNames: Promise.resolve(['Button']) }), () => {}, deps);
-      expect(deps.runGenerate).toHaveBeenCalledWith(
-        expect.objectContaining({ precomputedCachedNames: new Set(['Button']) }),
-      );
-    });
-  });
-
-  describe('waiting for the cache check', () => {
-    it('does not save the decisions until the check has finished restoring the cache', async () => {
-      let finishCheck!: (names: string[]) => void;
-      const cachedNames = new Promise<string[]>((resolve) => (finishCheck = resolve));
-      const { deps, calls } = fakes();
-      const run = runGeneration(input({ cachedNames }), () => {}, deps);
-
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(calls).toEqual([]);
-
-      finishCheck([]);
-      await run;
-      expect(calls[0]).toBe('save');
-    });
-
-    it('reports a cache restore failure without exposing its error payload', async () => {
-      const { deps } = fakes();
-      const progress = vi.fn();
-      await runGeneration(input({ cachedNames: Promise.reject(new Error('private payload')) }), progress, deps);
-      expect(progress).toHaveBeenCalledWith({ kind: 'cache-check', state: 'failed' });
-      expect(JSON.stringify(progress.mock.calls)).not.toContain('private payload');
-      expect(deps.runGenerate).toHaveBeenCalledWith(expect.objectContaining({ precomputedCachedNames: new Set() }));
-    });
-
-    it('treats a check that failed as nothing cached, and goes on', async () => {
-      const { deps, calls } = fakes();
-      const result = await runGeneration(input({ cachedNames: Promise.reject(new Error('boom')) }), () => {}, deps);
-      expect(result).toMatchObject({ ok: true });
-      expect(calls).toContain('generate');
+      expect(deps.runGenerate).toHaveBeenCalledWith(expect.objectContaining({ acceptedIds: ['Button', 'Card'] }));
     });
   });
 
@@ -336,7 +292,6 @@ describe('runGeneration', () => {
                 warnings: [],
                 failed: true,
                 error: 'agent timed out',
-                cached: false,
                 renamedSlotsCount: 0,
               },
             ],

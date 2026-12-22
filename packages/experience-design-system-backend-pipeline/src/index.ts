@@ -62,7 +62,6 @@ export type {
   SourceCallerInput,
 } from './steps/composition/src/helpers/edges/source-call-site-evidence.js';
 export { loadPrompt } from './steps/composition/src/helpers/prompt/prompt-loader.js';
-export { buildCompositionInputHash } from './steps/composition/src/helpers/candidates/composition-cache-key.js';
 export { resolveCompositionSources } from './steps/composition/src/helpers/edges/resolve-composition-sources.js';
 export type {
   CompositionCliOptions,
@@ -244,12 +243,6 @@ export type {
   ResolveTokenDefaultsResult,
 } from './steps/generation/src/types/token-defaults.js';
 export { findNearlyMatchingComponent } from './steps/generation/src/helpers/existing-entities/find-nearly-matching-component.js';
-export { normalizeComponentForCache } from './steps/generation/src/helpers/components/normalize-component-for-cache.js';
-export { lookupComponentCache } from './steps/generation/src/helpers/components/lookup-component-cache.js';
-export {
-  resolveComponentCache,
-  type ComponentCacheResolution,
-} from './steps/generation/src/helpers/components/resolve-component-cache.js';
 export {
   resolveSharedInputs,
   ResolveSharedInputsFailure,
@@ -264,8 +257,7 @@ export type {
   MapTokensRunResult,
   MapTokensRunError,
 } from './steps/generation/src/types/map-tokens-run.js';
-export { collectFiles, openSession, generateSessionId } from './persistence/src/index.js';
-export type { OpenSessionOptions, SelectionDecision, SessionHandle } from './persistence/src/index.js';
+export { collectFiles, generateSessionId } from './persistence/src/index.js';
 export {
   openPipelineDb,
   getPipelineDbPath,
@@ -300,14 +292,20 @@ export {
   renameEmptySlots,
 } from './persistence/src/index.js';
 export type { RawComponentWithId } from './persistence/src/index.js';
+export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
+export { replaceRemoteComponents, sessionSlotTargetNames } from './persistence/src/index.js';
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './persistence/src/index.js';
+export {
+  loadUnresolvedSlotChildren,
+  withUnresolvedSlotChildren,
+  type UnresolvedSlotChild,
+} from './persistence/src/index.js';
 export type { ScopeComponentRow } from './persistence/src/index.js';
 export {
   loadComponentReviewMetadata,
   loadComponentRationale,
   applyToolCalls,
   applyScopeDecisions,
-  markCacheHumanEdited,
 } from './persistence/src/index.js';
 export type {
   ComponentReviewMetadata,
@@ -321,39 +319,14 @@ export {
   seedDefaultsFromChangedItems,
   backfillUnclassifiedProps,
 } from './persistence/src/index.js';
-export {
-  lookupCache,
-  lookupCacheByEntity,
-  storeCache,
-  storeCaches,
-  storeCompositionCache,
-  lookupCompositionCache,
-  storeSelectCache,
-  lookupSelectCache,
-  copyComponentFromCache,
-  copyComponentsFromCache,
-  copyTokensFromCache,
-  copyMapTokensFromCache,
-  computeMapTokensInputHash,
-  computeComponentInputHash,
-  computeTokenInputHash,
-  hashContent,
-  hashFile,
-  hashPromptForSkill,
-  getCliCacheVersion,
-  loadDTCGTokens,
-  loadRawTokenNamePathRows,
-} from './persistence/src/index.js';
-export type { CacheEntityType, CacheEntry, SelectDecision, SelectCacheEntry } from './persistence/src/index.js';
+export { copyTokensFromCache, loadDTCGTokens, loadRawTokenNamePathRows } from './persistence/src/index.js';
 export {
   storeSlotCycles,
   loadSlotCycles,
   clearSlotCycles,
-  findUnknownSlotAllowedComponents,
   filterUnknownSlotAllowedComponents,
 } from './persistence/src/index.js';
 export type { StoredSlotCycle, UnknownSlotAllowedComponent } from './persistence/src/index.js';
-export { storeScannedFiles, loadScannedFiles } from './persistence/src/index.js';
 export {
   storeDtcgTokens,
   applyTokenToolCalls,
@@ -362,8 +335,6 @@ export {
 } from './persistence/src/index.js';
 export {
   deriveComponentId,
-  hashComponentShape,
-  hashTokenContent,
   buildDtcgGroups,
   buildDtcgTokens,
   escapeForRegExp,
@@ -391,7 +362,6 @@ export type {
   SourceFileEntry,
   RawComponentsDb,
 } from './persistence/src/index.js';
-export { parsePrecomputedCachedNames } from './persistence/src/index.js';
 export type { CandidateFile } from './steps/shared/index.js';
 export { storeDtcgTokens as storeDTCGTokens } from './persistence/src/index.js';
 export type {
@@ -405,7 +375,6 @@ export type {
   ExtractorProgress,
 } from './steps/extraction/src/types/component.js';
 export { stripScoringFields } from './steps/extraction/src/types/component.js';
-export { runExtractAndComposeSession } from './orchestrators/run-extract-and-compose-session/run-extract-and-compose-session.js';
 export { runCompactExtractAndComposeSession } from './orchestrators/run-extract-and-compose-session/run-compact-extract-and-compose-session.js';
 export type {
   CompactExtractAndComposeSessionRequest,
@@ -423,18 +392,13 @@ export type {
   RunGenerateTokensSessionResponse,
   GenerateTokensProgress,
 } from './orchestrators/run-generate-tokens-session/run-generate-tokens-session.js';
-export {
-  runGenerateComponentsSession,
-  checkGenerateComponentsCache,
-} from './orchestrators/run-generate-components-session/run-generate-components-session.js';
+export { runGenerateComponentsSession } from './orchestrators/run-generate-components-session/run-generate-components-session.js';
 export type {
   RunGenerateComponentsSessionRequest,
   RunGenerateComponentsSessionResponse,
   GenerateComponentsProgress,
   GeneratedComponentResult,
   ComponentDiagnostics,
-  CheckGenerateComponentsCacheRequest,
-  CheckGenerateComponentsCacheResponse,
 } from './orchestrators/run-generate-components-session/run-generate-components-session.js';
 
 // Analytics (telemetry for `experiences import` / legacy wrapper commands).

@@ -6,10 +6,11 @@ import {
   openPipelineDb,
   getOrCreateSession,
   createStep,
-  loadCompletedSourceEvidence,
   loadRawComponents,
+  storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
-import { runSourceAnalysis } from '../../src/source-analysis/run.js';
+import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
+import { captureComposeAndPublishExtractionSource } from '../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import { collectSourceCallSiteEvidence } from '../../src/steps/composition/src/helpers/edges/source-call-site-evidence.js';
 import { readCompositionFiles } from '../../src/orchestrators/run-extract-and-compose-session/helpers/read-composition-files.js';
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
@@ -48,6 +49,11 @@ async function fixture(maxResolverProbes?: number) {
   db.close();
   const observations = collectSourceCallSiteEvidence(files, extracted.components);
   return {
+    root,
+    source,
+    caller,
+    sourceInventory: extracted.sourceInventory,
+    compilerSources: extracted.compilerSources,
     dbPath,
     extraction: {
       sessionId,
@@ -61,55 +67,6 @@ async function fixture(maxResolverProbes?: number) {
   };
 }
 
-it('keeps timers responsive while publishing a complete, reopenable source snapshot', async () => {
-  const input = await fixture();
-  const heartbeat = new Promise<string>((resolve) => setTimeout(() => resolve('heartbeat'), 0));
-  const publication = runSourceAnalysis('publishExtraction', input);
-  expect(await Promise.race([publication.then(() => 'published'), heartbeat])).toBe('heartbeat');
-  const handle = await publication;
-  const db = openPipelineDb(input.dbPath);
-  try {
-    const saved = loadCompletedSourceEvidence(db, input.extraction.sessionId, handle);
-    expect(saved.readiness).toBe('ready');
-    expect(loadRawComponents(db, input.extraction.sessionId).map((component) => component.name)).toEqual(['Surface']);
-    expect(db.prepare('SELECT status FROM steps WHERE id=?').get(input.extraction.stepId)).toMatchObject({
-      status: 'complete',
-    });
-    expect(input.extraction.observations.accepted).toHaveLength(1);
-    expect(
-      db
-        .prepare(
-          "SELECT json_array_length(payload_json,'$.observations.accepted') AS count FROM session_source_envelopes WHERE session_id=?",
-        )
-        .get(input.extraction.sessionId),
-    ).toMatchObject({ count: 1 });
-  } finally {
-    db.close();
-  }
-});
-
-it('rejects invalid publication without publishing component rows or completing the extraction step', async () => {
-  const input = await fixture();
-  input.extraction.components[0]!.componentFacts!.sourceObservations!.referenceIndex!.used.references++;
-  await expect(runSourceAnalysis('publishExtraction', input)).rejects.toThrow(
-    'Invalid completed source reference index',
-  );
-  const db = openPipelineDb(input.dbPath);
-  try {
-    expect(loadRawComponents(db, input.extraction.sessionId)).toEqual([]);
-    expect(db.prepare('SELECT status FROM steps WHERE id=?').get(input.extraction.stepId)).toMatchObject({
-      status: 'pending',
-    });
-    expect(
-      db
-        .prepare('SELECT count(*) AS count FROM session_source_envelopes WHERE session_id=?')
-        .get(input.extraction.sessionId),
-    ).toMatchObject({ count: 0 });
-  } finally {
-    db.close();
-  }
-});
-
 it('preserves caller bytes for configured composition when configuration resolution exhausts its budget', async () => {
   const input = await fixture(0);
   const files = await readCompositionFiles(
@@ -120,4 +77,43 @@ it('preserves caller bytes for configured composition when configuration resolut
   expect(files.some((file) => file.path.endsWith('Caller.tsx'))).toBe(true);
   expect(collectSourceCallSiteEvidence(files, input.extraction.components).accepted).toHaveLength(1);
   expect(input.extraction.capture.coverage).toBe('partial');
+});
+
+it('rejects an invalid captured publication without changing component rows or completing the extraction step', async () => {
+  const input = await fixture();
+  const { sessionId, stepId, components } = input.extraction;
+  components[0]!.componentFacts!.sourceObservations!.referenceIndex!.used.references++;
+  const db = openPipelineDb(input.dbPath);
+  try {
+    storeRawComponents(db, sessionId, components);
+    const stored = loadRawComponents(db, sessionId);
+    expect(stored.map((component) => component.name)).toEqual(['Surface']);
+    await expect(
+      captureComposeAndPublishExtractionSource(db, {
+        sessionId,
+        stepId,
+        components,
+        captureRequest: {
+          projectRoot: input.root,
+          filePaths: [input.source],
+          evidenceFilePaths: [input.caller],
+          inventory: input.sourceInventory,
+          compilerSources: input.compilerSources,
+          components: [
+            {
+              componentId: deriveComponentId('Surface', components[0]!.source),
+              name: 'Surface',
+              sourcePath: input.source,
+            },
+          ],
+        },
+      }),
+    ).rejects.toThrow('Invalid completed source reference index');
+    expect(loadRawComponents(db, sessionId)).toEqual(stored);
+    expect(db.prepare('SELECT status FROM steps WHERE id=?').get(stepId)).toMatchObject({ status: 'pending' });
+    for (const table of ['session_source_envelopes', 'session_captured_source_roots', 'component_signals'])
+      expect(db.prepare(`SELECT count(*) AS count FROM ${table}`).get()).toMatchObject({ count: 0 });
+  } finally {
+    db.close();
+  }
 });

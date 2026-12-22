@@ -6,11 +6,13 @@ import {
   loadRawComponents,
   openPipelineDb,
   parsePromptOverrides,
+  replaceRemoteComponents,
   resolvePromptOverride,
-  runExtractAndComposeSession,
   runCompactExtractAndComposeSession,
   runGenerateTokensSession,
   type AgentName,
+  type RunExtractAndComposeSessionRequest,
+  type RunExtractAndComposeSessionResponse,
   type FetchAndPersistFailure,
   type FetchAndPersistResult,
 } from '@contentful/experience-design-system-backend-pipeline';
@@ -37,14 +39,12 @@ export interface ExtractionDeps {
     outDir: string,
   ) => Promise<FetchAndPersistResult>;
   runExtractAndComposeSession: (
-    request: Parameters<typeof runExtractAndComposeSession>[0],
-  ) => Promise<
-    | Awaited<ReturnType<typeof runExtractAndComposeSession>>
-    | Awaited<ReturnType<typeof runCompactExtractAndComposeSession>>
-  >;
+    request: RunExtractAndComposeSessionRequest,
+  ) => Promise<RunExtractAndComposeSessionResponse | Awaited<ReturnType<typeof runCompactExtractAndComposeSession>>>;
   runGenerateTokensSession: typeof runGenerateTokensSession;
   /** Returns what the agent was asked and gave back, for the debug log. */
   runSelection: (options: Parameters<typeof runSelection>[0]) => Promise<SelectionStats | void>;
+  storeRemoteComponents: (sessionId: string, sysIds: string[]) => void;
 }
 
 const realDeps: ExtractionDeps = {
@@ -53,6 +53,7 @@ const realDeps: ExtractionDeps = {
   runExtractAndComposeSession: runCompactExtractAndComposeSession,
   runGenerateTokensSession,
   runSelection,
+  storeRemoteComponents,
 };
 
 const fail = (step: Failure['step'], message: string): Failure => ({ ok: false, step, message });
@@ -109,7 +110,6 @@ export async function runExtraction(
             ...(input.agentModel ? { agentModel: input.agentModel } : {}),
             promptOverrides: input.promptOverrides,
             skillPath: TOKENS_SKILL_PATH,
-            noCache: input.noCache,
           })
           .then((result): TokenGenerationResult => {
             update({ tokens: 'complete' });
@@ -133,10 +133,13 @@ export async function runExtraction(
   // The entities fetch starts before extraction, and selection waits for it.
   let existingEntitiesPath: string | null = null;
   let existingEntitiesFailure: FetchAndPersistFailure | undefined;
+  let remoteComponentIds: string[] | undefined;
   const entities: Promise<boolean> | null = input.credentials
     ? deps.fetchEntities(input.credentials, outDir).then((fetched) => {
-        if (fetched.ok) existingEntitiesPath = fetched.path;
-        else existingEntitiesFailure = fetched;
+        if (fetched.ok) {
+          existingEntitiesPath = fetched.path;
+          remoteComponentIds = fetched.entities.components.map((component) => component.sys.id);
+        } else existingEntitiesFailure = fetched;
         update({ existingEntities: fetched.ok ? 'complete' : 'failed' });
         return fetched.ok;
       })
@@ -154,7 +157,6 @@ export async function runExtraction(
         agent: input.agent as AgentName,
         model: input.agentModel,
         ...selectionPrompt,
-        noCache: input.noCache,
       });
       if (stats) selectionStats = stats;
     })()
@@ -173,7 +175,6 @@ export async function runExtraction(
       agent: input.agent,
       ...(input.agentModel ? { agentModel: input.agentModel } : {}),
       promptOverrides: input.promptOverrides,
-      noCache: input.noCache,
       onProgress: (event) => update(applyProgressEvent(progress, event)),
     });
   } catch (error) {
@@ -187,6 +188,13 @@ export async function runExtraction(
 
   if (componentCount === 0) return fail('analyze extract', noComponentsMessage(input.projectPath));
   if (selectionError) return fail('selection agent', errorMessage(selectionError));
+  if (remoteComponentIds) {
+    try {
+      deps.storeRemoteComponents(extracted.sessionId, remoteComponentIds);
+    } catch (error) {
+      return fail('fetch existing entities', errorMessage(error));
+    }
+  }
 
   const tokens = await tokenGeneration;
   if (tokens && !tokens.ok) return fail(tokens.step, tokens.message);
@@ -205,11 +213,13 @@ export async function runExtraction(
         : 'idle',
     compositionPhase: extracted.compositionPhase,
   };
-  const imported = await readImportBreakdown({
-    filePaths: input.filePaths,
-    components: 'components' in extracted ? extracted.components : savedComponents(extracted.sessionId),
-    existingEntitiesPath,
-  });
+  let components: Parameters<typeof readImportBreakdown>[0]['components'];
+  try {
+    components = 'components' in extracted ? extracted.components : savedComponents(extracted.sessionId);
+  } catch (error) {
+    return fail('analyze extract', errorMessage(error));
+  }
+  const imported = await readImportBreakdown({ filePaths: input.filePaths, components, existingEntitiesPath });
   return {
     ok: true,
     extraction,
@@ -225,6 +235,15 @@ function savedComponents(sessionId: string) {
   const db = openPipelineDb();
   try {
     return loadRawComponents(db, sessionId);
+  } finally {
+    db.close();
+  }
+}
+
+function storeRemoteComponents(sessionId: string, sysIds: string[]): void {
+  const db = openPipelineDb();
+  try {
+    replaceRemoteComponents(db, sessionId, sysIds);
   } finally {
     db.close();
   }

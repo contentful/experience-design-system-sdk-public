@@ -14,13 +14,13 @@ export async function buildSourceFingerprint(opts: {
   rawTokensPath?: string | null;
 }): Promise<SourceFingerprint> {
   const rows = opts.db
-    .prepare('SELECT name, source_path FROM raw_components WHERE session_id = ?')
+    .prepare('SELECT name, source FROM raw_components WHERE session_id = ?')
     .all(opts.extractSessionId);
 
   const files: Record<string, SourceFileEntry> = {};
   const seen = new Set<string>();
   for (const row of rows) {
-    const sourcePath = rowField(row, 'source_path');
+    const sourcePath = rowField(row, 'source');
     const name = rowField(row, 'name');
     if (!sourcePath) continue;
     const abs = resolve(sourcePath);

@@ -22,7 +22,7 @@ Composition never invokes an AI agent, builds an agent prompt, or reads or write
 | `allFiles`                            | `Array<{ path, content }>`                | Full project file set                 |
 | `onProgress` / `onWarning`            | callbacks                                 | Phase strings and human-readable text |
 
-Legacy `agent`, `forceAgent`, `promptOverride`, `onCacheLookup` and `onCacheStore` inputs remain accepted as deprecated, ignored options; none can enable agent execution or cached agent output.
+Legacy `agent`, `forceAgent` and `promptOverride` inputs remain accepted as deprecated, ignored options; none can enable agent execution.
 
 ## Output
 
@@ -32,7 +32,7 @@ Legacy `agent`, `forceAgent`, `promptOverride`, `onCacheLookup` and `onCacheStor
 
 `collectSourceCallSiteEvidence(files, components)` projects the compiler reference index that extraction records in `componentFacts` (React components today). Supplied bytes must match indexed source hashes; components without an index keep unknown caller coverage, so Svelte, Vue and other template callers are reported as unknown rather than absent. References inside nested functions and callbacks stay visible and are labeled `lexical-reference`; they do not prove execution or constrain a slot allowlist. The module's standalone collector is a diagnostic utility and is not used by the pipeline.
 
-`resolveMapping` keeps copies of source observations and rejections, plus caller coverage, separately from deterministic edges. Observations never create slot restrictions. The extraction/session orchestrator returns them and saves them as JSON strings in the completed step outputs (`compositionEvidence`, `compositionRejections` and `compositionCallerCoverage`), including explicit empty arrays.
+`resolveMapping` keeps copies of source observations and rejections, plus caller coverage, separately from deterministic edges. Observations never create slot restrictions. The extraction/session orchestrator returns them. The captured source stores none of the rejections or caller coverage: they live only in `component_signals`, indexed by component id. A rejected call points at the stored reference it rejects. Unknown caller coverage points at the component's stored reference index, or has no pointer when the component has none. Composition conflicts point at their captured body. Each pointer is a record id.
 
 ## Cache
 

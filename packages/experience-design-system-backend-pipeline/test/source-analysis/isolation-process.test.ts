@@ -150,7 +150,6 @@ describe('compact extraction session control', () => {
         projectPath: directory,
         outDir: directory,
         promptOverrides: [],
-        noCache: true,
         filePaths: [mode],
       },
       { workerEntry, writesSession: true, ...options },

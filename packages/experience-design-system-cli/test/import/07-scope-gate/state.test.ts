@@ -9,11 +9,11 @@ import type { ScopeComponent } from '../../../src/tui/import/steps/07-scope-gate
 
 const component = (
   name: string,
-  slots: Array<{ name: string; allowedComponents: string[] }> = [],
+  slots: Array<{ name: string; allowedComponentIds: string[] }> = [],
   extra: Partial<ScopeComponent> = {},
 ): ScopeComponent => ({
   name,
-  componentId: name.toLowerCase(),
+  componentId: name,
   aiDecision: null,
   aiReason: null,
   needsReview: false,
@@ -22,12 +22,12 @@ const component = (
 });
 
 const none = (): DecisionState => new Map();
-const slot = (...allowed: string[]) => [{ name: 'children', allowedComponents: allowed }];
+const slot = (...allowed: string[]) => [{ name: 'children', allowedComponentIds: allowed }];
 
 describe('accepting', () => {
   it('brings in what the component needs in its slots', () => {
     const components = [component('Card', slot('Button')), component('Button'), component('Other')];
-    const next = reduceDecisions(none(), { type: 'accept', name: 'Card' }, components, buildScopeGraph(components));
+    const next = reduceDecisions(none(), { type: 'accept', id: 'Card' }, components, buildScopeGraph(components));
     expect(next.get('Card')).toBe('accepted');
     expect(next.get('Button')).toBe('accepted');
     expect(next.has('Other')).toBe(false);
@@ -38,8 +38,8 @@ describe('rejecting', () => {
   it('rejects the ancestors that need it and deselects what only it needed', () => {
     const components = [component('Card', slot('Button')), component('Button')];
     const graph = buildScopeGraph(components);
-    const accepted = reduceDecisions(none(), { type: 'accept', name: 'Card' }, components, graph);
-    const next = reduceDecisions(accepted, { type: 'reject', name: 'Button' }, components, graph);
+    const accepted = reduceDecisions(none(), { type: 'accept', id: 'Card' }, components, graph);
+    const next = reduceDecisions(accepted, { type: 'reject', id: 'Button' }, components, graph);
     expect(next.get('Button')).toBe('rejected');
     expect(next.get('Card')).toBe('rejected');
   });
@@ -82,5 +82,31 @@ describe('partitionDecisions', () => {
       ['B', 'undecided'],
     ]);
     expect(partitionDecisions(components, state)).toEqual({ accepted: ['A'], rejected: ['B', 'C'] });
+  });
+});
+
+describe('two components that share a name', () => {
+  const components = [
+    component('Button', [], { componentId: 'button-primitive' }),
+    component('Button', [], { componentId: 'button-legacy' }),
+    component('Card', slot('button-legacy'), { componentId: 'card' }),
+  ];
+  const graph = buildScopeGraph(components);
+
+  it('get their own decision', () => {
+    const accepted = reduceDecisions(none(), { type: 'accept', id: 'button-primitive' }, components, graph);
+    const next = reduceDecisions(accepted, { type: 'reject', id: 'button-legacy' }, components, graph);
+    expect(next.get('button-primitive')).toBe('accepted');
+    expect(next.get('button-legacy')).toBe('rejected');
+    expect(partitionDecisions(components, next)).toEqual({
+      accepted: ['button-primitive'],
+      rejected: ['button-legacy', 'card'],
+    });
+  });
+
+  it('cascade only along the edge to the component the slot links to', () => {
+    const next = reduceDecisions(none(), { type: 'accept', id: 'card' }, components, graph);
+    expect(next.get('button-legacy')).toBe('accepted');
+    expect(next.has('button-primitive')).toBe(false);
   });
 });

@@ -30,14 +30,16 @@ export function storeGenerationReviewDraft(
   });
 }
 
-export function loadGenerationReviewIssues(db: DatabaseSync, sessionId: string): GenerationIssue[] {
+export type StoredGenerationIssue = GenerationIssue & { componentId: string };
+
+export function loadGenerationReviewIssues(db: DatabaseSync, sessionId: string): StoredGenerationIssue[] {
   const rows = db
     .prepare(
-      "SELECT name, cdf_schema FROM raw_components WHERE session_id = ? AND status = 'generated' AND cdf_schema IS NOT NULL",
+      "SELECT component_id, name, cdf_schema FROM raw_components WHERE session_id = ? AND status = 'generated' AND cdf_schema IS NOT NULL",
     )
-    .all(sessionId) as Array<{ name: string; cdf_schema: string }>;
+    .all(sessionId) as Array<{ component_id: string; name: string; cdf_schema: string }>;
   return rows.flatMap((row) => {
     const draft = readGenerationReviewDraft(row.cdf_schema);
-    return draft ? [{ componentName: row.name, error: draft.error }] : [];
+    return draft ? [{ componentId: row.component_id, componentName: row.name, error: draft.error }] : [];
   });
 }

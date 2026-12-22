@@ -25,16 +25,10 @@ import { SOURCE_VALIDATION_REVISION } from '../src/session/repositories/source-e
 import { StagedTextDigest } from '../src/session/repositories/source-evidence-store/staged-text.js';
 import { warmSourceValidation } from '../../source-analysis/warm-source-validation.js';
 import { createCapturedLocationBinder } from '../src/session/repositories/captured-file-lookup.js';
-import { buildSharedSource } from '../../source-evidence/shared-source.js';
-import {
-  createStep,
-  getOrCreateSession,
-  openPipelineDb,
-  updateStep,
-  loadCompletedSourceEvidence,
-  type SessionSourceEnvelope,
-} from '../src/session/repositories/db.js';
+import type { SharedSourceEnvelope } from '../../source-evidence/shared-source.js';
+import { createStep, getOrCreateSession, openPipelineDb, updateStep } from '../src/session/repositories/db.js';
 import type { CapturedSourceFile, SourceCapture } from '../../steps/extraction/source-evidence/types.js';
+import { storedReferenceIndex, type SourceReferenceIndex } from '../../steps/extraction/src/types/source-references.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const root = tmpdir();
@@ -98,23 +92,11 @@ function capture(files: CapturedSourceFile[]): SourceCapture {
 }
 function publish(
   source: SourceCapture,
-  observations: SessionSourceEnvelope['observations'] = { accepted: [], rejected: [] },
+  observations: SharedSourceEnvelope['observations'] = {},
   candidates: Record<string, string> | null = { 'owner-a': hash('bundle-a'), 'owner-b': hash('bundle-b') },
 ) {
   const context = setup(),
     writer = beginCapturedSource(context.db, { ...context, envelopeId: 'source-example' });
-  const logical = {
-    schemaVersion: 1 as const,
-    envelopeId: writer.envelopeId,
-    sessionId: context.sessionId,
-    extractionStepId: context.extractionStepId,
-    revision: 'source-evidence-v1' as const,
-    ...(candidates !== null ? { candidateDigests: candidates } : {}),
-    readiness: 'ready' as const,
-    extractionByteBinding: source.extractionByteBinding,
-    capture: source,
-    observations,
-  };
   const descriptor = finalizeCapturedSource(writer, {
     capture: writer.encode(source),
     observations: writer.encode(observations),
@@ -137,7 +119,7 @@ function publish(
   );
   const opened = openCapturedSource(context.db, context.sessionId, descriptor.handle);
   if (opened.readiness !== 'ready') throw new Error(opened.reason);
-  return { ...context, writer, descriptor, authority: opened.authority, logical };
+  return { ...context, writer, descriptor, authority: opened.authority };
 }
 
 describe('captured source record authority', () => {
@@ -149,7 +131,6 @@ describe('captured source record authority', () => {
         authority.inputInventoryProof(),
         files,
         files.map((entry) => authority.fullFileBounds(entry)),
-        authority.selectedFiles(['owner-b']).entries,
         authority.ownerFile('owner-a'),
         authority.describeRecord(fixture.descriptor.handle.rootRecordId),
       ]);
@@ -239,22 +220,6 @@ describe('captured source record authority', () => {
     const check = new DatabaseSync(index, { readOnly: true });
     expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(1);
     check.close();
-  });
-  it('shares the sealed lookup through read-only databases while isolating reader selections', () => {
-    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
-    const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
-    const other = openCapturedSource(readonly, fixture.sessionId, fixture.descriptor.handle);
-    try {
-      expect(other.readiness).toBe('ready');
-      if (other.readiness !== 'ready') return;
-      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
-      expect(other.authority.selectedFiles(['owner-b']).entries.map((entry) => entry.fileId)).toEqual(['two']);
-      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
-    } finally {
-      if (other.readiness === 'ready') other.authority.close();
-      readonly.close();
-      fixture.authority.close();
-    }
   });
   it('rejects lookup mutation, rebuilds it on reopen and makes persisted validation receipts immutable', () => {
     const fixture = publish(capture([file('one')]));
@@ -421,7 +386,6 @@ describe('captured source record authority', () => {
       { key: 'only', value: only },
     ]);
     const observations = writer.object([
-      { key: 'accepted', value: writer.array([]) },
       { key: 'rejected', value: writer.array([]) },
       { key: 'kept', value: shared },
     ]);
@@ -469,10 +433,7 @@ describe('captured source record authority', () => {
     const orphan = writer.object([{ key: 'only', value: only }]);
     const descriptor = finalizeCapturedSource(writer, {
       capture: writer.encode(source),
-      observations: writer.object([
-        { key: 'accepted', value: writer.array([]) },
-        { key: 'rejected', value: writer.array([]) },
-      ]),
+      observations: writer.object([{ key: 'rejected', value: writer.array([]) }]),
       extractionByteBinding: source.extractionByteBinding,
     });
     const index = join(writer.directory, 'record-index.sqlite');
@@ -495,7 +456,7 @@ describe('captured source record authority', () => {
     expect([...references.values()].some(Number.isNaN)).toBe(false);
     expect(references.has((only as { ref: string }).ref)).toBe(false);
   });
-  it('upgrades a store sealed with the expanded envelope digest to the capture hash once', () => {
+  it('refuses a store sealed with the expanded envelope digest without rewriting it', () => {
     const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
     fixture.authority.close();
     const { handle } = fixture.descriptor;
@@ -503,7 +464,6 @@ describe('captured source record authority', () => {
     const legacy = codec.digest({ ref: handle.rootRecordId });
     codec.close();
     expect(legacy).not.toBe(handle.rootRecordId);
-    const before = JSON.stringify(fixture.descriptor);
     const old = JSON.stringify({ ...fixture.descriptor, handle: { ...handle, digest: legacy } });
     const triggers = fixture.db
       .prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name LIKE '%immutable'")
@@ -519,35 +479,17 @@ describe('captured source record authority', () => {
     const rows = () => ({
       envelope: fixture.db.prepare('SELECT digest,payload_json FROM session_source_envelopes').get(),
       root: fixture.db.prepare('SELECT descriptor_json,current FROM session_captured_source_roots').get(),
-      receipts: fixture.db.prepare('SELECT descriptor_json FROM session_source_validation_receipts').all(),
-      outputs: fixture.db
-        .prepare(`SELECT json_extract(outputs,'$.sourceEnvelopeDigest') AS digest FROM steps WHERE id=?`)
-        .get(fixture.extractionStepId),
     });
-    const opened = openCapturedSource(fixture.db, fixture.sessionId, { ...handle, digest: legacy });
-    expect(opened.readiness).toBe('ready');
-    if (opened.readiness === 'ready') {
-      expect(opened.authority.handle.digest).toBe(handle.rootRecordId);
-      expect(opened.authority.readOwner('owner-b').entries.map((entry) => entry.fileId)).toEqual(['two']);
-      opened.authority.close();
-    }
-    const upgraded = rows();
-    expect(upgraded).toEqual({
-      envelope: { digest: handle.rootRecordId, payload_json: before },
-      root: { descriptor_json: before, current: 1 },
-      receipts: [{ descriptor_json: before }],
-      outputs: { digest: handle.rootRecordId },
+    const before = rows();
+    expect(openCapturedSource(fixture.db, fixture.sessionId, { ...handle, digest: legacy })).toEqual({
+      readiness: 'unavailable',
+      reason: 'saved-source-envelope-corrupt',
     });
-    const changes = () => fixture.db.prepare('SELECT total_changes() AS n').get()!.n;
-    const counted = changes();
-    const again = openCapturedSource(fixture.db, fixture.sessionId, handle);
-    expect(again.readiness).toBe('ready');
-    if (again.readiness === 'ready') again.authority.close();
-    expect(changes()).toBe(counted);
-    expect(rows()).toEqual(upgraded);
-    expect(() => fixture.db.prepare('UPDATE session_captured_source_roots SET descriptor_json=?').run(old)).toThrow(
-      /immutable/,
-    );
+    expect(openCapturedSource(fixture.db, fixture.sessionId)).toEqual({
+      readiness: 'unavailable',
+      reason: 'saved-source-envelope-corrupt',
+    });
+    expect(rows()).toEqual(before);
   });
   it('verifies and indexes once at sealing, then reuses the proof through three later opens', () => {
     const digest = vi.spyOn(ExactSourceCodec.prototype, 'digest');
@@ -576,7 +518,7 @@ describe('captured source record authority', () => {
     const candidates = writer.collection('candidateDigests', 'object');
     writer.finalize({
       capture: writer.encode(capture([file('one')])),
-      observations: writer.encode({ accepted: [], rejected: [] }),
+      observations: writer.encode({}),
       candidateDigests: candidates,
       extractionByteBinding: 'unverified',
     });
@@ -589,13 +531,6 @@ describe('captured source record authority', () => {
     } finally {
       codec.close();
       writer.abort();
-    }
-    const fixture = publish(capture([file('one')]), { accepted: [], rejected: [] }, null);
-    try {
-      expect(fixture.authority.candidateDigest('owner-a')).toBeUndefined();
-      expect(fixture.authority.candidateDigest('__proto__')).toBeUndefined();
-    } finally {
-      fixture.authority.close();
     }
   });
   it('terminates bounded file/text pages without dropping ordinals and rejects invalid page budgets', () => {
@@ -691,7 +626,6 @@ describe('captured source record authority', () => {
     try {
       for (let iteration = 0; iteration < 100; iteration++) {
         expect(fixture.authority.readOwner('owner-a').entries).toHaveLength(1);
-        expect(fixture.authority.selectedFiles(['owner-a']).entries).toHaveLength(1);
       }
       expect(digest).not.toHaveBeenCalled();
       expect(prepare.mock.calls.length).toBeLessThanOrEqual(1);
@@ -736,58 +670,6 @@ describe('captured source record authority', () => {
       expect(openCapturedSource(fixture.db, fixture.sessionId).readiness).toBe('unavailable');
       expect(() => fixture.db.prepare('UPDATE session_captured_source_roots SET current=1').run()).toThrow('immutable');
     } finally {
-      fixture.authority.close();
-    }
-  });
-  it('admits paged source when an identical legacy whole-envelope parse exceeds the unit budget', () => {
-    const original = file('one');
-    original.captured = { kind: 'full', text: 'example\n'.repeat(15000) };
-    original.textHash = hash(original.captured.text);
-    const fixture = publish(capture([original])),
-      legacy = setup();
-    const payload = { ...fixture.logical, sessionId: legacy.sessionId, extractionStepId: legacy.extractionStepId };
-    const digest = hash(JSON.stringify(payload));
-    legacy.db
-      .prepare(
-        `INSERT INTO session_source_envelopes(envelope_id,session_id,step_id,digest,payload_json,created_at)
-      VALUES(?,?,?,?,?,?)`,
-      )
-      .run(
-        payload.envelopeId,
-        legacy.sessionId,
-        legacy.extractionStepId,
-        digest,
-        JSON.stringify({ ...payload, digest }),
-        'now',
-      );
-    updateStep(legacy.db, legacy.extractionStepId, 'complete', {
-      sourceEnvelopeId: payload.envelopeId,
-      sourceEnvelopeDigest: digest,
-      sourceExtractionStepId: String(legacy.extractionStepId),
-    });
-    expect(loadCompletedSourceEvidence(legacy.db, legacy.sessionId).readiness).toBe('ready');
-    const parse = JSON.parse;
-    let oversized = 0;
-    const guard = vi.spyOn(JSON, 'parse').mockImplementation((text, reviver) => {
-      if (Buffer.byteLength(text) > 65536) {
-        oversized++;
-        throw new Error('whole-envelope expansion');
-      }
-      return parse(text, reviver);
-    });
-    try {
-      expect(loadCompletedSourceEvidence(legacy.db, legacy.sessionId).readiness).toBe('unavailable');
-      expect(oversized).toBe(1);
-      const opened = openCapturedSource(fixture.db, fixture.sessionId);
-      if (opened.readiness !== 'ready') throw new Error(opened.reason);
-      try {
-        expect(opened.authority.readOwner('owner-a').entries).toHaveLength(1);
-      } finally {
-        opened.authority.close();
-      }
-      expect(oversized).toBe(1);
-    } finally {
-      guard.mockRestore();
       fixture.authority.close();
     }
   });
@@ -848,12 +730,82 @@ describe('captured source record authority', () => {
       limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
       used: { nodes: 1, references: 1, files: 0, depth: 0 },
     };
-    const fixture = publish(capture([first, second]), { accepted: [], rejected: [], referenceIndexes: [index] });
+    const fixture = publish(capture([first, second]), {
+      referenceIndexes: [storedReferenceIndex(index as SourceReferenceIndex).index],
+    });
     try {
       expect(fixture.authority.readOwner('owner-a').entries.map((entry) => entry.fileId)).toEqual(['one']);
-      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one', 'two']);
       expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(1);
     } finally {
+      fixture.authority.close();
+    }
+  });
+  it('lists the components in one file with their roles, filtered by role, through indexes only', () => {
+    const defining = file('defining');
+    defining.componentRefs = [{ componentId: 'button', name: 'Button', roles: ['definition'] }];
+    const applying = file('applying');
+    applying.componentRefs = [
+      { componentId: 'card', name: 'Card', roles: ['definition'] },
+      { componentId: 'button', name: 'Button', roles: ['application', 'reference'] },
+      { componentId: 'unused', name: 'Unused', roles: [] },
+    ];
+    const fixture = publish(capture([defining, applying]));
+    const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
+    try {
+      expect(fixture.authority.pathOwners('/example/defining.ts').entries).toEqual([
+        { componentId: 'button', name: 'Button', roles: ['definition'] },
+      ]);
+      expect(fixture.authority.pathOwners('/example/applying.ts').entries).toEqual([
+        { componentId: 'card', name: 'Card', roles: ['definition'] },
+        { componentId: 'button', name: 'Button', roles: ['application', 'reference'] },
+        { componentId: 'unused', name: 'Unused', roles: [] },
+      ]);
+      expect(fixture.authority.pathOwners('/example/applying.ts', { role: 'definition' })).toMatchObject({
+        entries: [{ componentId: 'card', name: 'Card', roles: ['definition'] }],
+        total: 1,
+      });
+      expect(fixture.authority.pathOwners('/example/applying.ts', { role: 'application' }).entries).toEqual([
+        { componentId: 'button', name: 'Button', roles: ['application', 'reference'] },
+      ]);
+      expect(fixture.authority.pathOwners('/example/defining.ts', { role: 'application' })).toMatchObject({
+        entries: [],
+        total: 0,
+      });
+      expect(fixture.authority.pathOwners('/example/missing.ts')).toMatchObject({ entries: [], total: 0 });
+      expect(fixture.authority.pathOwners('/example/applying.ts', { offset: 1, limit: 1 })).toMatchObject({
+        entries: [{ componentId: 'button' }],
+        total: 3,
+        nextOffset: 2,
+      });
+      expect(() => fixture.authority.pathOwners('/example/applying.ts', { limit: 101 })).toThrow('page bounds');
+      const queries = [
+        ...new Set(
+          prepared.mock.calls.map(([sql]) => sql).filter((sql) => sql.startsWith('SELECT owner,name,roles FROM')),
+        ),
+      ];
+      expect(queries).toHaveLength(2);
+      prepared.mockRestore();
+      const index = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
+      try {
+        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(6);
+        for (const sql of queries) {
+          const plan = index
+            .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+            .all(
+              ...(sql.includes('o.role=?')
+                ? ['"/example/applying.ts"', '"definition"', 20, 0]
+                : ['"/example/applying.ts"', 20, 0]),
+            )
+            .map((row) => String(row.detail));
+          expect(plan.join('\n')).toContain('file_owners');
+          expect(plan.join('\n')).toContain('owner_files');
+          expect(plan.filter((detail) => /^SCAN /.test(detail))).toEqual([]);
+        }
+      } finally {
+        index.close();
+      }
+    } finally {
+      prepared.mockRestore();
       fixture.authority.close();
     }
   });
@@ -905,7 +857,7 @@ describe('captured source record authority', () => {
       expect(
         finalizeCapturedSource(writer, {
           capture: writer.encode(source),
-          observations: writer.encode({ accepted: [], rejected: [] }),
+          observations: writer.encode({}),
           referenceIndexes: [index] as never,
           extractionByteBinding: source.extractionByteBinding,
         }).handle.readiness,
@@ -941,7 +893,7 @@ describe('captured source record authority', () => {
     const encoded = writer.encode(value);
     const descriptor = writer.finalize({
       capture: writer.encode(source),
-      observations: writer.encode({ accepted: [value], rejected: [] }),
+      observations: writer.encode({ rejected: [value] }),
       extractionByteBinding: 'unverified',
     });
     const codec = new ExactSourceCodec(writer.directory);
@@ -980,7 +932,7 @@ describe('captured source record authority', () => {
     );
     const descriptor = writer.finalize({
       capture: captureRoot,
-      observations: writer.encode({ accepted: [], rejected: [] }),
+      observations: writer.encode({}),
       extractionByteBinding: 'unverified',
     });
     writer.publish(descriptor, (handle) =>
@@ -1045,14 +997,6 @@ describe('captured source record authority', () => {
     source.digest = hash(JSON.stringify(payload));
     const fixture = publish(source);
     try {
-      const expected = buildSharedSource({ ...fixture.logical, digest: fixture.descriptor.handle.digest }, ['owner-a']);
-      expect(
-        fixture.authority
-          .selectedFiles(['owner-a'])
-          .entries.map((entry) => entry.fileId)
-          .sort(),
-      ).toEqual(expected.files.map((entry) => entry.fileId).sort());
-      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).not.toContain('two');
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('missing')!).entries).toEqual([]);
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('excerpt')!).entries[0]?.startLine).toBe(2);
     } finally {
@@ -1110,7 +1054,7 @@ describe('captured source record authority', () => {
       source = capture([file('one')]);
     const descriptor = writer.finalize({
       capture: writer.encode(source),
-      observations: writer.encode({ accepted: [], rejected: [] }),
+      observations: writer.encode({}),
       extractionByteBinding: 'unverified',
     });
     expect(openCapturedSource(context.db, context.sessionId).readiness).toBe('unavailable');
@@ -1130,7 +1074,7 @@ describe('captured source record authority', () => {
       writer = beginCapturedSource(context.db, context),
       descriptor = writer.finalize({
         capture: writer.encode(capture([file('one'), file('two', 'owner-b')])),
-        observations: writer.encode({ accepted: [], rejected: [] }),
+        observations: writer.encode({}),
         extractionByteBinding: 'unverified',
       });
     try {
@@ -1171,7 +1115,6 @@ describe('captured source record authority', () => {
       openCapturedSource(fixture.db, fixture.sessionId, { ...fixture.descriptor.handle, digest: hash('stale') })
         .readiness,
     ).toBe('unavailable');
-    expect(fixture.authority.candidateDigest('owner-b')).toBe(hash('bundle-b'));
     const records = join(fixture.writer.directory, 'records.jsonl');
     fixture.authority.close();
     chmodSync(records, 0o600);
@@ -1231,8 +1174,8 @@ describe('captured source record authority', () => {
   });
   it('rejects logical/capture digest mismatch and invalid global reference/composition evidence before seal', () => {
     for (const observations of [
-      { accepted: [], rejected: [], referenceIndexes: [{ schemaVersion: 1 }] },
-      { accepted: [], rejected: [], composition: { claims: [], conflicts: {} } },
+      { referenceIndexes: [{ schemaVersion: 1 }] },
+      { rejected: [], composition: { claims: [], conflicts: {} } },
     ]) {
       const context = setup(),
         writer = beginCapturedSource(context.db, context),

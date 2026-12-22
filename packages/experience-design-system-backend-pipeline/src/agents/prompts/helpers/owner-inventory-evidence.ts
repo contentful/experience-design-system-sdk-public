@@ -91,7 +91,7 @@ export function buildOwnerInventoryEvidence(
         channel: 'composition',
         status: observations?.referenceIndex ? 'partial' : 'unavailable',
         reads: [read(`${facts}/sourceObservations/referenceIndex`), read(`/${sourceKey}/observations`)],
-        note: 'Read accepted and rejected call-site observations and caller coverage; observed children never establish an exhaustive slot domain.',
+        note: 'A settled render is a jsx reference in referenceIndexes that targets this declaration, has a verified binding and has no rejected-call signal; rejected calls are rejected-call signals on a stored reference and unknown callers are caller-unknown signals. Observed children never establish an exhaustive slot domain.',
       },
       {
         channel: 'dependencies',

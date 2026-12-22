@@ -35,7 +35,6 @@ function setup(command: Parameters<typeof session.createStep>[2] = 'analyze extr
     stepId,
     components: [{ ...component, description: 'updated' }],
     cycles: [{ path: ['Surface', 'Surface'], edges: [] }],
-    scannedFiles: ['Surface.tsx'],
     outputs: {
       sessionId,
       sourceEnvelopeId: 'source-example',
@@ -48,7 +47,7 @@ function setup(command: Parameters<typeof session.createStep>[2] = 'analyze extr
 
 function snapshot(db: DatabaseSync) {
   return Object.fromEntries(
-    ['raw_components', 'raw_props', 'slot_cycles', 'scanned_files', 'steps'].map((table) => [
+    ['raw_components', 'raw_props', 'slot_cycles', 'steps'].map((table) => [
       table,
       db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
     ]),
@@ -68,7 +67,7 @@ describe('transaction-neutral extraction completion', () => {
       storageDirectory: directory,
     });
     try {
-      const descriptor = encodeCapturedSource(writer, { capture, observations: { accepted: [], rejected: [] } });
+      const descriptor = encodeCapturedSource(writer, { capture, observations: {} });
       const before = snapshot(db);
       if (fail)
         db.exec(
@@ -113,6 +112,19 @@ describe('transaction-neutral extraction completion', () => {
     }
   });
 
+  it('clears extraction signal rows when no captured source is published', () => {
+    const { db, input } = setup();
+    db.prepare(`INSERT INTO components (session_id, component_id) VALUES (?, 'remote:stale')`).run(input.sessionId);
+    db.prepare(
+      `INSERT INTO component_signals (session_id, component_id, signal_id, category, reason, certainty, pointer)
+       VALUES (?, 'remote:stale', 'stale', 'rejected-call', 'unknown-component', 'unknown', 'stale')`,
+    ).run(input.sessionId);
+    db.exec('BEGIN');
+    session.writePreparedExtractionCompletion(db, input);
+    db.exec('COMMIT');
+    expect(db.prepare('SELECT count(*) AS n FROM component_signals').get()!.n).toBe(0);
+  });
+
   it('exposes the pending-step and prepared-write contracts', () => {
     expect(session.assertPendingExtractionStep).toBeTypeOf('function');
     expect(session.writePreparedExtractionCompletion).toBeTypeOf('function');
@@ -152,13 +164,12 @@ describe('transaction-neutral extraction completion', () => {
     expect(snapshot(db)).toEqual(before);
   });
 
-  it('writes rows and scans before source publication and completes only afterward', () => {
+  it('writes rows before source publication and completes only afterward', () => {
     const { db, input } = setup();
     db.exec('BEGIN');
     session.writePreparedExtractionCompletion(db, input, () => {
       expect(db.isTransaction).toBe(true);
       expect(db.prepare('SELECT status FROM steps WHERE id=?').get(input.stepId)?.status).toBe('pending');
-      expect(db.prepare('SELECT path FROM scanned_files').all()).toEqual([{ path: 'Surface.tsx' }]);
       expect(db.prepare('SELECT path_json FROM slot_cycles').get()?.path_json).toBe(
         JSON.stringify(['Surface', 'Surface']),
       );

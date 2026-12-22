@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import { refreshGeneratedReviewWarnings } from '@contentful/experience-design-system-backend-pipeline';
+import {
+  refreshGeneratedReviewWarnings,
+  SourceStoreUnavailableError,
+} from '@contentful/experience-design-system-backend-pipeline';
 import type { CdfReviewEntry } from './types.js';
 
 export function useGenerationReviewWarnings(
@@ -18,8 +21,12 @@ export function useGenerationReviewWarnings(
         setComponents(next);
       }
       setError(null);
-    } catch {
-      setError('Warning validation is unavailable; existing warnings preserved.');
+    } catch (error) {
+      setError(
+        error instanceof SourceStoreUnavailableError
+          ? error.message
+          : 'Warning validation is unavailable; existing warnings preserved.',
+      );
     }
   }, [components, sessionId, loading, loadError, setComponents]);
   return error;

@@ -6,8 +6,13 @@ import {
   formatSlotCycleReport,
   formatUnresolvedSlotReferences,
   ImportApiClient,
+  loadUnresolvedSlotChildren,
+  openPipelineDb,
   recordApplyOutcome,
+  sessionSlotTargetNames,
   updateRun,
+  withUnresolvedSlotChildren,
+  type UnresolvedSlotChild,
 } from '@contentful/experience-design-system-backend-pipeline';
 import {
   parseCDFComponents,
@@ -38,6 +43,7 @@ export interface PushDeps {
   log: (entry: Record<string, unknown>) => void;
   warn: (message: string) => void;
   verboseErrors: boolean;
+  loadSlotReferences: (sessionId: string) => { unresolved: UnresolvedSlotChild[]; targetNames: Set<string> };
 }
 
 export const realPushDeps = (log: PushDeps['log']): PushDeps => ({
@@ -46,10 +52,22 @@ export const realPushDeps = (log: PushDeps['log']): PushDeps => ({
   log,
   warn: (message) => process.stderr.write(message),
   verboseErrors: process.env['EDSI_VERBOSE_ERRORS'] === '1',
+  loadSlotReferences: (sessionId) => {
+    const db = openPipelineDb();
+    try {
+      return {
+        unresolved: loadUnresolvedSlotChildren(db, sessionId),
+        targetNames: sessionSlotTargetNames(db, sessionId),
+      };
+    } finally {
+      db.close();
+    }
+  },
 });
 
 export interface RunPushInput {
   state: Pick<FlowState, 'credentialsSkipped' | 'lastRunId'>;
+  extractSessionId: string | null;
   cdf: CDFDocument;
   spaceId: string;
   environmentId: string;
@@ -99,7 +117,13 @@ export async function runPush(
     };
   }
 
-  const unresolvedSlotReferences = validateSlotReferences(componentsOf(input.cdf));
+  const slotReferences = input.extractSessionId
+    ? deps.loadSlotReferences(input.extractSessionId)
+    : { unresolved: [], targetNames: new Set<string>() };
+  const unresolvedSlotReferences = validateSlotReferences(
+    withUnresolvedSlotChildren(componentsOf(input.cdf), slotReferences.unresolved),
+    slotReferences.targetNames,
+  );
   if (unresolvedSlotReferences.length > 0) {
     return {
       step: 'error',

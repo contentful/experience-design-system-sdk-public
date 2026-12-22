@@ -1,10 +1,10 @@
 import { dirname, resolve } from 'node:path';
-import { alignComponentIds, resolveComponentIds } from '../../persistence/src/session/services/component-identity.js';
+import { alignComponentIds } from '../../persistence/src/session/services/component-identity.js';
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
 import { loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
-import { hashContent, hashPromptForSkill } from '../../persistence/src/session/helpers/cache-keys.js';
-import { summarizeForMapTokens } from '../../steps/generation/src/controller/existing-entities/summarize-for-map-tokens.js';
+import { componentReferences } from '../../persistence/src/session/repositories/component-links.js';
+import { remoteComponentId } from '../../persistence/src/session/repositories/components.js';
 import { buildEmptySessionResponse } from './helpers/build-empty-session-response.js';
 import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
 import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed-components.js';
@@ -23,11 +23,6 @@ export type {
   RunGenerateComponentsSessionRequest,
   RunGenerateComponentsSessionResponse,
 } from './types.js';
-export {
-  checkGenerateComponentsCache,
-  type CheckGenerateComponentsCacheRequest,
-  type CheckGenerateComponentsCacheResponse,
-} from './check-generate-components-cache.js';
 
 const DEFAULT_COMPONENT_CONCURRENCY = Number(process.env['EDS_GENERATE_CONCURRENCY'] ?? 10);
 
@@ -37,44 +32,29 @@ export async function runGenerateComponentsSession(
   const prompt = await resolveGeneratePrompt(request.promptOverrides);
   const effectiveSkillPath = prompt.path ?? request.skillPath;
   const existingEntities = await readExistingEntities(request);
-  const existingTokensInline = existingEntities
-    ? JSON.stringify(summarizeForMapTokens({ entities: existingEntities }))
-    : undefined;
-  const existingTokensHash = existingTokensInline ? [hashContent(existingTokensInline)] : [];
-
   const agent = request.agent as AgentName;
-  const promptHash = await hashPromptForSkill(
-    'components',
-    agent,
-    request.agentModel,
-    effectiveSkillPath,
-    existingTokensHash,
-    prompt.text,
-  );
 
   await bindAnalyticsSessionId(request.sessionId);
 
   const db = openPipelineDb();
   try {
-    const acceptedSet = new Set(
-      resolveComponentIds(
-        request.acceptedNames,
-        loadRawComponents(db, request.sessionId).map((c) => c.name),
-      ).values(),
-    );
-    let components = loadRawComponents(db, request.sessionId, acceptedSet);
+    const acceptedIds = new Set(request.acceptedIds);
+    let components = loadRawComponents(db, request.sessionId, undefined, acceptedIds);
     if (components.length === 0) return buildEmptySessionResponse(request.sessionId);
 
-    const allowedComponentNames = new Set([
-      ...components.map((c) => c.name),
-      ...(existingEntities?.components ?? []).flatMap((c) => [c.name, c.sys.id]),
-    ]);
+    const references = componentReferences(
+      components.map((c) => [c.name, c.component_id]),
+      (existingEntities?.components ?? []).flatMap((c) => [
+        [c.name, remoteComponentId(c.sys.id)],
+        [c.sys.id, remoteComponentId(c.sys.id)],
+      ]),
+    );
     const { components: filtered, dropped } = filterDroppedAllowedComponents(
       db,
       request.sessionId,
       components,
-      allowedComponentNames,
-      acceptedSet,
+      references,
+      acceptedIds,
     );
     components = filtered;
 
@@ -96,14 +76,11 @@ export async function runGenerateComponentsSession(
           tokensInline: request.tokensInline,
           tokenMapInline: request.tokenMapInline,
           verbose: request.verbose ?? false,
-          noCache: request.noCache,
           skillPathOverride: effectiveSkillPath,
           skillContentOverride: prompt.text,
-          promptHash,
           existingContentfulEntities: existingEntities,
           spaceInventory,
-          precomputedCachedNames: request.precomputedCachedNames ?? new Set(),
-          allowedComponentNames,
+          componentReferences: references,
           onProgress: request.onProgress,
         },
         component,

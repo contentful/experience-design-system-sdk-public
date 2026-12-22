@@ -26,24 +26,31 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
-vi.mock('../../src/persistence/src/session/helpers/cache-keys.js', async (original) => ({
-  ...(await original<object>()),
-  hashPromptForSkill: async () => 'example-prompt',
-}));
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js', () => ({
   runOneGenerateComponent: async (
     { db, sessionId }: { db: DatabaseSync; sessionId: string },
-    component: { name: string },
+    component: { name: string; component_id: string },
   ) => {
     storeCDFComponents(db, sessionId, [
       {
+        componentId: component.component_id,
         key: component.name,
         entry: {
           $type: 'component',
           $properties: {},
           ...(component.name.toLowerCase() === 'panel'
             ? {
-                $slots: { children: { $allowedComponents: ['Card'] } },
+                $slots: {
+                  children: {
+                    $allowedComponents: [
+                      (
+                        db
+                          .prepare("SELECT name FROM raw_components WHERE session_id = ? AND lower(name) = 'card'")
+                          .get(sessionId) as { name: string }
+                      ).name,
+                    ],
+                  },
+                },
               }
             : {}),
         },
@@ -114,13 +121,15 @@ describe('one persisted component ID', () => {
         })),
       );
       const joinIds = loadRawComponents(db, sessionId).map((c) => c.component_id);
+      const acceptedIds = loadRawComponents(db, sessionId)
+        .filter((c) => c.name !== 'Rejected')
+        .map((c) => c.component_id);
       const generate = () =>
         runGenerateComponentsSession({
           sessionId,
-          acceptedNames: ['Card', 'Panel', 'Badge'],
+          acceptedIds,
           agent: 'codex',
           promptOverrides: [],
-          noCache: true,
           existingContentfulEntities: {
             components: ['card', 'panel'].map((id) => ({ sys: { id }, name: id })),
             tokens: [],
@@ -144,6 +153,7 @@ describe('one persisted component ID', () => {
       expect(document()).toHaveProperty('card.$properties.label.$default', 'Example');
       storeCDFComponents(db, sessionId, [
         {
+          componentId: joinIds[1]!,
           key: 'panel',
           entry: {
             $type: 'component',

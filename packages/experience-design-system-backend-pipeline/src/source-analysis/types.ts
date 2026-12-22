@@ -12,7 +12,6 @@ import type {
 } from '../steps/composition/src/helpers/edges/source-call-site-evidence.js';
 import type { DeduplicatedPromptInput } from '../agents/prompts/helpers/deduplicate-prompt-input.js';
 import type { ImportDiscoveryTasks } from '../import-discovery/types.js';
-import type { SourceEvidenceHandle } from '../persistence/src/session/repositories/db.js';
 
 export interface SourceAnalysisTasks extends ImportDiscoveryTasks {
   extractAndComposeImport: {
@@ -24,18 +23,8 @@ export interface SourceAnalysisTasks extends ImportDiscoveryTasks {
       dbPath: string;
       sessionId: string;
       components: RawComponentDefinition[];
-      extractionDiagnostics?: import('../steps/extraction/src/candidates/types.js').ExtractionDiagnostics;
     };
     output: void;
-  };
-  publishExtraction: {
-    input: {
-      dbPath: string;
-      extraction: Parameters<
-        typeof import('../persistence/src/session/repositories/db.js').completeExtractionWithSourceEvidence
-      >[1];
-    };
-    output: SourceEvidenceHandle;
   };
   indexExploration: {
     input: import('../source-evidence/indexed-evidence/types.js').IndexedEvidenceRequest;

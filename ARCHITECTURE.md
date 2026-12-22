@@ -7,7 +7,7 @@ An Nx monorepo with four packages. The CLI is the developer-facing ingestion too
 | Package                                                 | Purpose                                                                                                                                                              |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@contentful/experience-design-system-cli`              | The published CLI: an Ink TUI (`experiences import`, or bare `experiences`). Owns screens and user interaction, and calls the backend pipeline in-process            |
-| `@contentful/experience-design-system-backend-pipeline` | All pipeline logic (extraction, composition, selection, generation, apply), persistence (session database, caches, run history, credentials), agent invocation, analytics |
+| `@contentful/experience-design-system-backend-pipeline` | All pipeline logic (extraction, composition, selection, generation, apply), persistence (session database, run history, credentials), agent invocation, analytics |
 | `@contentful/experience-design-system-client`           | Generated API client for the Experience Design System Integrations API (from `openapi.json`), used by the apply step                                                 |
 | `@contentful/experience-design-system-types`            | Shared types, Zod schemas and validation for CDF and DTCG, the sources-API shapes, and the `ImportHandoff` type passed between wizard stages                         |
 
@@ -26,7 +26,7 @@ flowchart TD
     end
     C & S & G -.->|"spawn subprocess"| AG["coding agent<br/>claude, codex, opencode, cursor, copilot"]
     A -->|"HTTP via the client package"| EXO["Contentful ExO<br/>component types + design tokens"]
-    BP --> DISK[("~/.contentful/experience-design-system-cli/<br/>session DB, caches, config, run history")]
+    BP --> DISK[("~/.contentful/experience-design-system-cli/<br/>session DB, config, run history")]
 ```
 
 `experience-design-system-types` is imported by both the CLI and the backend pipeline. The CLI has one command, `experiences import` (the default); everything else happens in TUI screens. Composition is deterministic and invokes no agent.
@@ -79,7 +79,7 @@ packages/experience-design-system-backend-pipeline/
     │   ├── run-generate-tokens-session/
     │   └── run-generate-components-session/
     ├── agents/                    agent invocation, prompt building, tool-call parsers, skill files
-    ├── persistence/src/           session DB, caches, run history, config and credentials, review sessions
+    ├── persistence/src/           session DB, run history, config and credentials, review sessions
     └── analytics/                 Segment client and command event tracking
 ```
 
@@ -89,7 +89,7 @@ Entry points (under `src/`):
 - **Selection:** `steps/selection/src/controller/select-components-endpoint.ts`.
 - **Generation:** `steps/generation/src/controller/generate-cdf-components-endpoint.ts`; token mapping in `controller/map-tokens/`; writing `components.json` and `tokens.json` in `controller/export/`.
 - **Apply:** `steps/apply/src/controller/endpoint/apply-components-endpoint.ts`; the HTTP wrapper (retry, polling) is `helpers/api-client/api-client.ts`.
-- **Orchestration:** `orchestrators/*/run-*-session.ts` tie steps, the session database and the caches together.
+- **Orchestration:** `orchestrators/*/run-*-session.ts` tie steps and the session database together.
 
 **Key dependencies:** `ts-morph` (compiles customer sources at run time), `@vue/compiler-sfc` and `svelte` (SFC parsing), `node:sqlite` (`DatabaseSync`), `zod`, `ajv`, `contentful-management`, `@segment/analytics-node`, and the client and types packages.
 
@@ -105,10 +105,10 @@ CDF and DTCG types, Zod schemas and validators (`src/cdf/`, `src/dtcg/`), the so
 
 | Step | Name        | Code (under `backend-pipeline/src/`)                                       | Reads                                 | Writes                                                                                |
 | ---- | ----------- | -------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- |
-| 1    | Extraction  | `steps/extraction`, run by `run-extract-and-compose-session`               | Customer source files                 | `raw_components`, `raw_props`, `raw_slots`, `scanned_files`          |
+| 1    | Extraction  | `steps/extraction`, run by `run-extract-and-compose-session`               | Customer source files                 | `raw_components`, `raw_props`, `raw_slots`                           |
 | 2    | Composition | `steps/composition`, run by `run-extract-and-compose-session`              | Extracted components, source files    | Composition claims and caller observations in the extraction step outputs, `slot_cycles` |
-| 3    | Selection   | `steps/selection`, called from the CLI's `06-extraction/selection.ts`      | Extracted components                  | Accept/reject decisions with rationale, `select_cache`, review state under `reviews/` |
-| 4    | Generation  | `steps/generation`, run by `run-generate-components-session`               | Accepted components, tokens           | CDF fields on `raw_props` / `raw_components`, `generation_cache`; files on save       |
+| 3    | Selection   | `steps/selection`, called from the CLI's `06-extraction/selection.ts`      | Extracted components                  | Accept/reject decisions with rationale, review state under `reviews/`                 |
+| 4    | Generation  | `steps/generation`, run by `run-generate-components-session`               | Accepted components, tokens           | CDF fields on `raw_props` / `raw_components`; files on save                           |
 | 5    | Apply       | `steps/apply`, driven by the CLI's `10-flow/flow/preview.ts` and `push.ts` | The saved CDF document                | Run record update; calls the sources API                                              |
 
 Token generation (`run-generate-tokens-session`) is an optional branch that runs alongside extraction when the user supplies a tokens file (a tokens-only import runs it alone). It stores DTCG groups and leaves in `raw_token_groups` and `raw_tokens`. Token mapping runs after generation, in `steps/generation/src/controller/map-tokens/`.
@@ -119,7 +119,7 @@ All locations come from `configRoot()` (`persistence/src/session/helpers/config-
 
 | Path                     | Contents                                                                                                                                                    | Code (under `persistence/src/`)                 |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `pipeline.db`            | SQLite session database: sessions, step state, extracted and token data, all caches (`EDS_PIPELINE_DB_PATH` overrides the path)                             | `session/repositories/db.ts`                    |
+| `pipeline.db`            | SQLite session database: sessions, step state, extracted and token data (`EDS_PIPELINE_DB_PATH` overrides the path)                                          | `session/repositories/db.ts`                    |
 | `config.json`            | Credentials and settings: agent and project preferences, debug mode, analytics opt-in (mode 0600)                                                           | `credentials/`, `session/helpers/config-root.ts` |
 | `state/runs.json`        | One record per import run, appended by the CLI (`appendRun`) and updated after a push (`updateRun`)                                                         | `runs/`                                         |
 | `reviews/`               | Per-session review state (`current-review-state.json`) for the final review (`EDS_REVIEW_ARTIFACTS_DIR` overrides)                                          | `review-session/`                               |
@@ -133,12 +133,12 @@ Main tables in `pipeline.db`:
 - `raw_components`, `raw_props`, `raw_prop_allowed_values`, `raw_slots`, `raw_slot_allowed_components`: the extraction output, later enriched with generated CDF fields (`cdf_type`, `cdf_category`, `cdf_token_kind`, `description`).
 - `raw_token_groups`, `raw_tokens`: the session's DTCG input tokens.
 - `raw_prop_token_paths`, `raw_token_name_paths`: token-mapping sidecars. The first holds the ordered paths behind `$token.allowed` (source `agent` or `review`; review wins). The second maps an extracted source reference to a canonical DTCG path.
-- `scanned_files`, `slot_cycles`: files seen by extraction, and detected slot cycles with a suggested break edge.
-- `select_cache`, `generation_cache`: content-hash caches, also keyed by CLI version and prompt hash. Unchanged inputs skip agent calls; a new CLI version or prompt invalidates them. `extract_cache` and `composition_cache` remain in the schema; extraction and composition are not cached.
+- `slot_cycles`: detected slot cycles with a suggested break edge.
+- `file_signals`: imports and module lookups extraction couldn't settle, keyed by the file's canonical path. Each row points at a record id in the captured source: the import's resolution record, or the module outcome under `observations.modules`. Which components a file belongs to stays in the captured source's lookup (`pathOwners`).
 
 ## Data Formats
 
-Generated component attempts pass preflight before their tool calls are committed or cached: classifications must use supported types and categories, properties and slots must exist in the extracted component, allowed-component references must belong to the generation allowlist, and the projected CDF must pass the shared schema validator. A rejected attempt is rolled back and immediately regenerated with its validation errors in the prompt, within the existing two-attempt limit. When retries are exhausted, the backend retains the final proposal as an editable review draft, including its invalid fields and original agent output. The proposal continues into review with a warning and the validation error; it is counted as generated but is never cached as a successful result. Failed attempts are isolated from the extracted data, and manual edits to retained drafts survive reload. Review revalidates retained proposals against the source fields, component references, and CDF schema after edits, on reload, and when history is restored. Resolved warnings disappear; remaining or reintroduced failures stay visible. A later valid generation replaces the draft and clears its warning. Cycle checks remain in review; unresolved token kinds retain the existing mapping and document-repair behavior.
+Generated component attempts pass preflight before their tool calls are committed: classifications must use supported types and categories, properties and slots must exist in the extracted component, allowed-component references must belong to the generation allowlist, and the projected CDF must pass the shared schema validator. A rejected attempt is rolled back and immediately regenerated with its validation errors in the prompt, within the existing two-attempt limit. When retries are exhausted, the backend retains the final proposal as an editable review draft, including its invalid fields and original agent output. The proposal continues into review with a warning and the validation error; it is counted as generated. Failed attempts are isolated from the extracted data, and manual edits to retained drafts survive reload. Review revalidates retained proposals against the source fields, component references, and CDF schema after edits, on reload, and when history is restored. Resolved warnings disappear; remaining or reintroduced failures stay visible. A later valid generation replaces the draft and clears its warning. Cycle checks remain in review; unresolved token kinds retain the existing mapping and document-repair behavior.
 
 The backend's `runImportGeneration` owns scope-decision persistence, authentication checks, generation continuation policy, prompt preparation, token mapping, and the generation handoff. It emits structured progress events; the CLI translates them into terminal text and progress rows. The backend review-session API loads definitions, tokens and cycles, merges generation issues, supplies missing review entries, persists edits, refreshes blocking cycles, and finalizes review decisions. The CLI owns display sorting, warning colors and copy, layout, input handling, and local undo/redo state.
 
@@ -230,19 +230,18 @@ sequenceDiagram
     BP->>BP: composition: deterministic source claims and caller observations (no agent)
     BP->>DB: slot_cycles, extraction step outputs
 
-    CLI->>BP: selection, one agent call per undecided component
+    CLI->>BP: selection, one agent call for the extracted components
     BP->>Agent: spawn subprocess
     Agent-->>BP: select_component / reject_component tool calls
-    BP->>DB: select_cache, decisions and rationale
+    BP->>DB: decisions and rationale
 
     CLI-->>Dev: scope gate
     Dev-->>CLI: accepted components
 
     CLI->>BP: runGenerateComponentsSession (accepted components)
-    BP->>DB: generation_cache lookup
-    BP->>Agent: spawn subprocess per cache miss (concurrent pool)
+    BP->>Agent: spawn subprocess per component (concurrent pool)
     Agent-->>BP: classify_component / classify_prop / classify_slot tool calls
-    BP->>DB: CDF fields on raw_props, generation_cache
+    BP->>DB: CDF fields on raw_props
 
     opt tokens file supplied
         CLI->>BP: map tokens
@@ -310,4 +309,4 @@ When a step ends on the shared error screen, `src/tui/support-bundle.ts` zips th
 
 - `packages/experience-design-system-cli/DSI_TUI_ARCHITECTURE.md`: TUI architecture and screen guidelines
 - `packages/experience-design-system-cli/.claude/skills/ink-api/SKILL.md` and `ink-ui/SKILL.md`: Ink API and UI component reference
-- `packages/experience-design-system-backend-pipeline/src/steps/*/src/AGENTS.md`: per-step contracts (input, output, cache, external calls)
+- `packages/experience-design-system-backend-pipeline/src/steps/*/src/AGENTS.md`: per-step contracts (input, output, external calls)

@@ -50,7 +50,8 @@ describe('loadScopeGate', () => {
     ]);
     const result = loadScopeGate(sessionId);
     const card = result.ok ? result.components.find((c) => c.name === 'Card') : undefined;
-    expect(card?.slots).toEqual([{ name: 'children', allowedComponents: ['Button'] }]);
+    const button = result.ok ? result.components.find((c) => c.name === 'Button') : undefined;
+    expect(card?.slots).toEqual([{ name: 'children', allowedComponentIds: [button?.componentId] }]);
   });
 
   it('says so when the session has no components, instead of an empty gate', () => {

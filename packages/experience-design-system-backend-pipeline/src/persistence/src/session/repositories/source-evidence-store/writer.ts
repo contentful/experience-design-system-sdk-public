@@ -17,6 +17,7 @@ import {
   capturedStorePath,
   CapturedSourceReader,
   removeDeletedCapturedStores,
+  type SealedCapturedSource,
 } from './reader.js';
 import type {
   CapturedSourceDescriptor,
@@ -27,7 +28,7 @@ import type {
   StagedTextCoordinates,
   StagedTextLease,
 } from './types.js';
-import { SOURCE_UNIT_BYTES } from './types.js';
+import { CAPTURED_SOURCE_REVISION, SOURCE_UNIT_BYTES } from './types.js';
 import { initializeCapturedSourceStore } from './schema.js';
 import { StagedTextDigest, UnpublishedTextLease } from './staged-text.js';
 
@@ -255,7 +256,7 @@ export class CapturedSourceWriter {
         { key: 'envelopeId', value: this.envelopeId },
         { key: 'sessionId', value: this.input.sessionId },
         { key: 'extractionStepId', value: this.input.extractionStepId },
-        { key: 'revision', value: 'source-evidence-v1' },
+        { key: 'revision', value: CAPTURED_SOURCE_REVISION },
         ...(input.candidateDigests !== undefined ? [{ key: 'candidateDigests', value: input.candidateDigests }] : []),
         { key: 'readiness', value: 'ready' },
         { key: 'extractionByteBinding', value: input.extractionByteBinding },
@@ -346,7 +347,7 @@ export class CapturedSourceWriter {
   }
   publish(
     descriptor: CapturedSourceDescriptor,
-    complete: (handle: CapturedSourceHandle) => void,
+    complete: (handle: CapturedSourceHandle, source: SealedCapturedSource) => void,
   ): CapturedSourceHandle {
     const sealed = this.sealed;
     if (this.state !== 'sealed' || !sealed || JSON.stringify(descriptor) !== sealed.descriptor)
@@ -396,7 +397,7 @@ export class CapturedSourceWriter {
           .prepare('INSERT INTO session_captured_source_roots(envelope_id,descriptor_json) VALUES(?,?)')
           .run(descriptor.handle.envelopeId, JSON.stringify(descriptor));
       });
-      profileImportSync('extraction.publish.completion-writes', () => complete(descriptor.handle));
+      profileImportSync('extraction.publish.completion-writes', () => complete(descriptor.handle, authority));
       const row = this.db
         .prepare(
           `SELECT status,CASE WHEN length(CAST(outputs AS BLOB))<=65536 THEN outputs END AS outputs

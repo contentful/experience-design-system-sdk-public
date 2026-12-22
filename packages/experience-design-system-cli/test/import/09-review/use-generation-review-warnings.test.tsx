@@ -2,10 +2,20 @@ import React from 'react';
 import { Text } from 'ink';
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { refreshGeneratedReviewWarnings } from '@contentful/experience-design-system-backend-pipeline';
+import {
+  refreshGeneratedReviewWarnings,
+  SourceStoreUnavailableError,
+} from '@contentful/experience-design-system-backend-pipeline';
 import { useGenerationReviewWarnings } from '../../../src/tui/import/steps/09-review/use-generation-review-warnings.js';
 
-vi.mock('@contentful/experience-design-system-backend-pipeline', () => ({ refreshGeneratedReviewWarnings: vi.fn() }));
+vi.mock('@contentful/experience-design-system-backend-pipeline', () => ({
+  refreshGeneratedReviewWarnings: vi.fn(),
+  SourceStoreUnavailableError: class extends Error {
+    constructor(_sessionId: string, reason: string) {
+      super(`Saved source evidence can't be read (${reason}). Run extraction again.`);
+    }
+  },
+}));
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -14,6 +24,7 @@ afterEach(() => {
 
 const components = [
   {
+    componentId: 'id-Button',
     key: 'Button',
     entry: { $type: 'component' as const, $properties: {} },
     status: 'needs-review' as const,
@@ -51,6 +62,19 @@ describe('review warning refresh', () => {
     expect(view.lastFrame()).toContain('Warning validation is unavailable');
     expect(view.lastFrame()).not.toContain('database failure');
     expect(setComponents).not.toHaveBeenCalled();
+  });
+
+  it('shows the re-run message when the saved source store cannot be read', async () => {
+    vi.mocked(refreshGeneratedReviewWarnings).mockImplementation(() => {
+      throw new SourceStoreUnavailableError('session', 'saved-source-envelope-corrupt');
+    });
+    function Probe() {
+      const error = useGenerationReviewWarnings('session', components, vi.fn(), false, null);
+      return <Text>{error ?? 'editable'}</Text>;
+    }
+    const view = render(<Probe />);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(view.lastFrame()).toContain('(saved-source-envelope-corrupt). Run extraction again.');
   });
 
   it('refreshes resolved warnings and skips validation while loading', async () => {

@@ -2,9 +2,11 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { composeComponents, runExtractAndComposeSession } from '../../../src/index.js';
+import { composeComponents } from '../../../src/index.js';
+import { runExtractAndComposeInProcess as runExtractAndComposeSession } from '../../helpers/run-extraction-in-process.js';
 import { runAgent } from '../../../src/agents/services/run-agent.js';
 import { loadRawComponents, openPipelineDb } from '../../../src/persistence/src/session/repositories/db.js';
+import { readSavedSource } from '../../helpers/captured-extraction.js';
 import { extractSvelteComponents } from '../../../src/steps/extraction/src/framework-adapters/svelte/extractor.js';
 
 vi.mock('../../../src/agents/services/run-agent.js', () => ({ runAgent: vi.fn() }));
@@ -114,7 +116,6 @@ it('saves typed snippet restrictions and empty Svelte call-site evidence from an
     outDir: join(root, 'output'),
     filePaths: files.map(({ path }) => path),
     promptOverrides: [],
-    noCache: true,
   });
 
   expect(response.compositionPhase).toBe('done');
@@ -125,12 +126,20 @@ it('saves typed snippet restrictions and empty Svelte call-site evidence from an
     expect(loadRawComponents(db, response.sessionId).find(({ name }) => name === 'Card')!.slots).toEqual(
       expectedCardSlots,
     );
-    const step = db.prepare('SELECT status, outputs FROM steps WHERE session_id = ?').get(response.sessionId) as {
+    const step = db.prepare('SELECT status FROM steps WHERE session_id = ?').get(response.sessionId) as {
       status: string;
-      outputs: string;
     };
     expect(step.status).toBe('complete');
-    expect(JSON.parse(step.outputs)).toMatchObject({ compositionEvidence: '[]', compositionRejections: '[]' });
+    const observations = readSavedSource(db, response.sessionId).observations;
+    for (const key of ['accepted', 'rejected', 'callerCoverage']) expect(observations).not.toHaveProperty(key);
+    expect(
+      db
+        .prepare(
+          "SELECT c.name, s.reason, s.pointer FROM component_signals s JOIN raw_components c ON c.session_id = s.session_id AND c.component_id = s.component_id WHERE s.session_id = ? AND s.category = 'caller-unknown' ORDER BY c.name",
+        )
+        .all(response.sessionId)
+        .map((row) => [row.name, row.pointer]),
+    ).toEqual(['A', 'B', 'Card', 'Heading', 'Page'].map((name) => [name, null]));
   } finally {
     db.close();
   }

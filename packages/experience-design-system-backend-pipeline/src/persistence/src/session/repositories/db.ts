@@ -1,24 +1,13 @@
-import { profileImportSync, startImportProfileSpan } from '../../../../profiling/import-profile.js';
-import { loadRawEvidenceRecords, readRawEvidenceFacts, type RawEvidenceRow } from './raw-evidence-records.js';
-import { openManagedRawSourceRead } from './managed-raw-source-read.js';
+import { profileImportSync } from '../../../../profiling/import-profile.js';
+import { assertCapturedSourceReadable } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
-import { validateSavedSourceClosure } from './source-closure-binding.js';
-import { validateSavedFieldReplay } from './field-replay-binding.js';
-import { candidateEvidenceDigest, withStoryEvidence } from './extraction-source-completion.js';
-import { validateSavedInputOutput } from './input-output-binding.js';
-import { createCapturedLocationBinder } from './captured-file-lookup.js';
-import { mapSourceObservationLocations } from '../../../../steps/extraction/src/component-facts/map-source-observation-locations.js';
-import { hasBoundComponentDeclaration } from '../../../../steps/extraction/src/component-facts/component-declaration-binding.js';
-import { bindSavedSourceReferences } from './source-reference-binding.js';
-import { readSourceInventory } from '../../../../steps/extraction/source-evidence/discovery-validation.js';
-import { readSourceReferences } from '../../../../steps/extraction/src/component-facts/source-reference-validation.js';
-import { readComponentFacts, type ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
+import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
+import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
 import { getPipelineDbPath } from '../helpers/pipeline-db-path.js';
 export { getPipelineDbPath } from '../helpers/pipeline-db-path.js';
 import { dirname, resolve } from 'node:path';
@@ -42,24 +31,30 @@ import { updateSessionTimestamp } from './sessions/write.js';
 import { getSessionIdForStep } from './steps/read.js';
 import { createPendingStep, updatePendingStepsToInterrupted, updateStepStatus } from './steps/write.js';
 import { getOrCreateSessionForCommand, type SessionResolution } from '../services/session-resolver.js';
-import { getRawTokenNamePaths, type RawTokenNamePathSource } from './tokens/read.js';
-import { type RawPropTokenPathSource } from './tokens/write.js';
+import { getRawTokenNamePaths } from './tokens/read.js';
 import { initializeCapturedSourceStore } from './source-evidence-store/schema.js';
-import { jsonValueIssue } from '@contentful/experience-design-system-types';
-import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
+import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import {
-  bindCompilerReadsToCapture,
-  bindSourceCandidatesToCapture,
-} from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
+  componentSignalsTableSql,
+  type CapturedSignalStatus,
+  deleteReferenceSignals,
+  prepareReferenceSignalWrite,
+  replaceComponentSignals,
+  storeCapturedComponentSignals,
+} from './component-signals.js';
 import {
-  SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS,
-  type ExtractionDiagnostics,
-  type SourceCandidate,
-  type SourceCandidateSource,
-} from '../../../../steps/extraction/src/candidates/types.js';
-
-export { hashComponentShape as computeComponentInputHash } from '../helpers/components/hash-component-shape.js';
-export { hashTokenContent as computeTokenInputHash } from '../helpers/tokens/hash-token-content.js';
+  COMPONENT_LINKS_TABLE_SQL,
+  SLOT_CHILD_NAMES_SQL,
+  SLOT_LINKS_SQL,
+  componentReferences,
+  deleteSlotLinks,
+  prepareSlotLinkWrite,
+  sessionComponentReferences,
+  type ComponentReferences,
+  type LinkDecider,
+} from './component-links.js';
+import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
+import { capturedModuleOutcomes } from './captured-modules.js';
 
 // Tokens — repositories/tokens/{read,write}.ts and services/tokens/*
 export {
@@ -83,6 +78,32 @@ export type CommandName =
   | 'map tokens'
   | 'fetch existing entities'
   | 'import';
+
+const rawComponentsTableSql = (table: string): string => `
+CREATE TABLE IF NOT EXISTS ${table} (
+  session_id                       TEXT NOT NULL,
+  component_id                     TEXT NOT NULL,
+  name                             TEXT NOT NULL,
+  source                           TEXT NOT NULL,
+  framework                        TEXT NOT NULL,
+  extracted_at                     TEXT NOT NULL,
+  status                           TEXT NOT NULL DEFAULT 'extracted',
+  cdf_schema                       TEXT,
+  description                      TEXT,
+  extraction_confidence            INTEGER,
+  review_reasons                   TEXT NOT NULL DEFAULT '[]',
+  needs_review                     INTEGER NOT NULL DEFAULT 0,
+  reject_reason                    TEXT,
+  component_description_rationale  TEXT,
+  props_rationale                  TEXT,
+  slots_rationale                  TEXT,
+  PRIMARY KEY (session_id, component_id),
+  FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
+);
+`;
+
+const RAW_COMPONENTS_COLUMNS =
+  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, review_reasons, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -113,39 +134,18 @@ CREATE TABLE IF NOT EXISTS steps (
   updated_at    TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS raw_components (
-  session_id             TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  component_id           TEXT NOT NULL,
-  name                   TEXT NOT NULL,
-  source                 TEXT NOT NULL,
-  framework              TEXT NOT NULL,
-  extracted_at           TEXT NOT NULL,
-  status                 TEXT NOT NULL DEFAULT 'extracted',
-  cdf_schema             TEXT,
-  description            TEXT,
-  extraction_confidence  INTEGER,
-  review_reasons         TEXT NOT NULL DEFAULT '[]',
-  needs_review           INTEGER NOT NULL DEFAULT 0,
-  source_path            TEXT,
-  reject_reason          TEXT,
-  PRIMARY KEY (session_id, component_id)
-);
-
-CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
-  session_id          TEXT NOT NULL,
-  component_id        TEXT NOT NULL,
-  fact_schema_version INTEGER,
-  candidates_json     TEXT,
-  alternate_sources_json TEXT,
-  component_facts_json TEXT,
-  PRIMARY KEY (session_id, component_id),
-  FOREIGN KEY (session_id, component_id) REFERENCES raw_components(session_id, component_id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS extraction_source_diagnostics (
-  session_id  TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-  payload_json TEXT NOT NULL
-);
+${COMPONENTS_TABLE_SQL}
+${rawComponentsTableSql('raw_components')}
+${componentSignalsTableSql('component_signals')}
+CREATE TABLE IF NOT EXISTS file_signals (
+  session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  path        TEXT NOT NULL,
+  signal_id   TEXT NOT NULL,
+  category    TEXT NOT NULL CHECK (category IN ('import-unresolved', 'import-unreadable', 'import-budget-exhausted',
+    'import-cycle', 'import-unsupported', 'module-unresolved', 'module-unavailable')),
+  pointer     TEXT NOT NULL,
+  PRIMARY KEY (session_id, path, signal_id)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS raw_props (
   session_id        TEXT NOT NULL,
@@ -190,16 +190,7 @@ CREATE TABLE IF NOT EXISTS raw_slots (
   FOREIGN KEY (session_id, component_id) REFERENCES raw_components(session_id, component_id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS raw_slot_allowed_components (
-  session_id        TEXT NOT NULL,
-  component_id      TEXT NOT NULL,
-  slot_name         TEXT NOT NULL,
-  position          INTEGER NOT NULL,
-  allowed_component TEXT NOT NULL,
-  PRIMARY KEY (session_id, component_id, slot_name, position),
-  FOREIGN KEY (session_id, component_id, slot_name) REFERENCES raw_slots(session_id, component_id, name) ON DELETE CASCADE
-);
-
+${COMPONENT_LINKS_TABLE_SQL}
 CREATE TABLE IF NOT EXISTS raw_token_groups (
   session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   path         TEXT NOT NULL,
@@ -215,23 +206,6 @@ CREATE TABLE IF NOT EXISTS raw_tokens (
   description  TEXT,
   PRIMARY KEY (session_id, path),
   FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS generation_cache (
-  input_hash        TEXT NOT NULL,
-  entity_type       TEXT NOT NULL CHECK (entity_type IN ('component', 'token_set', 'token_mapping')),
-  entity_id         TEXT NOT NULL,
-  source_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  human_edited      INTEGER NOT NULL DEFAULT 0 CHECK (human_edited IN (0, 1)),
-  created_at        TEXT NOT NULL,
-  updated_at        TEXT NOT NULL,
-  PRIMARY KEY (input_hash, entity_type, entity_id)
-);
-
-CREATE TABLE IF NOT EXISTS scanned_files (
-  session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  path        TEXT NOT NULL,
-  PRIMARY KEY (session_id, path)
 );
 
 CREATE TABLE IF NOT EXISTS slot_cycles (
@@ -282,16 +256,8 @@ CREATE TABLE IF NOT EXISTS raw_token_name_paths (
   PRIMARY KEY (session_id, raw_name)
 );
 
-CREATE INDEX IF NOT EXISTS idx_steps_session            ON steps(session_id);
-CREATE INDEX IF NOT EXISTS idx_steps_command            ON steps(session_id, command);
-CREATE INDEX IF NOT EXISTS idx_raw_components_session   ON raw_components(session_id);
-CREATE INDEX IF NOT EXISTS idx_raw_props_session        ON raw_props(session_id, component_id);
-CREATE INDEX IF NOT EXISTS idx_raw_slots_session        ON raw_slots(session_id, component_id);
-CREATE INDEX IF NOT EXISTS idx_raw_tokens_session       ON raw_tokens(session_id);
-CREATE INDEX IF NOT EXISTS idx_raw_token_groups_session ON raw_token_groups(session_id);
-CREATE INDEX IF NOT EXISTS idx_generation_cache_entity  ON generation_cache(entity_type, entity_id);
-CREATE INDEX IF NOT EXISTS idx_generation_cache_session ON generation_cache(source_session_id);
-CREATE INDEX IF NOT EXISTS idx_scanned_files_session    ON scanned_files(session_id);
+CREATE INDEX IF NOT EXISTS idx_steps_command          ON steps(session_id, command);
+CREATE INDEX IF NOT EXISTS idx_raw_components_session ON raw_components(session_id);
 `;
 
 export function openPipelineDb(dbPath?: string): DatabaseSync {
@@ -335,9 +301,6 @@ function applyDbMigrations(db: DatabaseSync): void {
     db.exec('ALTER TABLE raw_components ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0');
   }
 
-  if (!rawCompColNames.has('source_path')) {
-    db.exec('ALTER TABLE raw_components ADD COLUMN source_path TEXT');
-  }
   const rawPropCols = db.prepare('PRAGMA table_info(raw_props)').all() as Array<{ name: string }>;
   const rawPropColNames = new Set(rawPropCols.map((c) => c.name));
   if (!rawPropColNames.has('rationale')) {
@@ -392,7 +355,6 @@ function applyDbMigrations(db: DatabaseSync): void {
 
         DROP TABLE raw_props;
         ALTER TABLE raw_props__new RENAME TO raw_props;
-        CREATE INDEX IF NOT EXISTS idx_raw_props_session ON raw_props(session_id, component_id);
 
         UPDATE raw_props
         SET cdf_category = 'unattached',
@@ -439,155 +401,103 @@ function applyDbMigrations(db: DatabaseSync): void {
   if (!rawCompColNames.has('slots_rationale')) {
     db.exec('ALTER TABLE raw_components ADD COLUMN slots_rationale TEXT');
   }
+  const rawComponentsDdl = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'raw_components'`)
+    .get() as { sql: string };
+  if (!rawComponentsDdl.sql.includes('REFERENCES components')) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      withTransaction(db, () =>
+        db.exec(`
+          INSERT OR IGNORE INTO components (session_id, component_id)
+            SELECT session_id, component_id FROM raw_components;
+          ${rawComponentsTableSql('raw_components__new')}
+          INSERT INTO raw_components__new (${RAW_COMPONENTS_COLUMNS})
+            SELECT ${RAW_COMPONENTS_COLUMNS} FROM raw_components;
+          DROP TABLE raw_components;
+          ALTER TABLE raw_components__new RENAME TO raw_components;
+          CREATE INDEX IF NOT EXISTS idx_raw_components_session ON raw_components(session_id);
+        `),
+      );
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
   const rawSlotColsForRationale = db.prepare('PRAGMA table_info(raw_slots)').all() as Array<{ name: string }>;
   if (!rawSlotColsForRationale.some((c) => c.name === 'rationale')) {
     db.exec('ALTER TABLE raw_slots ADD COLUMN rationale TEXT');
   }
 
-  const hasExtractCache = db
-    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='extract_cache'`)
-    .all() as Array<{ name: string }>;
-  if (hasExtractCache.length === 0) {
-    db.exec(`
-      CREATE TABLE extract_cache (
-        file_path        TEXT NOT NULL,
-        file_hash        TEXT NOT NULL,
-        cli_version      TEXT NOT NULL,
-        created_at       TEXT NOT NULL,
-        updated_at       TEXT NOT NULL,
-        components_json  TEXT NOT NULL,
-        PRIMARY KEY (file_hash, cli_version)
-      );
-      CREATE INDEX idx_extract_cache_file ON extract_cache(file_path);
-    `);
-  }
-
-  const hasSelectCache = db
-    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='select_cache'`)
-    .all() as Array<{ name: string }>;
-  if (hasSelectCache.length === 0) {
-    db.exec(`
-      CREATE TABLE select_cache (
-        component_hash TEXT NOT NULL,
-        prompt_hash    TEXT NOT NULL,
-        cli_version    TEXT NOT NULL,
-        decision       TEXT NOT NULL CHECK (decision IN ('accepted','rejected')),
-        reason         TEXT,
-        created_at     TEXT NOT NULL,
-        updated_at     TEXT NOT NULL,
-        PRIMARY KEY (component_hash, prompt_hash, cli_version)
-      );
-    `);
-  }
-
-  const tables = db
-    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='generation_cache'`)
-    .all() as Array<{ name: string }>;
-  if (tables.length === 0) {
-    db.exec(`
-      CREATE TABLE generation_cache (
-        input_hash        TEXT NOT NULL,
-        entity_type       TEXT NOT NULL CHECK (entity_type IN ('component', 'token_set', 'token_mapping')),
-        entity_id         TEXT NOT NULL,
-        source_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-        human_edited      INTEGER NOT NULL DEFAULT 0 CHECK (human_edited IN (0, 1)),
-        created_at        TEXT NOT NULL,
-        updated_at        TEXT NOT NULL,
-        PRIMARY KEY (input_hash, entity_type, entity_id)
-      );
-      CREATE INDEX idx_generation_cache_entity ON generation_cache(entity_type, entity_id);
-      CREATE INDEX idx_generation_cache_session ON generation_cache(source_session_id);
-    `);
-  }
-
-  const genCacheCols = db.prepare(`PRAGMA table_info(generation_cache)`).all() as Array<{ name: string; pk: number }>;
-  const hasPromptHash = genCacheCols.some((c) => c.name === 'prompt_hash');
-  const oldPkCols = genCacheCols.filter((c) => c.pk > 0).map((c) => c.name);
-  const promptHashInPk = oldPkCols.includes('prompt_hash');
-  if (!hasPromptHash) {
-    db.exec(`ALTER TABLE generation_cache ADD COLUMN prompt_hash TEXT NOT NULL DEFAULT ''`);
-  }
-  if (!promptHashInPk) {
-    db.exec('BEGIN');
+  const signalsDdl = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'component_signals'`)
+    .get() as { sql: string };
+  if (!signalsDdl.sql.includes('slot_name')) {
+    db.exec('PRAGMA foreign_keys = OFF');
     try {
-      db.exec(`
-        CREATE TABLE generation_cache__new (
-          input_hash        TEXT NOT NULL,
-          entity_type       TEXT NOT NULL CHECK (entity_type IN ('component', 'token_set', 'token_mapping')),
-          entity_id         TEXT NOT NULL,
-          source_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-          human_edited      INTEGER NOT NULL DEFAULT 0 CHECK (human_edited IN (0, 1)),
-          created_at        TEXT NOT NULL,
-          updated_at        TEXT NOT NULL,
-          prompt_hash       TEXT NOT NULL DEFAULT '',
-          PRIMARY KEY (input_hash, prompt_hash, entity_type, entity_id)
-        );
-        INSERT INTO generation_cache__new
-          (input_hash, entity_type, entity_id, source_session_id, human_edited, created_at, updated_at, prompt_hash)
-          SELECT input_hash, entity_type, entity_id, source_session_id, human_edited, created_at, updated_at, prompt_hash
-          FROM generation_cache;
-        DROP TABLE generation_cache;
-        ALTER TABLE generation_cache__new RENAME TO generation_cache;
-        CREATE INDEX IF NOT EXISTS idx_generation_cache_entity  ON generation_cache(entity_type, entity_id);
-        CREATE INDEX IF NOT EXISTS idx_generation_cache_session ON generation_cache(source_session_id);
-      `);
-      db.exec('COMMIT');
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
+      withTransaction(db, () =>
+        db.exec(`
+          ${componentSignalsTableSql('component_signals__new')}
+          INSERT INTO component_signals__new
+            (session_id, component_id, signal_id, category, reason, certainty, subject_id, subject_name, pointer, resolved_by,
+             slot_name)
+            SELECT s.session_id, s.component_id, s.signal_id, s.category, s.reason, s.certainty, s.subject_id,
+                   s.subject_name, CASE WHEN s.category = 'reference' THEN NULL ELSE s.pointer END, s.resolved_by,
+                   CASE WHEN s.category = 'reference' THEN s.pointer END
+            FROM component_signals s
+            WHERE EXISTS (SELECT 1 FROM components c WHERE c.session_id = s.session_id AND c.component_id = s.component_id);
+          DROP TABLE component_signals;
+          ALTER TABLE component_signals__new RENAME TO component_signals;
+        `),
+      );
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
     }
   }
 
-  const genCacheTableSql = db
-    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'generation_cache'`)
-    .get() as { sql: string } | undefined;
-  const hasTokenMappingEntityType = genCacheTableSql?.sql.includes("'token_mapping'") ?? true;
-  if (!hasTokenMappingEntityType) {
-    db.exec('BEGIN');
-    try {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_slot_allowed_components'").get()) {
+    withTransaction(db, () => {
       db.exec(`
-        CREATE TABLE generation_cache__new2 (
-          input_hash        TEXT NOT NULL,
-          entity_type       TEXT NOT NULL CHECK (entity_type IN ('component', 'token_set', 'token_mapping')),
-          entity_id         TEXT NOT NULL,
-          source_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-          human_edited      INTEGER NOT NULL DEFAULT 0 CHECK (human_edited IN (0, 1)),
-          created_at        TEXT NOT NULL,
-          updated_at        TEXT NOT NULL,
-          prompt_hash       TEXT NOT NULL DEFAULT '',
-          PRIMARY KEY (input_hash, prompt_hash, entity_type, entity_id)
-        );
-        INSERT INTO generation_cache__new2
-          (input_hash, entity_type, entity_id, source_session_id, human_edited, created_at, updated_at, prompt_hash)
-          SELECT input_hash, entity_type, entity_id, source_session_id, human_edited, created_at, updated_at, prompt_hash
-          FROM generation_cache;
-        DROP TABLE generation_cache;
-        ALTER TABLE generation_cache__new2 RENAME TO generation_cache;
-        CREATE INDEX IF NOT EXISTS idx_generation_cache_entity  ON generation_cache(entity_type, entity_id);
-        CREATE INDEX IF NOT EXISTS idx_generation_cache_session ON generation_cache(source_session_id);
+        INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+          SELECT a.session_id, a.component_id, 'slot', a.slot_name, c.component_id, 'host'
+          FROM raw_slot_allowed_components a
+          JOIN raw_components c ON c.session_id = a.session_id AND c.name = a.allowed_component;
+        INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+          SELECT a.session_id, a.component_id, 'slot', a.slot_name, r.component_id, 'host'
+          FROM raw_slot_allowed_components a
+          JOIN components r ON r.session_id = a.session_id AND r.component_id = 'remote:' || a.allowed_component
+          WHERE NOT EXISTS (SELECT 1 FROM raw_components c WHERE c.session_id = a.session_id AND c.name = a.allowed_component);
       `);
-      db.exec('COMMIT');
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
-    }
+      const writeReferenceSignal = prepareReferenceSignalWrite(db);
+      const unmatched = db
+        .prepare(
+          `SELECT a.session_id, a.component_id, a.slot_name, a.allowed_component
+           FROM raw_slot_allowed_components a
+           WHERE NOT EXISTS (SELECT 1 FROM raw_components c WHERE c.session_id = a.session_id AND c.name = a.allowed_component)
+             AND NOT EXISTS (
+               SELECT 1 FROM components r WHERE r.session_id = a.session_id AND r.component_id = 'remote:' || a.allowed_component)`,
+        )
+        .all() as Array<{ session_id: string; component_id: string; slot_name: string; allowed_component: string }>;
+      for (const row of unmatched)
+        writeReferenceSignal(row.session_id, row.component_id, row.slot_name, row.allowed_component);
+      db.exec('DROP TABLE raw_slot_allowed_components');
+    });
   }
 
-  const hasCompositionCache = db
-    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='composition_cache'`)
-    .all() as Array<{ name: string }>;
-  if (hasCompositionCache.length === 0) {
-    db.exec(`
-      CREATE TABLE composition_cache (
-        input_hash   TEXT NOT NULL,
-        cli_version  TEXT NOT NULL,
-        agent_output TEXT NOT NULL,
-        created_at   TEXT NOT NULL,
-        updated_at   TEXT NOT NULL,
-        PRIMARY KEY (input_hash, cli_version)
-      );
-    `);
-  }
+  db.exec(`
+    DROP TABLE IF EXISTS extract_cache;
+    DROP TABLE IF EXISTS select_cache;
+    DROP TABLE IF EXISTS generation_cache;
+    DROP TABLE IF EXISTS composition_cache;
+    DROP TABLE IF EXISTS selection_cache;
+    DROP TABLE IF EXISTS raw_component_source_evidence;
+    DROP TABLE IF EXISTS extraction_source_diagnostics;
+    DROP TABLE IF EXISTS scanned_files;
+    DROP INDEX IF EXISTS idx_steps_session;
+    DROP INDEX IF EXISTS idx_raw_props_session;
+    DROP INDEX IF EXISTS idx_raw_slots_session;
+    DROP INDEX IF EXISTS idx_raw_tokens_session;
+    DROP INDEX IF EXISTS idx_raw_token_groups_session;
+  `);
 }
 
 export interface ApplyToolCallsResult {
@@ -598,8 +508,7 @@ export interface ApplyToolCallsResult {
 }
 
 export interface ApplyToolCallsOptions {
-  /** Component names that may appear in generated slot allowed-components lists. */
-  allowedComponentNames?: ReadonlySet<string>;
+  componentReferences?: ComponentReferences;
   validateBeforeCommit?: () => void;
 }
 
@@ -619,11 +528,11 @@ export interface ComponentReviewMetadata {
 export function loadComponentReviewMetadata(
   db: DatabaseSync,
   sessionId: string,
-  componentName: string,
+  componentId: string,
 ): ComponentReviewMetadata | null {
   const compRow = db
-    .prepare(`SELECT component_id, source, source_path FROM raw_components WHERE session_id = ? AND name = ?`)
-    .get(sessionId, componentName) as { component_id: string; source: string; source_path: string | null } | undefined;
+    .prepare(`SELECT component_id, source FROM raw_components WHERE session_id = ? AND component_id = ?`)
+    .get(sessionId, componentId) as { component_id: string; source: string } | undefined;
   if (!compRow) return null;
 
   const propRows = db
@@ -646,21 +555,15 @@ export function loadComponentReviewMetadata(
     };
   }
 
-  // raw_components.source historically stores the file path, not the file
-  // text. For the source-view panel to render real lines, prefer reading
-  // the file from disk via source_path. Fall back to whatever's in `source`
-  // (handles in-memory fixtures and tests).
-  let componentSource: string | null = compRow.source ?? null;
-  if (compRow.source_path) {
-    try {
-      componentSource = readFileSync(compRow.source_path, 'utf8');
-    } catch {
-      // File no longer exists or unreadable — leave fallback.
-    }
+  let componentSource: string;
+  try {
+    componentSource = readFileSync(compRow.source, 'utf8');
+  } catch {
+    componentSource = compRow.source;
   }
 
   return {
-    sourcePath: compRow.source_path,
+    sourcePath: compRow.source || null,
     componentSource,
     props,
   };
@@ -688,14 +591,14 @@ export interface ComponentRationale {
 export function loadComponentRationale(
   db: DatabaseSync,
   sessionId: string,
-  componentName: string,
+  componentId: string,
 ): ComponentRationale | null {
   const compRow = db
     .prepare(
       `SELECT component_id, name, description, component_description_rationale, props_rationale, slots_rationale
-       FROM raw_components WHERE session_id = ? AND name = ?`,
+       FROM raw_components WHERE session_id = ? AND component_id = ?`,
     )
-    .get(sessionId, componentName) as
+    .get(sessionId, componentId) as
     | {
         component_id: string;
         name: string;
@@ -790,19 +693,14 @@ export function applyToolCalls(
     `INSERT OR IGNORE INTO raw_prop_allowed_values (session_id, component_id, prop_name, value, position)
      VALUES (?, ?, ?, ?, ?)`,
   );
-  const deleteAllowedComponents = db.prepare(
-    `DELETE FROM raw_slot_allowed_components WHERE session_id = ? AND component_id = ? AND slot_name = ?`,
-  );
-  const insertAllowedComponent = db.prepare(
-    `INSERT OR IGNORE INTO raw_slot_allowed_components (session_id, component_id, slot_name, allowed_component, position)
-     VALUES (?, ?, ?, ?, ?)`,
-  );
+  const writeSlotLink = prepareSlotLinkWrite(db);
   const updateSlot = db.prepare(
     `UPDATE raw_slots SET required = ?, description = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
 
   db.exec('BEGIN');
   try {
+    const references = options.componentReferences ?? sessionComponentReferences(db, sessionId);
     for (const call of calls) {
       if (call.tool === 'classify_component') {
         if (call.description !== undefined) {
@@ -902,21 +800,17 @@ export function applyToolCalls(
           );
         }
         if (call.allowed_components !== undefined) {
-          deleteAllowedComponents.run(sessionId, componentId, call.slot);
-          const allowedComponents = options.allowedComponentNames
-            ? call.allowed_components.filter((allowedComponent) => options.allowedComponentNames!.has(allowedComponent))
-            : call.allowed_components;
-          if (options.allowedComponentNames) {
-            const dropped = [
-              ...new Set(call.allowed_components.filter((ac) => !options.allowedComponentNames!.has(ac))),
-            ];
-            for (const allowedComponent of dropped) {
+          deleteSlotLinks(db, sessionId, componentId, call.slot);
+          deleteReferenceSignals(db, sessionId, componentId, call.slot);
+          for (const allowedComponent of new Set(call.allowed_components)) {
+            const childIds = references.get(allowedComponent);
+            if (childIds)
+              for (const childId of childIds) writeSlotLink(sessionId, componentId, call.slot, childId, 'generate');
+            else
               warnings.push(
                 `${componentName}: classify_slot '${call.slot}' — dropped unknown allowed component '${allowedComponent}'`,
               );
-            }
           }
-          allowedComponents.forEach((ac, i) => insertAllowedComponent.run(sessionId, componentId, call.slot, ac, i));
         }
         slots++;
       }
@@ -1002,20 +896,15 @@ export function storeRawComponents(
     preserveCDF?: boolean;
     preserveStatus?: boolean;
     withinTransaction?: boolean;
-    extractionDiagnostics?: ExtractionDiagnostics;
   },
 ): void {
   const now = new Date().toISOString();
 
   const insertComp = db.prepare(
-    `INSERT INTO raw_components (session_id, component_id, name, source, framework, extracted_at, extraction_confidence, review_reasons, needs_review, source_path)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO raw_components (session_id, component_id, name, source, framework, extracted_at, extraction_confidence, review_reasons, needs_review)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  const insertSourceEvidence = db.prepare(
-    `INSERT INTO raw_component_source_evidence
-       (session_id, component_id, fact_schema_version, candidates_json, alternate_sources_json, component_facts_json)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  );
+  const insertIdentity = prepareComponentInsert(db);
   const insertProp = db.prepare(
     `INSERT INTO raw_props
        (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape)
@@ -1029,10 +918,8 @@ export function storeRawComponents(
     `INSERT INTO raw_slots (session_id, component_id, name, is_default, description, position)
      VALUES (?, ?, ?, ?, ?, ?)`,
   );
-  const insertAllowedComponent = db.prepare(
-    `INSERT INTO raw_slot_allowed_components (session_id, component_id, slot_name, position, allowed_component)
-     VALUES (?, ?, ?, ?, ?)`,
-  );
+  const writeSlotLink = prepareSlotLinkWrite(db);
+  const writeReferenceSignal = prepareReferenceSignalWrite(db);
 
   const ownsTransaction = !options?.withinTransaction;
   if (ownsTransaction) db.exec('BEGIN');
@@ -1098,10 +985,12 @@ export function storeRawComponents(
         .all(sessionId) as StatusSnapshot[];
     }
 
-    db.prepare('DELETE FROM raw_components WHERE session_id = ?').run(sessionId);
+    deleteComponents(db, sessionId, 'local');
 
-    for (const comp of components) {
-      const componentId = deriveComponentId(comp.name, comp.source);
+    const componentIds = components.map((comp) => deriveComponentId(comp.name, comp.source));
+    for (const [index, comp] of components.entries()) {
+      const componentId = componentIds[index]!;
+      insertIdentity(sessionId, componentId);
       insertComp.run(
         sessionId,
         componentId,
@@ -1112,35 +1001,7 @@ export function storeRawComponents(
         comp.extractionConfidence ?? null,
         JSON.stringify(comp.reviewReasons ?? []),
         comp.needsReview ? 1 : 0,
-        comp.sourcePath ?? null,
       );
-
-      if (
-        comp.factSchemaVersion !== undefined ||
-        comp.sourceCandidates !== undefined ||
-        comp.sourceCandidateSources !== undefined ||
-        comp.componentFacts !== undefined
-      ) {
-        const sourcePayload = profileImportSync(
-          'raw-components.store.serialize-source',
-          () => [
-            comp.factSchemaVersion ?? null,
-            comp.sourceCandidates === undefined ? null : JSON.stringify(comp.sourceCandidates),
-            comp.sourceCandidateSources === undefined ? null : JSON.stringify(comp.sourceCandidateSources),
-            comp.componentFacts === undefined
-              ? null
-              : jsonValueIssue(comp.componentFacts)
-                ? 'null'
-                : JSON.stringify(comp.componentFacts),
-          ],
-          { component: comp.name },
-        );
-        profileImportSync(
-          'raw-components.store.source-write',
-          () => insertSourceEvidence.run(sessionId, componentId, ...sourcePayload),
-          { component: comp.name },
-        );
-      }
 
       for (let i = 0; i < comp.props.length; i++) {
         const prop = comp.props[i]!;
@@ -1167,13 +1028,18 @@ export function storeRawComponents(
       for (let i = 0; i < comp.slots.length; i++) {
         const slot = comp.slots[i]!;
         insertSlot.run(sessionId, componentId, slot.name, slot.isDefault ? 1 : 0, slot.description ?? null, i);
-        if (slot.allowedComponents) {
-          slot.allowedComponents.forEach((ac, j) =>
-            insertAllowedComponent.run(sessionId, componentId, slot.name, j, ac),
-          );
-        }
       }
     }
+
+    const references = componentReferences(components.map((comp, index) => [comp.name, componentIds[index]!]));
+    for (const [index, comp] of components.entries())
+      for (const slot of comp.slots)
+        for (const name of slot.allowedComponents ?? []) {
+          const childIds = references.get(name);
+          if (!childIds) writeReferenceSignal(sessionId, componentIds[index]!, slot.name, name);
+          else
+            for (const childId of childIds) writeSlotLink(sessionId, componentIds[index]!, slot.name, childId, 'host');
+        }
 
     if (options?.preserveCDF && cdfSnapshot.length > 0) {
       const updateCDFByName = db.prepare(
@@ -1263,12 +1129,6 @@ export function storeRawComponents(
     if (options?.status) {
       db.prepare('UPDATE raw_components SET status = ? WHERE session_id = ?').run(options.status, sessionId);
     }
-    if (options?.extractionDiagnostics !== undefined) {
-      db.prepare(
-        `INSERT INTO extraction_source_diagnostics (session_id, payload_json) VALUES (?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET payload_json = excluded.payload_json`,
-      ).run(sessionId, JSON.stringify(options.extractionDiagnostics));
-    }
     db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
     if (ownsTransaction) db.exec('COMMIT');
   } catch (e) {
@@ -1277,7 +1137,7 @@ export function storeRawComponents(
   }
 }
 
-export type RawComponentWithId = RawComponentDefinition & {
+export type RawComponentWithId = Omit<RawComponentDefinition, 'sourcePath'> & {
   component_id: string;
 };
 
@@ -1320,9 +1180,8 @@ function loadRawComponentsCore(
       extraction_confidence: number | null;
       review_reasons: string;
       needs_review: number;
-      source_path: string | null;
     }>(
-      `SELECT component_id, name, source, framework, extraction_confidence, review_reasons, needs_review, source_path
+      `SELECT component_id, name, source, framework, extraction_confidence, review_reasons, needs_review
      FROM raw_components WHERE ${admission.where} ORDER BY rowid`,
     );
     const props = rows<{
@@ -1366,202 +1225,15 @@ function loadRawComponentsCore(
     const allowedComponents = rows<{
       component_id: string;
       slot_name: string;
-      position: number;
-      allowed_component: string;
+      child_name: string;
     }>(
-      `SELECT component_id, slot_name, position, allowed_component
-     FROM raw_slot_allowed_components WHERE ${admission.where} ORDER BY component_id, slot_name, position`,
-    );
-    const sourceEvidenceRows =
-      options.sourceEvidenceMode === 'records'
-        ? loadRawEvidenceRecords(db, admission)
-        : rows<RawEvidenceRow>(
-            `SELECT component_id, fact_schema_version, candidates_json, alternate_sources_json, component_facts_json
-         FROM raw_component_source_evidence WHERE ${admission.where}`,
-          );
-    admission.check();
-    const componentFactsByComponent = new Map<string, ComponentFactsRead>(
-      sourceEvidenceRows.map((row) => {
-        admission.check();
-        return [row.component_id, profileImportSync('raw-components.facts.validate', () => readRawEvidenceFacts(row))];
-      }),
+      `SELECT component_id, slot_name, child_name
+     FROM (${SLOT_CHILD_NAMES_SQL}) WHERE ${admission.where} ORDER BY component_id, slot_name, child_name`,
     );
     admission.check();
-    const managedSource = profileImportSync('raw-components.source-open', () =>
-      openManagedRawSourceRead(db, sessionId, undefined, { signal: options.signal }),
+    profileImportSync('raw-components.source-open', () =>
+      assertCapturedSourceReadable(db, sessionId, { signal: options.signal }),
     );
-    const completedCandidates =
-      managedSource.kind === 'native-required'
-        ? loadCompletedSourceEvidence(db, sessionId)
-        : managedSource.kind === 'unavailable'
-          ? { readiness: 'unavailable' as const, reason: managedSource.reason }
-          : undefined;
-    const sourceEvidenceByComponent = new Map<
-      string,
-      {
-        status: NonNullable<RawComponentDefinition['sourceEvidenceReadStatus']>;
-        factSchemaVersion?: number;
-        candidates?: SourceCandidate[];
-        alternates?: SourceCandidateSource[];
-      }
-    >();
-    try {
-      if (managedSource.kind === 'managed') {
-        for (const [id, read] of componentFactsByComponent) {
-          admission.check();
-          if (read.facts && (read.facts.sourceClosure || read.facts.sourceObservations)) {
-            componentFactsByComponent.set(id, {
-              ...read,
-              facts: profileImportSync('raw-components.facts.bind', () => managedSource.source.bindFacts(read.facts!)),
-            });
-          }
-        }
-      } else {
-        if (
-          [...componentFactsByComponent.values()].some(
-            (read) => read.facts?.sourceClosure || read.facts?.sourceObservations,
-          )
-        ) {
-          const source = completedCandidates!;
-          for (const [id, read] of componentFactsByComponent) {
-            admission.check();
-            if (read.facts && (read.facts.sourceClosure || read.facts.sourceObservations)) {
-              const sourceClosure = read.facts.sourceClosure
-                ? validateSavedSourceClosure(read.facts.sourceClosure, source)
-                : undefined;
-              const observations = read.facts.sourceObservations
-                ? mapSourceObservationLocations(
-                    read.facts.sourceObservations,
-                    createCapturedLocationBinder(source.readiness === 'ready' ? source.envelope.capture.files : []),
-                  )
-                : undefined;
-              componentFactsByComponent.set(id, {
-                ...read,
-                facts: {
-                  ...read.facts,
-                  ...(sourceClosure ? { sourceClosure } : {}),
-                  ...(observations
-                    ? {
-                        sourceObservations: {
-                          ...observations,
-                          ...(observations.fieldSemantics
-                            ? {
-                                fieldSemantics: validateSavedFieldReplay(
-                                  observations.fieldSemantics,
-                                  source.readiness === 'ready' ? source.envelope.capture.files : [],
-                                ),
-                              }
-                            : {}),
-                          ...(observations.inputOutput
-                            ? {
-                                inputOutput: validateSavedInputOutput(
-                                  observations.inputOutput,
-                                  source,
-                                  hasBoundComponentDeclaration(observations),
-                                ),
-                              }
-                            : {}),
-                          ...(observations.referenceIndex
-                            ? {
-                                referenceIndex: bindSavedSourceReferences(
-                                  observations.referenceIndex,
-                                  source.readiness === 'ready' ? source.envelope.capture.files : [],
-                                ),
-                              }
-                            : {}),
-                        },
-                      }
-                    : {}),
-                },
-              });
-            }
-          }
-        }
-      }
-      profileImportSync('raw-components.candidates.validate', () => {
-        for (const row of sourceEvidenceRows) {
-          admission.check();
-          if (row.fact_schema_version === null && row.candidates_json === null && row.alternate_sources_json === null) {
-            sourceEvidenceByComponent.set(row.component_id, { status: 'unknown-legacy' });
-            continue;
-          }
-          if (
-            row.fact_schema_version === null ||
-            !SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS.includes(row.fact_schema_version as 3 | 4)
-          ) {
-            sourceEvidenceByComponent.set(row.component_id, { status: 'unsupported' });
-            continue;
-          }
-          let parsedManagedCandidate: RawComponentDefinition | undefined;
-          const managedExpectedDigest =
-            managedSource.kind === 'managed' ? managedSource.source.candidateDigest(row.component_id) : undefined;
-          try {
-            if (row.candidates_json === null) throw new Error('candidate-payload-missing');
-            const candidates = row.records ? row.records.candidates : (JSON.parse(row.candidates_json) as unknown);
-            const alternates = row.records
-              ? row.records.alternates
-              : row.alternate_sources_json === null
-                ? []
-                : (JSON.parse(row.alternate_sources_json) as unknown);
-            const schemaSpan = startImportProfileSpan('raw-components.candidates.schema');
-            const validCandidates = isSourceCandidatePayload(candidates);
-            const validAlternates = isAlternateSourcePayload(alternates);
-            schemaSpan.end(validCandidates && validAlternates ? 'success' : 'error');
-            if (!validCandidates || !validAlternates) throw new Error('candidate-payload-invalid');
-            const candidateComponent: RawComponentDefinition = {
-              name: '',
-              source: '',
-              framework: 'react',
-              props: [],
-              slots: [],
-              factSchemaVersion: row.fact_schema_version,
-              sourceCandidates: candidates,
-              sourceCandidateSources: alternates,
-            };
-            const expectedDigest =
-              managedSource.kind === 'managed'
-                ? managedExpectedDigest
-                : completedCandidates?.readiness === 'ready'
-                  ? completedCandidates.envelope.candidateDigests?.[row.component_id]
-                  : undefined;
-            if (
-              expectedDigest &&
-              expectedDigest !==
-                profileImportSync('raw-components.candidates.digest', () => candidateEvidenceDigest(candidateComponent))
-            )
-              throw new Error('candidate-source-digest-mismatch');
-            const rebound =
-              managedSource.kind === 'managed'
-                ? candidateComponent
-                : bindSourceCandidatesToCapture(
-                    [candidateComponent],
-                    completedCandidates?.readiness === 'ready' ? completedCandidates.envelope.capture.files : [],
-                  )[0]!;
-            if (managedSource.kind === 'managed') parsedManagedCandidate = candidateComponent;
-            sourceEvidenceByComponent.set(row.component_id, {
-              status: 'available',
-              factSchemaVersion: row.fact_schema_version,
-              candidates: rebound.sourceCandidates,
-              alternates: rebound.sourceCandidateSources,
-            });
-          } catch {
-            sourceEvidenceByComponent.set(row.component_id, { status: 'corrupt' });
-          }
-          if (managedSource.kind === 'managed' && parsedManagedCandidate) {
-            const rebound = managedSource.source.bindCandidates(parsedManagedCandidate);
-            sourceEvidenceByComponent.set(row.component_id, {
-              status: 'available',
-              factSchemaVersion: row.fact_schema_version!,
-              candidates: rebound.sourceCandidates,
-              alternates: rebound.sourceCandidateSources,
-            });
-          }
-        }
-      });
-      if (managedSource.kind === 'managed') managedSource.source.assertCurrent();
-    } finally {
-      if (managedSource.kind === 'managed') managedSource.source.close();
-    }
 
     const propsByComponent = indexRowsByKey(props, (p) => p.component_id);
     const allowedValuesByProp = indexRowsByKey(allowedValues, (av) => `${av.component_id}::${av.prop_name}`);
@@ -1579,21 +1251,8 @@ function loadRawComponentsCore(
           extractionConfidence: c.extraction_confidence ?? null,
           reviewReasons: parseReviewReasons(c.review_reasons),
           needsReview: Boolean(c.needs_review),
-          sourcePath: c.source_path ?? undefined,
-          componentEvidenceReadStatus: componentFactsByComponent.get(c.component_id)?.status ?? 'unknown-legacy',
-          ...(componentFactsByComponent.get(c.component_id)?.status === 'available'
-            ? { componentFacts: componentFactsByComponent.get(c.component_id)!.facts! }
-            : {}),
-          sourceEvidenceReadStatus: sourceEvidenceByComponent.get(c.component_id)?.status ?? 'unknown-legacy',
-          ...(sourceEvidenceByComponent.get(c.component_id)?.factSchemaVersion !== undefined
-            ? { factSchemaVersion: sourceEvidenceByComponent.get(c.component_id)!.factSchemaVersion! }
-            : {}),
-          ...(sourceEvidenceByComponent.get(c.component_id)?.status === 'available'
-            ? {
-                sourceCandidates: sourceEvidenceByComponent.get(c.component_id)!.candidates!,
-                sourceCandidateSources: sourceEvidenceByComponent.get(c.component_id)!.alternates!,
-              }
-            : {}),
+          componentEvidenceReadStatus: 'unknown-legacy',
+          sourceEvidenceReadStatus: 'unknown-legacy',
           props: (propsByComponent.get(c.component_id) ?? []).map((p): RawPropDefinition => {
             admission.check();
             const av = allowedValuesByProp.get(`${c.component_id}::${p.name}`);
@@ -1621,7 +1280,7 @@ function loadRawComponentsCore(
               isDefault: Boolean(s.is_default),
             };
             if (s.description !== null) slot.description = s.description;
-            if (ac && ac.length > 0) slot.allowedComponents = ac.map((v) => v.allowed_component);
+            if (ac && ac.length > 0) slot.allowedComponents = ac.map((v) => v.child_name);
             return slot;
           }),
         };
@@ -1880,13 +1539,12 @@ export async function loadComponentSourceRef(
 export async function loadComponentSourceRefs(db: DatabaseSync, sessionId: string): Promise<ComponentSourceRef[]> {
   const rows = db
     .prepare(
-      `SELECT component_id, name, source, source_path FROM raw_components WHERE session_id = ? AND status = 'generated' ORDER BY rowid`,
+      `SELECT component_id, name, source FROM raw_components WHERE session_id = ? AND status = 'generated' ORDER BY rowid`,
     )
     .all(sessionId) as Array<{
     component_id: string;
     name: string;
     source: string;
-    source_path: string | null;
   }>;
   const propsFor = db.prepare(
     `SELECT name, type FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position`,
@@ -1900,7 +1558,7 @@ export async function loadComponentSourceRefs(db: DatabaseSync, sessionId: strin
       }>;
       return loadComponentSourceRef(
         r.name,
-        r.source_path ?? r.source,
+        r.source,
         props.map((p) => p.name),
         props.map((p) => p.type),
       );
@@ -1934,12 +1592,16 @@ export function renameEmptySlots(
   const rename = db.prepare(
     `UPDATE raw_slots SET name = ? WHERE session_id = ? AND component_id = ? AND name = ? AND position = ?`,
   );
+  const renameLinks = db.prepare(
+    `UPDATE component_links SET slot_name = ? WHERE session_id = ? AND parent_id = ? AND kind = 'slot' AND slot_name = ?`,
+  );
 
   db.exec('BEGIN');
   try {
     for (const slot of emptySlots) {
       const newName = slotCount === 1 ? 'children' : `slot_${slot.position}`;
       rename.run(newName, sessionId, componentId, slot.name, slot.position);
+      renameLinks.run(newName, sessionId, componentId, slot.name);
       renames.push({ oldName: slot.name, newName });
       warnings.push(
         `${componentName}: slot at position ${slot.position} had empty name — renamed to "${newName}" for classification`,
@@ -1964,16 +1626,15 @@ function parseReviewReasons(raw: string | null | undefined): string[] {
   }
 }
 
-export function storeCDFComponents(
-  db: DatabaseSync,
-  sessionId: string,
-  components: Array<{ key: string; entry: CDFComponentEntry }>,
-): void {
+export type SavedCDFComponent = { componentId: string; key: string; entry: CDFComponentEntry };
+
+export function storeCDFComponents(db: DatabaseSync, sessionId: string, components: Array<SavedCDFComponent>): void {
   const now = new Date().toISOString();
 
   const updateComp = db.prepare(
-    `UPDATE raw_components SET status = 'generated', description = ? WHERE session_id = ? AND name = ?`,
+    `UPDATE raw_components SET status = 'generated', description = ? WHERE session_id = ? AND component_id = ?`,
   );
+  const insertIdentity = prepareComponentInsert(db);
   const updateProp = db.prepare(
     `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
@@ -1984,10 +1645,18 @@ export function storeCDFComponents(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, value, position)
      VALUES (?, ?, ?, ?, ?)`,
   );
-  const insertAllowedComponent = db.prepare(
-    `INSERT INTO raw_slot_allowed_components (session_id, component_id, slot_name, allowed_component, position)
-     VALUES (?, ?, ?, ?, ?)`,
+  const writeSlotLink = prepareSlotLinkWrite(db);
+  const writeReferenceSignal = prepareReferenceSignalWrite(db);
+  const readSlotLinks = db.prepare(
+    `SELECT slot_name, child_id, child_name, decided_by FROM (${SLOT_LINKS_SQL}) WHERE session_id = ? AND component_id = ?`,
   );
+  type SlotChild = { childId: string; decidedBy: LinkDecider };
+  const pendingSlots: Array<{
+    componentId: string;
+    slotName: string;
+    names: readonly string[];
+    existing: ReadonlyMap<string, SlotChild[]>;
+  }> = [];
   const deleteTokenPaths = db.prepare(
     `DELETE FROM raw_prop_token_paths WHERE session_id = ? AND component_id = ? AND prop_name = ?`,
   );
@@ -2006,9 +1675,6 @@ export function storeCDFComponents(
       .filter((value): value is string => typeof value === 'string')
       .forEach((value, position) => insertAllowedValue.run(sessionId, componentId, propName, value, position));
   const deleteSlots = db.prepare(`DELETE FROM raw_slots WHERE session_id = ? AND component_id = ?`);
-  const deleteSlotAllowedComponents = db.prepare(
-    `DELETE FROM raw_slot_allowed_components WHERE session_id = ? AND component_id = ?`,
-  );
   const readExistingSlotDefaults = db.prepare(
     `SELECT name, is_default FROM raw_slots WHERE session_id = ? AND component_id = ?`,
   );
@@ -2016,20 +1682,17 @@ export function storeCDFComponents(
     `INSERT INTO raw_slots (session_id, component_id, name, is_default, required, description, position)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
+  const readStoredSchema = db.prepare(
+    'SELECT cdf_schema FROM raw_components WHERE session_id = ? AND component_id = ?',
+  );
 
   db.exec('BEGIN');
   try {
-    for (const { key, entry } of components) {
-      const row = db
-        .prepare('SELECT component_id FROM raw_components WHERE session_id = ? AND name = ?')
-        .get(sessionId, key) as { component_id: string } | undefined;
+    for (const { componentId, key, entry } of components) {
+      const stored = readStoredSchema.get(sessionId, componentId) as { cdf_schema: string | null } | undefined;
 
-      if (row) {
-        const { component_id: componentId } = row;
-        updateComp.run(entry.$description ?? null, sessionId, key);
-        const stored = db
-          .prepare('SELECT cdf_schema FROM raw_components WHERE session_id = ? AND component_id = ?')
-          .get(sessionId, componentId) as { cdf_schema: string | null };
+      if (stored) {
+        updateComp.run(entry.$description ?? null, sessionId, componentId);
         const draft = readGenerationReviewDraft(stored.cdf_schema);
         if (draft) {
           db.prepare('UPDATE raw_components SET cdf_schema = ? WHERE session_id = ? AND component_id = ?').run(
@@ -2070,7 +1733,18 @@ export function storeCDFComponents(
             }>
           ).map((r) => [r.name, r.is_default]),
         );
-        deleteSlotAllowedComponents.run(sessionId, componentId);
+        const existing = new Map<string, SlotChild[]>();
+        for (const link of readSlotLinks.all(sessionId, componentId) as Array<{
+          slot_name: string;
+          child_id: string;
+          child_name: string;
+          decided_by: LinkDecider;
+        }>) {
+          const key = JSON.stringify([link.slot_name, link.child_name]);
+          existing.set(key, [...(existing.get(key) ?? []), { childId: link.child_id, decidedBy: link.decided_by }]);
+        }
+        deleteSlotLinks(db, sessionId, componentId);
+        deleteReferenceSignals(db, sessionId, componentId);
         deleteSlots.run(sessionId, componentId);
         let slotPos = 0;
         for (const [slotName, slot] of Object.entries(entry.$slots ?? {})) {
@@ -2084,14 +1758,11 @@ export function storeCDFComponents(
             slot.$description ?? null,
             slotPos++,
           );
-          if (slot.$allowedComponents && slot.$allowedComponents.length > 0) {
-            slot.$allowedComponents.forEach((ac, i) =>
-              insertAllowedComponent.run(sessionId, componentId, slotName, ac, i),
-            );
-          }
+          if (slot.$allowedComponents?.length)
+            pendingSlots.push({ componentId, slotName, names: slot.$allowedComponents, existing });
         }
       } else {
-        const componentId = deriveComponentId(key, 'generated');
+        insertIdentity(sessionId, componentId);
         db.prepare(
           `INSERT INTO raw_components (session_id, component_id, name, source, framework, extracted_at, status, description)
            VALUES (?, ?, ?, '', 'react', ?, 'generated', ?)`,
@@ -2127,14 +1798,24 @@ export function storeCDFComponents(
                (session_id, component_id, name, is_default, required, description, position)
              VALUES (?, ?, ?, 0, ?, ?, ?)`,
           ).run(sessionId, componentId, slotName, slot.$required ? 1 : 0, slot.$description ?? null, slotPos++);
-          if (slot.$allowedComponents && slot.$allowedComponents.length > 0) {
-            slot.$allowedComponents.forEach((ac, i) =>
-              insertAllowedComponent.run(sessionId, componentId, slotName, ac, i),
-            );
-          }
+          if (slot.$allowedComponents?.length)
+            pendingSlots.push({ componentId, slotName, names: slot.$allowedComponents, existing: new Map() });
         }
       }
     }
+
+    const references: ComponentReferences =
+      pendingSlots.length > 0 ? sessionComponentReferences(db, sessionId) : new Map();
+    for (const { componentId, slotName, names, existing } of pendingSlots)
+      for (const name of new Set(names)) {
+        const children =
+          existing.get(JSON.stringify([slotName, name])) ??
+          references.get(name)?.map((childId) => ({ childId, decidedBy: 'user' as const }));
+        if (!children) writeReferenceSignal(sessionId, componentId, slotName, name);
+        else
+          for (const { childId, decidedBy } of children)
+            writeSlotLink(sessionId, componentId, slotName, childId, decidedBy);
+      }
 
     db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
     db.exec('COMMIT');
@@ -2153,13 +1834,16 @@ function isEmptySourceDefault(value: string): boolean {
 export function loadCDFComponents(
   db: DatabaseSync,
   sessionId: string,
-): Array<{ key: string; entry: CDFComponentEntry }> {
+  componentIds?: readonly string[],
+): Array<SavedCDFComponent> {
+  const only = componentIds ? `AND component_id IN (${componentIds.map(() => '?').join(',')})` : '';
+  const ids = componentIds ?? [];
   const components = db
     .prepare(
       `SELECT component_id, name, description, cdf_schema FROM raw_components
-       WHERE session_id = ? AND status = 'generated' ORDER BY rowid`,
+       WHERE session_id = ? AND status = 'generated' ${only} ORDER BY rowid`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     name: string;
     description: string | null;
@@ -2173,10 +1857,10 @@ export function loadCDFComponents(
       `SELECT component_id, name, required, default_value, description,
               cdf_type, cdf_category, cdf_token_kind, cdf_structure, position
        FROM raw_props
-       WHERE session_id = ? AND cdf_type IS NOT NULL
+       WHERE session_id = ? AND cdf_type IS NOT NULL ${only}
        ORDER BY component_id, position`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     name: string;
     required: number;
@@ -2192,9 +1876,9 @@ export function loadCDFComponents(
   const allowedValues = db
     .prepare(
       `SELECT component_id, prop_name, value, position
-       FROM raw_prop_allowed_values WHERE session_id = ? ORDER BY component_id, prop_name, position`,
+       FROM raw_prop_allowed_values WHERE session_id = ? ${only} ORDER BY component_id, prop_name, position`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     prop_name: string;
     value: string;
@@ -2203,9 +1887,9 @@ export function loadCDFComponents(
 
   const slots = db
     .prepare(
-      `SELECT component_id, name, description, required FROM raw_slots WHERE session_id = ? ORDER BY component_id, position`,
+      `SELECT component_id, name, description, required FROM raw_slots WHERE session_id = ? ${only} ORDER BY component_id, position`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     name: string;
     description: string | null;
@@ -2214,21 +1898,21 @@ export function loadCDFComponents(
 
   const allowedComponents = db
     .prepare(
-      `SELECT component_id, slot_name, allowed_component
-       FROM raw_slot_allowed_components WHERE session_id = ? ORDER BY component_id, slot_name, position`,
+      `SELECT component_id, slot_name, child_name
+       FROM (${SLOT_CHILD_NAMES_SQL}) WHERE session_id = ? ${only} ORDER BY component_id, slot_name, child_name`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     slot_name: string;
-    allowed_component: string;
+    child_name: string;
   }>;
 
   const tokenPaths = db
     .prepare(
       `SELECT component_id, prop_name, position, path
-       FROM raw_prop_token_paths WHERE session_id = ? ORDER BY component_id, prop_name, position`,
+       FROM raw_prop_token_paths WHERE session_id = ? ${only} ORDER BY component_id, prop_name, position`,
     )
-    .all(sessionId) as Array<{
+    .all(sessionId, ...ids) as Array<{
     component_id: string;
     prop_name: string;
     position: number;
@@ -2258,7 +1942,7 @@ export function loadCDFComponents(
 
   return components.map(({ component_id, name, description, cdf_schema }) => {
     const draft = readGenerationReviewDraft(cdf_schema);
-    if (draft) return { key: name, entry: draft.entry };
+    if (draft) return { componentId: component_id, key: name, entry: draft.entry };
     const compProps = propsByComponent.get(component_id) ?? [];
 
     const $properties: CDFComponentEntry['$properties'] = {};
@@ -2308,36 +1992,38 @@ export function loadCDFComponents(
       const slotDef: NonNullable<CDFComponentEntry['$slots']>[string] = {};
       if (s.description !== null) slotDef.$description = s.description;
       if (s.required) slotDef.$required = true;
-      if (ac && ac.length > 0) slotDef.$allowedComponents = ac.map((v) => v.allowed_component);
+      if (ac && ac.length > 0) slotDef.$allowedComponents = ac.map((v) => v.child_name);
       $slots[s.name] = slotDef;
     }
 
     const entry: CDFComponentEntry = { $type: 'component', $properties };
     if (description !== null) entry.$description = description;
     if (Object.keys($slots).length > 0) entry.$slots = $slots;
-    return { key: name, entry };
+    return { componentId: component_id, key: name, entry };
   });
 }
 
 export type ScopeComponentRow = {
   name: string;
   componentId: string;
+  source: string;
   aiDecision: 'accepted' | 'rejected' | null;
   aiReason: string | null;
   needsReview: boolean;
-  slots: Array<{ name: string; allowedComponents: string[] }>;
+  slots: Array<{ name: string; allowedComponentIds: string[] }>;
 };
 
 export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeComponentRow[] {
   const rows = db
     .prepare(
-      `SELECT name, component_id, status, reject_reason, review_reasons, needs_review FROM raw_components
+      `SELECT name, component_id, source, status, reject_reason, review_reasons, needs_review FROM raw_components
        WHERE session_id = ? AND status IN ('extracted', 'accepted', 'rejected')
-       ORDER BY name`,
+       ORDER BY name, component_id`,
     )
     .all(sessionId) as Array<{
     name: string;
     component_id: string;
+    source: string;
     status: string;
     reject_reason: string | null;
     review_reasons: string;
@@ -2356,20 +2042,18 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
     name: string;
     position: number;
   }>;
-  const allowedRows = db
-    .prepare(
-      `SELECT component_id, slot_name, position, allowed_component
-       FROM raw_slot_allowed_components WHERE session_id = ? ORDER BY component_id, slot_name, position`,
-    )
-    .all(sessionId) as Array<{
-    component_id: string;
-    slot_name: string;
-    position: number;
-    allowed_component: string;
-  }>;
+  const scoped = new Set(rows.map((r) => r.component_id));
+  const allowedRows = (
+    db
+      .prepare(
+        `SELECT parent_id, slot_name, child_id FROM component_links
+         WHERE session_id = ? AND kind = 'slot' ORDER BY parent_id, slot_name, child_id`,
+      )
+      .all(sessionId) as Array<{ parent_id: string; slot_name: string; child_id: string }>
+  ).filter((link) => scoped.has(link.child_id));
 
   const slotsByComponent = indexRowsByKey(slotRows, (s) => s.component_id);
-  const allowedBySlot = indexRowsByKey(allowedRows, (a) => `${a.component_id}::${a.slot_name}`);
+  const allowedBySlot = indexRowsByKey(allowedRows, (a) => `${a.parent_id}::${a.slot_name}`);
 
   return rows.map((r) => {
     const reviewReasons = parseReviewReasons(r.review_reasons);
@@ -2378,23 +2062,24 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
     return {
       name: r.name,
       componentId: r.component_id,
+      source: r.source,
       aiDecision: r.status === 'accepted' ? 'accepted' : r.status === 'rejected' ? 'rejected' : null,
       aiReason: r.reject_reason ?? nonAuthorableReason?.slice('non-authorable:'.length) ?? null,
       needsReview: Boolean(r.needs_review),
       slots: (slotsByComponent.get(r.component_id) ?? []).map((s) => ({
         name: s.name,
-        allowedComponents: (allowedBySlot.get(`${r.component_id}::${s.name}`) ?? []).map((a) => a.allowed_component),
+        allowedComponentIds: (allowedBySlot.get(`${r.component_id}::${s.name}`) ?? []).map((a) => a.child_id),
       })),
     };
   });
 }
 
-export function rejectGeneratedComponents(db: DatabaseSync, sessionId: string, names: readonly string[]): void {
-  if (names.length === 0) return;
-  const placeholders = names.map(() => '?').join(',');
+export function rejectGeneratedComponents(db: DatabaseSync, sessionId: string, componentIds: readonly string[]): void {
+  if (componentIds.length === 0) return;
+  const placeholders = componentIds.map(() => '?').join(',');
   db.prepare(
-    `UPDATE raw_components SET status = 'generate-rejected' WHERE session_id = ? AND name IN (${placeholders})`,
-  ).run(sessionId, ...names);
+    `UPDATE raw_components SET status = 'generate-rejected' WHERE session_id = ? AND component_id IN (${placeholders})`,
+  ).run(sessionId, ...componentIds);
 }
 
 export function applyScopeDecisions(
@@ -2405,18 +2090,17 @@ export function applyScopeDecisions(
   const now = new Date().toISOString();
   const acceptedSet = new Set(decisions.accepted);
   const accepted = [...acceptedSet];
-  const rejected = [...new Set(decisions.rejected)].filter((n) => !acceptedSet.has(n));
+  const rejected = [...new Set(decisions.rejected)].filter((id) => !acceptedSet.has(id));
   if (rejected.length > 0) {
     const placeholders = rejected.map(() => '?').join(',');
-    db.prepare(`UPDATE raw_components SET status = 'rejected' WHERE session_id = ? AND name IN (${placeholders})`).run(
-      sessionId,
-      ...rejected,
-    );
+    db.prepare(
+      `UPDATE raw_components SET status = 'rejected' WHERE session_id = ? AND component_id IN (${placeholders})`,
+    ).run(sessionId, ...rejected);
   }
   if (accepted.length > 0) {
     const placeholders = accepted.map(() => '?').join(',');
     db.prepare(
-      `UPDATE raw_components SET status = 'generated', reject_reason = NULL WHERE session_id = ? AND name IN (${placeholders})`,
+      `UPDATE raw_components SET status = 'generated', reject_reason = NULL WHERE session_id = ? AND component_id IN (${placeholders})`,
     ).run(sessionId, ...accepted);
   }
   db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
@@ -2606,234 +2290,6 @@ export function backfillUnclassifiedProps(db: DatabaseSync, sessionId: string): 
   return Number(withCategory.changes) + Number(withoutCategory.changes);
 }
 
-export type CacheEntityType = 'component' | 'token_set' | 'token_mapping';
-
-export interface CacheEntry {
-  inputHash: string;
-  entityType: CacheEntityType;
-  entityId: string;
-  sourceSessionId: string;
-  humanEdited: boolean;
-  promptHash: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export function computeMapTokensInputHash(
-  db: DatabaseSync,
-  sessionId: string,
-  componentSourceRefs: readonly ComponentSourceRef[] = [],
-): string {
-  const props = db
-    .prepare(
-      `SELECT rc.name AS component_name, rp.name AS prop_name, rp.cdf_token_kind, rp.default_value
-       FROM raw_props rp
-       JOIN raw_components rc ON rc.session_id = rp.session_id AND rc.component_id = rp.component_id
-       WHERE rp.session_id = ? AND rp.cdf_type = 'token' AND rp.cdf_category = 'design'
-       ORDER BY rc.name, rp.name`,
-    )
-    .all(sessionId) as Array<{
-    component_name: string;
-    prop_name: string;
-    cdf_token_kind: string | null;
-    default_value: string | null;
-  }>;
-
-  const tokens = db
-    .prepare(`SELECT path, type FROM raw_tokens WHERE session_id = ? ORDER BY path`)
-    .all(sessionId) as Array<{ path: string; type: string }>;
-
-  const defaultMappings = db
-    .prepare('SELECT raw_name, path, source FROM raw_token_name_paths WHERE session_id = ? ORDER BY raw_name')
-    .all(sessionId) as Array<{
-    raw_name: string;
-    path: string;
-    source: RawTokenNamePathSource;
-  }>;
-
-  const payload = {
-    props: props.map((p) => ({
-      component: p.component_name,
-      prop: p.prop_name,
-      tokenKind: p.cdf_token_kind,
-      rawDefault: p.default_value,
-    })),
-    tokens,
-    defaultMappings,
-    // The agent's evidence, not just its inputs: a comment or allowlist edit
-    // in a source file (or a sibling it reads) changes the correct answer
-    // without touching props or tokens, so it must invalidate the cache too.
-    sourceRefs: [...componentSourceRefs]
-      .sort((a, b) => a.component.localeCompare(b.component))
-      .map((ref) => ({
-        component: ref.component,
-        content: ref.content,
-        siblingFiles: (ref.siblingFiles ?? [])
-          .map((s) => ({ path: s.path, content: s.content }))
-          .sort((a, b) => a.path.localeCompare(b.path)),
-        usesNotShown: [...(ref.usesNotShown ?? [])].sort(),
-      })),
-  };
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
-}
-
-export function lookupCache(
-  db: DatabaseSync,
-  inputHash: string,
-  entityType: CacheEntityType,
-  entityId: string,
-  promptHash: string = '',
-): CacheEntry | null {
-  const row = db
-    .prepare(
-      `SELECT input_hash, entity_type, entity_id, source_session_id, human_edited, created_at, updated_at, prompt_hash
-       FROM generation_cache
-       WHERE input_hash = ? AND entity_type = ? AND entity_id = ? AND prompt_hash = ?`,
-    )
-    .get(inputHash, entityType, entityId, promptHash) as
-    | {
-        input_hash: string;
-        entity_type: string;
-        entity_id: string;
-        source_session_id: string;
-        human_edited: number;
-        created_at: string;
-        updated_at: string;
-        prompt_hash: string;
-      }
-    | undefined;
-  if (!row) return null;
-  return {
-    inputHash: row.input_hash,
-    entityType: row.entity_type as CacheEntityType,
-    entityId: row.entity_id,
-    sourceSessionId: row.source_session_id,
-    humanEdited: row.human_edited === 1,
-    promptHash: row.prompt_hash,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export function lookupCacheByEntity(
-  db: DatabaseSync,
-  entityType: CacheEntityType,
-  entityId: string,
-): CacheEntry | null {
-  const row = db
-    .prepare(
-      `SELECT input_hash, entity_type, entity_id, source_session_id, human_edited, created_at, updated_at, prompt_hash
-       FROM generation_cache
-       WHERE entity_type = ? AND entity_id = ?
-       ORDER BY updated_at DESC LIMIT 1`,
-    )
-    .get(entityType, entityId) as
-    | {
-        input_hash: string;
-        entity_type: string;
-        entity_id: string;
-        source_session_id: string;
-        human_edited: number;
-        created_at: string;
-        updated_at: string;
-        prompt_hash: string;
-      }
-    | undefined;
-  if (!row) return null;
-  return {
-    inputHash: row.input_hash,
-    entityType: row.entity_type as CacheEntityType,
-    entityId: row.entity_id,
-    sourceSessionId: row.source_session_id,
-    humanEdited: row.human_edited === 1,
-    promptHash: row.prompt_hash,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export function storeCache(
-  db: DatabaseSync,
-  inputHash: string,
-  entityType: CacheEntityType,
-  entityId: string,
-  sourceSessionId: string,
-  humanEdited: boolean,
-  promptHash: string = '',
-): void {
-  storeCaches(db, [{ inputHash, entityType, entityId, sourceSessionId, humanEdited, promptHash }]);
-}
-
-export function storeCaches(
-  db: DatabaseSync,
-  entries: Array<{
-    inputHash: string;
-    entityType: CacheEntityType;
-    entityId: string;
-    sourceSessionId: string;
-    humanEdited: boolean;
-    promptHash?: string;
-  }>,
-): void {
-  if (entries.length === 0) return;
-  const now = new Date().toISOString();
-  const insert = db.prepare(
-    `INSERT INTO generation_cache (input_hash, entity_type, entity_id, source_session_id, human_edited, created_at, updated_at, prompt_hash)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(input_hash, prompt_hash, entity_type, entity_id) DO UPDATE SET
-       source_session_id = excluded.source_session_id,
-       human_edited = CASE WHEN generation_cache.human_edited = 1 THEN 1 ELSE excluded.human_edited END,
-       updated_at = excluded.updated_at`,
-  );
-  db.exec('BEGIN');
-  try {
-    for (const entry of entries) {
-      insert.run(
-        entry.inputHash,
-        entry.entityType,
-        entry.entityId,
-        entry.sourceSessionId,
-        entry.humanEdited ? 1 : 0,
-        now,
-        now,
-        entry.promptHash ?? '',
-      );
-    }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
-}
-
-export function storeScannedFiles(
-  db: DatabaseSync,
-  sessionId: string,
-  filePaths: string[],
-  options?: { withinTransaction?: boolean },
-): void {
-  const ownsTransaction = !options?.withinTransaction;
-  if (ownsTransaction) db.exec('BEGIN');
-  try {
-    db.prepare('DELETE FROM scanned_files WHERE session_id = ?').run(sessionId);
-    const insert = db.prepare('INSERT INTO scanned_files (session_id, path) VALUES (?, ?)');
-    for (const path of filePaths) {
-      insert.run(sessionId, path);
-    }
-    if (ownsTransaction) db.exec('COMMIT');
-  } catch (e) {
-    if (ownsTransaction) db.exec('ROLLBACK');
-    throw e;
-  }
-}
-
-export function loadScannedFiles(db: DatabaseSync, sessionId: string): string[] {
-  const rows = db.prepare('SELECT path FROM scanned_files WHERE session_id = ? ORDER BY path').all(sessionId) as Array<{
-    path: string;
-  }>;
-  return rows.map((r) => r.path);
-}
-
 export function storeSlotCycles(
   db: DatabaseSync,
   sessionId: string,
@@ -2865,34 +2321,12 @@ export function storeSlotCycles(
   }
 }
 
-export interface SessionSourceEnvelope {
-  schemaVersion: 1;
-  envelopeId: string;
-  digest: string;
-  sessionId: string;
-  extractionStepId: number;
-  revision: 'source-evidence-v1';
-  candidateDigests?: Record<string, string>;
-  readiness: 'ready';
-  extractionByteBinding: SourceCapture['extractionByteBinding'];
-  capture: SourceCapture;
-  observations: NonNullable<import('@contentful/experience-design-system-types').SharedSource['observations']>;
-}
-
 export interface SourceEvidenceHandle {
   envelopeId: string;
   digest: string;
   extractionStepId: number;
   coverage: SourceCapture['coverage'];
   readiness: 'ready';
-}
-
-export type CompletedSourceEvidence =
-  | { readiness: 'ready'; handle: SourceEvidenceHandle; envelope: SessionSourceEnvelope }
-  | { readiness: 'unavailable'; reason: string };
-
-function sourceEnvelopeDigest(payload: Omit<SessionSourceEnvelope, 'digest'>): string {
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
 export function assertPendingExtractionStep(db: DatabaseSync, input: { sessionId: string; stepId: number }): void {
@@ -2909,9 +2343,9 @@ export interface ExtractionCompletionWrite {
   stepId: number;
   components: RawComponentDefinition[];
   cycles: Array<SlotCycle & { suggestedBreak?: SlotEdge | null }>;
-  scannedFiles: string[];
-  extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
+  capturedSource?: SealedCapturedSource;
+  capturedSignals?: readonly CapturedSignalStatus[];
 }
 
 export function writePreparedExtractionCompletion(
@@ -2926,223 +2360,29 @@ export function writePreparedExtractionCompletion(
       preserveStatus: true,
       preserveCDF: true,
       withinTransaction: true,
-      extractionDiagnostics: input.extractionDiagnostics,
     }),
+  );
+  const source = input.capturedSource;
+  profileImportSync('extraction.persist.component-signals', () =>
+    source
+      ? storeCapturedComponentSignals(db, input.sessionId, source, input.capturedSignals ?? [])
+      : replaceComponentSignals(db, input.sessionId, []),
   );
   profileImportSync('extraction.persist.cycles', () =>
     storeSlotCycles(db, input.sessionId, input.cycles, { withinTransaction: true }),
   );
-  profileImportSync('extraction.persist.scanned-files', () =>
-    storeScannedFiles(db, input.sessionId, input.scannedFiles, { withinTransaction: true }),
-  );
+  profileImportSync('extraction.persist.file-signals', () => storeExtractionFileSignals(db, input));
   publishSource?.();
   profileImportSync('extraction.persist.complete-step', () =>
     updateStep(db, input.stepId, 'complete', input.outputs, undefined, { withinTransaction: true }),
   );
 }
 
-export function completeExtractionWithSourceEvidence(
-  db: DatabaseSync,
-  input: {
-    sessionId: string;
-    stepId: number;
-    components: RawComponentDefinition[];
-    cycles: Array<SlotCycle & { suggestedBreak?: SlotEdge | null }>;
-    scannedFiles: string[];
-    capture: SourceCapture;
-    observations: NonNullable<import('@contentful/experience-design-system-types').SharedSource['observations']>;
-    extractionDiagnostics?: ExtractionDiagnostics;
-  },
-): SourceEvidenceHandle {
-  assertPendingExtractionStep(db, input);
-  const unavailableComponentFacts = new Map<number, RawComponentDefinition['componentFacts']>();
-  const bindingComponents = input.components.map((component, index) => {
-    const read = readComponentFacts(component.componentFacts);
-    if (read.status === 'available') return { ...component, componentFacts: read.facts! };
-    if (component.componentFacts === undefined) return component;
-    unavailableComponentFacts.set(index, component.componentFacts);
-    const { componentFacts: _facts, ...raw } = component;
-    return raw;
-  });
-  const envelopeId = `source-${randomUUID()}`;
-  if (input.capture.inventory && readSourceInventory(input.capture.inventory).status !== 'available')
-    throw new Error('Invalid completed source inventory');
-  const referenceIndexes = input.components.flatMap((component) => {
-    const index = component.componentFacts?.sourceObservations?.referenceIndex;
-    if (!index) return [];
-    if (
-      readSourceReferences(index).status !== 'available' ||
-      index.componentDeclarationId !== component.componentFacts?.sourceObservations?.componentDeclarationId
-    )
-      throw new Error('Invalid completed source reference index');
-    return [bindSavedSourceReferences(index, input.capture.files)];
-  });
-  const createdAt = new Date().toISOString();
-  const payload: Omit<SessionSourceEnvelope, 'digest'> = {
-    schemaVersion: 1,
-    envelopeId,
-    sessionId: input.sessionId,
-    extractionStepId: input.stepId,
-    revision: 'source-evidence-v1',
-    candidateDigests: Object.fromEntries(
-      bindSourceCandidatesToCapture(bindingComponents, input.capture.files).map((component) => [
-        deriveComponentId(component.name, component.source),
-        candidateEvidenceDigest(component),
-      ]),
-    ),
-    readiness: 'ready',
-    extractionByteBinding: input.capture.extractionByteBinding,
-    capture: input.capture,
-    observations: withStoryEvidence(
-      { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
-      input.components,
-    ),
-  };
-  const digest = sourceEnvelopeDigest(payload);
-  const envelope: SessionSourceEnvelope = { ...payload, digest };
-  const outputs = {
-    sessionId: input.sessionId,
-    compositionEvidence: JSON.stringify(input.observations.accepted),
-    compositionRejections: JSON.stringify(input.observations.rejected),
-    ...(input.observations.callerCoverage
-      ? { compositionCallerCoverage: JSON.stringify(input.observations.callerCoverage) }
-      : {}),
-    sourceEnvelopeId: envelope.envelopeId,
-    sourceEnvelopeDigest: envelope.digest,
-    sourceExtractionStepId: String(input.stepId),
-  };
-  const boundComponents = bindSourceCandidatesToCapture(bindingComponents, input.capture.files, {
-    captureId: envelope.capture.captureId,
-    captureDigest: envelope.capture.digest,
-    envelopeId: envelope.envelopeId,
-    envelopeDigest: envelope.digest,
-    sessionId: envelope.sessionId,
-    extractionStepId: envelope.extractionStepId,
-  }).map((component, index) =>
-    unavailableComponentFacts.has(index)
-      ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
-      : component,
-  );
-
-  db.exec('BEGIN');
-  try {
-    writePreparedExtractionCompletion(
-      db,
-      {
-        ...input,
-        components: boundComponents,
-        extractionDiagnostics: bindCompilerReadsToCapture(input.extractionDiagnostics, input.capture.files),
-        outputs,
-      },
-      () => {
-        db.prepare(
-          `INSERT INTO session_source_envelopes (envelope_id, session_id, step_id, digest, payload_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-        ).run(envelope.envelopeId, input.sessionId, input.stepId, envelope.digest, JSON.stringify(envelope), createdAt);
-      },
-    );
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-
-  return {
-    envelopeId: envelope.envelopeId,
-    digest: envelope.digest,
-    extractionStepId: input.stepId,
-    coverage: envelope.capture.coverage,
-    readiness: 'ready',
-  };
-}
-
-export function loadCompletedSourceEvidence(
-  db: DatabaseSync,
-  sessionId: string,
-  expected?: Pick<SourceEvidenceHandle, 'envelopeId' | 'digest' | 'extractionStepId'>,
-): CompletedSourceEvidence {
-  const step = expected
-    ? (db
-        .prepare(
-          `SELECT id, status, outputs FROM steps WHERE id = ? AND session_id = ? AND command = 'analyze extract'`,
-        )
-        .get(expected.extractionStepId, sessionId) as { id: number; status: string; outputs: string } | undefined)
-    : (db
-        .prepare(
-          `SELECT id, status, outputs FROM steps WHERE session_id = ? AND command = 'analyze extract'
-           ORDER BY id DESC LIMIT 1`,
-        )
-        .get(sessionId) as { id: number; status: string; outputs: string } | undefined);
-  if (!step || step.status !== 'complete')
-    return { readiness: 'unavailable', reason: 'completed-extraction-step-unavailable' };
-  let outputs: Record<string, string>;
-  try {
-    outputs = JSON.parse(step.outputs) as Record<string, string>;
-  } catch {
-    return { readiness: 'unavailable', reason: 'completed-step-outputs-corrupt' };
-  }
-  if (
-    outputs.sourceExtractionStepId !== String(step.id) ||
-    !outputs.sourceEnvelopeId ||
-    !outputs.sourceEnvelopeDigest ||
-    (expected && (outputs.sourceEnvelopeId !== expected.envelopeId || outputs.sourceEnvelopeDigest !== expected.digest))
-  ) {
-    return { readiness: 'unavailable', reason: 'completed-step-source-identity-mismatch' };
-  }
-  const row = db
-    .prepare(
-      `SELECT envelope_id, session_id, step_id, digest, payload_json FROM session_source_envelopes WHERE envelope_id = ?`,
-    )
-    .get(outputs.sourceEnvelopeId) as
-    | { envelope_id: string; session_id: string; step_id: number; digest: string; payload_json: string }
-    | undefined;
-  if (
-    !row ||
-    row.session_id !== sessionId ||
-    row.step_id !== step.id ||
-    row.envelope_id !== outputs.sourceEnvelopeId ||
-    row.digest !== outputs.sourceEnvelopeDigest
-  ) {
-    return { readiness: 'unavailable', reason: 'saved-source-envelope-unavailable' };
-  }
-  try {
-    const envelope = JSON.parse(row.payload_json) as SessionSourceEnvelope;
-    const { digest, ...payload } = envelope;
-    if (
-      envelope.schemaVersion !== 1 ||
-      envelope.sessionId !== sessionId ||
-      envelope.extractionStepId !== step.id ||
-      envelope.envelopeId !== row.envelope_id ||
-      digest !== row.digest ||
-      (envelope.capture.inventory !== undefined &&
-        readSourceInventory(envelope.capture.inventory).status !== 'available') ||
-      (envelope.observations.referenceIndexes !== undefined &&
-        (!Array.isArray(envelope.observations.referenceIndexes) ||
-          envelope.observations.referenceIndexes.some(
-            (index) => readSourceReferences(index).status !== 'available',
-          ))) ||
-      (envelope.observations.storyEvidence !== undefined && !Array.isArray(envelope.observations.storyEvidence)) ||
-      (envelope.observations.composition !== undefined &&
-        (!Array.isArray(envelope.observations.composition.claims) ||
-          !Array.isArray(envelope.observations.composition.conflicts))) ||
-      digest !== sourceEnvelopeDigest(payload)
-    ) {
-      return { readiness: 'unavailable', reason: 'saved-source-envelope-corrupt' };
-    }
-    return {
-      readiness: 'ready',
-      envelope,
-      handle: {
-        envelopeId: envelope.envelopeId,
-        digest: envelope.digest,
-        extractionStepId: envelope.extractionStepId,
-        coverage: envelope.capture.coverage,
-        readiness: 'ready',
-      },
-    };
-  } catch {
-    return { readiness: 'unavailable', reason: 'saved-source-envelope-corrupt' };
-  }
+function storeExtractionFileSignals(db: DatabaseSync, input: ExtractionCompletionWrite): void {
+  const rows = input.capturedSource
+    ? fileSignalRows(capturedImportOutcomes(input.capturedSource), capturedModuleOutcomes(input.capturedSource))
+    : [];
+  storeFileSignals(db, input.sessionId, rows);
 }
 
 export interface StoredSlotCycle extends SlotCycle {
@@ -3171,13 +2411,6 @@ export function clearSlotCycles(db: DatabaseSync, sessionId: string): void {
   db.prepare('DELETE FROM slot_cycles WHERE session_id = ?').run(sessionId);
 }
 
-export function markCacheHumanEdited(db: DatabaseSync, entityType: 'component' | 'token_set', entityId: string): void {
-  const now = new Date().toISOString();
-  db.prepare(
-    `UPDATE generation_cache SET human_edited = 1, updated_at = ? WHERE entity_type = ? AND entity_id = ?`,
-  ).run(now, entityType, entityId);
-}
-
 export interface UnknownSlotAllowedComponent {
   componentId: string;
   componentName: string;
@@ -3185,231 +2418,63 @@ export interface UnknownSlotAllowedComponent {
   allowedComponent: string;
 }
 
-export function findUnknownSlotAllowedComponents(
-  db: DatabaseSync,
-  sessionId: string,
-  allowedComponentNames: ReadonlySet<string>,
-  componentId?: string,
-): UnknownSlotAllowedComponent[] {
-  const rows = db
-    .prepare(
-      `SELECT a.component_id, c.name AS component_name, a.slot_name, a.allowed_component
-       FROM raw_slot_allowed_components a
-       JOIN raw_components c ON c.session_id = a.session_id AND c.component_id = a.component_id
-       WHERE a.session_id = ? AND (? IS NULL OR a.component_id = ?)
-       ORDER BY a.component_id, a.slot_name, a.position`,
-    )
-    .all(sessionId, componentId ?? null, componentId ?? null) as Array<{
-    component_id: string;
-    component_name: string;
-    slot_name: string;
-    allowed_component: string;
-  }>;
-
-  return rows
-    .filter((row) => !allowedComponentNames.has(row.allowed_component))
-    .map((row) => ({
-      componentId: row.component_id,
-      componentName: row.component_name,
-      slotName: row.slot_name,
-      allowedComponent: row.allowed_component,
-    }));
-}
-
-/** Remove slot references that cannot resolve in the current manifest or target space. */
 export function filterUnknownSlotAllowedComponents(
   db: DatabaseSync,
   sessionId: string,
-  allowedComponentNames: ReadonlySet<string>,
+  references: ComponentReferences,
 ): UnknownSlotAllowedComponent[] {
-  const unknown = findUnknownSlotAllowedComponents(db, sessionId, allowedComponentNames);
-  if (unknown.length === 0) return unknown;
-
-  db.exec('BEGIN');
-  try {
-    const remove = db.prepare(
-      `DELETE FROM raw_slot_allowed_components
-       WHERE session_id = ? AND component_id = ? AND slot_name = ? AND allowed_component = ?`,
-    );
-    for (const row of unknown) {
-      remove.run(sessionId, row.componentId, row.slotName, row.allowedComponent);
-    }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
-  return unknown;
-}
-
-export interface CopyComponentFromCacheOptions {
-  allowedComponentNames?: ReadonlySet<string>;
-}
-
-export function copyComponentFromCache(
-  db: DatabaseSync,
-  sourceSessionId: string,
-  targetSessionId: string,
-  componentId: string,
-  manageTransaction = true,
-  options: CopyComponentFromCacheOptions = {},
-): void {
-  const now = new Date().toISOString();
-  if (manageTransaction) db.exec('BEGIN');
-  try {
-    const srcComp = db
+  const allowed = new Set([...references.values()].flat());
+  const links = (
+    db
       .prepare(
-        `SELECT description, status, component_description_rationale, props_rationale, slots_rationale
-         FROM raw_components WHERE session_id = ? AND component_id = ?`,
+        `SELECT l.component_id, p.name AS component_name, l.slot_name, l.child_id, l.child_name
+         FROM (${SLOT_LINKS_SQL}) l
+         JOIN raw_components p ON p.session_id = l.session_id AND p.component_id = l.component_id
+         WHERE l.session_id = ?
+         ORDER BY l.component_id, l.slot_name, l.child_name`,
       )
-      .get(sourceSessionId, componentId) as
-      | {
-          description: string | null;
-          status: string;
-          component_description_rationale: string | null;
-          props_rationale: string | null;
-          slots_rationale: string | null;
-        }
-      | undefined;
-
-    if (srcComp) {
-      db.prepare(
-        `UPDATE raw_components
-         SET description = ?, status = ?, cdf_schema = NULL, component_description_rationale = ?, props_rationale = ?, slots_rationale = ?, extracted_at = ?
-         WHERE session_id = ? AND component_id = ?`,
-      ).run(
-        srcComp.description,
-        srcComp.status,
-        srcComp.component_description_rationale,
-        srcComp.props_rationale,
-        srcComp.slots_rationale,
-        now,
-        targetSessionId,
-        componentId,
-      );
-    }
-
-    const srcProps = db
-      .prepare(
-        `SELECT name, cdf_type, cdf_category, cdf_token_kind, cdf_structure, required, description, default_value, rationale
-         FROM raw_props WHERE session_id = ? AND component_id = ?`,
-      )
-      .all(sourceSessionId, componentId) as Array<{
-      name: string;
-      cdf_type: string | null;
-      cdf_category: string | null;
-      cdf_token_kind: string | null;
-      cdf_structure: string | null;
-      required: number;
-      description: string | null;
-      default_value: string | null;
-      rationale: string | null;
-    }>;
-
-    for (const p of srcProps) {
-      db.prepare(
-        `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ?, description = ?, default_value = ?, rationale = ?
-         WHERE session_id = ? AND component_id = ? AND name = ?`,
-      ).run(
-        p.cdf_type,
-        p.cdf_category,
-        p.cdf_token_kind,
-        p.cdf_structure,
-        p.required,
-        p.description,
-        p.default_value,
-        p.rationale,
-        targetSessionId,
-        componentId,
-        p.name,
-      );
-    }
-
-    db.prepare(`DELETE FROM raw_prop_allowed_values WHERE session_id = ? AND component_id = ?`).run(
-      targetSessionId,
-      componentId,
-    );
-    const srcAV = db
-      .prepare(
-        `SELECT prop_name, position, value FROM raw_prop_allowed_values WHERE session_id = ? AND component_id = ?`,
-      )
-      .all(sourceSessionId, componentId) as Array<{
-      prop_name: string;
-      position: number;
-      value: string;
-    }>;
-    const insertAV = db.prepare(
-      `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value) VALUES (?, ?, ?, ?, ?)`,
-    );
-    for (const av of srcAV) {
-      insertAV.run(targetSessionId, componentId, av.prop_name, av.position, av.value);
-    }
-
-    const srcSlots = db
-      .prepare(`SELECT name, required, description, rationale FROM raw_slots WHERE session_id = ? AND component_id = ?`)
-      .all(sourceSessionId, componentId) as Array<{
-      name: string;
-      required: number;
-      description: string | null;
-      rationale: string | null;
-    }>;
-    for (const s of srcSlots) {
-      db.prepare(
-        `UPDATE raw_slots SET required = ?, description = ?, rationale = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
-      ).run(s.required, s.description, s.rationale, targetSessionId, componentId, s.name);
-    }
-
-    db.prepare(`DELETE FROM raw_slot_allowed_components WHERE session_id = ? AND component_id = ?`).run(
-      targetSessionId,
-      componentId,
-    );
-    const srcSAC = db
-      .prepare(
-        `SELECT slot_name, position, allowed_component FROM raw_slot_allowed_components WHERE session_id = ? AND component_id = ?`,
-      )
-      .all(sourceSessionId, componentId) as Array<{
+      .all(sessionId) as Array<{
+      component_id: string;
+      component_name: string;
       slot_name: string;
-      position: number;
-      allowed_component: string;
-    }>;
-    const insertSAC = db.prepare(
-      `INSERT INTO raw_slot_allowed_components (session_id, component_id, slot_name, allowed_component, position) VALUES (?, ?, ?, ?, ?)`,
+      child_id: string;
+      child_name: string;
+    }>
+  ).filter((link) => !allowed.has(link.child_id));
+  const signals = db
+    .prepare(
+      `SELECT s.component_id, p.name AS component_name, s.slot_name, s.subject_name AS child_name
+       FROM component_signals s
+       JOIN raw_components p ON p.session_id = s.session_id AND p.component_id = s.component_id
+       WHERE s.session_id = ? AND s.category = 'reference'
+       ORDER BY s.component_id, s.slot_name, s.subject_name`,
+    )
+    .all(sessionId) as Array<{ component_id: string; component_name: string; slot_name: string; child_name: string }>;
+  if (links.length === 0 && signals.length === 0) return [];
+
+  const dropped = new Map<string, UnknownSlotAllowedComponent>();
+  withTransaction(db, () => {
+    const removeLink = db.prepare(
+      `DELETE FROM component_links
+       WHERE session_id = ? AND parent_id = ? AND kind = 'slot' AND slot_name = ? AND child_id = ?`,
     );
-    const allowedSAC = options.allowedComponentNames
-      ? srcSAC.filter((sac) => options.allowedComponentNames!.has(sac.allowed_component))
-      : srcSAC;
-    for (const sac of allowedSAC) {
-      insertSAC.run(targetSessionId, componentId, sac.slot_name, sac.allowed_component, sac.position);
+    const writeSlotLink = prepareSlotLinkWrite(db);
+    for (const link of links) removeLink.run(sessionId, link.component_id, link.slot_name, link.child_id);
+    db.prepare("DELETE FROM component_signals WHERE session_id = ? AND category = 'reference'").run(sessionId);
+    for (const row of [...links, ...signals]) {
+      const childIds = references.get(row.child_name);
+      if (childIds)
+        for (const childId of childIds) writeSlotLink(sessionId, row.component_id, row.slot_name, childId, 'host');
+      else
+        dropped.set(JSON.stringify([row.component_id, row.slot_name, row.child_name]), {
+          componentId: row.component_id,
+          componentName: row.component_name,
+          slotName: row.slot_name,
+          allowedComponent: row.child_name,
+        });
     }
-
-    db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, targetSessionId);
-    if (manageTransaction) db.exec('COMMIT');
-  } catch (e) {
-    if (manageTransaction) db.exec('ROLLBACK');
-    throw e;
-  }
-}
-
-export function copyComponentsFromCache(
-  db: DatabaseSync,
-  entries: Array<{
-    sourceSessionId: string;
-    targetSessionId: string;
-    componentId: string;
-  }>,
-  options: CopyComponentFromCacheOptions = {},
-): void {
-  if (entries.length === 0) return;
-  db.exec('BEGIN');
-  try {
-    for (const entry of entries) {
-      copyComponentFromCache(db, entry.sourceSessionId, entry.targetSessionId, entry.componentId, false, options);
-    }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
+  });
+  return [...dropped.values()];
 }
 
 export function copyTokensFromCache(db: DatabaseSync, sourceSessionId: string, targetSessionId: string): void {
@@ -3435,195 +2500,4 @@ export function copyTokensFromCache(db: DatabaseSync, sourceSessionId: string, t
     db.exec('ROLLBACK');
     throw e;
   }
-}
-
-export function copyMapTokensFromCache(db: DatabaseSync, sourceSessionId: string, targetSessionId: string): number {
-  const now = new Date().toISOString();
-  let copiedCount = 0;
-  db.exec('BEGIN');
-  try {
-    const sourceRows = db
-      .prepare(
-        `SELECT rc.name AS component_name, rptp.prop_name, rptp.source, rptp.position, rptp.path
-         FROM raw_prop_token_paths rptp
-         JOIN raw_components rc ON rc.session_id = rptp.session_id AND rc.component_id = rptp.component_id
-         WHERE rptp.session_id = ?
-         ORDER BY rc.name, rptp.prop_name, rptp.position`,
-      )
-      .all(sourceSessionId) as Array<{
-      component_name: string;
-      prop_name: string;
-      source: RawPropTokenPathSource;
-      position: number;
-      path: string;
-    }>;
-
-    const targetComponents = db
-      .prepare(`SELECT component_id, name FROM raw_components WHERE session_id = ?`)
-      .all(targetSessionId) as Array<{ component_id: string; name: string }>;
-    const targetIdByName = new Map(targetComponents.map((c) => [c.name, c.component_id]));
-
-    const targetProps = new Set(
-      (
-        db.prepare(`SELECT component_id, name FROM raw_props WHERE session_id = ?`).all(targetSessionId) as Array<{
-          component_id: string;
-          name: string;
-        }>
-      ).map((p) => `${p.component_id}::${p.name}`),
-    );
-
-    const insertPath = db.prepare(
-      `INSERT INTO raw_prop_token_paths (session_id, component_id, prop_name, source, position, path)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    );
-    const clearedProps = new Set<string>();
-    const copiedProps = new Set<string>();
-    for (const row of sourceRows) {
-      const targetComponentId = targetIdByName.get(row.component_name);
-      if (!targetComponentId) continue;
-      if (!targetProps.has(`${targetComponentId}::${row.prop_name}`)) continue;
-
-      const propKey = `${targetComponentId}::${row.prop_name}`;
-      if (!clearedProps.has(propKey)) {
-        clearedProps.add(propKey);
-        db.prepare(`DELETE FROM raw_prop_token_paths WHERE session_id = ? AND component_id = ? AND prop_name = ?`).run(
-          targetSessionId,
-          targetComponentId,
-          row.prop_name,
-        );
-      }
-      insertPath.run(targetSessionId, targetComponentId, row.prop_name, row.source, row.position, row.path);
-      copiedProps.add(propKey);
-    }
-    copiedCount = copiedProps.size;
-
-    db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, targetSessionId);
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
-  return copiedCount;
-}
-
-let _cliCacheVersionCache: string | null = null;
-
-export async function getCliCacheVersion(): Promise<string> {
-  if (_cliCacheVersionCache) return _cliCacheVersionCache;
-  try {
-    const { hashContent } = await import('../helpers/cache-keys.js');
-    const { resolveSkillPath } = await import('../../../../agents/index.js');
-    const skills: Array<'components' | 'tokens' | 'select'> = ['components', 'tokens', 'select'];
-    const parts: string[] = [];
-    for (const s of skills) {
-      try {
-        const p = resolveSkillPath(s);
-        parts.push(readFileSync(p, 'utf8'));
-      } catch {
-        parts.push(`<missing:${s}>`);
-      }
-    }
-    _cliCacheVersionCache = hashContent(parts.join('\n---\n'));
-    return _cliCacheVersionCache;
-  } catch {
-    _cliCacheVersionCache = 'fallback';
-    return _cliCacheVersionCache;
-  }
-}
-
-/**
- * Content-addressed cache for the composition resolver's raw agent output
- * (authored parser source or emitted-edge JSONL). Keyed by a hash of the
- * candidate files + producer identity (`composition-cache-key.ts`), scoped by
- * `cli_version` so a prompt/skill change invalidates stale entries. Replaces
- * the former on-disk `~/.contentful/.../composition-cache` store so all CLI
- * caches live in the one pipeline DB.
- */
-export function storeCompositionCache(
-  db: DatabaseSync,
-  inputHash: string,
-  cliVersion: string,
-  agentOutput: string,
-): void {
-  const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO composition_cache (input_hash, cli_version, agent_output, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(input_hash, cli_version) DO UPDATE SET
-       agent_output = excluded.agent_output,
-       updated_at = excluded.updated_at`,
-  ).run(inputHash, cliVersion, agentOutput, now, now);
-}
-
-export function lookupCompositionCache(db: DatabaseSync, inputHash: string, cliVersion: string): string | null {
-  const row = db
-    .prepare(`SELECT agent_output FROM composition_cache WHERE input_hash = ? AND cli_version = ?`)
-    .get(inputHash, cliVersion) as { agent_output: string } | undefined;
-  return row ? row.agent_output : null;
-}
-
-export type SelectDecision = 'accepted' | 'rejected';
-
-export interface SelectCacheEntry {
-  componentHash: string;
-  promptHash: string;
-  cliVersion: string;
-  decision: SelectDecision;
-  reason: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export function storeSelectCache(
-  db: DatabaseSync,
-  componentHash: string,
-  promptHash: string,
-  cliVersion: string,
-  decision: SelectDecision,
-  reason: string | null,
-): void {
-  const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO select_cache (component_hash, prompt_hash, cli_version, decision, reason, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(component_hash, prompt_hash, cli_version) DO UPDATE SET
-       decision = excluded.decision,
-       reason = excluded.reason,
-       updated_at = excluded.updated_at`,
-  ).run(componentHash, promptHash, cliVersion, decision, reason, now, now);
-}
-
-export function lookupSelectCache(
-  db: DatabaseSync,
-  componentHash: string,
-  promptHash: string,
-  cliVersion: string,
-): SelectCacheEntry | null {
-  const row = db
-    .prepare(
-      `SELECT component_hash, prompt_hash, cli_version, decision, reason, created_at, updated_at
-       FROM select_cache
-       WHERE component_hash = ? AND prompt_hash = ? AND cli_version = ?`,
-    )
-    .get(componentHash, promptHash, cliVersion) as
-    | {
-        component_hash: string;
-        prompt_hash: string;
-        cli_version: string;
-        decision: string;
-        reason: string | null;
-        created_at: string;
-        updated_at: string;
-      }
-    | undefined;
-  if (!row) return null;
-  return {
-    componentHash: row.component_hash,
-    promptHash: row.prompt_hash,
-    cliVersion: row.cli_version,
-    decision: row.decision as SelectDecision,
-    reason: row.reason,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
 }

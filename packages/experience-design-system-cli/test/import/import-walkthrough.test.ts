@@ -62,6 +62,7 @@ describe('an import, from extraction to the hand-off to the review', () => {
       durationMs: 1,
       entities: { components: [], tokens: [] },
     })),
+    storeRemoteComponents: vi.fn(),
     runExtractAndComposeSession: vi.fn(async (request) => {
       const db = openPipelineDb();
       try {
@@ -102,7 +103,6 @@ describe('an import, from extraction to the hand-off to the review', () => {
     credentials: { spaceId: 'space', environmentId: 'master', cmaToken: 'token', host: 'api.contentful.com' },
     agent: 'claude',
     promptOverrides: [],
-    noCache: false,
   });
 
   // Generation runs the agent in-process, then (when there are tokens to map) the token mapper. The fakes stand in for
@@ -117,7 +117,6 @@ describe('an import, from extraction to the hand-off to the review', () => {
         slots: 0,
         warnings: [],
         failed: false,
-        cached: false,
         renamedSlotsCount: 0,
       })),
       allOk: true,
@@ -152,18 +151,18 @@ describe('an import, from extraction to the hand-off to the review', () => {
     // 3. The user keeps three and drops Spacer. Generation saves that decision, generates the definitions for the
     //    accepted components with the agent, and hands the result on.
     const generationDeps = generationFakes(sessionId, ['Page', 'Card', 'Button']);
+    const idOf = (name: string): string => gate.components.find((c) => c.name === name)!.componentId;
+    const decisions = { accepted: ['Page', 'Card', 'Button'].map(idOf), rejected: [idOf('Spacer')] };
 
     const generation = await runGeneration(
       {
         sessionId,
-        decisions: { accepted: ['Page', 'Card', 'Button'], rejected: ['Spacer'] },
-        cachedNames: Promise.resolve([]),
+        decisions,
         tokensPath: extraction.extraction.tokensPath,
         tokenSessionId: extraction.extraction.tokenSessionId,
         existingEntitiesPath: extraction.extraction.existingEntitiesPath,
         agent: 'claude',
         promptOverrides: [],
-        noCache: false,
       },
       () => {},
       generationDeps,
@@ -174,7 +173,7 @@ describe('an import, from extraction to the hand-off to the review', () => {
     expect(generation.generation).toMatchObject({ route: 'review', acceptedCount: 3 });
     expect(generationDeps.saveDecisions).toHaveBeenCalledWith({
       sessionId,
-      decisions: { accepted: ['Page', 'Card', 'Button'], rejected: ['Spacer'] },
+      decisions,
     });
   });
 
@@ -250,13 +249,11 @@ describe('an import, from extraction to the hand-off to the review', () => {
       {
         sessionId: extraction.extraction.sessionId,
         decisions: { accepted: [], rejected: ['Page', 'Card', 'Button', 'Spacer'] },
-        cachedNames: Promise.resolve([]),
         tokensPath: extraction.extraction.tokensPath,
         tokenSessionId: null,
         existingEntitiesPath: null,
         agent: 'claude',
         promptOverrides: [],
-        noCache: false,
       },
       () => {},
       deps,

@@ -171,7 +171,6 @@ describe('analytics tracker', () => {
           outDir: join(directory, 'output'),
           filePaths: [],
           promptOverrides: [],
-          noCache: true,
         });
         await completeActiveCommand();
         const events = trackEventMock.mock.calls;

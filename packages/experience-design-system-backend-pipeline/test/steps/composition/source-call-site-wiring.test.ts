@@ -1,10 +1,12 @@
-import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { composeComponents, runExtractAndComposeSession } from '../../../src/index.js';
+import { composeComponents } from '../../../src/index.js';
+import { runExtractAndComposeInProcess as runExtractAndComposeSession } from '../../helpers/run-extraction-in-process.js';
 import { runAgent } from '../../../src/agents/services/run-agent.js';
 import { openPipelineDb, loadRawComponents } from '../../../src/persistence/src/session/repositories/db.js';
+import { expectedSettledRenders, readSavedSource, storedSettledRenders } from '../../helpers/captured-extraction.js';
 import type { RawComponentDefinition } from '../../../src/steps/extraction/src/types/component.js';
 import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 
@@ -71,7 +73,6 @@ describe('source call-site production wiring', () => {
       filePaths: files.map((f) => f.path),
       agent: 'claude',
       promptOverrides: override ? ['composition=OVERRIDE_CALLER_CONTEXT'] : [],
-      noCache: true,
     });
     expect(response.sourceCallSiteEvidence[0]!.inputs).toEqual(composed.sourceCallSiteEvidence[0]!.inputs);
     expect(response.sourceCallSiteCoverage).toMatchObject({
@@ -121,14 +122,13 @@ describe('source call-site production wiring', () => {
     expect(runAgent).not.toHaveBeenCalled();
   });
 
-  it('saves both evidence arrays on the completed extraction step and returns the same fresh results', async () => {
+  it('keeps settled renders in the captured reference index and returns the same fresh results', async () => {
     const response = await runExtractAndComposeSession({
       projectPath,
       outDir: join(projectPath, 'output'),
       filePaths: files.map(({ path }) => path),
       agent: 'claude',
       promptOverrides: [],
-      noCache: true,
       onProgress: (event) => {
         if (event.kind !== 'composition' || event.phase !== 'resolving') return;
         const db = openPipelineDb();
@@ -150,8 +150,14 @@ describe('source call-site production wiring', () => {
       expect(step.status).toBe('complete');
       const outputs = JSON.parse(step.outputs);
       expect(outputs.sessionId).toBe(response.sessionId);
-      expect(JSON.parse(outputs.compositionEvidence)).toEqual(response.sourceCallSiteEvidence);
-      expect(JSON.parse(outputs.compositionRejections)).toEqual(response.sourceCallSiteRejections);
+      const saved = readSavedSource(db, response.sessionId).observations;
+      expect(saved).not.toHaveProperty('accepted');
+      expect(storedSettledRenders(db, response.sessionId)).toEqual(
+        expectedSettledRenders(response.sourceCallSiteEvidence),
+      );
+      expect(outputs).not.toHaveProperty('compositionEvidence');
+      expect(outputs).not.toHaveProperty('compositionRejections');
+      expect(outputs).not.toHaveProperty('compositionCallerCoverage');
       expect(response.sourceCallSiteEvidence).toEqual([
         expect.objectContaining({ parent: 'Card', child: 'Button', execution: 'lexical-reference' }),
       ]);
@@ -171,88 +177,6 @@ describe('source call-site production wiring', () => {
         status: 'rejected',
         reject_reason: 'review decision',
       });
-      expect(runAgent).not.toHaveBeenCalled();
-    } finally {
-      db.close();
-    }
-  });
-
-  it.each([true, false])(
-    'retains fresh lexical observations through a directory alias, reference=%s',
-    async (hasReference) => {
-      const aliasPath = join(projectPath, 'linked-project');
-      await symlink(projectPath, aliasPath, 'dir');
-      if (!hasReference) {
-        await writeFile(
-          files[1].path,
-          'export function Card({ title }: { title: string }) { return <div>{title}</div>; }',
-        );
-      }
-      const response = await runExtractAndComposeSession({
-        projectPath: aliasPath,
-        outDir: join(projectPath, 'alias-output'),
-        filePaths: files.map(({ path }) => join(aliasPath, basename(path))),
-        agent: 'claude',
-        promptOverrides: [],
-        noCache: true,
-      });
-      expect(response.sourceCallSiteEvidence).toEqual(
-        hasReference
-          ? [expect.objectContaining({ parent: 'Card', child: 'Button', execution: 'lexical-reference' })]
-          : [],
-      );
-      expect(response.components.find(({ name }) => name === 'Card')?.sourcePath).toBe(join(aliasPath, 'Card.tsx'));
-      const db = openPipelineDb();
-      try {
-        const step = db.prepare('SELECT status, outputs FROM steps WHERE session_id = ?').get(response.sessionId) as {
-          status: string;
-          outputs: string;
-        };
-        expect(step.status).toBe('complete');
-        expect(JSON.parse(JSON.parse(step.outputs).compositionEvidence)).toEqual(response.sourceCallSiteEvidence);
-      } finally {
-        db.close();
-      }
-    },
-  );
-
-  it('saves explicit empty arrays on a fresh extraction without any JSX references', async () => {
-    await writeFile(files[1].path, 'export function Card({ title }: { title: string }) { return <div>{title}</div>; }');
-    const response = await runExtractAndComposeSession({
-      projectPath,
-      outDir: join(projectPath, 'output'),
-      filePaths: [files[1].path],
-      agent: 'claude',
-      promptOverrides: [],
-      noCache: true,
-    });
-    expect(response).toMatchObject({ sourceCallSiteEvidence: [], sourceCallSiteRejections: [] });
-    const db = openPipelineDb();
-    try {
-      const step = db.prepare('SELECT outputs FROM steps WHERE session_id = ?').get(response.sessionId) as {
-        outputs: string;
-      };
-      expect(JSON.parse(step.outputs)).toMatchObject({ compositionEvidence: '[]', compositionRejections: '[]' });
-    } finally {
-      db.close();
-    }
-  });
-
-  it('completes extraction without depending on an available composition agent', async () => {
-    vi.mocked(runAgent).mockRejectedValue(new Error('agent unavailable'));
-    await expect(
-      runExtractAndComposeSession({
-        projectPath,
-        outDir: join(projectPath, 'output'),
-        filePaths: files.map(({ path }) => path),
-        agent: 'claude',
-        promptOverrides: [],
-        noCache: true,
-      }),
-    ).resolves.toMatchObject({ compositionPhase: 'done' });
-    const db = openPipelineDb();
-    try {
-      expect(db.prepare("SELECT COUNT(*) AS count FROM steps WHERE status = 'complete'").get()).toEqual({ count: 1 });
       expect(runAgent).not.toHaveBeenCalled();
     } finally {
       db.close();

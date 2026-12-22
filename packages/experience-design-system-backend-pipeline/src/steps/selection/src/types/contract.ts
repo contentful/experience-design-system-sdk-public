@@ -19,16 +19,6 @@ export interface RunSelectionServiceOptions {
   model?: string;
   promptText?: string;
   promptPath?: string;
-  onCacheLookup?: (
-    componentHash: string,
-    promptHash: string,
-  ) => { decision: 'accepted' | 'rejected'; reason: string | null } | null;
-  onCacheStore?: (
-    componentHash: string,
-    promptHash: string,
-    decision: 'accepted' | 'rejected',
-    reason: string | null,
-  ) => void;
   onWarning?: (message: string) => void;
 }
 

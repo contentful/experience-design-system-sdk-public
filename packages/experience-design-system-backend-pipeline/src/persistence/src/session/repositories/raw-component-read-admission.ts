@@ -1,18 +1,11 @@
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { DEFAULT_EVIDENCE_MEMORY_POLICY } from '../../../../memory/evidence-memory-policy.js';
 import { ImportMemoryCapacityError } from '../../../../memory/evidence-memory-errors.js';
-import { measureRawEvidenceRecords } from './raw-evidence-records.js';
 import { SOURCE_UNIT_BYTES } from './source-evidence-store/types.js';
-import {
-  isGenerationMemoryObservation,
-  observeGenerationMemoryBound,
-} from '../../../../memory/generation-memory-mode.js';
+import { observeGenerationMemoryBound } from '../../../../memory/generation-memory-mode.js';
 
 export interface RawComponentReadOptions {
   maxOwnerBytes?: number;
-  sourceEvidenceMode?: 'records';
-  maxEvidenceOwners?: number;
-  maxEvidenceRecordBytes?: number;
   maxSourceBytes?: number;
   maxWorkingSetBytes?: number;
   maxRows?: number;
@@ -24,14 +17,16 @@ export const RAW_COMPONENT_OWNER_BYTES = 100 * 1024 * 1024;
 
 const DECODE_EXPANSION = 8;
 const ROW_OVERHEAD_BYTES = 256;
-const EVIDENCE_CONTAINER_BYTES = 4096;
 const RAW_COLUMNS = [
-  ['raw_components', 'component_id name source framework review_reasons source_path', 1],
+  ['raw_components', 'component_id name source framework review_reasons', 1],
   ['raw_props', 'component_id name type category default_value description token_reference rationale', 5],
   ['raw_prop_allowed_values', 'component_id prop_name value', 1],
   ['raw_slots', 'component_id name description', 2],
-  ['raw_slot_allowed_components', 'component_id slot_name allowed_component', 1],
-  ['raw_component_source_evidence', 'component_id candidates_json alternate_sources_json component_facts_json', 1],
+  [
+    "(SELECT session_id, parent_id AS component_id, slot_name, child_id FROM component_links WHERE kind = 'slot')",
+    'component_id slot_name child_id',
+    0,
+  ],
 ] as const;
 
 function positiveLimit(value: number | undefined, fallback: number, name: string): number {
@@ -51,7 +46,6 @@ export class RawComponentReadAdmission {
   readonly where: string;
   readonly parameters: SQLInputValue[];
   readonly hasRows: boolean;
-  readonly maxEvidenceRecordBytes: number;
   private readonly ownsTransaction: boolean;
   private readonly maxWorkingSetBytes: number;
   private readonly maxSourceBytes: number;
@@ -66,16 +60,7 @@ export class RawComponentReadAdmission {
     private readonly options: RawComponentReadOptions = {},
   ) {
     this.check();
-    if (options.sourceEvidenceMode !== undefined && options.sourceEvidenceMode !== 'records')
-      throw new RangeError('Unsupported raw source evidence read mode');
-    const maxEvidenceRecordBytes = positiveLimit(
-      options.maxEvidenceRecordBytes,
-      SOURCE_UNIT_BYTES,
-      'maxEvidenceRecordBytes',
-    );
-    this.maxEvidenceRecordBytes = isGenerationMemoryObservation() ? Number.MAX_SAFE_INTEGER : maxEvidenceRecordBytes;
     const maxOwnerBytes = positiveLimit(options.maxOwnerBytes, RAW_COMPONENT_OWNER_BYTES, 'maxOwnerBytes');
-    const maxEvidenceOwners = positiveLimit(options.maxEvidenceOwners, 1, 'maxEvidenceOwners');
     this.maxSourceBytes = positiveLimit(options.maxSourceBytes, SOURCE_UNIT_BYTES, 'maxSourceBytes');
     this.maxWorkingSetBytes = positiveLimit(
       options.maxWorkingSetBytes,
@@ -158,30 +143,6 @@ export class RawComponentReadAdmission {
           this.measuredCount(owners.owner_bytes),
           'raw-component-owner',
         );
-      if (options.sourceEvidenceMode === 'records') {
-        if (this.measuredCount(owners.owners) > maxEvidenceOwners)
-          this.rejectCapacity(
-            maxOwnerBytes,
-            maxEvidenceOwners === 1
-              ? 'Record-sized raw evidence reads require one selected owner.'
-              : 'Record-sized raw evidence reads exceed the admitted owner count.',
-          );
-        this.check();
-        const units = measureRawEvidenceRecords(db, this.where, this.parameters);
-        const unitRows = this.measuredCount(units.rows);
-        if (this.measuredCount(units.largest) > maxEvidenceRecordBytes)
-          this.capacity(
-            maxEvidenceRecordBytes,
-            'Raw evidence exceeds the per-record byte budget.',
-            this.measuredCount(units.largest),
-            'raw-evidence-record',
-          );
-        if (rows + unitRows > maxRows)
-          this.capacity(this.maxWorkingSetBytes, 'Raw evidence records exceed the row budget.');
-        const containerBytes = this.measuredCount(units.containers) * EVIDENCE_CONTAINER_BYTES;
-        this.assertEstimate(0, unitRows, this.estimatedBytes + this.estimate(bytes, rows) + containerBytes);
-        this.estimatedBytes += this.estimate(0, unitRows) + containerBytes;
-      }
       this.estimatedBytes += this.estimate(bytes, rows);
       this.hasRows = rows > 0;
       if (this.hasRows) this.admitSource(sessionId);
@@ -248,10 +209,7 @@ export class RawComponentReadAdmission {
   }
 
   private estimate(bytes: number, rows: number): number {
-    return (
-      bytes * (this.options.sourceEvidenceMode === 'records' ? DECODE_EXPANSION * 2 : DECODE_EXPANSION) +
-      rows * ROW_OVERHEAD_BYTES
-    );
+    return bytes * DECODE_EXPANSION + rows * ROW_OVERHEAD_BYTES;
   }
 
   private assertEstimate(bytes: number, rows: number, retained = 0): void {

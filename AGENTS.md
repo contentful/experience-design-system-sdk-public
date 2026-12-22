@@ -27,7 +27,7 @@ The pipeline runs inside `experiences import`: **extract → compose → selecti
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Wizard screens                | `STEPS/` (numbered `00-preflight` … `10-flow`)                                                                                                   |
 | Extraction                    | `BP/steps/extraction/src/` (entry `controller/extract-components-endpoint.ts`, per-framework code in `framework-adapters/`)                      |
-| Extraction orchestration      | `BP/orchestrators/run-extract-and-compose-session/run-extract-and-compose-session.ts` (extraction cache, composition, session DB)                |
+| Extraction orchestration      | `BP/orchestrators/run-extract-and-compose-session/run-extract-and-compose-session.ts` (extraction, composition, session DB)                      |
 | Composition (slot graph)      | `BP/steps/composition/src/`                                                                                                                      |
 | Selection agent               | CLI side `STEPS/06-extraction/selection.ts`; library side `BP/steps/selection/src/`                                                              |
 | Generation                    | `BP/steps/generation/src/`, `BP/orchestrators/run-generate-components-session/`, `BP/orchestrators/run-generate-tokens-session/`                 |
@@ -35,7 +35,7 @@ The pipeline runs inside `experiences import`: **extract → compose → selecti
 | Apply (preview and push)      | `BP/steps/apply/src/`, driven by `STEPS/10-flow/flow/preview.ts` and `push.ts`                                                                   |
 | Session DB, runs, credentials | `BP/persistence/src/`                                                                                                                            |
 
-Each step under `BP/steps/` (apply, composition, extraction, generation, selection) has its own `AGENTS.md` in its `src` folder describing its inputs, outputs and cache. Read it before changing the step.
+Each step under `BP/steps/` (apply, composition, extraction, generation, selection) has its own `AGENTS.md` in its `src` folder describing its inputs, outputs and external calls. Read it before changing the step.
 
 ### Wizard steps (`STEPS/`)
 
@@ -129,9 +129,8 @@ Output protocol: the agent prints one JSON tool-call object per line on stdout, 
 
 ## The Selection Agent
 
-`STEPS/06-extraction/selection.ts` runs during the extraction stage, once extraction has stored the components in the session DB. It makes one agent call for the components not yet decided, to decide whether each belongs in ExO as a Component Type. The decisions feed the scope gate (`STEPS/07-scope-gate`), where the operator confirms or changes them. `BP/steps/selection/src/` holds the library-side service and review helpers.
+`STEPS/06-extraction/selection.ts` runs during the extraction stage, once extraction has stored the components in the session DB. It makes one agent call for the extracted components, to decide whether each belongs in ExO as a Component Type. The decisions feed the scope gate (`STEPS/07-scope-gate`), where the operator confirms or changes them. `BP/steps/selection/src/` holds the library-side service and review helpers.
 
-- Skips components whose decision is cached (keyed on component, prompt, agent, model and CLI version; code in `BP/persistence/src/session/cache/selection.ts`). `noCache` (threaded through `CLI/app.tsx`; no CLI flag) asks again for everything, and the TUI always sets it, so in practice every import asks again.
 - Times out after 5 minutes (`EDS_AGENT_TIMEOUT_MS`) and writes nothing if the call fails.
 - Stores accept and reject decisions, with rationale, in the pipeline DB (`raw_components.reject_reason`).
 

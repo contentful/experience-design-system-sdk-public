@@ -17,6 +17,7 @@ export function createReviewHistorySnapshot(
 ): HistorySnapshot {
   return {
     components: components.map((component) => ({
+      componentId: component.componentId,
       key: component.key,
       entry: component.entry,
       status: component.status,

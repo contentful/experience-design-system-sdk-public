@@ -17,7 +17,6 @@ export interface ExtractionInput {
   agent: string;
   agentModel?: string;
   promptOverrides: string[];
-  noCache: boolean;
 }
 
 type CompositionPhase = 'resolving' | 'cache-hit' | 'done' | `agent:${string}`;
@@ -38,6 +37,7 @@ type ExtractionStepName =
   | 'selection agent'
   | 'generate tokens'
   | 'print tokens'
+  | 'fetch existing entities'
   | `${string} auth check`;
 
 /**
@@ -46,8 +46,6 @@ type ExtractionStepName =
  */
 export interface SelectionStats {
   components: number;
-  /** Components that already had a decision from an earlier run. */
-  cached: number;
   /** Components sent to the agent in this run. */
   asked: number;
   prompt_chars: number;

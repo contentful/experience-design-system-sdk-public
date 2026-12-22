@@ -5,7 +5,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildCDF, validateCDF, type CDFComponentEntry } from '@contentful/experience-design-system-types';
 import {
-  copyComponentFromCache,
   getOrCreateSession,
   loadCDFComponents,
   loadRawComponents,
@@ -79,6 +78,8 @@ function seedSession(db: DatabaseSync) {
   return sessionId;
 }
 
+const promoCardId = (db: DatabaseSync, sessionId: string) => loadRawComponents(db, sessionId)[0]!.component_id;
+
 function setup(outputs: ReturnType<typeof output>[], db = openPipelineDb(':memory:')) {
   databases.push(db);
   const sessionId = seedSession(db);
@@ -96,21 +97,18 @@ function setup(outputs: ReturnType<typeof output>[], db = openPipelineDb(':memor
         tokensInline: undefined,
         tokenMapInline: undefined,
         verbose: false,
-        noCache: false,
         skillPathOverride: undefined,
         skillContentOverride: undefined,
-        promptHash: 'example-prompt',
         existingContentfulEntities: undefined,
         spaceInventory: undefined,
-        precomputedCachedNames: new Set(),
-        allowedComponentNames: new Set(['PromoCard']),
+        componentReferences: new Map([['PromoCard', [component.component_id]]]),
         onProgress: () => {},
       },
       component,
       0,
       1,
     );
-  return { db, sessionId, invoke, run };
+  return { db, sessionId, component, invoke, run };
 }
 
 const properties = (db: DatabaseSync, sessionId: string) => loadCDFComponents(db, sessionId)[0]!.entry.$properties;
@@ -126,10 +124,11 @@ describe('object props generated as Record and Array<Record>', () => {
   });
 
   it('drops the stored structure when a later classification excludes the prop', async () => {
-    const { db, sessionId, run } = setup([output(imageCall, linksCall)]);
+    const { db, sessionId, component, run } = setup([output(imageCall, linksCall)]);
     await run();
     storeCDFComponents(db, sessionId, [
       {
+        componentId: component.component_id,
         key: 'PromoCard',
         entry: { $type: 'component', $properties: { image: { $type: 'string', $category: 'content' }, links } },
       },
@@ -184,7 +183,7 @@ describe('stored Record and Array<Record> structure', () => {
     const db = openPipelineDb(':memory:');
     databases.push(db);
     const sessionId = seedSession(db);
-    storeCDFComponents(db, sessionId, [{ key: 'PromoCard', entry }]);
+    storeCDFComponents(db, sessionId, [{ componentId: promoCardId(db, sessionId), key: 'PromoCard', entry }]);
     return { db, sessionId };
   }
 
@@ -199,18 +198,14 @@ describe('stored Record and Array<Record> structure', () => {
     expect(properties(db, sessionId)).toEqual({ image, links });
   });
 
-  it('is copied by the generation cache and by prior-session seeding', () => {
+  it('is copied by prior-session seeding', () => {
     const { db, sessionId } = storedSession();
     const raw = loadRawComponents(db, sessionId);
-    const cached = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
-    storeRawComponents(db, cached, raw);
-    copyComponentFromCache(db, sessionId, cached, raw[0]!.component_id);
     const seeded = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
     storeRawComponents(db, seeded, raw);
     seedCDFFromPriorSession(db, seeded);
     db.prepare(`UPDATE raw_components SET status = 'generated' WHERE session_id = ?`).run(seeded);
 
-    expect(properties(db, cached)).toEqual({ image, links });
     expect(properties(db, seeded)).toEqual({ image, links });
   });
 
@@ -226,7 +221,7 @@ describe('stored Record and Array<Record> structure', () => {
     const db = openPipelineDb(path);
     databases.push(db);
     const sessionId = seedSession(db);
-    storeCDFComponents(db, sessionId, [{ key: 'PromoCard', entry }]);
+    storeCDFComponents(db, sessionId, [{ componentId: promoCardId(db, sessionId), key: 'PromoCard', entry }]);
     expect(properties(db, sessionId)).toEqual({ image, links });
   });
 });

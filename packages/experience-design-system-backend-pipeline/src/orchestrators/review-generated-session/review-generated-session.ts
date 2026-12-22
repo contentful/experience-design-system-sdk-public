@@ -1,8 +1,10 @@
-import { rejectGeneratedComponents } from '../../persistence/src/session/repositories/db.js';
+import { rejectGeneratedComponents, type SavedCDFComponent } from '../../persistence/src/session/repositories/db.js';
 import {
   loadGenerationReviewIssues,
   readGenerationReviewDraft,
+  type StoredGenerationIssue,
 } from '../../persistence/src/session/repositories/generation-review-drafts.js';
+import { deriveComponentId } from '../../persistence/src/session/helpers/components/derive-component-id.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ToolCall } from '../../agents/types/tool-calls.js';
 import {
@@ -13,7 +15,12 @@ import {
 import { buildComponentGraph } from '../../steps/composition/src/helpers/graph/build-component-graph.js';
 import { findSlotCycles } from '../../steps/composition/src/helpers/cycles/find-slot-cycles.js';
 import { suggestCycleBreakEdge } from '../../steps/composition/src/helpers/cycles/suggest-cycle-break-edge.js';
-import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
+import { validateSlotReferences, type CDFComponentEntry } from '@contentful/experience-design-system-types';
+import {
+  loadUnresolvedSlotChildren,
+  withUnresolvedSlotChildren,
+} from '../../persistence/src/session/repositories/component-signals.js';
+import { sessionSlotTargetNames } from '../../persistence/src/session/repositories/component-links.js';
 import {
   loadCDFComponents,
   loadRawComponents,
@@ -36,18 +43,27 @@ import type {
   ReviewToken,
 } from './types.js';
 
+const UNRESOLVED_SLOT_REFERENCE = 'Unresolved $allowedComponents reference(s)';
+
 export function loadReviewSessionState({
   extractSessionId,
   tokenSessionId,
   generationIssues = [],
 }: LoadGeneratedReviewSessionOptions): GeneratedReviewSession {
   const db = openPipelineDb();
-  let cdfComponents: Array<{ key: string; entry: CDFComponentEntry }> = [];
+  let cdfComponents: SavedCDFComponent[] = [];
   let tokens: ReviewToken[] = [];
   let slotCycles: StoredSlotCycle[] = [];
-  let storedIssues: typeof generationIssues = [];
+  let storedIssues: StoredGenerationIssue[] = [];
   try {
-    cdfComponents = loadCDFComponents(db, extractSessionId);
+    const unresolved = loadUnresolvedSlotChildren(db, extractSessionId);
+    cdfComponents = loadCDFComponents(db, extractSessionId).map(
+      (component) =>
+        withUnresolvedSlotChildren(
+          [component],
+          unresolved.filter((child) => child.componentId === component.componentId),
+        )[0]!,
+    );
     tokens = loadDTCGTokens(db, tokenSessionId ?? extractSessionId).tokens.map((token) => ({
       path: token.path,
       kind: token.$type,
@@ -67,16 +83,23 @@ export function loadReviewSessionState({
     };
   }
 
-  const entries: GeneratedReviewEntry[] = cdfComponents.map(({ key, entry }) => ({
+  const entries: GeneratedReviewEntry[] = cdfComponents.map(({ componentId, key, entry }) => ({
+    componentId,
     key,
     entry,
     status: 'needs-review' as const,
   }));
-  for (const issue of [...generationIssues, ...storedIssues]) {
-    const existing = entries.find((component) => component.key === issue.componentName);
+  for (const issue of storedIssues) {
+    const existing = entries.find((component) => component.componentId === issue.componentId);
     if (existing) existing.generationError = issue.error;
-    else {
+  }
+  for (const issue of generationIssues) {
+    const matches = entries.filter((component) => component.key === issue.componentName);
+    if (matches.some((component) => component.generationError)) continue;
+    for (const existing of matches) existing.generationError = issue.error;
+    if (matches.length === 0) {
       entries.push({
+        componentId: deriveComponentId(issue.componentName, 'generated'),
         key: issue.componentName,
         entry: { $type: 'component', $properties: {} },
         status: 'needs-review',
@@ -111,15 +134,23 @@ function revalidateReviewWarnings(
   sessionId: string,
   components: GeneratedReviewEntry[],
 ): GeneratedReviewEntry[] {
-  const raw = loadRawComponents(db, sessionId);
+  const raw = new Map(loadRawComponents(db, sessionId).map((item) => [item.component_id, item]));
   const rows = db
-    .prepare('SELECT name, cdf_schema, status FROM raw_components WHERE session_id = ?')
-    .all(sessionId) as Array<{ name: string; cdf_schema: string | null; status: string }>;
-  const drafts = new Map(rows.map((row) => [row.name, readGenerationReviewDraft(row.cdf_schema)]));
+    .prepare('SELECT component_id, cdf_schema FROM raw_components WHERE session_id = ?')
+    .all(sessionId) as Array<{ component_id: string; cdf_schema: string | null }>;
+  const drafts = new Map(rows.map((row) => [row.component_id, readGenerationReviewDraft(row.cdf_schema)]));
+  const knownNames = sessionSlotTargetNames(db, sessionId);
   return components.map((component) => {
-    const draft = drafts.get(component.key);
-    const source = raw.find((item) => item.name === component.key);
-    if (!draft || !source) return component;
+    const draft = drafts.get(component.componentId);
+    const source = raw.get(component.componentId);
+    if (!draft) {
+      if (component.generationError && !component.generationError.startsWith(UNRESOLVED_SLOT_REFERENCE))
+        return component;
+      const errors = validateSlotReferences([component], knownNames);
+      const { generationError: _previous, ...rest } = component;
+      return errors.length > 0 ? { ...rest, generationError: errors.map((e) => e.message).join('\n') } : rest;
+    }
+    if (!source) return component;
     let generationError: string | undefined;
     try {
       validateGeneratedCDF(component);
@@ -139,10 +170,7 @@ function revalidateReviewWarnings(
       validateGenerationCalls(
         source,
         calls,
-        new Set(
-          draft.allowedComponentNames ??
-            rows.filter((row) => !['rejected', 'generate-rejected'].includes(row.status)).map((row) => row.name),
-        ),
+        draft.allowedComponentNames ? new Set(draft.allowedComponentNames) : knownNames,
         [],
       );
     } catch (error) {
@@ -158,13 +186,13 @@ export function finalizeReviewSession(
   components: GeneratedReviewEntry[],
 ): ReviewFinalizeCounts {
   const accepted = components.filter((component) => component.status === 'accepted').length;
-  const rejectedKeys = components
+  const rejectedIds = components
     .filter((component) => component.status === 'rejected')
-    .map((component) => component.key);
-  const unresolvedKeys = components
+    .map((component) => component.componentId);
+  const unresolvedIds = components
     .filter((component) => component.status === 'needs-review')
-    .map((component) => component.key);
-  const toReject = [...rejectedKeys, ...unresolvedKeys];
+    .map((component) => component.componentId);
+  const toReject = [...rejectedIds, ...unresolvedIds];
 
   if (toReject.length > 0) {
     const db = openPipelineDb();
@@ -177,21 +205,29 @@ export function finalizeReviewSession(
 
   return {
     accepted,
-    rejected: rejectedKeys.length,
-    unresolved: unresolvedKeys.length,
+    rejected: rejectedIds.length,
+    unresolved: unresolvedIds.length,
   };
 }
 
-export function saveGeneratedReviewComponent(sessionId: string, key: string, entry: CDFComponentEntry): void {
+export function saveGeneratedReviewComponent(
+  sessionId: string,
+  component: Pick<GeneratedReviewEntry, 'componentId' | 'key'>,
+  entry: CDFComponentEntry,
+): void {
   const db = openPipelineDb();
   try {
-    storeCDFComponents(db, sessionId, [{ key, entry }]);
+    storeCDFComponents(db, sessionId, [{ componentId: component.componentId, key: component.key, entry }]);
   } finally {
     db.close();
   }
 }
 
-export function saveGeneratedReviewDraft(sessionId: string, key: string, draft: string): CDFComponentEntry {
+export function saveGeneratedReviewDraft(
+  sessionId: string,
+  component: Pick<GeneratedReviewEntry, 'componentId' | 'key'>,
+  draft: string,
+): CDFComponentEntry {
   const parsed = JSON.parse(draft) as Record<string, unknown>;
   const keys = Object.keys(parsed);
   const entry =
@@ -201,13 +237,13 @@ export function saveGeneratedReviewDraft(sessionId: string, key: string, draft: 
   if (entry.$type !== 'component' || typeof entry.$properties !== 'object' || entry.$properties === null) {
     throw new Error('Invalid CDF entry: must have $type: "component" and $properties object');
   }
-  saveGeneratedReviewComponent(sessionId, key, entry);
+  saveGeneratedReviewComponent(sessionId, component, entry);
   return entry;
 }
 
 export function loadGeneratedReviewMetadata(
   sessionId: string,
-  key: string,
+  componentId: string,
 ): {
   metadata: ComponentReviewMetadata | null;
   rationale: ComponentRationale | null;
@@ -217,12 +253,12 @@ export function loadGeneratedReviewMetadata(
   let rationale: ComponentRationale | null = null;
   try {
     try {
-      metadata = loadComponentReviewMetadata(db, sessionId, key);
+      metadata = loadComponentReviewMetadata(db, sessionId, componentId);
     } catch {
       metadata = null;
     }
     try {
-      rationale = loadComponentRationale(db, sessionId, key);
+      rationale = loadComponentRationale(db, sessionId, componentId);
     } catch {
       rationale = null;
     }

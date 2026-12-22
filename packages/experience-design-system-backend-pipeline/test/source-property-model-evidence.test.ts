@@ -3,23 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { validateUnionAuthoringSource, type ClassifiedPropertyCall } from '@contentful/experience-design-system-types';
-import { captureSourceEvidence } from '../src/steps/extraction/index.js';
 import { extractReactComponents } from '../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import type { RawComponentDefinition } from '../src/steps/extraction/src/types/component.js';
-import {
-  completeExtractionWithSourceEvidence,
-  createStep,
-  getOrCreateSession,
-  loadCompletedSourceEvidence,
-  loadRawComponents,
-  openPipelineDb,
-} from '../src/persistence/src/session/repositories/db.js';
 import { sourcePropertyModel } from '../src/steps/generation/src/services/property/source-property-model.js';
 
 const directories: string[] = [];
-const databases: ReturnType<typeof openPipelineDb>[] = [];
 afterEach(() => {
-  databases.splice(0).forEach((db) => db.close());
   directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true }));
 });
 const valueType = `type Value = boolean | 'true' | 'false';`;
@@ -35,26 +24,7 @@ async function fixture(code: string) {
   const path = join(root, 'Surface.tsx');
   writeFileSync(path, code);
   const extraction = await extractReactComponents([path], undefined, { projectRoot: root });
-  const fresh = extraction.components.find((component) => component.name === 'Surface')!;
-  const db = openPipelineDb(join(root, 'pipeline.db'));
-  databases.push(db);
-  const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
-  const handle = completeExtractionWithSourceEvidence(db, {
-    sessionId,
-    stepId: createStep(db, sessionId, 'analyze extract', {}),
-    components: extraction.components,
-    cycles: [],
-    scannedFiles: [path],
-    capture: await captureSourceEvidence({
-      projectRoot: root,
-      filePaths: [path],
-      inventory: extraction.sourceInventory,
-      compilerSources: extraction.compilerSources,
-    }),
-    observations: { accepted: [], rejected: [] },
-  });
-  const load = () => loadRawComponents(db, sessionId).find((component) => component.name === 'Surface')!;
-  return { db, sessionId, handle, fresh, load, saved: load() };
+  return extraction.components.find((component) => component.name === 'Surface')!;
 }
 
 function outputWitness(component: RawComponentDefinition) {
@@ -112,80 +82,39 @@ it.each([
   `export function Surface(props: { input: Value }) { return props.input ? 'a' : 'b'; }`,
   `export function Surface(props: { input: Value }) { if (props.input) return 'a'; return 'b'; }`,
 ])('keeps guard and delegated-input observations separate from output use: %s', async (body) => {
-  const { saved } = await fixture(`${valueType}${body}`);
-  const flow = saved.componentFacts!.sourceObservations!.inputOutput!;
+  const component = await fixture(`${valueType}${body}`);
+  const flow = component.componentFacts!.sourceObservations!.inputOutput!;
   expect(flow.summaries.find((summary) => summary.inputName === 'input')).toMatchObject({
     state: 'absent',
     witnessIds: [],
   });
   const witness = flow.witnesses.find((item) => item.inputName === 'input')!;
-  expectRejectedUse(saved, witness.id);
+  expectRejectedUse(component, witness.id);
 });
-
-it.each(['location', 'via', 'condition', 'destination', 'enclosing'] as const)(
-  'rejects a stale saved %s endpoint despite complete bound property declarations',
-  async (endpoint) => {
-    const f = await fixture(conditional);
-    const facts = structuredClone(f.saved.componentFacts!);
-    const witness = outputWitness({ ...f.saved, componentFacts: facts });
-    const location = {
-      location: witness.location,
-      via: witness.via[0]!,
-      condition: witness.conditions[0]!.location,
-      destination: witness.destination!.location,
-      enclosing: witness.enclosing[0]!.location,
-    }[endpoint];
-    location.textHash = 'changed-captured-hash';
-    f.db
-      .prepare(
-        'UPDATE raw_component_source_evidence SET component_facts_json = ? WHERE session_id = ? AND component_id = ?',
-      )
-      .run(JSON.stringify(facts), f.sessionId, f.saved.component_id);
-    const saved = f.load();
-    const rebound = outputWitness(saved);
-    const originalFacts = JSON.stringify(saved.componentFacts);
-    expect(loadCompletedSourceEvidence(f.db, f.sessionId, f.handle).readiness).toBe('ready');
-    expect(saved.componentFacts!.sourceObservations!.inputOutput!.summaries).toContainEqual(
-      expect.objectContaining({ inputName: 'input', state: 'open', reasons: ['saved-flow-binding-unavailable'] }),
-    );
-    expect(
-      {
-        location: rebound.location,
-        via: rebound.via[0]!,
-        condition: rebound.conditions[0]!.location,
-        destination: rebound.destination!.location,
-        enclosing: rebound.enclosing[0]!.location,
-      }[endpoint].binding,
-    ).toBe('changed');
-    expectRejectedUse(saved, witness.id);
-    expect(JSON.stringify(saved.componentFacts)).toBe(originalFacts);
-  },
-);
 
 it.each(['corrupt', 'unsupported', 'unknown-legacy'] as const)(
   'withholds output-use promotion when saved component evidence status is %s',
   async (status) => {
-    const { saved } = await fixture(conditional);
-    saved.componentEvidenceReadStatus = status;
-    expectRejectedUse(saved, outputWitness(saved).id);
+    const component = await fixture(conditional);
+    component.componentEvidenceReadStatus = status;
+    expectRejectedUse(component, outputWitness(component).id);
   },
 );
 
 it.each(['obsolete-version', 'missing-summary-member'] as const)(
   'withholds canonical inadmissible flow records: %s',
   async (mode) => {
-    const { saved } = await fixture(conditional);
-    const witness = outputWitness(saved);
-    const flow = saved.componentFacts!.sourceObservations!.inputOutput!;
+    const component = await fixture(conditional);
+    const witness = outputWitness(component);
+    const flow = component.componentFacts!.sourceObservations!.inputOutput!;
     if (mode === 'obsolete-version') Object.assign(flow, { schemaVersion: 1 });
     else flow.summaries.find((summary) => summary.inputName === 'input')!.witnessIds = [];
-    expectRejectedUse(saved, witness.id);
+    expectRejectedUse(component, witness.id);
   },
 );
 
-it.each(['fresh', 'saved'] as const)('preserves admitted conditional output use in %s evidence', async (mode) => {
-  const f = await fixture(conditional);
-  const component = mode === 'fresh' ? f.fresh : f.saved;
+it('preserves admitted conditional output use in extracted evidence', async () => {
+  const component = await fixture(conditional);
   const snapshot = JSON.stringify(component);
   const witness = outputWitness(component);
   const { model, judgment } = judgmentFor(component, witness.id);
@@ -196,16 +125,16 @@ it.each(['fresh', 'saved'] as const)('preserves admitted conditional output use 
 });
 
 it('preserves a known conditional positive beside unrelated open receiver output', async () => {
-  const { saved } = await fixture(`${valueType}
+  const component = await fixture(`${valueType}
   declare function Unavailable(): unknown;
   export function Surface(props: { input: Value; gate: boolean }) {
     return <section>{props.gate ? <span aria-atomic={props.input} /> : null}<Unavailable /></section>;
   }`);
-  const flow = saved.componentFacts!.sourceObservations!.inputOutput!;
-  const witness = outputWitness(saved);
+  const flow = component.componentFacts!.sourceObservations!.inputOutput!;
+  const witness = outputWitness(component);
   expect(flow.coverage).toBe('partial');
   expect(flow.summaries.find((summary) => summary.inputName === 'input')?.state).toBe('positive');
-  expect(sourcePropertyModel(saved, 'input')!.source.useEvidence).toContainEqual({
+  expect(sourcePropertyModel(component, 'input')!.source.useEvidence).toContainEqual({
     reference: witness.id,
     status: 'output-flow-found',
   });

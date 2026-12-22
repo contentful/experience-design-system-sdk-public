@@ -9,6 +9,7 @@ import {
   storeDTCGTokens,
   storeRawComponents,
   loadCDFComponents,
+  replaceRemoteComponents,
 } from '../../src/index.js';
 import * as reviewApi from '../../src/orchestrators/review-generated-session/review-generated-session.js';
 import {
@@ -16,10 +17,13 @@ import {
   loadReviewSessionState,
 } from '../../src/orchestrators/review-generated-session/review-generated-session.js';
 import type { GeneratedReviewEntry as CdfReviewEntry } from '../../src/orchestrators/review-generated-session/types.js';
+import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 
 const raw = (name: string) => ({ name, source: `src/${name}.tsx`, framework: 'react' as const, props: [], slots: [] });
 const entry: CDFComponentEntry = { $type: 'component', $properties: {} };
-const review = (key: string, status: CdfReviewEntry['status']): CdfReviewEntry => ({ key, entry, status });
+const idOf = (name: string) => deriveComponentId(name, `src/${name}.tsx`);
+const ref = (key: string) => ({ componentId: idOf(key), key });
+const review = (key: string, status: CdfReviewEntry['status']): CdfReviewEntry => ({ ...ref(key), entry, status });
 
 describe('the review session and the pipeline database', () => {
   const seed = (sessionId: string, names: string[]): void => {
@@ -29,7 +33,7 @@ describe('the review session and the pipeline database', () => {
       storeCDFComponents(
         db,
         sessionId,
-        names.map((key) => ({ key, entry })),
+        names.map((key) => ({ ...ref(key), entry })),
       );
     } finally {
       db.close();
@@ -53,7 +57,13 @@ describe('the review session and the pipeline database', () => {
       });
       expect(result.error).toBeNull();
       expect(result.entries).toEqual([
-        { key: 'Button', entry, status: 'needs-review', generationError: 'Unknown slot' },
+        {
+          componentId: deriveComponentId('Button', 'generated'),
+          key: 'Button',
+          entry,
+          status: 'needs-review',
+          generationError: 'Unknown slot',
+        },
       ]);
     });
 
@@ -220,7 +230,7 @@ describe('the review session and the pipeline database', () => {
       ...draft,
       $properties: { variant: { ...draft.$properties.variant, $values: ['primary', 'secondary'] } },
     };
-    reviewApi.saveGeneratedReviewDraft(sessionId, 'Button', JSON.stringify(repaired));
+    reviewApi.saveGeneratedReviewDraft(sessionId, ref('Button'), JSON.stringify(repaired));
     expect(loadReviewSessionState({ extractSessionId: sessionId }).entries[0]?.entry).toEqual(repaired);
     expect(loadReviewSessionState({ extractSessionId: sessionId }).entries[0]?.generationError).toContain('invented');
   });
@@ -250,9 +260,13 @@ describe('the review session and the pipeline database', () => {
     const edited = initial.map((component) => ({ ...component, entry }));
     expect(reviewApi.refreshGeneratedReviewWarnings(sessionId, edited)[0]?.generationError).toBeUndefined();
     expect(reviewApi.refreshGeneratedReviewWarnings(sessionId, initial)[0]?.generationError).toContain('invented');
-    reviewApi.saveGeneratedReviewDraft(sessionId, 'Button', JSON.stringify(entry));
+    reviewApi.saveGeneratedReviewDraft(sessionId, ref('Button'), JSON.stringify(entry));
     expect(loadReviewSessionState(options).entries[0]?.generationError).toBeUndefined();
-    reviewApi.saveGeneratedReviewDraft(sessionId, 'Button', JSON.stringify({ ...entry, $slots: { invented: {} } }));
+    reviewApi.saveGeneratedReviewDraft(
+      sessionId,
+      ref('Button'),
+      JSON.stringify({ ...entry, $slots: { invented: {} } }),
+    );
     expect(loadReviewSessionState(options).entries[0]?.generationError).toContain('invented');
   });
 
@@ -291,11 +305,51 @@ describe('the review session and the pipeline database', () => {
   });
 
   describe('review edits and metadata', () => {
+    it('marks a slot child that names no component as unresolved, in the editor and after a save', () => {
+      const sessionId = newSession();
+      seed(sessionId, ['Button', 'Card']);
+      const typo = { ...entry, $slots: { children: { $allowedComponents: ['Buton'] } } };
+      const card = (value: CDFComponentEntry): CdfReviewEntry => ({ ...ref('Card'), entry: value, status: 'accepted' });
+      const warning = (value: CDFComponentEntry) =>
+        reviewApi.refreshGeneratedReviewWarnings(sessionId, [card(value)])[0]?.generationError;
+      expect(warning(typo)).toContain('Unresolved $allowedComponents reference(s): Buton');
+      reviewApi.saveGeneratedReviewComponent(sessionId, ref('Card'), typo);
+      const reloaded = loadReviewSessionState({ extractSessionId: sessionId }).entries.find((c) => c.key === 'Card');
+      expect(reloaded?.generationError).toContain('Buton');
+      const fixed = { ...entry, $slots: { children: { $allowedComponents: ['Button'] } } };
+      expect(warning(fixed)).toBeUndefined();
+    });
+
+    it('flags a slot child naming a scope-rejected component and accepts one naming a space component', () => {
+      const sessionId = newSession();
+      seed(sessionId, ['Card', 'Dropped']);
+      const db = openPipelineDb();
+      try {
+        db.prepare("UPDATE raw_components SET status = 'rejected' WHERE session_id = ? AND name = ?").run(
+          sessionId,
+          'Dropped',
+        );
+        replaceRemoteComponents(db, sessionId, ['hero-id']);
+      } finally {
+        db.close();
+      }
+      const warning = (child: string) =>
+        reviewApi.refreshGeneratedReviewWarnings(sessionId, [
+          {
+            ...ref('Card'),
+            entry: { ...entry, $slots: { children: { $allowedComponents: [child] } } },
+            status: 'accepted',
+          },
+        ])[0]?.generationError;
+      expect(warning('Dropped')).toContain('Unresolved $allowedComponents reference(s): Dropped');
+      expect(warning('hero-id')).toBeUndefined();
+    });
+
     it('parses and persists a draft through the backend, preserving other components', () => {
       const sessionId = newSession();
       seed(sessionId, ['Button', 'Card']);
       const edited = { ...entry, $description: 'Updated' };
-      expect(reviewApi.saveGeneratedReviewDraft(sessionId, 'Button', JSON.stringify({ Button: edited }))).toEqual(
+      expect(reviewApi.saveGeneratedReviewDraft(sessionId, ref('Button'), JSON.stringify({ Button: edited }))).toEqual(
         edited,
       );
       const db = openPipelineDb();
@@ -314,7 +368,7 @@ describe('the review session and the pipeline database', () => {
     it('rejects an invalid draft without changing the stored definition', () => {
       const sessionId = newSession();
       seed(sessionId, ['Button']);
-      expect(() => reviewApi.saveGeneratedReviewDraft(sessionId, 'Button', '{"$type":"token"}')).toThrow(
+      expect(() => reviewApi.saveGeneratedReviewDraft(sessionId, ref('Button'), '{"$type":"token"}')).toThrow(
         'Invalid CDF entry',
       );
       const result = loadReviewSessionState({ extractSessionId: sessionId });
@@ -322,10 +376,58 @@ describe('the review session and the pipeline database', () => {
     });
 
     it('returns missing metadata as null without exposing a database handle', () => {
-      expect(reviewApi.loadGeneratedReviewMetadata(newSession(), 'Missing')).toEqual({
+      expect(reviewApi.loadGeneratedReviewMetadata(newSession(), idOf('Missing'))).toEqual({
         metadata: null,
         rationale: null,
       });
+    });
+
+    it('reviews, edits and finalizes two same-name components separately', () => {
+      const sessionId = newSession();
+      const sources = ['src/Button.tsx', 'src/legacy/Button.tsx'];
+      const db = openPipelineDb();
+      try {
+        storeRawComponents(
+          db,
+          sessionId,
+          sources.map((source) => ({ ...raw('Button'), source })),
+        );
+        storeCDFComponents(
+          db,
+          sessionId,
+          sources.map((source) => ({ componentId: deriveComponentId('Button', source), key: 'Button', entry })),
+        );
+      } finally {
+        db.close();
+      }
+      const [primary, legacy] = loadReviewSessionState({ extractSessionId: sessionId }).entries;
+      expect([primary?.componentId, legacy?.componentId]).toEqual(
+        sources.map((source) => deriveComponentId('Button', source)),
+      );
+
+      reviewApi.saveGeneratedReviewDraft(sessionId, legacy!, JSON.stringify({ ...entry, $description: 'Legacy' }));
+      finalizeReviewSession(sessionId, [
+        { ...primary!, status: 'accepted' },
+        { ...legacy!, status: 'rejected' },
+      ]);
+
+      const check = openPipelineDb();
+      try {
+        expect(loadCDFComponents(check, sessionId).map((row) => [row.componentId, row.entry.$description])).toEqual([
+          [primary!.componentId, undefined],
+        ]);
+        expect(
+          check
+            .prepare('SELECT component_id, status, description FROM raw_components WHERE session_id = ? ORDER BY rowid')
+            .all(sessionId)
+            .map((row) => ({ ...row })),
+        ).toEqual([
+          { component_id: primary!.componentId, status: 'generated', description: null },
+          { component_id: legacy!.componentId, status: 'generate-rejected', description: 'Legacy' },
+        ]);
+      } finally {
+        check.close();
+      }
     });
 
     it('refreshes and persists cycles while excluding rejected components', () => {

@@ -32,6 +32,7 @@ interface UseScopeGateOptions {
   components: ScopeComponent[];
   tokenCount: number;
   tokensWidth: number;
+  projectPath?: string;
   onConfirm: (decisions: ScopeDecisions) => void;
   onQuit: () => void;
 }
@@ -40,11 +41,19 @@ type FocusedColumn = 'main' | 'tokens';
 
 export interface PendingRejectCascade {
   target: string;
+  label: string;
   ancestors: string[];
   descendants: string[];
 }
 
-export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, onQuit }: UseScopeGateOptions) {
+export function useScopeGate({
+  components,
+  tokenCount,
+  tokensWidth,
+  projectPath,
+  onConfirm,
+  onQuit,
+}: UseScopeGateOptions) {
   const { columns: totalWidth, rows: terminalRows } = useTerminalSize();
   const columnPlan = useMemo(
     () => computeColumnWidths(totalWidth, tokenCount > 0, tokensWidth),
@@ -78,7 +87,9 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
     setShowHelp,
   } = search;
 
-  const groupedItems = useMemo(() => sidebarItems(components), [components]);
+  const groupedItems = useMemo(() => sidebarItems(components, projectPath), [components, projectPath]);
+  const labelById = useMemo(() => new Map(groupedItems.map((item) => [item.key, item.label])), [groupedItems]);
+  const labelOf = (id: string): string => labelById.get(id) ?? id;
   const graph = useMemo(() => buildScopeGraph(components), [components]);
   const { cycles: slotCycles, cycleParticipants, cycleUnits, closures } = graph;
   const hasCycles = slotCycles.length > 0;
@@ -117,7 +128,7 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
     });
   };
 
-  const brokenKeys = useMemo(() => new Set(components.filter(isAiFlagged).map((c) => c.name)), [components]);
+  const brokenKeys = useMemo(() => new Set(components.filter(isAiFlagged).map((c) => c.componentId)), [components]);
 
   const dependencyFilterKeys = useMemo<Set<string> | undefined>(() => {
     if (!showDependencies) return undefined;
@@ -141,7 +152,7 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
     });
     const searchKeys = (() => {
       if (!searchQuery) return undefined;
-      const matches = groupedItems.map((it) => it.key).filter((k) => fuzzyMatches(searchQuery, k));
+      const matches = groupedItems.filter((it) => fuzzyMatches(searchQuery, it.label)).map((it) => it.key);
       if (matches.length === 0) return undefined;
       return computeDirectNeighborhood(matches, graph.nodes);
     })();
@@ -183,11 +194,11 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
 
   const selectionStateByKey = useMemo(() => {
     const map = new Map<string, 'accepted' | 'rejected' | 'undecided'>();
-    for (const c of components) map.set(c.name, decisions.get(c.name) ?? 'undecided');
+    for (const c of components) map.set(c.componentId, decisions.get(c.componentId) ?? 'undecided');
     return map;
   }, [components, decisions]);
 
-  const aiFlaggedByKey = useMemo(() => new Map(components.map((c) => [c.name, isAiFlagged(c)])), [components]);
+  const aiFlaggedByKey = useMemo(() => new Map(components.map((c) => [c.componentId, isAiFlagged(c)])), [components]);
 
   const dimPredicate = useMemo(
     () => buildFlatDimPredicate({ viewMode: columnOneView, searchQuery, filterVisibleKeys }),
@@ -213,7 +224,7 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
 
   const searchMatches = useMemo(() => {
     if (!searchQuery) return [];
-    return components.filter((c) => fuzzyMatches(searchQuery, c.name)).map((c) => c.name);
+    return components.filter((c) => fuzzyMatches(searchQuery, c.name)).map((c) => c.componentId);
   }, [components, searchQuery]);
 
   const aiExcluded = components.filter(isAiFlagged);
@@ -221,7 +232,7 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
     () =>
       aiExcluded
         .filter((c) => c.aiReason !== null && c.aiReason !== undefined && c.aiReason !== '')
-        .map((c) => ({ label: `${c.name} — ${c.aiReason}`, jumpTarget: c.name })),
+        .map((c) => ({ label: `${c.name} — ${c.aiReason}`, jumpTarget: c.componentId })),
     [aiExcluded],
   );
 
@@ -247,12 +258,12 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
     }
   };
 
-  const jumpCursorTo = (name: string): void => {
+  const jumpCursorTo = (id: string): void => {
     let idx = -1;
     for (let i = 0; i < visibleRows.length; i++) {
       const row = visibleRows[i];
       if (row.itemIdx < 0) continue;
-      if (groupedItems[row.itemIdx]?.key === name) {
+      if (groupedItems[row.itemIdx]?.key === id) {
         idx = i;
         break;
       }
@@ -269,18 +280,22 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
   const decide = (action: Parameters<typeof reduceDecisions>[1]): void =>
     setDecisions((prev) => reduceDecisions(prev, action, components, graph));
 
-  const requestReject = (name: string): void => {
-    if (decisions.get(name) === 'rejected') return;
-    if (rejectNeedsConfirmation(graph, name, decisions)) {
-      const { toReject, toDeselect } = rejectCascade(graph, name);
+  const requestReject = (id: string): void => {
+    if (decisions.get(id) === 'rejected') return;
+    if (rejectNeedsConfirmation(graph, id, decisions)) {
+      const { toReject, toDeselect } = rejectCascade(graph, id);
       setPendingRejectCascade({
-        target: name,
-        ancestors: toReject.filter((n) => n !== name).sort(),
-        descendants: [...toDeselect].sort(),
+        target: id,
+        label: labelOf(id),
+        ancestors: toReject
+          .filter((n) => n !== id)
+          .map(labelOf)
+          .sort(),
+        descendants: toDeselect.map(labelOf).sort(),
       });
       return;
     }
-    decide({ type: 'reject', name });
+    decide({ type: 'reject', id });
   };
 
   const mode: GateMode = showHelp
@@ -315,19 +330,19 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
       closeSearch();
       return;
     }
-    const cursorName = currentRow && currentRow.itemIdx >= 0 ? groupedItems[currentRow.itemIdx]?.key : undefined;
-    const rowName = (i: number): string | undefined => {
+    const cursorId = currentRow && currentRow.itemIdx >= 0 ? groupedItems[currentRow.itemIdx]?.key : undefined;
+    const rowItem = (i: number) => {
       const r = visibleRows[i];
-      return r && r.itemIdx >= 0 ? groupedItems[r.itemIdx]?.key : undefined;
+      return r && r.itemIdx >= 0 ? groupedItems[r.itemIdx] : undefined;
     };
     let target: string | undefined;
     for (let i = safeCursor; i < visibleRows.length && !target; i++) {
-      const n = rowName(i);
-      if (n && n !== cursorName && fuzzyMatches(searchQuery, n)) target = n;
+      const item = rowItem(i);
+      if (item && item.key !== cursorId && fuzzyMatches(searchQuery, item.label)) target = item.key;
     }
     for (let i = 0; i < visibleRows.length && !target; i++) {
-      const n = rowName(i);
-      if (n && fuzzyMatches(searchQuery, n)) target = n;
+      const item = rowItem(i);
+      if (item && fuzzyMatches(searchQuery, item.label)) target = item.key;
     }
     if (target) jumpCursorTo(target);
     setSearchOpen(false);
@@ -370,7 +385,7 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
         setShowHelp(false);
         return;
       case 'answer-reject-prompt':
-        if (action.confirm && pendingRejectCascade) decide({ type: 'reject', name: pendingRejectCascade.target });
+        if (action.confirm && pendingRejectCascade) decide({ type: 'reject', id: pendingRejectCascade.target });
         setPendingRejectCascade(null);
         return;
       case 'close-panel':
@@ -409,7 +424,7 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
         return;
       case 'accept': {
         const key = focusedRowKey();
-        if (key) decide({ type: 'accept', name: key });
+        if (key) decide({ type: 'accept', id: key });
         return;
       }
       case 'reject': {
@@ -497,7 +512,7 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
       if (action.type === 'search-input') {
         handleSidebarSearchInput(input, key, {
           query: searchQuery,
-          names: components.map((c) => c.name),
+          names: [...new Set(components.map((c) => c.name))],
           setQuery: setSearchQuery,
           setCandidates: setAutocompleteCandidates,
         });
@@ -519,6 +534,7 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
     // sidebar
     groupedItems,
     graph,
+    labelOf,
     hasGroupRoots,
     expandedGroups,
     toggleExpanded,

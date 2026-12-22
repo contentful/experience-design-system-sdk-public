@@ -11,14 +11,13 @@ import type { RunExtractAndComposeSessionRequest } from '../../src/orchestrators
 import { discoverImportSource, releaseImportDiscovery } from '../../src/import-discovery/run.js';
 import type { ImportDiscoveryHandle } from '../../src/import-discovery/types.js';
 import {
-  loadCompletedSourceEvidence,
   loadCDFComponents,
   loadRawComponents,
   openPipelineDb,
-  type CompletedSourceEvidence,
-  type SessionSourceEnvelope,
+  type SourceEvidenceHandle,
 } from '../../src/persistence/src/session/repositories/db.js';
 import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
+import type { SavedSource } from '../helpers/captured-extraction.js';
 import { evidenceWorkerCapacity } from '../../src/memory/evidence-worker-capacity.js';
 
 type CompactResult = {
@@ -26,7 +25,7 @@ type CompactResult = {
   componentCount: number;
   scannedFileCount: number;
   compositionPhase: string;
-  sourceEvidenceHandle: Parameters<typeof loadCompletedSourceEvidence>[2];
+  sourceEvidenceHandle: SourceEvidenceHandle | undefined;
 };
 const runCompact = (request: RunExtractAndComposeSessionRequest): Promise<CompactResult> =>
   Reflect.get(extraction, 'runCompactExtractAndComposeSession')(request);
@@ -61,7 +60,6 @@ const request = (): RunExtractAndComposeSessionRequest => ({
   outDir: join(root, 'output'),
   filePaths: [join(project, 'Card.tsx')],
   promptOverrides: [],
-  noCache: true,
 });
 async function discover() {
   const result = await discoverImportSource({ projectRoot: project });
@@ -73,25 +71,18 @@ function saved(result: CompactResult) {
   const db = openPipelineDb();
   try {
     const managed = openCapturedSource(db, result.sessionId, result.sourceEvidenceHandle);
-    let source: CompletedSourceEvidence;
+    let source: { readiness: 'ready'; envelope: SavedSource } | { readiness: 'unavailable'; reason: string };
     if (managed.readiness === 'ready') {
       try {
         source = {
           readiness: 'ready',
-          handle: managed.authority.handle,
-          envelope: {
-            ...(managed.authority.codec.materialize({ ref: managed.authority.handle.rootRecordId }) as Omit<
-              SessionSourceEnvelope,
-              'digest'
-            >),
-            digest: managed.authority.handle.digest,
-          },
+          envelope: managed.authority.codec.materialize({ ref: managed.authority.handle.rootRecordId }) as SavedSource,
         };
       } finally {
         managed.authority.close();
       }
     } else {
-      source = loadCompletedSourceEvidence(db, result.sessionId, result.sourceEvidenceHandle);
+      source = managed;
     }
     return {
       source,
@@ -104,8 +95,8 @@ function saved(result: CompactResult) {
 }
 
 describe('compact extraction execution', () => {
-  it('provides a separate compact producer while preserving the full producer', () => {
-    expect(typeof extraction.runExtractAndComposeSession).toBe('function');
+  it('provides the compact producer without an in-process full producer', () => {
+    expect('runExtractAndComposeSession' in extraction).toBe(false);
     expect('runCompactExtractAndComposeSession' in extraction).toBe(true);
   });
 
@@ -241,7 +232,7 @@ describe('compact extraction execution', () => {
     const db = openPipelineDb();
     try {
       expect(db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId)).toBeDefined();
-      expect(loadCompletedSourceEvidence(db, sessionId).readiness).toBe('unavailable');
+      expect(openCapturedSource(db, sessionId).readiness).toBe('unavailable');
       expect(db.prepare('SELECT id FROM steps WHERE session_id = ?').all(sessionId)).toEqual([]);
     } finally {
       db.close();

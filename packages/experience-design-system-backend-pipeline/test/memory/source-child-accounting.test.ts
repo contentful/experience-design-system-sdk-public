@@ -307,7 +307,6 @@ it('accounts the actual complete compact extraction process under one outer prep
     outDir: join(fixture.directory, 'output'),
     filePaths: [],
     promptOverrides: [],
-    noCache: true,
   });
   expect(result).toMatchObject({
     componentCount: 0,

@@ -16,6 +16,7 @@ import {
   observeRawProps,
 } from '../../../candidates/source-candidates.js';
 import { getValueTargetDeclarations } from '../../shared/helpers/tsx-shared.js';
+import { vueFilePath } from '../../../candidates/bind-source-candidates.js';
 
 export interface VueReaderContext {
   sourcePath: string;
@@ -26,16 +27,13 @@ export interface VueReaderContext {
 
 export function vueLocation(node: Node, context: VueReaderContext): SourceFactLocation {
   const file = node.getSourceFile();
-  const virtual = file.getFilePath().endsWith('.vue.source-evidence.ts');
+  const vuePath = vueFilePath(file.getFilePath());
+  const virtual = vuePath !== file.getFilePath();
   return {
     fileId: null,
-    canonicalPath: virtual ? file.getFilePath().replace(/\.source-evidence\.ts$/, '') : resolve(file.getFilePath()),
+    canonicalPath: virtual ? vuePath : resolve(file.getFilePath()),
     textHash: createHash('sha256')
-      .update(
-        virtual && resolve(context.sourcePath) === resolve(file.getFilePath().replace(/\.source-evidence\.ts$/, ''))
-          ? context.source
-          : file.getFullText(),
-      )
+      .update(virtual && resolve(context.sourcePath) === resolve(vuePath) ? context.source : file.getFullText())
       .digest('hex'),
     startLine: node.getStartLineNumber(),
     endLine: node.getEndLineNumber(),

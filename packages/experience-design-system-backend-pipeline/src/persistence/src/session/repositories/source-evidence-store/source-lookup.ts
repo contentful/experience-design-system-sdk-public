@@ -6,18 +6,17 @@ import {
   startImportWorkTiming,
 } from '../../../../../profiling/work-timing.js';
 import { profileImportSync } from '../../../../../profiling/import-profile.js';
-import { createHash } from 'node:crypto';
 import { chmodSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { readSourceInventory } from '../../../../../steps/extraction/source-evidence/discovery-validation.js';
-import { readSourceReferences } from '../../../../../steps/extraction/src/component-facts/source-reference-validation.js';
+import { readStoredSourceReferences } from '../../../../../steps/extraction/src/component-facts/source-reference-validation.js';
 import { RECORD_INDEX_FILE } from '../../../../../source-evidence/indexed-evidence/record-index.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { CapturedFileHandle } from './types.js';
 import {
   expandStoredReferenceIndex,
-  type SourceReferenceIndex,
+  type StoredSourceReferenceIndex,
 } from '../../../../../steps/extraction/src/types/source-references.js';
 import type { StoryEvidence } from '../../../../../steps/extraction/src/types/component-facts.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
@@ -25,7 +24,7 @@ import { StagedTextDigest } from './staged-text.js';
 import { SOURCE_UNIT_BYTES } from './types.js';
 import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
 
-export const SOURCE_LOOKUP_VERSION = 5;
+export const SOURCE_LOOKUP_VERSION = 6;
 const MIGRATION_LOCK_FILE = '.lookup-migration.sqlite';
 export const lookupKey = (value: string): string => JSON.stringify(value);
 export const lookupString = (value: unknown): string => JSON.parse(String(value)) as string;
@@ -57,7 +56,7 @@ export interface CapturedSourceParts {
   root: EvidenceValue;
   capture: EvidenceValue;
   observations: EvidenceValue;
-  referenceIndexes?: readonly SourceReferenceIndex[];
+  referenceIndexes?: readonly StoredSourceReferenceIndex[];
   reachability?: { orphans: readonly string[]; references: Map<string, number> };
 }
 
@@ -87,6 +86,7 @@ export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts)
     CREATE INDEX owner_files ON owners(owner,file_ordinal);
     CREATE TABLE owner_refs (owner TEXT, file_ordinal INTEGER, ref_ordinal INTEGER, name TEXT);
     CREATE INDEX owner_membership ON owner_refs(owner,file_ordinal);
+    CREATE INDEX file_owners ON owner_refs(file_ordinal,owner);
     CREATE TABLE edges (ordinal INTEGER PRIMARY KEY, from_id TEXT, target_id TEXT, record_id TEXT);
     CREATE INDEX outgoing ON edges(from_id,ordinal);
     CREATE TABLE contexts (ordinal INTEGER PRIMARY KEY, context_id TEXT, record_id TEXT);
@@ -268,13 +268,13 @@ function writeInputInventoryProof(
   }
 }
 
-function storedReferenceIndexes(codec: ExactSourceCodec, observations: EvidenceValue): SourceReferenceIndex[] {
+function storedReferenceIndexes(codec: ExactSourceCodec, observations: EvidenceValue): StoredSourceReferenceIndex[] {
   const references = codec.field(observations, 'referenceIndexes');
   if (references === undefined) return [];
   array(codec, references);
   return [...codec.entries(references)].map((entry) => {
-    const checked = readSourceReferences(
-      expandStoredReferenceIndex(codec.materialize(entry.value) as SourceReferenceIndex),
+    const checked = readStoredSourceReferences(
+      expandStoredReferenceIndex(codec.materialize(entry.value) as StoredSourceReferenceIndex),
     );
     if (checked.status !== 'available') throw new Error('Invalid completed source reference index');
     return checked.evidence;
@@ -464,19 +464,16 @@ function writeMetadata(
     array(codec, requiredField(codec, composition, 'claims'));
     array(codec, requiredField(codec, composition, 'conflicts'));
   }
-  array(codec, requiredField(codec, observations, 'accepted'));
-  array(codec, requiredField(codec, observations, 'rejected'));
 }
 
 export class SourceLookup {
   readonly db: DatabaseSync;
-  private selectedFingerprint?: string;
   private readonly findRecord: ReturnType<DatabaseSync['prepare']>;
   constructor(directory: string) {
     this.db = new DatabaseSync(join(directory, RECORD_INDEX_FILE), { readOnly: true });
     try {
       this.db.exec(
-        'PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA temp_store=FILE; CREATE TEMP TABLE selected (file_id TEXT PRIMARY KEY) WITHOUT ROWID; PRAGMA temp.cache_size=-2048;',
+        'PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;',
       );
       if (storeVersion(this.db) !== SOURCE_LOOKUP_VERSION) throw new Error('Captured source lookup unavailable');
       this.findRecord = this.db.prepare(
@@ -523,28 +520,6 @@ export class SourceLookup {
       textHash: row.text_hash === null ? null : String(row.text_hash),
       kind: row.kind as CapturedFileHandle['kind'],
     };
-  }
-  selectOwners(componentIds?: readonly string[]): void {
-    const fingerprint = createHash('sha256').update(componentIds === undefined ? 'all' : 'selected');
-    for (const id of componentIds ?? []) fingerprint.update(JSON.stringify(id)).update(',');
-    const exact = fingerprint.digest('hex');
-    if (this.selectedFingerprint === exact) return;
-    const { db } = this;
-    db.exec('DELETE FROM selected');
-    if (!componentIds) db.exec('INSERT OR IGNORE INTO selected SELECT file_id FROM files');
-    else {
-      const add = db.prepare(`INSERT OR IGNORE INTO selected SELECT f.file_id FROM files f JOIN owner_refs o
-        ON o.file_ordinal=f.ordinal WHERE o.owner=?`);
-      for (const id of componentIds) add.run(lookupKey(id));
-    }
-    db.exec(`INSERT OR IGNORE INTO selected SELECT f.file_id FROM files f JOIN files r ON f.canonical_path=r.canonical_path
-      WHERE r.ordinal IN (SELECT DISTINCT file_ref FROM evidence WHERE kind='usage')`);
-    const closure = db.prepare(`INSERT OR IGNORE INTO selected SELECT e.target_id FROM edges e
-      JOIN selected s ON s.file_id=e.from_id WHERE e.target_id IS NOT NULL`);
-    while (closure.run().changes > 0);
-    db.exec(`INSERT OR IGNORE INTO selected SELECT c.file_id FROM configs c JOIN files f
-      ON f.context_id=c.context_id JOIN selected s ON s.file_id=f.file_id`);
-    this.selectedFingerprint = exact;
   }
   close(): void {
     if (this.db.isOpen) this.db.close();

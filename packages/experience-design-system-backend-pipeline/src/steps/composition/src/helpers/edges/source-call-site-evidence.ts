@@ -10,7 +10,6 @@ import {
 } from 'ts-morph';
 import type { RawComponentDefinition } from '../../../../extraction/src/types/component.js';
 import { createHash } from 'node:crypto';
-import type { SharedSourceCallerCoverage } from '@contentful/experience-design-system-types';
 import { callerLocation, readCallerInputs, type SourceCallerInput } from './read-caller-inputs.js';
 import { canonicalSourceFactPath } from '../../../../extraction/src/candidates/bind-source-candidates.js';
 import { readSourceReferences } from '../../../../extraction/src/component-facts/source-reference-validation.js';
@@ -52,6 +51,24 @@ export type SourceCallSiteRejection = {
   excerpt: string;
   reason: 'unknown-component' | 'unbound-component' | 'ambiguous-component' | SourceCallSiteRejectionCategory;
   compilerReasons?: string[];
+  referenceId: string | null;
+};
+
+export type SourceCallerCoverage = {
+  scope: 'admitted-source';
+  analysis: 'lexical-jsx-in-known-component-bodies' | 'configured-lexical-references';
+  coverage: 'partial';
+  files: Array<{ path: string; status: 'analyzed' | 'unsupported' | 'parse-error' }>;
+  unresolvedReferences: number;
+  unownedReferences: number;
+  components: Array<{
+    name: string;
+    sourcePath: string;
+    referenceCount: number;
+    componentDeclarationId: string | null;
+    outcome: 'observed' | 'not-observed' | 'unknown';
+    reason: string;
+  }>;
 };
 
 const rejectionCategories = ['external-module', 'injected-or-dynamic', 'factory-no-body', 'polymorphic-local'] as const;
@@ -63,7 +80,7 @@ const rejectionCategory = (reasons: readonly string[]) =>
 export type SourceCallSiteEvidenceResult = {
   accepted: SourceCallSiteEvidence[];
   rejected: SourceCallSiteRejection[];
-  coverage: SharedSourceCallerCoverage;
+  coverage: SourceCallerCoverage;
 };
 
 export function collectSourceCallSiteEvidence<T extends SourceCallSiteComponent>(
@@ -89,7 +106,7 @@ export function collectStandaloneSourceCallSiteEvidence(
       allowJs: true,
     },
   });
-  const fileCoverage: SharedSourceCallerCoverage['files'] = [];
+  const fileCoverage: SourceCallerCoverage['files'] = [];
   for (const file of files) {
     if (!/\.[cm]?[jt]sx?$/i.test(file.path)) {
       fileCoverage.push({ path: file.path, status: 'unsupported' });
@@ -189,6 +206,7 @@ export function collectStandaloneSourceCallSiteEvidence(
                 : componentNames.has(candidate)
                   ? 'unbound-component'
                   : 'unknown-component',
+            referenceId: null,
           });
           continue;
         }
@@ -235,7 +253,7 @@ export function collectStandaloneSourceCallSiteEvidence(
   const bound = new Set([...byDeclaration.values()].flat());
   const incomplete =
     rejected.length > 0 || unownedReferences > 0 || fileCoverage.some((file) => file.status !== 'analyzed');
-  const coverage: SharedSourceCallerCoverage = {
+  const coverage: SourceCallerCoverage = {
     scope: 'admitted-source',
     analysis: 'lexical-jsx-in-known-component-bodies',
     coverage: 'partial',
@@ -245,12 +263,13 @@ export function collectStandaloneSourceCallSiteEvidence(
     components: components
       .map((component) => {
         const referenceCount = seenCallers.get(component) ?? 0;
-        const outcome: SharedSourceCallerCoverage['components'][number]['outcome'] =
+        const outcome: SourceCallerCoverage['components'][number]['outcome'] =
           referenceCount > 0 ? 'observed' : !bound.has(component) || incomplete ? 'unknown' : 'not-observed';
         return {
           name: component.name,
           sourcePath: component.sourcePath ?? component.source,
           referenceCount,
+          componentDeclarationId: null,
           outcome,
           reason:
             outcome === 'observed'
@@ -347,6 +366,7 @@ export function collectSourceCallSiteEvidenceFromHashes(
           excerpt: reference.expression,
           reason: sourceMatches ? rejectionCategory(reference.reasons) : 'unbound-component',
           compilerReasons: reference.reasons,
+          referenceId: reference.id,
         });
         continue;
       }
@@ -418,6 +438,7 @@ export function collectSourceCallSiteEvidenceFromHashes(
           name: component.name,
           sourcePath: component.sourcePath ?? component.source,
           referenceCount,
+          componentDeclarationId: match?.index.componentDeclarationId ?? null,
           outcome: referenceCount ? 'observed' : covered ? 'not-observed' : 'unknown',
           reason: !match
             ? 'Shared compiler reference index unavailable; caller coverage remains unknown.'

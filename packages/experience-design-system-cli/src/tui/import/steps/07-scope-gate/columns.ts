@@ -1,7 +1,7 @@
 import type { Closure } from './graph/composite-closure.js';
 /** Structural subset of ScopeComponent needed by these helpers. */
 export interface ScopeComponentLike {
-  name: string;
+  componentId: string;
 }
 
 import type { Decision } from './types.js';
@@ -58,7 +58,7 @@ export function computeCounters(
   let rejected = 0;
   let undecided = 0;
   for (const c of components) {
-    const s = stateByKey.get(c.name) ?? 'undecided';
+    const s = stateByKey.get(c.componentId) ?? 'undecided';
     if (s === 'accepted') accepted++;
     else if (s === 'rejected') rejected++;
     else undecided++;

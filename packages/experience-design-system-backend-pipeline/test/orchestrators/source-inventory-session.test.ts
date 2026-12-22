@@ -2,8 +2,9 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { runExtractAndComposeSession } from '../../src/orchestrators/run-extract-and-compose-session/run-extract-and-compose-session.js';
-import { openPipelineDb, loadCompletedSourceEvidence } from '../../src/persistence/src/session/repositories/db.js';
+import { runExtractAndComposeInProcess as runExtractAndComposeSession } from '../helpers/run-extraction-in-process.js';
+import { loadRawComponents, openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
+import { readSavedSource } from '../helpers/captured-extraction.js';
 import { runAgent } from '../../src/agents/services/run-agent.js';
 import { emitPreClassificationExclusions } from '../../src/orchestrators/run-extract-and-compose-session/helpers/emit-pre-classification-exclusions.js';
 
@@ -67,7 +68,6 @@ it('completes and reopens a session with mixed frameworks and admitted non-compo
     evidenceFilePaths: [],
     agent: 'codex',
     promptOverrides: [],
-    noCache: true,
   });
   expect(result.components.map((component) => component.name).sort()).toEqual(['Panel', 'Surface']);
   expect(result.scannedFileCount).toBe(filePaths.length);
@@ -75,12 +75,10 @@ it('completes and reopens a session with mixed frameworks and admitted non-compo
   filePaths.forEach((path) => rmSync(path));
   const db = openPipelineDb();
   try {
-    const saved = loadCompletedSourceEvidence(db, result.sessionId, result.sourceEvidenceHandle);
-    expect(saved.readiness).toBe('ready');
-    if (saved.readiness !== 'ready') throw new Error('Completed source missing');
-    expect(saved.envelope.capture.inventory?.selectedSourcePaths).toEqual([...filePaths].sort());
-    expect(saved.envelope.capture.coverage).toBe('partial');
-    expect(saved.envelope.capture.files.find((file) => file.canonicalPath === filePaths[0])?.captured).toEqual({
+    const saved = readSavedSource(db, result.sessionId, result.sourceEvidenceHandle);
+    expect(saved.capture.inventory?.selectedSourcePaths).toEqual([...filePaths].sort());
+    expect(saved.capture.coverage).toBe('partial');
+    expect(saved.capture.files.find((file) => file.canonicalPath === filePaths[0])?.captured).toEqual({
       kind: 'full',
       text: sources['Surface.tsx'],
     });
@@ -103,22 +101,14 @@ it('saves session components without their facts or candidates while returning t
     evidenceFilePaths: [],
     agent: 'codex',
     promptOverrides: [],
-    noCache: true,
   });
   expect(result.components[0]?.componentFacts).toBeDefined();
   const db = openPipelineDb();
   try {
-    expect(
-      db
-        .prepare(
-          `SELECT COUNT(*) AS count FROM raw_component_source_evidence WHERE session_id = ?
-           AND (component_facts_json IS NOT NULL OR candidates_json IS NOT NULL)`,
-        )
-        .get(result.sessionId),
-    ).toEqual({ count: 0 });
-    expect(
-      db.prepare('SELECT COUNT(*) AS count FROM raw_components WHERE session_id = ?').get(result.sessionId),
-    ).toEqual({ count: 1 });
+    const saved = loadRawComponents(db, result.sessionId);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).not.toHaveProperty('componentFacts');
+    expect(saved[0]).not.toHaveProperty('sourceCandidates');
   } finally {
     db.close();
   }

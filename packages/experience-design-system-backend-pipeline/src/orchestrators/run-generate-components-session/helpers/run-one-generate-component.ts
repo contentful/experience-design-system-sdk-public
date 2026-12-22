@@ -9,16 +9,11 @@ import { invokeAgentWithOutput } from '../../../agents/services/invoke-agent-wit
 import { parseToolCalls } from '../../../agents/parsers/parse-tool-calls.js';
 import {
   applyToolCalls,
-  computeComponentInputHash,
-  copyComponentFromCache,
   loadCDFComponents,
   loadComponentSourceRef,
   renameEmptySlots,
-  storeCache,
   type RawComponentWithId,
 } from '../../../persistence/src/session/repositories/db.js';
-import { normalizeComponentForCache } from '../../../steps/generation/src/helpers/components/normalize-component-for-cache.js';
-import { resolveComponentCache } from '../../../steps/generation/src/helpers/components/resolve-component-cache.js';
 import { summarizeForGenerateAgent } from '../../../steps/generation/src/controller/existing-entities/summarize-for-generate.js';
 import type { ExistingContentfulEntities } from '../../../steps/generation/src/types/existing-entities.js';
 import type {
@@ -32,8 +27,8 @@ import type { SpaceInventory } from './write-space-inventory.js';
 import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { recommendSpaceCandidates } from './recommend-space-candidates.js';
-import { buildCachedComponentResult } from './build-cached-component-result.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
+import type { ComponentReferences } from '../../../persistence/src/session/repositories/component-links.js';
 import {
   GenerationPreflightError,
   validateGeneratedCDF,
@@ -61,14 +56,11 @@ export interface RunOneGenerateComponentOptions {
   tokensInline: string | undefined;
   tokenMapInline: string | undefined;
   verbose: boolean;
-  noCache: boolean;
   skillPathOverride: string | undefined;
   skillContentOverride: string | undefined;
-  promptHash: string;
   existingContentfulEntities: ExistingContentfulEntities | null | undefined;
   spaceInventory: SpaceInventory | undefined;
-  precomputedCachedNames: ReadonlySet<string>;
-  allowedComponentNames: ReadonlySet<string>;
+  componentReferences: ComponentReferences;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
 }
 
@@ -87,14 +79,11 @@ export async function runOneGenerateComponent(
     tokensInline,
     tokenMapInline,
     verbose,
-    noCache,
     skillPathOverride,
     skillContentOverride,
-    promptHash,
     existingContentfulEntities,
     spaceInventory,
-    precomputedCachedNames,
-    allowedComponentNames,
+    componentReferences,
     onProgress,
   } = options;
 
@@ -114,44 +103,9 @@ export async function runOneGenerateComponent(
   }
   effectiveSlots = effectiveSlots.map((slot) =>
     slot.allowedComponents
-      ? { ...slot, allowedComponents: slot.allowedComponents.filter((name) => allowedComponentNames.has(name)) }
+      ? { ...slot, allowedComponents: slot.allowedComponents.filter((name) => componentReferences.has(name)) }
       : slot,
   );
-  const cacheComponent = normalizeComponentForCache(component);
-
-  if (!noCache && precomputedCachedNames.has(component.name)) {
-    onProgress?.({ kind: 'component:cached', index, total, name: component.name, pinned: false });
-    return buildCachedComponentResult(component.name);
-  }
-
-  if (!noCache) {
-    const resolution = resolveComponentCache(db, component, promptHash, allowedComponentNames);
-    if (resolution && !resolution.humanEdited) {
-      copyComponentFromCache(db, resolution.entry.sourceSessionId, sessionId, component.component_id, true, {
-        allowedComponentNames,
-      });
-      storeCache(
-        db,
-        computeComponentInputHash(cacheComponent),
-        'component',
-        component.component_id,
-        resolution.entry.sourceSessionId,
-        resolution.entry.humanEdited,
-        promptHash,
-      );
-      onProgress?.({ kind: 'component:cached', index, total, name: component.name, pinned: false });
-      return buildCachedComponentResult(component.name);
-    }
-    if (resolution?.humanEdited) {
-      copyComponentFromCache(db, resolution.entry.sourceSessionId, sessionId, component.component_id, true, {
-        allowedComponentNames,
-      });
-      onProgress?.({ kind: 'component:cached', index, total, name: component.name, pinned: true });
-      return buildCachedComponentResult(component.name, [
-        `${component.name}: source changed but human edits preserved`,
-      ]);
-    }
-  }
 
   const rawComponentsInline = JSON.stringify([
     {
@@ -164,7 +118,7 @@ export async function runOneGenerateComponent(
   ]);
   const sourceRef = await loadComponentSourceRef(
     component.name,
-    component.sourcePath ?? component.source,
+    component.source,
     component.props.map((p) => p.name),
     component.props.map((p) => p.type),
   );
@@ -172,7 +126,7 @@ export async function runOneGenerateComponent(
     ? summarizeForGenerateAgent(existingContentfulEntities, component.name).likelyMatch
     : undefined;
   const existingComponentsInline = likelyMatch ? JSON.stringify({ likelyMatch }) : undefined;
-  const componentAllowlistInline = JSON.stringify([...allowedComponentNames].sort());
+  const componentAllowlistInline = JSON.stringify([...componentReferences.keys()].sort());
   const spaceCandidatesInline = existingContentfulEntities
     ? JSON.stringify(
         recommendSpaceCandidates({
@@ -289,14 +243,14 @@ export async function runOneGenerateComponent(
       validateGenerationCalls(
         { props: component.props, slots: effectiveSlots },
         calls,
-        allowedComponentNames,
+        componentReferences,
         invalidCalls,
       );
       if (calls.length === 0) throw new GenerationPreflightError(['No valid generation tool calls were produced.']);
       applied = applyToolCalls(db, sessionId, component.component_id, component.name, calls, warnings, {
-        allowedComponentNames,
+        componentReferences,
         validateBeforeCommit: () => {
-          const generated = loadCDFComponents(db, sessionId).find((entry) => entry.key === component.name);
+          const [generated] = loadCDFComponents(db, sessionId, [component.component_id]);
           if (!generated) throw new Error(`Generated component "${component.name}" was not found.`);
           validateGeneratedCDF(generated);
         },
@@ -317,7 +271,7 @@ export async function runOneGenerateComponent(
         error: lastError,
       });
       if (attempt === maxAttempts) {
-        const base = loadCDFComponents(db, sessionId).find((entry) => entry.key === component.name)?.entry ?? {
+        const base = loadCDFComponents(db, sessionId, [component.component_id])[0]?.entry ?? {
           $type: 'component' as const,
           $properties: {},
         };
@@ -325,7 +279,7 @@ export async function runOneGenerateComponent(
           entry: buildGenerationReviewDraft(result.stdout, base, component.props),
           error: lastError,
           agentOutput: result.stdout,
-          allowedComponentNames: [...allowedComponentNames],
+          allowedComponentNames: [...componentReferences.keys()],
         });
         onProgress?.({ kind: 'component:review-required', index, total, name: component.name, error: lastError });
         return {
@@ -336,17 +290,6 @@ export async function runOneGenerateComponent(
         };
       }
       continue;
-    }
-    if (!noCache) {
-      storeCache(
-        db,
-        computeComponentInputHash(cacheComponent),
-        'component',
-        component.component_id,
-        sessionId,
-        false,
-        promptHash,
-      );
     }
     onProgress?.({
       kind: 'component:completed',
@@ -365,7 +308,6 @@ export async function runOneGenerateComponent(
       slots: applied.slots,
       warnings: applied.warnings,
       failed: false,
-      cached: false,
       renamedSlotsCount: renames.length,
       diagnostics: diagnostics(),
     };

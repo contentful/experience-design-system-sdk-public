@@ -201,7 +201,7 @@ describe('mapping evidence contract', () => {
     kind: 'jsx-render' as const,
     execution: 'lexical-reference' as const,
   };
-  const rejection = { ...evidence, candidate: 'Ghost', reason: 'unknown-component' as const };
+  const rejection = { ...evidence, candidate: 'Ghost', reason: 'unknown-component' as const, referenceId: null };
 
   it('retains independent copies of lexical evidence without creating edges', async () => {
     const sourceCallSiteEvidence = [evidence];

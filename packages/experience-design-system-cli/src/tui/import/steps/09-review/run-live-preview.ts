@@ -35,12 +35,12 @@ export type RunLivePreviewOptions = {
    *  (every existing component as `removed`) instead of rejecting an empty
    *  manifest. Lets the final-review UI show what a push would delete. */
   deleteAllComponents?: boolean;
-  /** Restrict the preview to these component keys (the operator's accepted
+  /** Restrict the preview to these component ids (the operator's accepted
    *  set). Undefined = all generated components in the session. An empty set
    *  narrows to zero components — pair with `deleteAllComponents` to preview a
    *  full delete. Lets the Finalize dialog show exactly what the accepted push
    *  would delete, independent of the session's on-disk generated rows. */
-  acceptedKeys?: ReadonlySet<string>;
+  acceptedIds?: ReadonlySet<string>;
 };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -68,10 +68,7 @@ export async function runLivePreview(opts: RunLivePreviewOptions): Promise<LiveP
     return { generation, response: null };
   }
 
-  let components: Array<{
-    key: string;
-    entry: import('@contentful/experience-design-system-types').CDFComponentEntry;
-  }> = [];
+  let components: ReturnType<typeof loadCDFComponents> = [];
   if (sessionId) {
     const db = openPipelineDb();
     try {
@@ -85,8 +82,8 @@ export async function runLivePreview(opts: RunLivePreviewOptions): Promise<LiveP
   // Narrow to the accepted set when provided, so the preview reflects exactly
   // what a push of those components would create/update/remove — the session's
   // generated rows still include not-yet-reclassified rejects at this point.
-  if (opts.acceptedKeys) {
-    components = components.filter((c) => opts.acceptedKeys!.has(c.key));
+  if (opts.acceptedIds) {
+    components = components.filter((c) => opts.acceptedIds!.has(c.componentId));
   }
 
   let tokens: import('@contentful/experience-design-system-types').DTCGTokenEntry[] = [];

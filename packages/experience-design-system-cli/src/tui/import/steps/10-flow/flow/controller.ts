@@ -250,6 +250,7 @@ export function createFlowController(start: FlowStart, deps: FlowDeps): FlowCont
       await runPush(
         {
           state,
+          extractSessionId: state.extractSessionId,
           cdf: state.cdf,
           spaceId: state.spaceId,
           environmentId: state.environmentId,

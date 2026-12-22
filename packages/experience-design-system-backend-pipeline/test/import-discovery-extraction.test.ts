@@ -9,7 +9,7 @@ const extraction = vi.hoisted(() => vi.fn());
 vi.mock('../src/orchestrators/run-extract-and-compose-session/helpers/extract-session-components.js', () => ({
   extractSessionComponents: extraction,
 }));
-import { runExtractAndComposeSession } from '../src/orchestrators/run-extract-and-compose-session/run-extract-and-compose-session.js';
+import { runExtractAndComposeInProcess as runExtractAndComposeSession } from './helpers/run-extraction-in-process.js';
 
 let root: string;
 let handle: ImportDiscoveryHandle | undefined;
@@ -33,7 +33,7 @@ async function discovery(): Promise<ImportDiscoveryHandle> {
   if (!result.ok) throw new Error('Fixture discovery failed.');
   return (handle = result.discoveryHandle);
 }
-const request = () => ({ projectPath: root, outDir: join(root, 'output'), promptOverrides: [], noCache: true });
+const request = () => ({ projectPath: root, outDir: join(root, 'output'), promptOverrides: [] });
 
 it('redeems compact discovery only in the backend and preserves exact evidence path coverage', async () => {
   await expect(runExtractAndComposeSession({ ...request(), discoveryHandle: await discovery() })).rejects.toThrow(

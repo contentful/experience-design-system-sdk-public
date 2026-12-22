@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  runExtractAndComposeSession,
+  runCompactExtractAndComposeSession,
   type ExtractAndComposeProgress,
   type RunExtractAndComposeSessionRequest,
   type RunExtractAndComposeSessionResponse,
 } from '../../src/index.js';
 
-describe('runExtractAndComposeSession — public surface', () => {
-  it('is exported from the barrel', () => {
-    expect(typeof runExtractAndComposeSession).toBe('function');
+describe('extract and compose — public surface', () => {
+  it('exports only the compact producer from the barrel', async () => {
+    expect(typeof runCompactExtractAndComposeSession).toBe('function');
+    expect('runExtractAndComposeSession' in (await import('../../src/index.js'))).toBe(false);
   });
 
   it('exposes a structured progress event shape', () => {
@@ -51,7 +52,6 @@ describe('runExtractAndComposeSession — public surface', () => {
       filePaths: [],
       agent: 'claude',
       promptOverrides: [],
-      noCache: false,
     };
     expect(req.agent).toBe('claude');
   });
