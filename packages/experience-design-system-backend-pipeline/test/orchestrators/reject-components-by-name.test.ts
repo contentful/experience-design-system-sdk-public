@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { temporaryEnvironment } from '../../../../tools/test/temporary-environment.js';
 import { newSession } from '../helpers/pipeline-db.js';
@@ -15,6 +15,7 @@ import { mergePreviewValidationErrorsIntoReviewSession } from '../../src/steps/s
 import { getRefineSessionPaths } from '../../src/persistence/src/review-session/repositories/review-session-paths.js';
 import { saveReviewState } from '../../src/persistence/src/review-session/repositories/save-review-state.js';
 import type { PreviewValidationError } from '../../src/steps/apply/src/types/contract.js';
+import type { ReviewSessionSnapshot } from '../../src/persistence/src/review-session/types/review-session.js';
 
 const environment = temporaryEnvironment('reject-by-name-', { EDS_PIPELINE_DB_PATH: 'pipeline.db' });
 let directory: string;
@@ -147,32 +148,47 @@ it('rejects only the same-name component whose qualified key the server reported
   }
 });
 
-it('matches server validation errors on a qualified key to the review component', async () => {
+const reviewRecord = (source: string) => {
+  const proposal = { name: 'Button', source, framework: 'react' as const, props: [], slots: [] };
+  return {
+    id: `review-${source}`,
+    name: 'Button',
+    resolvedSourcePath: source,
+    sourceCode: null,
+    originalProposal: proposal,
+    editedProposal: proposal,
+    status: 'needs-review' as const,
+  };
+};
+
+const writeSnapshot = async (sessionId: string, artifactsRoot: string) => {
+  const paths = await getRefineSessionPaths(sessionId, artifactsRoot);
+  await mkdir(paths.sessionDir, { recursive: true });
+  await saveReviewState(paths.statePath, {
+    components: [reviewRecord('src/Button.tsx'), reviewRecord('src/forms/Button.tsx')],
+  });
+  return async () => JSON.parse(await readFile(paths.statePath, 'utf8')) as ReviewSessionSnapshot;
+};
+
+it('marks only the rejected same-name component in the review snapshot', async () => {
   const sessionId = newSession();
   storeQualifiedButtons(sessionId);
   const artifactsRoot = join(directory, 'reviews');
-  const paths = await getRefineSessionPaths(sessionId, artifactsRoot);
-  await mkdir(paths.sessionDir, { recursive: true });
-  const proposal = {
-    name: 'Button',
-    source: 'src/forms/Button.tsx',
-    framework: 'react' as const,
-    props: [],
-    slots: [],
-  };
-  await saveReviewState(paths.statePath, {
-    components: [
-      {
-        id: 'review-forms-button',
-        name: 'Button',
-        resolvedSourcePath: 'src/forms/Button.tsx',
-        sourceCode: null,
-        originalProposal: proposal,
-        editedProposal: proposal,
-        status: 'needs-review',
-      },
-    ],
-  });
+  const snapshot = await writeSnapshot(sessionId, artifactsRoot);
+
+  await rejectComponentsByName(sessionId, ['FormsButton'], { artifactsRoot });
+
+  expect((await snapshot()).components.map((c) => [c.originalProposal.source, c.status])).toEqual([
+    ['src/Button.tsx', 'needs-review'],
+    ['src/forms/Button.tsx', 'rejected'],
+  ]);
+});
+
+it('flags only the same-name review component whose qualified key failed server validation', async () => {
+  const sessionId = newSession();
+  storeQualifiedButtons(sessionId);
+  const artifactsRoot = join(directory, 'reviews');
+  const snapshot = await writeSnapshot(sessionId, artifactsRoot);
 
   const result = await mergePreviewValidationErrorsIntoReviewSession(
     sessionId,
@@ -184,4 +200,54 @@ it('matches server validation errors on a qualified key to the review component'
   );
 
   expect(result).toEqual({ patchedNames: ['Button'], missingNames: ['Ghost'] });
+  expect(
+    (await snapshot()).components.map((c) => [
+      c.originalProposal.source,
+      (c.originalProposal.validationIssues ?? []).map((issue) => issue.message),
+    ]),
+  ).toEqual([
+    ['src/Button.tsx', []],
+    ['src/forms/Button.tsx', ['bad prop']],
+  ]);
+});
+
+it('rejects only generated rows, leaving a same-name component that was not generated', async () => {
+  const sessionId = newSession();
+  const db = openPipelineDb();
+  try {
+    storeRawComponents(
+      db,
+      sessionId,
+      ['src/Button.tsx', 'src/legacy/Button.tsx'].map((source) => ({
+        name: 'Button',
+        source,
+        framework: 'react' as const,
+        props: [],
+        slots: [],
+      })),
+    );
+    db.prepare(`UPDATE raw_components SET status = 'generated' WHERE session_id = ? AND source = ?`).run(
+      sessionId,
+      'src/Button.tsx',
+    );
+  } finally {
+    db.close();
+  }
+
+  await rejectComponentsByName(sessionId, ['Button'], { artifactsRoot: join(directory, 'reviews') });
+
+  const check = openPipelineDb();
+  try {
+    expect(
+      check
+        .prepare('SELECT source, status FROM raw_components WHERE session_id = ? ORDER BY rowid')
+        .all(sessionId)
+        .map((row) => ({ ...row })),
+    ).toEqual([
+      { source: 'src/Button.tsx', status: 'generate-rejected' },
+      { source: 'src/legacy/Button.tsx', status: 'extracted' },
+    ]);
+  } finally {
+    check.close();
+  }
 });

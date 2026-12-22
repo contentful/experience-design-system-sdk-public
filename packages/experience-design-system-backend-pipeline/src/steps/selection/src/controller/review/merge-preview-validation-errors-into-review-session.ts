@@ -7,7 +7,7 @@ import { getRefineSessionPaths } from '../../../../../persistence/src/review-ses
 import { saveReviewState } from '../../../../../persistence/src/review-session/repositories/save-review-state.js';
 import type { ReviewSessionSnapshot } from '../../../../../persistence/src/review-session/types/review-session.js';
 import { loadAndValidateForReview } from './load-and-validate-for-review.js';
-import { localNamesByExportKey } from './reject-components-by-name.js';
+import { reviewComponentIdentity, reviewIdentitiesByExportKey } from './reject-components-by-name.js';
 
 /**
  * Synthesize SERVER_VALIDATION_FAILED issues onto the review state file's
@@ -30,23 +30,23 @@ export async function mergePreviewValidationErrorsIntoReviewSession(
     snapshot = await ensureRefineSession(sessionId, artifactsRoot, snapshot);
   }
 
-  const localNames = localNamesByExportKey(sessionId, [...new Set(errors.map((err) => err.componentName))]);
-  const errorsByName = new Map<string, PreviewValidationError[]>();
+  const identities = reviewIdentitiesByExportKey(sessionId, [...new Set(errors.map((err) => err.componentName))]);
+  const errorsByIdentity = new Map<string, PreviewValidationError[]>();
   const missingNames = new Set<string>();
-  const knownNames = new Set(snapshot.components.map((c) => c.name));
+  const knownIdentities = new Set(snapshot.components.map(reviewComponentIdentity));
   for (const err of errors) {
-    const names = localNames.get(err.componentName)?.filter((name) => knownNames.has(name)) ?? [];
-    if (names.length === 0) missingNames.add(err.componentName);
-    for (const name of names) {
-      const list = errorsByName.get(name) ?? [];
+    const matches = identities.get(err.componentName)?.filter((identity) => knownIdentities.has(identity)) ?? [];
+    if (matches.length === 0) missingNames.add(err.componentName);
+    for (const identity of matches) {
+      const list = errorsByIdentity.get(identity) ?? [];
       list.push(err);
-      errorsByName.set(name, list);
+      errorsByIdentity.set(identity, list);
     }
   }
 
   const patchedNames: string[] = [];
   const components = snapshot.components.map((c) => {
-    const matched = errorsByName.get(c.name);
+    const matched = errorsByIdentity.get(reviewComponentIdentity(c));
     if (!matched || matched.length === 0) return c;
     patchedNames.push(c.name);
     const newIssues: ExtractionValidationIssue[] = matched.map((err) => ({
