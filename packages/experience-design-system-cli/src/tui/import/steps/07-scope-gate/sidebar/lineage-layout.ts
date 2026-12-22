@@ -107,3 +107,14 @@ export function computeSidebarBudget({ rows, panelOpen, entryCount }: LineageLay
   const { panelMaxRows } = computeLineageLayout({ rows, panelOpen, entryCount });
   return { sidebarVisibleCount, panelMaxRows };
 }
+
+const LINEAGE_PANE_CHROME = 4;
+const LINEAGE_PANE_MIN_LINES = 3;
+const LINEAGE_PANE_MAX_LINES = 8;
+
+export function computeLineagePaneLines(rows: number): number {
+  const room = rows - BASE_CHROME_OVERHEAD - SIDEBAR_MIN - LINEAGE_PANE_CHROME;
+  return room < LINEAGE_PANE_MIN_LINES ? 0 : Math.min(LINEAGE_PANE_MAX_LINES, room);
+}
+
+export const lineagePaneHeight = (lines: number): number => (lines > 0 ? lines + LINEAGE_PANE_CHROME : 1);

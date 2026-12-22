@@ -304,6 +304,12 @@ export type { RawComponentWithId } from './persistence/src/index.js';
 export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
 export { readCommand, type ReadCommandOutput } from './source-evidence/indexed-evidence/read-command.js';
 export {
+  openComponentTreeReader,
+  type ComponentTreeReader,
+} from './source-evidence/indexed-evidence/session-reader.js';
+export { isRemoteComponentId, remoteSysId } from './persistence/src/session/repositories/components.js';
+export type { ComponentTree, LineageEdge } from './source-evidence/indexed-evidence/lineage.js';
+export {
   replaceRemoteEntities,
   sessionSlotTargetNames,
   agentCallRecorder,

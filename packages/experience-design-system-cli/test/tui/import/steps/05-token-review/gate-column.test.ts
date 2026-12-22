@@ -12,6 +12,7 @@ describe('scope gate token column', () => {
       jumpFilterActive: false,
       searchActive: false,
       focusedListEmpty: false,
+      lineageOpen: false,
     };
     for (const input of ['a', 'r', 'i']) expect(resolveKey('main', { input }, ctx)).toEqual({ type: 'none' });
     expect(resolveKey('main', { input: '', return: true }, ctx)).toEqual({ type: 'none' });

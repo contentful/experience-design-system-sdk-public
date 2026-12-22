@@ -30,6 +30,7 @@ export interface GateContext {
   searchActive: boolean;
   /** The list in the focused column has no rows, so the arrows have nothing to move. */
   focusedListEmpty: boolean;
+  lineageOpen: boolean;
 }
 
 export type GateAction =
@@ -58,6 +59,7 @@ export type GateAction =
   | { type: 'toggle-dependencies' }
   | { type: 'toggle-cycle-filter' }
   | { type: 'toggle-jump-filter' }
+  | { type: 'toggle-lineage' }
   | { type: 'toggle-view' };
 
 const NONE: GateAction = { type: 'none' };
@@ -95,6 +97,7 @@ function resolveMain(key: KeyPress, ctx: GateContext): GateAction {
   const { input } = key;
   const inMain = ctx.focusedColumn === 'main';
 
+  if (key.escape && ctx.lineageOpen) return { type: 'toggle-lineage' };
   if (input === 'q' || key.escape) {
     if (key.escape && ctx.jumpFilterActive) return { type: 'clear-jump-filter' };
     if (key.escape && ctx.searchActive) return { type: 'clear-search' };
@@ -104,6 +107,7 @@ function resolveMain(key: KeyPress, ctx: GateContext): GateAction {
   if (input === 'f' || input === 'F') return { type: 'confirm' };
   if (input === 'c') return ctx.hasCycles ? { type: 'open-panel', panel: 'cycles' } : NONE;
   if (input === 'd') return { type: 'toggle-dependencies' };
+  if (input === 'l') return { type: 'toggle-lineage' };
   if (input === 'x') return ctx.hasFlagReasons ? { type: 'open-panel', panel: 'flags' } : NONE;
   if (input === '/') return { type: 'open-panel', panel: 'search' };
   if (input === 'o') return ctx.hasCycles ? { type: 'toggle-cycle-filter' } : NONE;

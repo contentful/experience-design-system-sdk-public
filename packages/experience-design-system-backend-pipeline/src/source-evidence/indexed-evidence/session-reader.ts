@@ -12,7 +12,7 @@ import { readEvidenceLocation, readPropCandidates, readStoryPropEvidence } from 
 import { IndexedEvidenceReader } from './read.js';
 import { RemoteReader } from './remote-reader.js';
 import { allowedValuesByProp, closest, compact, componentLinks, type Row } from './session-rows.js';
-import { walkLineage, type LineageLink } from './lineage.js';
+import { walkLineage, type ComponentTree, type LineageLink } from './lineage.js';
 import type { TreeDirection } from './types.js';
 
 const TREE_EDGE_CAP = 1000;
@@ -230,7 +230,7 @@ export class SessionEvidenceReader {
     };
   }
 
-  tree(id: string, direction: TreeDirection, depth: number | undefined): unknown {
+  tree(id: string, direction: TreeDirection, depth: number | undefined): ComponentTree {
     const rows = this.db.prepare(TREE_SQL).all({
       session: this.sessionId,
       id,
@@ -259,7 +259,7 @@ export class SessionEvidenceReader {
         .sort((a, b) => String(a.node).localeCompare(String(b.node)))
         .map((row) => [
           String(row.node),
-          { ...(row.name === null ? {} : { name: row.name }), openSignals: row.open_signals },
+          { ...(row.name === null ? {} : { name: String(row.name) }), openSignals: Number(row.open_signals) },
         ]),
     );
     const truncated = walks.some(([, walk]) => walk.edges.length > TREE_EDGE_CAP);
@@ -399,4 +399,19 @@ export class SessionEvidenceReader {
       }),
     };
   }
+}
+
+export interface ComponentTreeReader {
+  readonly sessionId: string;
+  tree(componentId: string): ComponentTree;
+  close(): void;
+}
+
+export function openComponentTreeReader(dbPath: string, sessionId: string): ComponentTreeReader {
+  const reader = SessionEvidenceReader.open(dbPath, sessionId);
+  return {
+    sessionId,
+    tree: (componentId) => reader.tree(componentId, 'both', undefined),
+    close: () => reader.close(),
+  };
 }
