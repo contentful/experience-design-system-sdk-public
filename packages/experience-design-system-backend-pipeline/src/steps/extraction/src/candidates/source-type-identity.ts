@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
+import { createRequire as createModuleRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { contentDigest } from '@contentful/experience-design-system-types';
 import type { SourceTypeGraph, SourceTypeNode } from './types.js';
@@ -35,7 +35,7 @@ let libraryDirectory: string | null | undefined;
 export function typescriptLibDirectory(): string | null {
   if (libraryDirectory === undefined)
     try {
-      libraryDirectory = `${dirname(createRequire(import.meta.url).resolve('typescript/lib/lib.d.ts'))}/`;
+      libraryDirectory = `${dirname(createModuleRequire(import.meta.url).resolve('typescript/lib/lib.d.ts'))}/`;
     } catch {
       libraryDirectory = null;
     }

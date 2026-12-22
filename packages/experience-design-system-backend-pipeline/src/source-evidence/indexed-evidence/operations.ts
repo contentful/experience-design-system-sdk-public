@@ -92,7 +92,7 @@ export const EVIDENCE_OPERATIONS: { [K in EvidenceReadOperation['op']]: Evidence
   candidates: {
     params: { pointer, name: sourceInputName },
     argv: ['pointer', 'name'],
-    doc: 'derive canonical representation alternatives for one source input on demand.',
+    doc: 'read the representation alternatives stored at extraction for one source input.',
     run: (reader, request) => reader.candidates(request.pointer, request.name),
   },
   component_usages: {
