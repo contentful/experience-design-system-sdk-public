@@ -57,6 +57,7 @@ export function publishCapturedExtraction(
       sessionId: input.sessionId,
       stepId: input.stepId,
       components: prepared.components,
+      sourceTypeGraphs: prepared.sourceTypeGraphs,
       cycles: [],
       scannedFiles: input.scannedFiles ?? [],
       extractionDiagnostics: prepared.extractionDiagnostics,

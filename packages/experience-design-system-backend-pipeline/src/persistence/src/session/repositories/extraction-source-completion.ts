@@ -19,9 +19,10 @@ import { readSourceInventory } from '../../../../steps/extraction/source-evidenc
 import { readSourceReferences } from '../../../../steps/extraction/src/component-facts/source-reference-validation.js';
 import { readComponentFacts } from './component-facts-validation.js';
 import { bindSavedSourceReferences } from './source-reference-binding.js';
-import type { CapturedLocationBinder } from './captured-file-lookup.js';
+import { createCapturedLocationBinder, type CapturedLocationBinder } from './captured-file-lookup.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
 import { splitCapturedObservationStatus, type CapturedSignalStatus } from './component-signals.js';
+import { prepareSourceTypeGraphs, type PreparedSourceTypeGraphs } from './source-type-graphs.js';
 import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
 
 export interface ExtractionSourceCompletionInput {
@@ -52,6 +53,7 @@ export type ExtractionSourceCompletionSource =
 export interface PreparedExtractionSourceCompletion {
   components: RawComponentDefinition[];
   candidateDigests: Record<string, string>;
+  sourceTypeGraphs: PreparedSourceTypeGraphs;
   observations: NonNullable<SharedSource['observations']>;
   extractionDiagnostics: ExtractionSourceCompletionInput['extractionDiagnostics'];
   referenceIndexes: StoredSourceReferenceIndex[];
@@ -160,6 +162,9 @@ export function prepareExtractionSourceCompletion(
         : component,
     ),
     candidateDigests,
+    sourceTypeGraphs: profileImportSync('extraction.bind.type-graphs', () =>
+      withinCurrent(() => prepareSourceTypeGraphs(boundComponents, createCapturedLocationBinder(capturedLocations))),
+    ),
     observations: withStoryEvidence(
       {
         ...input.observations,

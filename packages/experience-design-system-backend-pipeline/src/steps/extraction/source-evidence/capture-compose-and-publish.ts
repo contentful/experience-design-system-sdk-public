@@ -93,10 +93,8 @@ export async function captureComposeAndPublishExtractionSource(
         maximumFileBytes: options.maximumCompilerFileBytes,
       }),
     );
-    const { descriptor, components, extractionDiagnostics, capturedSignals } = prepareAndFinalizeCapture(
-      writer,
-      recorded,
-      {
+    const { descriptor, components, sourceTypeGraphs, extractionDiagnostics, capturedSignals } =
+      prepareAndFinalizeCapture(writer, recorded, {
         composition,
         extractionDiagnostics: input.extractionDiagnostics,
         bindings,
@@ -106,8 +104,7 @@ export async function captureComposeAndPublishExtractionSource(
           bindings?.close();
           bindings = undefined;
         },
-      },
-    );
+      });
     throwIfAborted(signal);
     const sourceEvidenceHandle = await profileImportAsync('extraction.publish', () =>
       retryDatabaseWrite(
@@ -118,6 +115,7 @@ export async function captureComposeAndPublishExtractionSource(
                 sessionId: input.sessionId,
                 stepId: input.stepId,
                 components,
+                sourceTypeGraphs,
                 cycles,
                 scannedFiles: input.scannedFiles,
                 extractionDiagnostics,
@@ -219,6 +217,7 @@ function prepareAndFinalizeCapture(
   return {
     descriptor,
     components: prepared.components,
+    sourceTypeGraphs: prepared.sourceTypeGraphs,
     extractionDiagnostics: prepared.extractionDiagnostics,
     capturedSignals: prepared.capturedSignals,
   };
