@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import { contentDigest } from '@contentful/experience-design-system-types';
 import type { SourceTypeGraph, SourceTypeNode } from './types.js';
 
@@ -27,6 +29,18 @@ export const SOURCE_GRAPH_LIMITS: Readonly<SourceTypeGraph['limits']> = Object.f
   maxFields: 4096,
   maxEdges: 4096,
 });
+
+export const TYPESCRIPT_LIB = '<typescript-lib>/';
+let libraryDirectory: string | null | undefined;
+export function typescriptLibDirectory(): string | null {
+  if (libraryDirectory === undefined)
+    try {
+      libraryDirectory = `${dirname(createRequire(import.meta.url).resolve('typescript/lib/lib.d.ts'))}/`;
+    } catch {
+      libraryDirectory = null;
+    }
+  return libraryDirectory;
+}
 
 const NUMERIC_EDGE_KINDS: ReadonlySet<SourceTypeEdgeKind> = new Set(['union', 'intersection', 'tuple', 'item']);
 

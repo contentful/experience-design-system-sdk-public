@@ -432,6 +432,7 @@ function applyDbMigrations(db: DatabaseSync): void {
     ['source_file_id', 'TEXT'],
     ['source_start_offset', 'INTEGER'],
     ['source_end_offset', 'INTEGER'],
+    ['source_location_json', 'TEXT'],
     ['source_reuses_json', 'TEXT'],
   ])
     if (!rebuiltPropCols.some((c) => c.name === column)) db.exec(`ALTER TABLE raw_props ADD COLUMN ${column} ${type}`);
@@ -951,8 +952,8 @@ export function storeRawComponents(
   );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_reuses_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1100,6 +1101,7 @@ export function storeRawComponents(
           sourceGraph?.fileId ?? null,
           sourceGraph?.startOffset ?? null,
           sourceGraph?.endOffset ?? null,
+          sourceGraph?.locationJson ?? null,
           sourceGraph?.reusesJson ?? null,
         );
         if (prop.allowedValues) {

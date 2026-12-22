@@ -13,7 +13,7 @@ import {
 import { captureSourceEvidence } from '../../src/steps/extraction/index.js';
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { publishCapturedExtraction } from '../helpers/captured-extraction.js';
-import { capturedGraphFiles, rebindGraph } from '../helpers/source-type-graphs.js';
+import { rebindGraph } from '../helpers/source-type-graphs.js';
 import { sourceFileTextHash } from '../../src/steps/extraction/src/candidates/source-location.js';
 import type { SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import {
@@ -21,6 +21,7 @@ import {
   type PropertySourceGraph,
 } from '../../../experience-design-system-types/src/property-contract/property-model.js';
 import {
+  capturedSourceTypeGraphFiles,
   loadPropSourceGraph,
   prepareSourceTypeGraphs,
 } from '../../src/persistence/src/session/repositories/source-type-graphs.js';
@@ -71,7 +72,7 @@ const graphOf = (definition: RawComponentDefinition, name: string): SourceTypeGr
 describe('source type graphs', () => {
   let db: DatabaseSync;
   let sessionId: string;
-  const files = () => capturedGraphFiles(captured);
+  const files = () => capturedSourceTypeGraphFiles(captured);
   const store = (components: RawComponentDefinition[]) =>
     storeRawComponents(db, sessionId, components, {
       sourceTypeGraphs: prepareSourceTypeGraphs(components, files().bindLocation),
@@ -191,9 +192,31 @@ describe('source type graphs', () => {
     expect(load(wide, 'wide')).toEqual(graph);
   });
 
-  it('skips a graph whose root declaration disagrees with the prop lines', () => {
-    store([{ ...sizes, props: sizes.props.map((prop) => ({ ...prop, sourceStartLine: 99 })) }]);
-    expect(rootIds()).toEqual({ a: null, b: null });
+  it('keeps the root location when it disagrees with the prop lines', () => {
+    const moved = { ...sizes, props: sizes.props.map((prop) => ({ ...prop, sourceStartLine: 99 })) };
+    store([moved]);
+    const rows = db
+      .prepare('SELECT source_file_id, source_location_json FROM raw_props WHERE session_id = ? AND name = ?')
+      .get(sessionId, 'a') as { source_file_id: string | null; source_location_json: string };
+    expect(rows.source_file_id).toBeNull();
+    expect(JSON.parse(rows.source_location_json)).toMatchObject({ fileId: 'file-Sizes' });
+    for (const prop of moved.props) expect(load(moved, prop.name)).toEqual(expected(moved, prop.name));
+  });
+
+  it('stores a prop declared in a TypeScript lib file through its type file row', () => {
+    const titled = component('Titled', `type Props = Pick<HTMLElement, 'title'>;`, [{ name: 'title', required: true }]);
+    store([titled]);
+    const row = db
+      .prepare('SELECT source_file_id, source_location_json FROM raw_props WHERE session_id = ? AND name = ?')
+      .get(sessionId, 'title') as { source_file_id: string | null; source_location_json: string };
+    expect(row.source_file_id).toBeNull();
+    const { fileKey } = JSON.parse(row.source_location_json) as { fileKey: string };
+    expect(
+      db.prepare('SELECT canonical_path FROM type_files WHERE session_id = ? AND file_key = ?').get(sessionId, fileKey),
+    ).toEqual({ canonical_path: expect.stringMatching(/lib\.dom\.d\.ts$/) });
+    const loaded = load(titled, 'title')!;
+    expect(loaded).toEqual(expected(titled, 'title'));
+    expect(loaded.nodes[0]!.declarations[0]!.binding).toBe('unavailable');
   });
 
   it('returns nothing for a prop without a stored graph', () => {
@@ -247,7 +270,7 @@ describe('source type graphs', () => {
       },
       { storageDirectory },
     );
-    return { components: extraction.components, graphFiles: capturedGraphFiles(capture.files) };
+    return { components: extraction.components, graphFiles: capturedSourceTypeGraphFiles(capture.files) };
   };
 
   it('stores the bound graph of every extracted prop with the extraction completion', async () => {

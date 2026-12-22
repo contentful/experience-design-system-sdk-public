@@ -6,10 +6,11 @@ import { renderableSourceContract } from './renderable-source-contract.js';
 import {
   SOURCE_GRAPH_LIMITATIONS,
   SOURCE_GRAPH_LIMITS,
+  TYPESCRIPT_LIB,
   assignSourceTypeIdentity,
   childSourceKeyPath,
+  typescriptLibDirectory,
 } from './source-type-identity.js';
-import { dirname } from 'node:path';
 import { Node, type Symbol as MorphSymbol, type Type } from 'ts-morph';
 import type {
   NativeSourceShape,
@@ -279,10 +280,10 @@ const stableTexts = new WeakMap<ts.Program, (value: unknown) => unknown>();
 function stableSourceText(program: ts.Program): (value: unknown) => unknown {
   const known = stableTexts.get(program);
   if (known) return known;
-  const library = program.getSourceFiles().find((file) => program.isSourceFileDefaultLibrary(file));
+  const library = typescriptLibDirectory();
   const project = program.getCurrentDirectory().replace(/\/?$/, '/');
   const prefixes: Array<[string, string]> = [
-    ...(library ? [[`${dirname(library.fileName)}/`, '<typescript-lib>/'] as [string, string]] : []),
+    ...(library ? [[library, TYPESCRIPT_LIB] as [string, string]] : []),
     ...(project === '/' ? [] : [[project, '<project>/'] as [string, string]]),
   ];
   const stable = (value: unknown): unknown => {

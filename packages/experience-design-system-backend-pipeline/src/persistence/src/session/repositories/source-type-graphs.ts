@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
-import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { RawComponentDefinition } from '../../../../steps/extraction/src/types/component.js';
 import type {
@@ -11,14 +9,17 @@ import type {
 import {
   SOURCE_GRAPH_LIMITATIONS,
   SOURCE_GRAPH_LIMITS,
+  TYPESCRIPT_LIB,
   childSourceKeyPath,
+  typescriptLibDirectory,
   sourceTypeNodeParts,
   sourceTypeOccurrenceId,
   sourceTypePathStep,
   type SourceTypeEdgeKind,
   type SourceTypePathStep,
 } from '../../../../steps/extraction/src/candidates/source-type-identity.js';
-import type { CapturedLocationBinder } from './captured-file-lookup.js';
+import { createCapturedLocationBinder, type CapturedLocationBinder } from './captured-file-lookup.js';
+import type { SourceCapture } from '../../../../steps/extraction/source-evidence/types.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
 
 export const SOURCE_TYPE_GRAPH_TABLES_SQL = `
@@ -76,9 +77,10 @@ interface TypeEdgeRow {
 export interface StoredPropSourceGraph {
   rootId: string;
   required: boolean;
-  fileId: string;
+  fileId: string | null;
   startOffset: number | null;
   endOffset: number | null;
+  locationJson: string | null;
   reusesJson: string | null;
 }
 
@@ -94,17 +96,10 @@ export interface SourceTypeGraphFiles {
   bindLocation: CapturedLocationBinder;
 }
 
-const TYPESCRIPT_LIB = '<typescript-lib>/';
-let typescriptLibDirectory: string | null | undefined;
-const typescriptLib = (): string | null => {
-  if (typescriptLibDirectory === undefined)
-    try {
-      typescriptLibDirectory = `${dirname(createRequire(import.meta.url).resolve('typescript/lib/lib.d.ts'))}/`;
-    } catch {
-      typescriptLibDirectory = null;
-    }
-  return typescriptLibDirectory;
-};
+export function capturedSourceTypeGraphFiles(files: SourceCapture['files']): SourceTypeGraphFiles {
+  const byId = new Map(files.map((file) => [file.fileId, file]));
+  return { fileById: (fileId) => byId.get(fileId), bindLocation: createCapturedLocationBinder(files) };
+}
 
 const contentIdOf = (node: SourceTypeNode): string => {
   const id = node.compilerIdentity?.typeId;
@@ -138,7 +133,7 @@ export function prepareSourceTypeGraphs(
   const nodes = new Map<string, TypeNodeRow>();
   const edges: TypeEdgeRow[] = [];
   const props = new Map<string, Map<string, StoredPropSourceGraph>>();
-  const lib = typescriptLib();
+  const lib = typescriptLibDirectory();
   const storedLocation = (location: SourceFactLocation): StoredLocation => {
     const bound = bindLocation(location);
     const range = {
@@ -172,14 +167,11 @@ export function prepareSourceTypeGraphs(
       const byId = new Map(graph.nodes.map((node) => [node.id, node]));
       const root = byId.get(graph.rootId)!;
       const at = root.declarations[0]!;
-      const boundAt = bindLocation(at);
-      if (
-        boundAt.binding !== 'verified' ||
-        !boundAt.fileId ||
-        at.startLine !== (prop.sourceStartLine ?? null) ||
-        at.endLine !== (prop.sourceEndLine ?? null)
-      )
-        continue;
+      const rootAt = storedLocation(at);
+      const derivable =
+        'fileId' in rootAt &&
+        at.startLine === (prop.sourceStartLine ?? null) &&
+        at.endLine === (prop.sourceEndLine ?? null);
       const reuses: Reuse[] = [];
       for (const node of graph.nodes) {
         const contentId = contentIdOf(node);
@@ -226,9 +218,10 @@ export function prepareSourceTypeGraphs(
       stored.set(prop.name, {
         rootId: contentIdOf(root),
         required: root.required,
-        fileId: boundAt.fileId,
-        startOffset: at.startOffset ?? null,
-        endOffset: at.endOffset ?? null,
+        fileId: derivable ? rootAt.fileId : null,
+        startOffset: derivable ? (rootAt.startOffset ?? null) : null,
+        endOffset: derivable ? (rootAt.endOffset ?? null) : null,
+        locationJson: derivable ? null : JSON.stringify(rootAt),
         reusesJson: reuses.length ? JSON.stringify(reuses) : null,
       });
     }
@@ -284,7 +277,7 @@ function prepareLoad(db: DatabaseSync) {
     return {
       prop: db.prepare(
         `SELECT source_root_id, source_required, source_file_id, source_start_offset, source_end_offset,
-          source_reuses_json, source_start_line, source_end_line
+          source_location_json, source_reuses_json, source_start_line, source_end_line
          FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?`,
       ),
       files: db.prepare('SELECT file_key, canonical_path, text_hash FROM type_files WHERE session_id = ?'),
@@ -421,12 +414,13 @@ export function loadPropSourceGraph(
         source_file_id: string | null;
         source_start_offset: number | null;
         source_end_offset: number | null;
+        source_location_json: string | null;
         source_reuses_json: string | null;
         source_start_line: number | null;
         source_end_line: number | null;
       }
     | undefined;
-  if (!prop?.source_root_id || prop.source_file_id === null) return undefined;
+  if (!prop?.source_root_id) return undefined;
   const typeFiles = new Map(
     (
       statements.files.all(sessionId) as Array<{
@@ -436,7 +430,7 @@ export function loadPropSourceGraph(
       }>
     ).map((row) => [row.file_key, row]),
   );
-  const lib = typescriptLib();
+  const lib = typescriptLibDirectory();
   const location = ({ startLine, endLine, startOffset, endOffset, ...file }: StoredLocation): SourceFactLocation => {
     let canonicalPath: string | null;
     let textHash: string | null;
@@ -547,13 +541,17 @@ export function loadPropSourceGraph(
     path: [{ kind: 'field', key: name }],
     keyPath: [name],
     required: prop.source_required === 1,
-    at: location({
-      fileId: prop.source_file_id,
-      startLine: prop.source_start_line,
-      endLine: prop.source_end_line,
-      startOffset: prop.source_start_offset,
-      endOffset: prop.source_end_offset,
-    }),
+    at: location(
+      prop.source_location_json
+        ? (JSON.parse(prop.source_location_json) as StoredLocation)
+        : {
+            fileId: prop.source_file_id!,
+            startLine: prop.source_start_line,
+            endLine: prop.source_end_line,
+            startOffset: prop.source_start_offset,
+            endOffset: prop.source_end_offset,
+          },
+    ),
   });
   const ids = new Set(nodes.map((node) => node.id));
   for (const child of reuses.values()) if (!ids.has(child)) throw new Error(INCOMPLETE);
