@@ -141,6 +141,34 @@ describe('components', () => {
     });
   });
 
+  it('stores an omission proof on its prop row and leaves other props without one', () => {
+    const db = session.openPipelineDb(':memory:');
+    const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'analyze extract' });
+    const proof = {
+      kind: 'runtime-callback' as const,
+      textHash: 'a'.repeat(64),
+      declaration: { startOffset: 10, endOffset: 30 },
+      evidence: [{ startOffset: 40, endOffset: 55 }],
+    };
+    session.storeRawComponents(db, sessionId, [
+      {
+        ...component('Card'),
+        props: [
+          { name: 'label', type: 'string', required: true },
+          { name: 'legacy', type: 'string', required: false, omissionProof: proof },
+        ],
+      },
+    ]);
+    const rows = db
+      .prepare('SELECT name, omission_proof_json FROM raw_props WHERE session_id=? ORDER BY position')
+      .all(sessionId)
+      .map((row) => ({ ...row }));
+    expect(rows).toEqual([
+      { name: 'label', omission_proof_json: null },
+      { name: 'legacy', omission_proof_json: JSON.stringify(proof) },
+    ]);
+  });
+
   it('stores no source_path column', () => {
     const db = session.openPipelineDb(':memory:');
     const columns = db.prepare('PRAGMA table_info(raw_components)').all() as Array<{ name: string }>;
@@ -211,6 +239,7 @@ describe('components', () => {
       },
     ]);
     expect(count(db, 'raw_props', 's1')).toBe(1);
+    expect({ ...db.prepare('SELECT omission_proof_json FROM raw_props').get() }).toEqual({ omission_proof_json: null });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     db.close();
 

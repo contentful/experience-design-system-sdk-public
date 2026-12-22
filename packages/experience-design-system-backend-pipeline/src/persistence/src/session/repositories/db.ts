@@ -420,6 +420,9 @@ function applyDbMigrations(db: DatabaseSync): void {
   if (!rebuiltPropCols.some((c) => c.name === 'source_shape')) {
     db.exec('ALTER TABLE raw_props ADD COLUMN source_shape TEXT');
   }
+  if (!rebuiltPropCols.some((c) => c.name === 'omission_proof_json')) {
+    db.exec('ALTER TABLE raw_props ADD COLUMN omission_proof_json TEXT');
+  }
 
   const tokenPathCols = db.prepare('PRAGMA table_info(raw_prop_token_paths)').all() as Array<{ name: string }>;
   if (tokenPathCols.length > 0 && !tokenPathCols.some((c) => c.name === 'source')) {
@@ -935,8 +938,8 @@ export function storeRawComponents(
   );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, omission_proof_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1074,6 +1077,7 @@ export function storeRawComponents(
           prop.sourceStartLine ?? null,
           prop.sourceEndLine ?? null,
           prop.sourceShape ? JSON.stringify(prop.sourceShape) : null,
+          prop.omissionProof ? JSON.stringify(prop.omissionProof) : null,
         );
         if (prop.allowedValues) {
           prop.allowedValues.forEach((v, j) => insertAllowedValue.run(sessionId, componentId, prop.name, j, v));
