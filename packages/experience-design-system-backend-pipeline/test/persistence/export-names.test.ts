@@ -259,6 +259,46 @@ describe('stored export names', () => {
     }
   });
 
+  it('keeps a qualifier when generation or review later writes a parent link', () => {
+    const db = openPipelineDb(':memory:');
+    try {
+      const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+      storeRawComponents(
+        db,
+        sessionId,
+        ['src/Header.tsx', 'src/Header.jsx', 'src/Card.tsx'].map((source) => ({
+          name: source.includes('Card') ? 'Card' : 'Header',
+          source,
+          framework: 'react' as const,
+          props: [],
+          slots: [{ name: 'children', isDefault: true }],
+        })),
+      );
+      const components = loadRawComponents(db, sessionId);
+      const id = (source: string) => components.find((component) => component.source === source)!.component_id;
+      const qualified = () => {
+        bindRemoteComponents(db, sessionId, loadRawComponents(db, sessionId), []);
+        return db
+          .prepare(
+            'SELECT component_id, name_qualifier FROM raw_components WHERE session_id = ? AND name_qualifier IS NOT NULL',
+          )
+          .all(sessionId)
+          .map((row) => ({ ...row })) as Array<{ component_id: string; name_qualifier: string }>;
+      };
+      const first = qualified();
+      expect(first).toHaveLength(1);
+      expect(first[0]!.name_qualifier).toMatch(/^[A-P][a-p]{5}$/);
+      for (const decidedBy of ['generate', 'user'])
+        db.prepare(
+          `INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+           VALUES (?, ?, 'slot', 'children', ?, ?)`,
+        ).run(sessionId, id('src/Card.tsx'), first[0]!.component_id, decidedBy);
+      expect(qualified()).toEqual(first);
+    } finally {
+      db.close();
+    }
+  });
+
   it('clears a qualifier once the collision is gone', () => {
     const { db, sessionId, bind, id } = setup([]);
     try {

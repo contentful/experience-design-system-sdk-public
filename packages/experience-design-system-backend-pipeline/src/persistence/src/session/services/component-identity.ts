@@ -263,7 +263,7 @@ function sessionParents(db: DatabaseSync, sessionId: string): Map<string, string
       `SELECT DISTINCT l.child_id, COALESCE(p.name, ${remoteSysIdSql('l.parent_id')}) AS name
        FROM component_links l
        LEFT JOIN raw_components p ON p.session_id = l.session_id AND p.component_id = l.parent_id
-       WHERE l.session_id = ? AND l.parent_id <> l.child_id`,
+       WHERE l.session_id = ? AND l.decided_by = 'host' AND l.parent_id <> l.child_id`,
     )
     .all(sessionId) as Array<{ child_id: string; name: string }>;
   const parents = new Map<string, string[]>();
