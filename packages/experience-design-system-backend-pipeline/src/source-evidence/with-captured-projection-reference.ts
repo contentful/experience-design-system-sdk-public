@@ -48,7 +48,7 @@ export function withCapturedProjectionReference<T>(
           })
         )
           throw new CapturedProjectionCapacityError(SOURCE_UNIT_BYTES, 'metadata');
-        const compilerDiagnostics = loadExtractionSourceDiagnostics(db, binding.sessionId);
+        const compilerDiagnostics = loadExtractionSourceDiagnostics(db, binding.sessionId, opened.authority);
         return opened.authority.withStableSnapshot(() => {
           const source = profileImportSync('inventory.artifacts.project-captured-source', () =>
             borrowCapturedExplorationSource(opened.authority, compilerDiagnostics),

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,6 +12,8 @@ import { deriveComponentId } from '../../src/persistence/src/session/helpers/com
 import { createStep, getOrCreateSession, openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
 import { publishCapturedExtraction, readSavedSource, type CapturedExtraction } from '../helpers/captured-extraction.js';
 import { loadExtractionSourceDiagnostics } from '../../src/persistence/src/session/repositories/extraction-diagnostics-read.js';
+import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
+import { withCapturedProjectionReference } from '../../src/source-evidence/with-captured-projection-reference.js';
 import {
   bindCompilerReadsToCapture,
   bindSourceCandidatesToCapture,
@@ -139,6 +141,7 @@ function original(input: Input) {
     observations: storedObservations({
       ...(input.observations.composition ? { composition: input.observations.composition } : {}),
       ...(referenceIndexes.length ? { referenceIndexes } : {}),
+      ...(input.extractionDiagnostics?.modules.length ? { modules: input.extractionDiagnostics.modules } : {}),
     }),
     extractionDiagnostics: bindCompilerReadsToCapture(input.extractionDiagnostics, input.capture.files),
   };
@@ -427,10 +430,45 @@ describe('detached extraction source completion', () => {
           component.sourceCandidateSources === undefined ? null : JSON.stringify(component.sourceCandidateSources),
         );
       }
-      const diagnostics = loadExtractionSourceDiagnostics(db, sessionId);
-      expect(diagnostics.status).toBe('available');
-      if (diagnostics.status !== 'available') throw new Error('Persisted diagnostics are unavailable');
-      expect(JSON.stringify(diagnostics.diagnostics)).toBe(JSON.stringify(prepared.extractionDiagnostics));
+      expect(prepared.extractionDiagnostics!.modules.length).toBeGreaterThan(0);
+      expect(saved.observations.modules).toEqual(prepared.extractionDiagnostics!.modules);
+      const blob = db
+        .prepare('SELECT payload_json FROM extraction_source_diagnostics WHERE session_id = ?')
+        .get(sessionId);
+      expect(JSON.parse(String(blob!.payload_json))).not.toHaveProperty('modules');
+      const opened = openCapturedSource(db, sessionId, handle, { storageDirectory: root });
+      if (opened.readiness !== 'ready') throw new Error(opened.reason);
+      try {
+        const diagnostics = loadExtractionSourceDiagnostics(db, sessionId, opened.authority);
+        expect(diagnostics.status).toBe('available');
+        if (diagnostics.status !== 'available') throw new Error('Persisted diagnostics are unavailable');
+        expect(diagnostics.diagnostics).toEqual(prepared.extractionDiagnostics);
+      } finally {
+        opened.authority.close();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('gives exploration the compiler run with module outcomes read from the source store', () => {
+    const directory = join(root, 'projection');
+    mkdirSync(directory, { recursive: true });
+    const dbPath = join(directory, 'pipeline.db');
+    const db = openPipelineDb(dbPath);
+    try {
+      const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+      const stepId = createStep(db, sessionId, 'analyze extract', {});
+      const input = { ...native, sessionId, stepId };
+      const prepared = completion.prepareExtractionSourceCompletion(input, { kind: 'capture', capture: input.capture });
+      const handle = publishCapturedExtraction(db, input);
+      const compilerRun = withCapturedProjectionReference({ dbPath, sessionId, handle }, (source) =>
+        structuredClone(source.diagnostics.at(-1)),
+      );
+      expect(compilerRun).toEqual({
+        kind: 'compiler-run',
+        diagnostics: { status: 'available', diagnostics: prepared.extractionDiagnostics },
+      });
     } finally {
       db.close();
     }

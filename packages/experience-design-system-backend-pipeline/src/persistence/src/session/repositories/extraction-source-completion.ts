@@ -164,6 +164,7 @@ export function prepareExtractionSourceCompletion(
       {
         ...(input.observations.composition ? { composition: input.observations.composition } : {}),
         ...(stored.referenceIndexes.length ? { referenceIndexes: stored.referenceIndexes } : {}),
+        ...(input.extractionDiagnostics?.modules.length ? { modules: input.extractionDiagnostics.modules } : {}),
       },
       input.components,
     ),

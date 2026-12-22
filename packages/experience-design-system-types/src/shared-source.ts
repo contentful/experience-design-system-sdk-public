@@ -72,6 +72,7 @@ export interface SharedSource {
   diagnostics?: unknown[];
   observations?: {
     referenceIndexes?: unknown[];
+    modules?: unknown[];
     storyEvidence?: unknown[];
     composition?: { claims: unknown[]; conflicts: unknown[] };
   };

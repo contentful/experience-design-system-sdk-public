@@ -57,6 +57,7 @@ import {
   type LinkDecider,
 } from './component-links.js';
 import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
+import { capturedModuleOutcomes } from './captured-modules.js';
 import { jsonValueIssue } from '@contentful/experience-design-system-types';
 import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
 import { bindSourceCandidatesToCapture } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
@@ -1183,10 +1184,11 @@ export function storeRawComponents(
       db.prepare('UPDATE raw_components SET status = ? WHERE session_id = ?').run(options.status, sessionId);
     }
     if (options?.extractionDiagnostics !== undefined) {
+      const { modules: _modules, ...stored } = options.extractionDiagnostics;
       db.prepare(
         `INSERT INTO extraction_source_diagnostics (session_id, payload_json) VALUES (?, ?)
          ON CONFLICT(session_id) DO UPDATE SET payload_json = excluded.payload_json`,
-      ).run(sessionId, JSON.stringify(options.extractionDiagnostics));
+      ).run(sessionId, JSON.stringify(stored));
     }
     db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
     if (ownsTransaction) db.exec('COMMIT');
@@ -2602,7 +2604,7 @@ export function writePreparedExtractionCompletion(
 
 function storeExtractionFileSignals(db: DatabaseSync, input: ExtractionCompletionWrite): void {
   const rows = input.capturedSource
-    ? fileSignalRows(capturedImportOutcomes(input.capturedSource), input.extractionDiagnostics?.modules ?? [])
+    ? fileSignalRows(capturedImportOutcomes(input.capturedSource), capturedModuleOutcomes(input.capturedSource))
     : [];
   storeFileSignals(db, input.sessionId, rows);
 }
