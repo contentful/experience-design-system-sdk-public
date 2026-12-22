@@ -66,7 +66,7 @@ function setup() {
   const prepared = prepareExtractionSourceCompletion(
     {
       components: fixture.extracted.components,
-      observations: { accepted: [], rejected: [] },
+      observations: { rejected: [] },
       extractionDiagnostics: fixture.extracted.extractionDiagnostics,
     },
     { kind: 'capture', capture: fixture.capture },

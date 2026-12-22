@@ -102,7 +102,7 @@ function publishManaged(context: ReturnType<typeof session>, candidateDigests: R
   const writer = beginCapturedSource(context.db, { ...context, envelopeId: 'source-managed' });
   const descriptor = finalizeCapturedSource(writer, {
     capture: writer.encode(source),
-    observations: writer.encode({ accepted: [], rejected: [] }),
+    observations: writer.encode({ rejected: [] }),
     candidateDigests: writer.encode(candidateDigests),
     extractionByteBinding: source.extractionByteBinding,
   });
