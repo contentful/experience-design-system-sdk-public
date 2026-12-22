@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -106,6 +106,23 @@ function withLinks<T>(rows: Array<[string, string]>, run: () => T): T {
   }
 }
 
+function withGraph<T>(nodes: string[], links: Array<[string, string, string]>, run: () => T): T {
+  const db = new DatabaseSync(dbPath);
+  const node = db.prepare('INSERT INTO components (session_id, component_id) VALUES (?, ?)');
+  const link = db.prepare(
+    "INSERT INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by) VALUES (?, ?, 'slot', ?, ?, 'host')",
+  );
+  for (const name of nodes) node.run(sessionId, name);
+  for (const [parent, slot, child] of links) link.run(sessionId, parent, slot, child);
+  try {
+    return run();
+  } finally {
+    const remove = db.prepare('DELETE FROM components WHERE session_id = ? AND component_id = ?');
+    for (const name of nodes) remove.run(sessionId, name);
+    db.close();
+  }
+}
+
 function contents(except: string) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
@@ -126,6 +143,8 @@ describe('reading a component by id', () => {
     expect(exitCode).toBe(0);
     expect(json).toMatchObject({ id: id('Card'), origin: 'local', name: 'Card', framework: 'react' });
     expect(json.props.map((prop: { name: string }) => prop.name)).toContain('tone');
+    expect(Object.keys(json)).not.toEqual(expect.arrayContaining(['cdfSchema']));
+    expect(json).not.toHaveProperty('extractedAt');
     expect(json.links).toEqual([
       { kind: 'slot', slotName: 'children', childId: id('Item'), decidedBy: 'host', childName: 'Item' },
     ]);
@@ -162,7 +181,16 @@ describe('signals by id', () => {
     );
     expect(json.total).toBe(json.entries.length);
     const rejected = json.entries.find((entry: { category: string }) => entry.category === 'rejected-call');
-    expect(read(['exact', `@${rejected.pointer}`]).json).toMatchObject({ parent: 'Card', candidate: 'Tag' });
+    expect(rejected.pointer).toMatch(/^@[a-f0-9]{64}$/);
+    expect(read(['exact', rejected.pointer]).json).toMatchObject({ parent: 'Card', candidate: 'Tag' });
+  });
+
+  it('leaves out the signals of files that only use the component', () => {
+    const paths = read(['signals', id('Item')]).json.entries.map((entry: { path?: string }) => entry.path);
+    expect(paths).not.toContain(file('Card.tsx'));
+    expect(read(['files', id('Item')]).json.entries.map((entry: { path: string }) => entry.path)).toContain(
+      file('Card.tsx'),
+    );
   });
 
   it('filters by category and pages with a next offset', () => {
@@ -234,6 +262,53 @@ describe('tree', () => {
     expect(json.down).toHaveLength(3);
   });
 
+  it('returns every edge of a dense multi-slot graph whose paths run into the thousands', () => {
+    const levels = [['g0'], ...[1, 2, 3, 4, 5].map((level) => [`g${level}a`, `g${level}b`])];
+    const links = levels
+      .slice(1)
+      .flatMap((level, index) =>
+        levels[index]!.flatMap((parent) =>
+          level.flatMap((child) =>
+            ['one', 'two', 'three'].map((slot) => [parent, slot, child] as [string, string, string]),
+          ),
+        ),
+      );
+    const { json } = withGraph(levels.flat(), links, () => read(['tree', 'g0']));
+    expect(links).toHaveLength(54);
+    expect(json.down).toHaveLength(54);
+    expect(Object.keys(json.nodes)).toHaveLength(11);
+    expect(json).not.toHaveProperty('truncated');
+    expect(json.down.at(-1)).toMatchObject({ depth: 5 });
+  });
+
+  it('marks the tree truncated one edge past the cap', () => {
+    const children = Array.from({ length: 1001 }, (_, index) => `leaf${index}`);
+    const { json } = withGraph(
+      ['hub', ...children],
+      children.map((child) => ['hub', 's', child]),
+      () => read(['tree', 'hub']),
+    );
+    expect(json.down).toHaveLength(1000);
+    expect(json.truncated).toBe(true);
+  });
+
+  it('gives an edge reached along paths of different lengths its shortest depth', () => {
+    const graph: Array<[string, string, string]> = [
+      ['da', 's', 'db'],
+      ['db', 's', 'dc'],
+      ['da', 's', 'dc'],
+      ['dc', 's', 'dd'],
+    ];
+    const { json } = withGraph(['da', 'db', 'dc', 'dd'], graph, () => read(['tree', 'da']));
+    expect(json.down).toEqual([
+      { depth: 1, parent: 'da', kind: 'slot', slot: 's', child: 'db' },
+      { depth: 1, parent: 'da', kind: 'slot', slot: 's', child: 'dc' },
+      { depth: 2, parent: 'db', kind: 'slot', slot: 's', child: 'dc' },
+      { depth: 2, parent: 'dc', kind: 'slot', slot: 's', child: 'dd' },
+    ]);
+    expect(read(['tree', 'dd', '--up']).json.up).toBeUndefined();
+  });
+
   it('marks the edge that closes a cycle and stops there', () => {
     const { json } = withLinks(
       [
@@ -282,6 +357,45 @@ describe('the read log', () => {
     expect(rows[0]).toMatchObject({ call_id: null, op: 'component' });
   });
 
+  it('keeps the answer and warns when the log cannot be written', () => {
+    const db = new DatabaseSync(dbPath);
+    db.exec('ALTER TABLE agent_reads RENAME TO agent_reads_moved');
+    try {
+      const output = read(['tree', id('Card')]);
+      expect(output.exitCode).toBe(0);
+      expect(JSON.parse(output.stdout)).toMatchObject({ root: id('Card') });
+      expect(output.stderr).toContain('Read log not written');
+    } finally {
+      db.exec('ALTER TABLE agent_reads_moved RENAME TO agent_reads');
+      db.close();
+    }
+  });
+
+  it('fails without creating a database when the session database is missing', () => {
+    const missing = join(root, 'missing', 'pipeline.db');
+    vi.stubEnv('EDS_PIPELINE_DB_PATH', missing);
+    vi.stubEnv('EDS_SESSION_ID', sessionId);
+    const output = readCommand(['tree', id('Card')]);
+    expect(output.exitCode).toBe(1);
+    expect(output.stderr).toContain(`Session database not found: ${missing}`);
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  it('prints the answer before writing the log', () => {
+    vi.stubEnv('EDS_PIPELINE_DB_PATH', dbPath);
+    vi.stubEnv('EDS_SESSION_ID', sessionId);
+    const count = () => {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      const n = (db.prepare('SELECT count(*) AS n FROM agent_reads').get() as { n: number }).n;
+      db.close();
+      return n;
+    };
+    const before = count();
+    let atWrite = -1;
+    readCommand(['tree', id('Card')], { write: () => (atWrite = count()) });
+    expect([atWrite, count()]).toEqual([before, before + 1]);
+  });
+
   it('answers batches of id operations', () => {
     vi.stubEnv('EDS_PIPELINE_DB_PATH', dbPath);
     vi.stubEnv('EDS_SESSION_ID', sessionId);
@@ -289,7 +403,7 @@ describe('the read log', () => {
       { id: 'a', op: 'component', componentId: id('Item') },
       { id: 'b', op: 'files', componentId: 'nope' },
     ];
-    const { stdout, exitCode } = readCommand(['batch'], () => JSON.stringify({ operations }));
+    const { stdout, exitCode } = readCommand(['batch'], { readInput: () => JSON.stringify({ operations }) });
     expect(exitCode).toBe(0);
     expect(JSON.parse(stdout).results).toEqual([
       expect.objectContaining({ id: 'a', ok: true, result: expect.objectContaining({ name: 'Item' }) }),

@@ -10,7 +10,6 @@ CREATE TABLE IF NOT EXISTS agent_reads (
   bytes       INTEGER NOT NULL,
   ms          REAL NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_agent_reads_call ON agent_reads(session_id, call_id);
 `;
 
 export interface AgentRead {

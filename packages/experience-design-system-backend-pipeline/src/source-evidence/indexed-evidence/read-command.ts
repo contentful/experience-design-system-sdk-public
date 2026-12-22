@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { shellArgument } from '../../helpers/shell-argument.js';
 import { recordAgentRead } from '../../persistence/src/session/repositories/agent-reads.js';
@@ -54,29 +54,42 @@ function runSessionReader(
   }
 }
 
+export interface ReadCommandIo {
+  write?: (output: ReadCommandOutput) => void;
+  readInput?: () => string;
+}
+
+function answer(run: () => unknown): ReadCommandOutput {
+  try {
+    return { stdout: line(run()), stderr: '', exitCode: 0 };
+  } catch (error) {
+    return { stdout: '', stderr: line({ error: message(error) }), exitCode: 1 };
+  }
+}
+
 export function readCommand(
   args: readonly string[],
-  readInput: () => string = () => readFileSync(0, 'utf8'),
+  { write, readInput = () => readFileSync(0, 'utf8') }: ReadCommandIo = {},
 ): ReadCommandOutput {
   const sessionId = process.env.EDS_SESSION_ID;
-  if (!sessionId) {
-    try {
-      return { stdout: line(runEvidenceReader(args, readInput)), stderr: '', exitCode: 0 };
-    } catch (error) {
-      return { stdout: '', stderr: line({ error: message(error) }), exitCode: 1 };
-    }
-  }
   const dbPath = getPipelineDbPath();
+  if (!sessionId || !existsSync(dbPath)) {
+    const output = answer(() => {
+      if (sessionId) throw new Error(`Session database not found: ${dbPath}`);
+      return runEvidenceReader(args, readInput);
+    });
+    write?.(output);
+    return output;
+  }
   const started = performance.now();
   let request: unknown = { op: args[0], args: args.slice(1) };
-  let output: ReadCommandOutput;
-  try {
+  const output = answer(() => {
     const run = runSessionReader(sessionId, dbPath, args, readInput);
     request = run.request;
-    output = { stdout: line(run.result), stderr: '', exitCode: 0 };
-  } catch (error) {
-    output = { stdout: '', stderr: line({ error: message(error) }), exitCode: 1 };
-  }
+    return run.result;
+  });
+  const ms = performance.now() - started;
+  write?.(output);
   if (args[0] === 'help') return output;
   try {
     recordAgentRead(dbPath, {
@@ -85,10 +98,12 @@ export function readCommand(
       op: String(args[0] ?? ''),
       args: request,
       bytes: Buffer.byteLength(output.stdout || output.stderr),
-      ms: performance.now() - started,
+      ms,
     });
   } catch (error) {
-    output.stderr += line({ warning: `Read log not written: ${message(error)}` });
+    const warning = line({ warning: `Read log not written: ${message(error)}` });
+    write?.({ stdout: '', stderr: warning, exitCode: output.exitCode });
+    output.stderr += warning;
   }
   return output;
 }

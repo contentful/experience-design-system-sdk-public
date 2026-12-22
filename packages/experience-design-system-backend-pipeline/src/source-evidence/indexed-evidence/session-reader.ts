@@ -7,6 +7,7 @@ import type { CapturedFileHandle } from '../../persistence/src/session/repositor
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { countCharacterEdits } from '../../steps/generation/src/helpers/existing-entities/count-character-edits.js';
 import { IndexedEvidenceReader } from './read.js';
+import { walkLineage, type LineageLink } from './lineage.js';
 import type { TreeDirection } from './types.js';
 
 type Row = Record<string, unknown>;
@@ -14,6 +15,12 @@ type Row = Record<string, unknown>;
 const TREE_EDGE_CAP = 1000;
 const STORE_PAGE = 100;
 const SUGGESTIONS = 5;
+const OWN_FILE_ROLES = ['definition', 'supplied-source'];
+const COMPONENT_COLUMNS =
+  'name, source, framework, status, description, extraction_confidence, needs_review, reject_reason';
+
+const readablePointer = (pointer: unknown): unknown =>
+  typeof pointer === 'string' && /^[a-f0-9]{64}$/.test(pointer) ? `@${pointer}` : pointer;
 
 const camel = (key: string): string => key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 
@@ -45,40 +52,31 @@ const fileEntry = (file: CapturedFileHandle) => ({
 
 const TREE_SQL = `
 WITH RECURSIVE
-down(depth, parent_id, kind, slot_name, child_id, path, cycle) AS (
-  SELECT 1, parent_id, kind, slot_name, child_id, :sep || parent_id || :sep, child_id = parent_id
-  FROM component_links WHERE session_id = :session AND parent_id = :id AND :down
-  UNION ALL
-  SELECT d.depth + 1, l.parent_id, l.kind, l.slot_name, l.child_id, d.path || d.child_id || :sep,
-    instr(d.path || d.child_id || :sep, :sep || l.child_id || :sep) > 0
-  FROM down d JOIN component_links l ON l.session_id = :session AND l.parent_id = d.child_id
-  WHERE NOT d.cycle AND d.depth < :depth
-  LIMIT :cap
+down(node) AS (
+  SELECT :id WHERE :down
+  UNION
+  SELECT l.child_id FROM down d JOIN component_links l ON l.session_id = :session AND l.parent_id = d.node
 ),
-up(depth, parent_id, kind, slot_name, child_id, path, cycle) AS (
-  SELECT 1, parent_id, kind, slot_name, child_id, :sep || child_id || :sep, child_id = parent_id
-  FROM component_links WHERE session_id = :session AND child_id = :id AND :up
-  UNION ALL
-  SELECT u.depth + 1, l.parent_id, l.kind, l.slot_name, l.child_id, u.path || u.parent_id || :sep,
-    instr(u.path || u.parent_id || :sep, :sep || l.parent_id || :sep) > 0
-  FROM up u JOIN component_links l ON l.session_id = :session AND l.child_id = u.parent_id
-  WHERE NOT u.cycle AND u.depth < :depth
-  LIMIT :cap
+up(node) AS (
+  SELECT :id WHERE :up
+  UNION
+  SELECT l.parent_id FROM up u JOIN component_links l ON l.session_id = :session AND l.child_id = u.node
 ),
-edges(direction, depth, parent_id, kind, slot_name, child_id, cycle, node) AS (
-  SELECT 'root', 0, NULL, NULL, NULL, NULL, 0, :id
-  UNION ALL SELECT 'down', depth, parent_id, kind, slot_name, child_id, cycle, child_id FROM down
-  UNION ALL SELECT 'up', depth, parent_id, kind, slot_name, child_id, cycle, parent_id FROM up
-)
-SELECT e.direction, e.depth, e.parent_id, e.kind, e.slot_name, e.child_id, e.cycle, e.node,
+nodes(node) AS (SELECT :id UNION SELECT node FROM down UNION SELECT node FROM up)
+SELECT 'node' AS direction, n.node, NULL AS parent_id, NULL AS kind, NULL AS slot_name, NULL AS child_id,
   c.component_id IS NOT NULL AS known, COALESCE(rc.name, r.name) AS name,
   (SELECT count(*) FROM component_signals s
-    WHERE s.session_id = :session AND s.component_id = e.node AND s.resolved_by IS NULL) AS open_signals
-FROM edges e
-LEFT JOIN components c ON c.session_id = :session AND c.component_id = e.node
-LEFT JOIN raw_components rc ON rc.session_id = :session AND rc.component_id = e.node
-LEFT JOIN remote_components r ON r.session_id = :session AND r.component_id = e.node
-ORDER BY e.direction, e.depth, e.parent_id, e.kind, e.slot_name, e.child_id`;
+    WHERE s.session_id = :session AND s.component_id = n.node AND s.resolved_by IS NULL) AS open_signals
+FROM nodes n
+LEFT JOIN components c ON c.session_id = :session AND c.component_id = n.node
+LEFT JOIN raw_components rc ON rc.session_id = :session AND rc.component_id = n.node
+LEFT JOIN remote_components r ON r.session_id = :session AND r.component_id = n.node
+UNION ALL
+SELECT 'down', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL FROM component_links
+WHERE session_id = :session AND parent_id IN (SELECT node FROM down)
+UNION ALL
+SELECT 'up', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL FROM component_links
+WHERE session_id = :session AND child_id IN (SELECT node FROM up)`;
 
 const SIGNALS_FROM = `
 FROM (
@@ -167,7 +165,7 @@ export class SessionEvidenceReader {
     if (!store) return [];
     const files: CapturedFileHandle[] = [];
     for (let offset: number | null = 0; offset !== null; ) {
-      const page = store.ownerFiles(id, { offset, limit: STORE_PAGE });
+      const page = store.ownerFiles(id, { roles: OWN_FILE_ROLES, offset, limit: STORE_PAGE });
       files.push(...page.entries.map((entry) => entry.file));
       offset = page.nextOffset;
     }
@@ -177,7 +175,7 @@ export class SessionEvidenceReader {
   component(id: string): unknown {
     const { sessionId } = this;
     const row = this.db
-      .prepare('SELECT * FROM raw_components WHERE session_id = ? AND component_id = ?')
+      .prepare(`SELECT ${COMPONENT_COLUMNS} FROM raw_components WHERE session_id = ? AND component_id = ?`)
       .get(sessionId, id);
     const links = (
       this.db
@@ -209,7 +207,7 @@ export class SessionEvidenceReader {
         .prepare('SELECT * FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position')
         .all(sessionId, id) as Row[]
     ).map((prop) => ({
-      ...compact(prop),
+      ...compact(prop, ['session_id', 'component_id', 'position', 'rationale']),
       ...(allowed.has(String(prop.name)) ? { allowedValues: allowed.get(String(prop.name)) } : {}),
     }));
     const slots = (
@@ -245,7 +243,7 @@ export class SessionEvidenceReader {
       this.db
         .prepare(`SELECT * ${SIGNALS_FROM} ORDER BY scope, path, signal_id LIMIT :limit OFFSET :offset`)
         .all({ ...parameters, limit, offset }) as Row[]
-    ).map(({ scope: _scope, pointer, ...signal }) => ({ ...compact(signal, []), pointer }));
+    ).map(({ scope: _scope, pointer, ...signal }) => ({ ...compact(signal, []), pointer: readablePointer(pointer) }));
     return {
       id,
       total,
@@ -262,45 +260,40 @@ export class SessionEvidenceReader {
     const rows = this.db.prepare(TREE_SQL).all({
       session: this.sessionId,
       id,
-      sep: '\u001f',
       down: direction === 'up' ? 0 : 1,
       up: direction === 'down' ? 0 : 1,
-      depth: depth ?? Number.MAX_SAFE_INTEGER,
-      cap: TREE_EDGE_CAP,
     }) as Row[];
-    if (!rows[0]!.known) throw this.unknownComponent(id);
-    const nodes: Record<string, unknown> = {};
-    const edges = { down: new Map<string, Row>(), up: new Map<string, Row>() };
-    const paths = { down: 0, up: 0 };
-    for (const row of rows) {
-      nodes[String(row.node)] ??= {
-        ...(row.name === null ? {} : { name: row.name }),
-        openSignals: row.open_signals,
-      };
-      if (row.direction === 'root') continue;
-      const direction = row.direction as 'down' | 'up';
-      paths[direction]++;
-      const key = JSON.stringify([row.parent_id, row.kind, row.slot_name, row.child_id]);
-      const seen = edges[direction].get(key);
-      if (seen) {
-        if (row.cycle) seen.cycle = true;
-        continue;
-      }
-      edges[direction].set(key, {
-        depth: row.depth,
-        parent: row.parent_id,
-        kind: row.kind,
-        ...(row.slot_name ? { slot: row.slot_name } : {}),
-        child: row.child_id,
-        ...(row.cycle ? { cycle: true } : {}),
-      });
-    }
+    const nodeRows = rows.filter((row) => row.direction === 'node');
+    if (!nodeRows.find((row) => row.node === id)?.known) throw this.unknownComponent(id);
+    const links = (side: 'down' | 'up'): LineageLink[] =>
+      rows
+        .filter((row) => row.direction === side)
+        .map((row) => ({
+          parent: String(row.parent_id),
+          kind: String(row.kind),
+          slot: String(row.slot_name),
+          child: String(row.child_id),
+        }));
+    const walks = (['down', 'up'] as const)
+      .filter((side) => direction === 'both' || direction === side)
+      .map((side) => [side, walkLineage(id, links(side), side, depth)] as const);
+    const within = (node: string) =>
+      walks.some(([, walk]) => walk.depths.has(node) && walk.depths.get(node)! <= (depth ?? Infinity));
+    const nodes = Object.fromEntries(
+      nodeRows
+        .filter((row) => within(String(row.node)))
+        .sort((a, b) => String(a.node).localeCompare(String(b.node)))
+        .map((row) => [
+          String(row.node),
+          { ...(row.name === null ? {} : { name: row.name }), openSignals: row.open_signals },
+        ]),
+    );
+    const truncated = walks.some(([, walk]) => walk.edges.length > TREE_EDGE_CAP);
     return {
       root: id,
       nodes,
-      ...(direction === 'up' ? {} : { down: [...edges.down.values()] }),
-      ...(direction === 'down' ? {} : { up: [...edges.up.values()] }),
-      ...(paths.down >= TREE_EDGE_CAP || paths.up >= TREE_EDGE_CAP ? { truncated: true } : {}),
+      ...Object.fromEntries(walks.map(([side, walk]) => [side, walk.edges.slice(0, TREE_EDGE_CAP)])),
+      ...(truncated ? { truncated: true } : {}),
     };
   }
 
@@ -327,7 +320,7 @@ export class SessionEvidenceReader {
           'SELECT signal_id, category, pointer FROM file_signals WHERE session_id = ? AND path = ? ORDER BY signal_id',
         )
         .all(this.sessionId, canonical) as Row[]
-    ).map(({ pointer, ...signal }) => ({ ...compact(signal, []), pointer }));
+    ).map(({ pointer, ...signal }) => ({ ...compact(signal, []), pointer: readablePointer(pointer) }));
     if (!file && owners.total === 0 && signals.length === 0) throw this.unknownPath(store, canonical);
     return {
       path: canonical,

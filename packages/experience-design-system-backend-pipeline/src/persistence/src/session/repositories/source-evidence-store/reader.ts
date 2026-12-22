@@ -521,13 +521,21 @@ export class CapturedSourceReader {
       'f.ordinal, r.ref_ordinal, o.role',
     );
   }
-  ownerFiles(componentId: string, { offset = 0, limit = 20 }: { offset?: number; limit?: number } = {}) {
+  ownerFiles(
+    componentId: string,
+    { roles, offset = 0, limit = 20 }: { roles?: readonly string[]; offset?: number; limit?: number } = {},
+  ) {
     const owner = lookupKey(componentId);
+    const member =
+      roles === undefined
+        ? 'SELECT file_ordinal FROM owner_refs WHERE owner=?'
+        : `SELECT r.file_ordinal FROM owner_refs r JOIN owner_roles o USING(file_ordinal,ref_ordinal)
+          WHERE r.owner=? AND o.role IN (${roles.map(() => '?').join(',')})`;
     return this.pageRows(
       `FROM (SELECT f.*, (SELECT json_group_array(DISTINCT json(o.role)) FROM owner_refs r
           JOIN owner_roles o USING(file_ordinal,ref_ordinal) WHERE r.owner=? AND r.file_ordinal=f.ordinal) AS roles
-        FROM files f WHERE f.ordinal IN (SELECT file_ordinal FROM owner_refs WHERE owner=?))`,
-      [owner, owner],
+        FROM files f WHERE f.ordinal IN (${member}))`,
+      [owner, owner, ...(roles ?? []).map(lookupKey)],
       '*',
       offset,
       limit,

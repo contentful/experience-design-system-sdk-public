@@ -25,7 +25,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     },
     argv: ['componentId', 'offset', 'limit'],
     check: positivePage,
-    doc: 'page the open and resolved signals of one component and of the files it owns; read a pointer with read @POINTER.',
+    doc: 'page the open and resolved signals of one component and of the files it defines or supplies. Pass an @ pointer to read; module-* file signals carry [fromPath, specifier] instead, because module outcomes have no stored record yet, and reference signals carry null.',
     run: (session, request) => session.signals(request.componentId, request.category, request.offset!, request.limit!),
   },
   tree: {
