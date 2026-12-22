@@ -278,7 +278,10 @@ describe('omission proofs by component id', () => {
     const button = read(['source', id('Button')]).json.file;
     const proof = JSON.stringify({
       kind: 'runtime-callback',
-      calls: [{ fileId: button.fileId, start: 120, end: 140 }],
+      calls: [
+        { fileId: button.fileId, start: 120, end: 140 },
+        { fileId: 'missing', start: 1, end: 2 },
+      ],
     });
     withProofs({ label: proof, tone: '{"kind":"unknown"}' }, () => {
       const first = read(['omissions', id('Button'), '0', '1']).json;
@@ -291,10 +294,14 @@ describe('omission proofs by component id', () => {
           {
             name: 'label',
             kind: 'runtime-callback',
-            calls: [{ start: 120, end: 140, file: button }],
+            calls: [
+              { start: 120, end: 140, startLine: 5, endLine: 6, file: button },
+              { start: 1, end: 2, file: { fileId: 'missing', status: 'not-captured' } },
+            ],
           },
         ],
       });
+      expect(read(['source', id('Button'), '5', '6']).json.ranges[0].text).toContain('export function Button');
       expect(read(['omissions', id('Button'), '1', '1']).json).toMatchObject({
         nextOffset: null,
         entries: [{ name: 'tone', status: 'invalid' }],

@@ -388,7 +388,8 @@ export class SessionEvidenceReader {
       .all(this.sessionId, id, limit, offset) as Array<{ name: string; omission_proof_json: string }>;
     const proofs = rows.map((row) => ({ name: row.name, proof: readOmissionProof(row.omission_proof_json) }));
     const fileIds = proofs.flatMap(({ proof }) => proof?.calls.map((call) => call.fileId) ?? []);
-    const files = fileIds.length ? this.requiredStore().filesById(fileIds) : new Map<string, CapturedFileHandle>();
+    const store = fileIds.length ? this.requiredStore() : undefined;
+    const files = store?.filesById(fileIds) ?? new Map<string, CapturedFileHandle>();
     return {
       id,
       total,
@@ -401,7 +402,8 @@ export class SessionEvidenceReader {
               kind: proof.kind,
               calls: proof.calls.map(({ fileId, start, end }) => {
                 const file = files.get(fileId);
-                return { start, end, file: file ? fileEntry(file) : { fileId, status: 'not-captured' } };
+                if (!file) return { start, end, file: { fileId, status: 'not-captured' } };
+                return { start, end, ...store!.lineRange(file, start, end), file: fileEntry(file) };
               }),
             }
           : { name, status: 'invalid' },

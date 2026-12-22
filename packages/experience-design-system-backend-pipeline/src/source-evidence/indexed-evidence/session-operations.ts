@@ -164,7 +164,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     params: { componentId, ...page },
     argv: ['componentId', 'offset', 'limit'],
     check: positivePage,
-    doc: 'page the props of one component that extraction proved are not editor fields: the proof kind and each call with its file and code-unit offsets. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.',
+    doc: 'page the props of one component that extraction proved are not editor fields: the proof kind and each call with its file, code-unit offsets and startLine/endLine to pass to source. A call whose file is not in the capture shows file status not-captured and has no lines. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.',
     run: (session, request) => session.omissions(request.componentId, request.offset!, request.limit!),
   },
 };
