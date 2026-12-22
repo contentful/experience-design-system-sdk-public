@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import http from 'node:http';
+import https from 'node:https';
 import { vi } from 'vitest';
 
 // Renders the real app and drives it the way a user does. The app is not changed or mocked: the agent is a fake
@@ -77,6 +79,33 @@ class FakeStdin extends EventEmitter {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+function requestHost(target: unknown): string | undefined {
+  if (typeof target === 'string' || target instanceof URL) return new URL(target).hostname;
+  if (typeof target === 'object' && target !== null) {
+    const options = target as { hostname?: string | null; host?: string | null };
+    return (options.hostname ?? options.host ?? 'localhost').replace(/:\d+$/, '');
+  }
+  return undefined;
+}
+
+function blockOutsideNodeRequests(): { blocked: string[]; restore: () => void } {
+  const blocked: string[] = [];
+  const spies = [http, https].flatMap((module) =>
+    (['request', 'get'] as const).map((method) => {
+      const real = module[method].bind(module) as (...args: unknown[]) => http.ClientRequest;
+      return vi.spyOn(module, method).mockImplementation(((...args: unknown[]) => {
+        const host = requestHost(args[0]);
+        if (host !== undefined && !LOCAL_HOSTS.has(host)) {
+          blocked.push(host);
+          throw new Error(`e2e: blocked request to ${host}`);
+        }
+        return real(...args);
+      }) as never);
+    }),
+  );
+  return { blocked, restore: () => spies.forEach((spy) => spy.mockRestore()) };
+}
+
 /** Nothing in a scenario may reach the real internet (the home screen checks GitHub for a newer version). */
 function blockOutsideNetwork(): void {
   const real = globalThis.fetch;
@@ -96,6 +125,7 @@ export async function startImport(): Promise<ImportSession> {
   // Only the listeners the app adds are taken off again: the test runner has its own on the same events.
   const listenersBefore = PROCESS_EVENTS.map((event) => new Set<unknown>(emitter.listeners(event)));
   blockOutsideNetwork();
+  const nodeRequests = blockOutsideNodeRequests();
   const writeToTerminal = process.stdout.write.bind(process.stdout);
   const quietWrite = vi
     .spyOn(process.stdout, 'write')
@@ -159,11 +189,14 @@ export async function startImport(): Promise<ImportSession> {
       unmount();
       quietWrite.mockRestore();
       vi.unstubAllGlobals();
+      nodeRequests.restore();
       PROCESS_EVENTS.forEach((event, index) => {
         for (const listener of emitter.listeners(event)) {
           if (!listenersBefore[index]!.has(listener)) emitter.off(event, listener as (...args: unknown[]) => void);
         }
       });
+      if (nodeRequests.blocked.length > 0)
+        throw new Error(`e2e: the app tried to reach ${[...new Set(nodeRequests.blocked)].join(', ')}`);
     },
   };
 }
