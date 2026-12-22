@@ -6,12 +6,13 @@ export interface ComparedProp {
   category?: PropCategory;
   required?: boolean;
   allowedValues?: readonly unknown[];
+  tokens?: readonly string[];
 }
 
 export interface ComparedSlot {
   key: string;
   required?: boolean;
-  children: readonly string[];
+  children?: readonly string[];
 }
 
 export interface ComparedComponent {
@@ -20,8 +21,13 @@ export interface ComparedComponent {
 }
 
 export interface Change<T> {
-  discovered: T;
-  remote: T;
+  proposed: T;
+  current: T;
+}
+
+export interface SetChange<T> {
+  added: T[];
+  removed: T[];
 }
 
 export interface PropDifference {
@@ -29,75 +35,88 @@ export interface PropDifference {
   type: Change<string>;
   category?: Change<PropCategory>;
   required?: Change<boolean>;
-  allowedValues?: { added: unknown[]; removed: unknown[] };
+  allowedValues?: SetChange<unknown>;
+  tokens?: SetChange<string>;
 }
 
 export interface SlotDifference {
   key: string;
   required?: Change<boolean>;
-  children?: { added: string[]; removed: string[] };
+  children?: SetChange<string>;
 }
 
 export interface ComponentDifferences {
   props: { added: ComparedProp[]; removed: ComparedProp[]; matched: PropDifference[] };
-  slots: { added: ComparedSlot[]; removed: ComparedSlot[]; changed: SlotDifference[] };
+  slots: { added: ComparedSlot[]; removed: ComparedSlot[]; matched: SlotDifference[] };
 }
 
-function stated<T>(discovered: T | undefined, remote: T | undefined): Change<T> | undefined {
-  return discovered === undefined || remote === undefined || discovered === remote ? undefined : { discovered, remote };
+function stated<T>(proposed: T | undefined, current: T | undefined): Change<T> | undefined {
+  return proposed === undefined || current === undefined || proposed === current ? undefined : { proposed, current };
 }
 
-function setChange<T>(discovered: readonly T[], remote: readonly T[], key: (value: T) => string) {
-  const remoteKeys = new Set(remote.map(key));
-  const discoveredKeys = new Set(discovered.map(key));
-  const added = discovered.filter((value) => !remoteKeys.has(key(value)));
-  const removed = remote.filter((value) => !discoveredKeys.has(key(value)));
+function setChange<T>(
+  proposed: readonly T[] | undefined,
+  current: readonly T[] | undefined,
+  key: (value: T) => string,
+): SetChange<T> | undefined {
+  if (proposed === undefined || current === undefined) return undefined;
+  const currentKeys = new Set(current.map(key));
+  const proposedKeys = new Set(proposed.map(key));
+  const added = proposed.filter((value) => !currentKeys.has(key(value)));
+  const removed = current.filter((value) => !proposedKeys.has(key(value)));
   return added.length || removed.length ? { added, removed } : undefined;
 }
 
-function pair<T extends { key: string }>(discovered: readonly T[], remote: readonly T[]) {
-  const remoteByKey = new Map(remote.map((item) => [item.key, item]));
-  const discoveredKeys = new Set(discovered.map((item) => item.key));
-  return {
-    added: discovered.filter((item) => !remoteByKey.has(item.key)),
-    removed: remote.filter((item) => !discoveredKeys.has(item.key)),
-    matched: discovered.flatMap((item) => {
-      const other = remoteByKey.get(item.key);
-      return other ? [[item, other] as const] : [];
-    }),
-  };
+function pair<T extends { key: string; category?: PropCategory }>(proposed: readonly T[], current: readonly T[]) {
+  const unpaired = new Map<string, T[]>();
+  for (const item of current) unpaired.set(item.key, [...(unpaired.get(item.key) ?? []), item]);
+  const added: T[] = [];
+  const matched: Array<readonly [T, T]> = [];
+  for (const item of proposed) {
+    const candidates = unpaired.get(item.key) ?? [];
+    const index = Math.max(
+      0,
+      candidates.findIndex((candidate) => candidate.category === item.category),
+    );
+    const other = candidates.splice(index, 1)[0];
+    if (other) matched.push([item, other]);
+    else added.push(item);
+  }
+  const removed = current.filter((item) => unpaired.get(item.key)!.includes(item));
+  return { added, removed, matched };
 }
 
-const without = <T extends object>(value: T): T =>
+const defined = <T extends object>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T;
 
-export function compareComponents(discovered: ComparedComponent, remote: ComparedComponent): ComponentDifferences {
-  const props = pair(discovered.props, remote.props);
-  const slots = pair(discovered.slots, remote.slots);
+export function compareComponents(proposed: ComparedComponent, current: ComparedComponent): ComponentDifferences {
+  const props = pair(proposed.props, current.props);
+  const slots = pair(proposed.slots, current.slots);
   return {
     props: {
       added: props.added,
       removed: props.removed,
       matched: props.matched.map(([mine, theirs]) =>
-        without({
+        defined({
           key: mine.key,
-          type: { discovered: mine.type, remote: theirs.type },
+          type: { proposed: mine.type, current: theirs.type },
           category: stated(mine.category, theirs.category),
           required: stated(mine.required, theirs.required),
-          allowedValues: setChange(mine.allowedValues ?? [], theirs.allowedValues ?? [], (value) =>
-            JSON.stringify(value),
-          ),
+          allowedValues: setChange(mine.allowedValues, theirs.allowedValues, (value) => JSON.stringify(value)),
+          tokens: setChange(mine.tokens, theirs.tokens, String),
         }),
       ),
     },
     slots: {
       added: slots.added,
       removed: slots.removed,
-      changed: slots.matched.flatMap(([mine, theirs]) => {
-        const required = stated(mine.required, theirs.required);
-        const children = setChange(mine.children, theirs.children, String);
-        return required || children ? [without({ key: mine.key, required, children })] : [];
-      }),
+      matched: slots.matched.map(([mine, theirs]) =>
+        defined({
+          key: mine.key,
+          required: stated(mine.required, theirs.required),
+          children: setChange(mine.children, theirs.children, String),
+        }),
+      ),
     },
   };
 }
