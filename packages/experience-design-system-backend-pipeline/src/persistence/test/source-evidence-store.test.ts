@@ -1365,6 +1365,18 @@ describe('captured source record authority', () => {
       fixture.authority.close();
     }
   });
+  it('maps code-unit offsets of a full file to its lines', () => {
+    const fixture = publish(capture([file('one'), file('excerpt', '', 'excerpts')]));
+    try {
+      const one = fixture.authority.fileById('one')!;
+      expect(fixture.authority.lineRange(one, 0, 5)).toEqual({ startLine: 1, endLine: 1 });
+      expect(fixture.authority.lineRange(one, 3, 8)).toEqual({ startLine: 1, endLine: 2 });
+      expect(fixture.authority.lineRange(one, 16, 18)).toEqual({ startLine: 3, endLine: 3 });
+      expect(fixture.authority.lineRange(fixture.authority.fileById('excerpt')!, 0, 1)).toBeUndefined();
+    } finally {
+      fixture.authority.close();
+    }
+  });
   it('returns the first file row of each file id in one read', () => {
     const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
     try {
