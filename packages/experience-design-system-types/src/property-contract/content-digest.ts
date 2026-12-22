@@ -8,6 +8,15 @@ const SHA256_INITIAL: readonly number[] = SHA256_PRIMES.slice(0, 8).map(
   (prime) => ((Math.sqrt(prime) % 1) * 0x100000000) >>> 0,
 );
 const SHA256_CONSTANTS: readonly number[] = SHA256_PRIMES.map((prime) => ((Math.cbrt(prime) % 1) * 0x100000000) >>> 0);
+const nodeCrypto = (
+  globalThis as typeof globalThis & {
+    process?: {
+      getBuiltinModule?: (name: string) => {
+        createHash: (algorithm: 'sha256') => { update: (data: Uint8Array) => { digest: (encoding: 'hex') => string } };
+      };
+    };
+  }
+).process?.getBuiltinModule?.('node:crypto');
 
 export function contentDigest(value: unknown): string {
   const issue = jsonValueIssue(value);
@@ -26,6 +35,7 @@ export function contentDigest(value: unknown): string {
     return JSON.stringify(input);
   };
   const bytes = new TextEncoder().encode(canonical(value));
+  if (nodeCrypto) return nodeCrypto.createHash('sha256').update(bytes).digest('hex');
   const padded = new Uint8Array(Math.ceil((bytes.length + 9) / 64) * 64);
   padded.set(bytes);
   padded[bytes.length] = 128;
