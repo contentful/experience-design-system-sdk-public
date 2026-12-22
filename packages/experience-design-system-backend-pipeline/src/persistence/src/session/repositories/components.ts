@@ -9,11 +9,15 @@ CREATE TABLE IF NOT EXISTS components (
 ) WITHOUT ROWID;
 `;
 
-export const remoteComponentId = (sysId: string): string => `remote:${sysId}`;
+const REMOTE_ID_PREFIX = 'remote:';
 
-export const remoteSysId = (componentId: string): string => componentId.slice(remoteComponentId('').length);
+export const remoteComponentId = (sysId: string): string => `${REMOTE_ID_PREFIX}${sysId}`;
 
-export const isRemoteComponentId = (componentId: string): boolean => componentId.startsWith('remote:');
+export const remoteSysId = (componentId: string): string => componentId.slice(REMOTE_ID_PREFIX.length);
+
+export const remoteSysIdSql = (column: string): string => `substr(${column}, ${REMOTE_ID_PREFIX.length + 1})`;
+
+export const isRemoteComponentId = (componentId: string): boolean => componentId.startsWith(REMOTE_ID_PREFIX);
 
 export function prepareComponentInsert(db: DatabaseSync): (sessionId: string, componentId: string) => void {
   const insert = db.prepare('INSERT INTO components (session_id, component_id) VALUES (?, ?)');

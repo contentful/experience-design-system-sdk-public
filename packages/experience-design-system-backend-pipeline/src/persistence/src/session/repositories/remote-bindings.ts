@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { remoteComponentId } from './components.js';
+import { remoteComponentId, remoteSysIdSql } from './components.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { signalId } from './shared/signal-id.js';
 
@@ -30,7 +30,7 @@ export interface HeldBinding {
 }
 
 export const boundKeySql = (alias: string): string =>
-  `COALESCE((SELECT substr(b.remote_component_id, 8) FROM remote_bindings b WHERE b.session_id = ${alias}.session_id AND b.component_id = ${alias}.component_id), ${alias}.name)`;
+  `COALESCE((SELECT ${remoteSysIdSql('b.remote_component_id')} FROM remote_bindings b WHERE b.session_id = ${alias}.session_id AND b.component_id = ${alias}.component_id), ${alias}.name)`;
 
 export function replaceRemoteBindings(
   db: DatabaseSync,

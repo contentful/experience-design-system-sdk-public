@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { isRemoteComponentId, remoteSysId } from './components.js';
+import { isRemoteComponentId, remoteSysId, remoteSysIdSql } from './components.js';
 import { boundKeySql } from './remote-bindings.js';
 
 export const COMPONENT_LINKS_TABLE_SQL = `
@@ -23,7 +23,7 @@ export type ComponentReferences = ReadonlyMap<string, readonly string[]>;
 
 export const SLOT_LINKS_SQL = `
 SELECT l.session_id, l.parent_id AS component_id, l.slot_name, l.child_id, l.decided_by,
-  COALESCE(${boundKeySql('c')}, substr(l.child_id, 8)) AS child_name
+  COALESCE(${boundKeySql('c')}, ${remoteSysIdSql('l.child_id')}) AS child_name
 FROM component_links l
 JOIN components p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.origin = 'local'
 LEFT JOIN raw_components c ON c.session_id = l.session_id AND c.component_id = l.child_id
@@ -66,7 +66,7 @@ export function sessionComponentReferences(db: DatabaseSync, sessionId: string):
       `SELECT name, component_id FROM (
          SELECT name, component_id, rowid AS position, 0 AS bound FROM raw_components WHERE session_id = ?
          UNION ALL
-         SELECT substr(b.remote_component_id, 8), b.component_id, c.rowid, 1
+         SELECT ${remoteSysIdSql('b.remote_component_id')}, b.component_id, c.rowid, 1
          FROM remote_bindings b JOIN raw_components c ON c.session_id = b.session_id AND c.component_id = b.component_id
          WHERE b.session_id = ?
        ) ORDER BY bound, position`,

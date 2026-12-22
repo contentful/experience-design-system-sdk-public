@@ -181,7 +181,8 @@ export function alignComponentIds(db: DatabaseSync, sessionId: string, existingI
             typeof name === 'string' ? resolveReference(name) : name,
           );
       }
-      if (draft.allowedComponentNames) draft.allowedComponentNames = draft.allowedComponentNames.map(resolveReference);
+      if (draft.allowedComponentNames)
+        draft.allowedComponentNames = [...new Set(draft.allowedComponentNames.map(resolveReference))];
       updateDraft.run(JSON.stringify(draft), sessionId, component.component_id);
     }
   });
