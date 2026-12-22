@@ -3,8 +3,15 @@ import { SourceValueBindings } from '../component-facts/source-value-bindings.js
 import { nodeLineRange, sourceFileTextHash, sourceLocation } from './source-location.js';
 import { projectNativeSourceShape } from './native-source-shape.js';
 import { renderableSourceContract } from './renderable-source-contract.js';
-import { createHash } from 'node:crypto';
-import { Node, type Type } from 'ts-morph';
+import {
+  SOURCE_GRAPH_LIMITATIONS,
+  SOURCE_GRAPH_LIMITS,
+  TYPESCRIPT_LIB,
+  assignSourceTypeIdentity,
+  childSourceKeyPath,
+  typescriptLibDirectory,
+} from './source-type-identity.js';
+import { Node, type Symbol as MorphSymbol, type Type } from 'ts-morph';
 import type {
   NativeSourceShape,
   SourceDefaultFact,
@@ -268,25 +275,50 @@ function freeze<T>(value: T): T {
   return value;
 }
 
+const stableTexts = new WeakMap<ts.Program, (value: unknown) => unknown>();
+
+function stableSourceText(program: ts.Program): (value: unknown) => unknown {
+  const known = stableTexts.get(program);
+  if (known) return known;
+  const library = typescriptLibDirectory();
+  const project = program.getCurrentDirectory().replace(/\/?$/, '/');
+  const prefixes: Array<[string, string]> = [
+    ...(library ? [[library, TYPESCRIPT_LIB] as [string, string]] : []),
+    ...(project === '/' ? [] : [[project, '<project>/'] as [string, string]]),
+  ];
+  const stable = (value: unknown): unknown => {
+    if (typeof value === 'string')
+      return prefixes.reduce((text, [prefix, token]) => text.split(prefix).join(token), value);
+    if (Array.isArray(value)) return value.map(stable);
+    if (value && typeof value === 'object')
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, stable(item)]));
+    return value;
+  };
+  stableTexts.set(program, stable);
+  return stable;
+}
+
+function sourcePropertyKey(symbol: MorphSymbol): string {
+  const name = symbol.getName();
+  if (!name.startsWith('__@')) return name;
+  const declaration = symbol.getDeclarations()[0]?.compilerNode as unknown as ts.Declaration | undefined;
+  const declared = declaration && ts.getNameOfDeclaration(declaration);
+  return declared && ts.isComputedPropertyName(declared) ? declared.getText() : name.replace(/@\d+$/, '');
+}
+
 function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPath: string[]): NativeSourceCapture {
   const graph: SourceTypeGraph = {
     schemaVersion: 1,
-    used: { propertyEnumerations: 0, enumeratedProperties: 0, wrappedProperties: 0 },
-    limitations: [
-      'compiler-internal-type-resolution-is-not-preemptible',
-      'ts-morph-property-wrapper-allocation-is-not-bounded-by-source-node-budget',
-    ],
+    limitations: [...SOURCE_GRAPH_LIMITATIONS],
     rootId: '',
     nodes: [],
     coverage: 'complete-within-declared-bound',
-    limits: { maxDepth: 16, maxNodes: 512, maxFields: 4096, maxEdges: 4096 },
+    limits: { ...SOURCE_GRAPH_LIMITS },
     omittedCount: 0,
   };
   const nodes = new Map<string, SourceTypeNode>();
   const expanded = new Map<object, Map<string, string>>();
   const active = new Set<string>();
-  const typeIds = new Map<object, string>();
-  const declarationIds = new Map<object, string>();
   const locations = new Map<object, SourceFactLocation>();
   const location = (node: Node): SourceFactLocation => {
     let observed = locations.get(node.compilerNode);
@@ -321,20 +353,7 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
     node.coverage = 'partial';
     graph.coverage = 'partial';
     graph.omittedCount += omitted;
-  };
-  const identity = (t: Type): NonNullable<SourceTypeNode['compilerIdentity']> => {
-    let typeId = typeIds.get(t.compilerType);
-    if (!typeId) {
-      typeId = `compiler-type-${typeIds.size}`;
-      typeIds.set(t.compilerType, typeId);
-    }
-    const symbol = (t.getAliasSymbol() ?? t.getSymbol())?.compilerSymbol;
-    let declarationId = symbol && declarationIds.get(symbol);
-    if (symbol && !declarationId) {
-      declarationId = `declaration-${declarationIds.size}`;
-      declarationIds.set(symbol, declarationId);
-    }
-    return { typeId, ...(declarationId ? { declarationId } : {}) };
+    if (omitted) node.omitted = (node.omitted ?? 0) + omitted;
   };
   const visit = function* (request: Request): Generator<Request, string | undefined, string | undefined> {
     const { type: t, at, required: req, keys, path, syntax } = request;
@@ -349,17 +368,12 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
       exhausted = 'source-node-budget';
       return;
     }
-    const compilerIdentity = identity(t);
-    const id = `s${createHash('sha256')
-      .update(JSON.stringify([path, compilerIdentity, location(at)]))
-      .digest('hex')
-      .slice(0, 24)}`;
+    const id = `pending-${graph.nodes.length}`;
     const syntaxUsed = nullability.null.source === 'syntax' || nullability.undefined.source === 'syntax';
     const node: SourceTypeNode = {
       id,
       keyPath: keys,
       path,
-      compilerIdentity,
       ...(t.getAliasSymbol() ? { alias: t.getAliasSymbol()!.getName() } : {}),
       ...(nullability.null.state === 'unknown' ? {} : { nullable: nullability.null.state === 'present' }),
       ...(nullability.undefined.state === 'unknown' ? {} : { undefinable: nullability.undefined.state === 'present' }),
@@ -413,14 +427,7 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
       type: child,
       at: declaration,
       required: childRequired,
-      keys:
-        kind === 'field' || kind === 'tuple'
-          ? [...keys, String(key)]
-          : kind === 'item'
-            ? [...keys, '[]']
-            : kind === 'index'
-              ? [...keys, `[${key}]`]
-              : keys,
+      keys: childSourceKeyPath(keys, kind, key),
       path: [...path, { kind, key }],
       syntax: childSyntax,
     });
@@ -522,23 +529,21 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
     if (['record', 'intersection', 'function'].includes(node.kind) && !exhausted) {
       node.fields = [];
       const rawProperties = t.compilerType.getProperties();
-      graph.used!.propertyEnumerations++;
-      graph.used!.enumeratedProperties += rawProperties.length;
       const remaining = Math.min(graph.limits.maxFields - fieldCount, graph.limits.maxNodes - nodes.size);
       const properties = t.getProperties().slice(0, remaining);
-      graph.used!.wrappedProperties += rawProperties.length;
       for (const [index, symbol] of properties.entries()) {
         if (fieldCount >= graph.limits.maxFields) {
           incomplete(node, 'source-field-budget', rawProperties.length - index);
           break;
         }
         fieldCount++;
+        const key = sourcePropertyKey(symbol);
         const declarations = symbol.getDeclarations();
         const declaration = declarations[0] ?? at;
         const child = yield childRequest(
           symbol.getTypeAtLocation(at),
           'field',
-          symbol.getName(),
+          key,
           !symbol.isOptional(),
           declaration,
           declarationType(declaration),
@@ -567,8 +572,8 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
               member.hasModifier(ts.SyntaxKind.ReadonlyKeyword)),
         );
         node.fields.push({
-          key: symbol.getName(),
-          path: [...path, { kind: 'field', key: symbol.getName() }],
+          key,
+          path: [...path, { kind: 'field', key }],
           nodeId: child,
           required: !symbol.isOptional(),
           readonly,
@@ -620,6 +625,10 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
       frames.push(visit(result.value));
     }
   }
+  assignSourceTypeIdentity(
+    graph,
+    stableSourceText(fallback.getProject().getProgram().compilerObject as unknown as ts.Program),
+  );
   graph.resources = {
     nodes: graph.nodes.length,
     edges: graph.nodes.reduce(

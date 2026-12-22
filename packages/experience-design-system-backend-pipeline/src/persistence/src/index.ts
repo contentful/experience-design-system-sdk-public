@@ -97,6 +97,11 @@ export type { CommandName, MatchHints } from './session/repositories/db.js';
 
 // --- Raw component storage ---
 export {
+  capturedSourceTypeGraphFiles,
+  loadPropSourceGraph,
+  type SourceTypeGraphFiles,
+} from './session/repositories/source-type-graphs.js';
+export {
   storeRawComponents,
   loadRawComponents,
   loadComponentSourceRef,

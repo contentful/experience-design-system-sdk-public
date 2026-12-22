@@ -229,10 +229,10 @@ export interface SourceTypeNode {
   indexSignatures?: Array<{ keyType: string; valueNodeId: string }>;
   coverage: CompilerCoverage;
   reason: string | null;
+  omitted?: number;
 }
 export interface SourceTypeGraph {
   schemaVersion: 1;
-  used?: { propertyEnumerations: number; enumeratedProperties: number; wrappedProperties: number };
   limitations?: string[];
   rootId: string;
   nodes: SourceTypeNode[];

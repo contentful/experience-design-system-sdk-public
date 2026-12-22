@@ -289,6 +289,8 @@ export type { ExperiencesCredentials } from './persistence/src/index.js';
 export { getOrCreateSession, createStep, updateStep, findLatestSessionForCommand } from './persistence/src/index.js';
 export type { CommandName, MatchHints } from './persistence/src/index.js';
 export {
+  capturedSourceTypeGraphFiles,
+  loadPropSourceGraph,
   storeRawComponents,
   loadRawComponents,
   loadComponentSourceRef,

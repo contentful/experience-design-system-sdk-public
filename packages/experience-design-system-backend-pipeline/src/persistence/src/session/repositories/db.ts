@@ -58,6 +58,11 @@ import {
   type LinkDecider,
 } from './component-links.js';
 import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
+import {
+  SOURCE_TYPE_GRAPH_TABLES_SQL,
+  replaceSourceTypeGraphs,
+  type PreparedSourceTypeGraphs,
+} from './source-type-graphs.js';
 import { jsonValueIssue } from '@contentful/experience-design-system-types';
 import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
 import { bindSourceCandidatesToCapture } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
@@ -221,6 +226,7 @@ CREATE TABLE IF NOT EXISTS raw_slots (
 
 ${COMPONENT_LINKS_TABLE_SQL}
 ${REMOTE_ENTITIES_TABLES_SQL}
+${SOURCE_TYPE_GRAPH_TABLES_SQL}
 CREATE TABLE IF NOT EXISTS raw_token_groups (
   session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   path         TEXT NOT NULL,
@@ -424,6 +430,16 @@ function applyDbMigrations(db: DatabaseSync): void {
   if (!rebuiltPropCols.some((c) => c.name === 'omission_proof_json')) {
     db.exec('ALTER TABLE raw_props ADD COLUMN omission_proof_json TEXT');
   }
+  for (const [column, type] of [
+    ['source_root_id', 'TEXT'],
+    ['source_required', 'INTEGER'],
+    ['source_file_id', 'TEXT'],
+    ['source_start_offset', 'INTEGER'],
+    ['source_end_offset', 'INTEGER'],
+    ['source_location_json', 'TEXT'],
+    ['source_reuses_json', 'TEXT'],
+  ])
+    if (!rebuiltPropCols.some((c) => c.name === column)) db.exec(`ALTER TABLE raw_props ADD COLUMN ${column} ${type}`);
 
   const tokenPathCols = db.prepare('PRAGMA table_info(raw_prop_token_paths)').all() as Array<{ name: string }>;
   if (tokenPathCols.length > 0 && !tokenPathCols.some((c) => c.name === 'source')) {
@@ -923,6 +939,7 @@ export function storeRawComponents(
     preserveStatus?: boolean;
     withinTransaction?: boolean;
     extractionDiagnostics?: ExtractionDiagnostics;
+    sourceTypeGraphs?: PreparedSourceTypeGraphs;
   },
 ): void {
   const now = new Date().toISOString();
@@ -939,8 +956,8 @@ export function storeRawComponents(
   );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, omission_proof_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, omission_proof_json, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1018,6 +1035,9 @@ export function storeRawComponents(
     }
 
     deleteComponents(db, sessionId, 'local');
+    profileImportSync('raw-components.store.type-graphs', () =>
+      replaceSourceTypeGraphs(db, sessionId, options?.sourceTypeGraphs),
+    );
 
     const componentIds = components.map((comp) => deriveComponentId(comp.name, comp.source));
     for (const [index, comp] of components.entries()) {
@@ -1062,8 +1082,10 @@ export function storeRawComponents(
         );
       }
 
+      const sourceGraphs = options?.sourceTypeGraphs?.props.get(componentId);
       for (let i = 0; i < comp.props.length; i++) {
         const prop = comp.props[i]!;
+        const sourceGraph = sourceGraphs?.get(prop.name);
         insertProp.run(
           sessionId,
           componentId,
@@ -1079,6 +1101,13 @@ export function storeRawComponents(
           prop.sourceEndLine ?? null,
           prop.sourceShape ? JSON.stringify(prop.sourceShape) : null,
           storedOmissionProof(prop.omissionProof),
+          sourceGraph?.rootId ?? null,
+          sourceGraph ? (sourceGraph.required ? 1 : 0) : null,
+          sourceGraph?.fileId ?? null,
+          sourceGraph?.startOffset ?? null,
+          sourceGraph?.endOffset ?? null,
+          sourceGraph?.locationJson ?? null,
+          sourceGraph?.reusesJson ?? null,
         );
         if (prop.allowedValues) {
           prop.allowedValues.forEach((v, j) => insertAllowedValue.run(sessionId, componentId, prop.name, j, v));
@@ -2569,6 +2598,7 @@ export interface ExtractionCompletionWrite {
   scannedFiles: string[];
   extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
+  sourceTypeGraphs?: PreparedSourceTypeGraphs;
   capturedSource?: SealedCapturedSource;
   capturedSignals?: readonly CapturedSignalStatus[];
 }
@@ -2586,6 +2616,7 @@ export function writePreparedExtractionCompletion(
       preserveCDF: true,
       withinTransaction: true,
       extractionDiagnostics: input.extractionDiagnostics,
+      sourceTypeGraphs: input.sourceTypeGraphs,
     }),
   );
   const source = input.capturedSource;
