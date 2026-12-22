@@ -94,48 +94,72 @@ export function readSavedSource(
   }
 }
 
-export function storedRenderReferences(
-  observations: SavedSource['observations'],
-  renders: readonly SourceCallSiteEvidence[],
-) {
-  const indexes = (observations.referenceIndexes ?? []).map((index) =>
-    expandStoredReferenceIndex(index as StoredSourceReferenceIndex),
+export function storedSettledRenders(observations: SavedSource['observations']) {
+  const rejected = new Set(
+    (observations.rejected as Array<{ sourcePath: string; startLine: number; endLine: number; excerpt: string }>).map(
+      (body) => JSON.stringify([body.sourcePath, body.startLine, body.endLine, body.excerpt]),
+    ),
   );
-  return renders.map((render) => {
-    const index = indexes.find((item) => item.componentDeclarationId === render.childDeclarationId);
-    const reference = index?.references.find(
-      (item) =>
-        item.kind === 'jsx' &&
-        item.location.canonicalPath === render.sourcePath &&
-        item.location.startOffset === render.startOffset &&
-        item.location.endOffset === render.endOffset,
-    );
-    if (!index || !reference) return undefined;
-    const owner = reference.owner;
-    return {
-      child: index.declaration.canonicalPath,
-      binding: reference.location.binding,
-      targetsChild: reference.targets.some((target) => target.declarationId === index.componentDeclarationId),
-      excerpt: reference.expression,
-      startLine: reference.location.startLine,
-      endLine: reference.location.endLine,
-      sourceTextHash: reference.location.textHash,
-      parentDeclarationId: owner
-        ? `${owner.canonicalPath}:${owner.textHash}:${owner.startOffset}:${owner.endOffset}`
-        : null,
-    };
-  });
+  return (observations.referenceIndexes ?? [])
+    .map((index) => expandStoredReferenceIndex(index as StoredSourceReferenceIndex))
+    .flatMap((index) =>
+      index.references
+        .filter(
+          (reference) =>
+            reference.kind === 'jsx' &&
+            reference.location.binding === 'verified' &&
+            reference.targets.some((target) => target.declarationId === index.componentDeclarationId) &&
+            !rejected.has(
+              JSON.stringify([
+                reference.location.canonicalPath,
+                reference.location.startLine,
+                reference.location.endLine,
+                reference.expression,
+              ]),
+            ),
+        )
+        .map((reference) => ({
+          childDeclarationId: index.componentDeclarationId,
+          childSourcePath: index.declaration.canonicalPath,
+          sourcePath: reference.location.canonicalPath,
+          startOffset: reference.location.startOffset,
+          endOffset: reference.location.endOffset,
+          startLine: reference.location.startLine,
+          endLine: reference.location.endLine,
+          sourceTextHash: reference.location.textHash,
+          excerpt: reference.expression,
+          parentDeclarationId: reference.owner
+            ? `${reference.owner.canonicalPath}:${reference.owner.textHash}:${reference.owner.startOffset}:${reference.owner.endOffset}`
+            : null,
+        })),
+    )
+    .sort(renderOrder);
 }
 
-export function expectedRenderReferences(renders: readonly SourceCallSiteEvidence[]) {
-  return renders.map((render) => ({
-    child: render.childSourcePath,
-    binding: 'verified',
-    targetsChild: true,
-    excerpt: render.excerpt,
-    startLine: render.startLine,
-    endLine: render.endLine,
-    sourceTextHash: render.sourceTextHash,
-    parentDeclarationId: render.parentDeclarationId,
-  }));
+export function expectedSettledRenders(renders: readonly SourceCallSiteEvidence[]) {
+  return renders
+    .map((render) => ({
+      childDeclarationId: render.childDeclarationId,
+      childSourcePath: render.childSourcePath,
+      sourcePath: render.sourcePath,
+      startOffset: render.startOffset,
+      endOffset: render.endOffset,
+      startLine: render.startLine,
+      endLine: render.endLine,
+      sourceTextHash: render.sourceTextHash,
+      excerpt: render.excerpt,
+      parentDeclarationId: render.parentDeclarationId,
+    }))
+    .sort(renderOrder);
+}
+
+function renderOrder(
+  a: { sourcePath: string | null; startOffset?: number | null; childDeclarationId?: string },
+  b: { sourcePath: string | null; startOffset?: number | null; childDeclarationId?: string },
+): number {
+  return (
+    (a.sourcePath ?? '').localeCompare(b.sourcePath ?? '') ||
+    (a.startOffset ?? 0) - (b.startOffset ?? 0) ||
+    (a.childDeclarationId ?? '').localeCompare(b.childDeclarationId ?? '')
+  );
 }

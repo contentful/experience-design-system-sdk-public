@@ -267,10 +267,7 @@ it.each(['abort', 'seal', 'close', 'cancel'] as const)(
     if (phase === 'seal')
       context.writer.finalize({
         capture: context.recorded.capture,
-        observations: context.writer.object([
-          { key: 'accepted', value: context.writer.array([]) },
-          { key: 'rejected', value: context.writer.array([]) },
-        ]),
+        observations: context.writer.object([{ key: 'rejected', value: context.writer.array([]) }]),
         extractionByteBinding: context.recorded.extractionByteBinding,
       });
     expect(() => bindings.candidate.captured.get(context.path)).toThrow();

@@ -416,7 +416,6 @@ describe('captured source record authority', () => {
       { key: 'only', value: only },
     ]);
     const observations = writer.object([
-      { key: 'accepted', value: writer.array([]) },
       { key: 'rejected', value: writer.array([]) },
       { key: 'kept', value: shared },
     ]);
@@ -464,10 +463,7 @@ describe('captured source record authority', () => {
     const orphan = writer.object([{ key: 'only', value: only }]);
     const descriptor = finalizeCapturedSource(writer, {
       capture: writer.encode(source),
-      observations: writer.object([
-        { key: 'accepted', value: writer.array([]) },
-        { key: 'rejected', value: writer.array([]) },
-      ]),
+      observations: writer.object([{ key: 'rejected', value: writer.array([]) }]),
       extractionByteBinding: source.extractionByteBinding,
     });
     const index = join(writer.directory, 'record-index.sqlite');

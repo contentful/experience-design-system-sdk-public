@@ -6,11 +6,7 @@ import { composeComponents } from '../../../src/index.js';
 import { runExtractAndComposeInProcess as runExtractAndComposeSession } from '../../helpers/run-extraction-in-process.js';
 import { runAgent } from '../../../src/agents/services/run-agent.js';
 import { openPipelineDb, loadRawComponents } from '../../../src/persistence/src/session/repositories/db.js';
-import {
-  expectedRenderReferences,
-  readSavedSource,
-  storedRenderReferences,
-} from '../../helpers/captured-extraction.js';
+import { expectedSettledRenders, readSavedSource, storedSettledRenders } from '../../helpers/captured-extraction.js';
 import type { RawComponentDefinition } from '../../../src/steps/extraction/src/types/component.js';
 import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 
@@ -126,7 +122,7 @@ describe('source call-site production wiring', () => {
     expect(runAgent).not.toHaveBeenCalled();
   });
 
-  it('saves the accepted evidence with the captured source and returns the same fresh results', async () => {
+  it('keeps settled renders in the captured reference index and returns the same fresh results', async () => {
     const response = await runExtractAndComposeSession({
       projectPath,
       outDir: join(projectPath, 'output'),
@@ -156,9 +152,7 @@ describe('source call-site production wiring', () => {
       expect(outputs.sessionId).toBe(response.sessionId);
       const saved = readSavedSource(db, response.sessionId).observations;
       expect(saved).not.toHaveProperty('accepted');
-      expect(storedRenderReferences(saved, response.sourceCallSiteEvidence)).toEqual(
-        expectedRenderReferences(response.sourceCallSiteEvidence),
-      );
+      expect(storedSettledRenders(saved)).toEqual(expectedSettledRenders(response.sourceCallSiteEvidence));
       expect(outputs).not.toHaveProperty('compositionEvidence');
       expect(outputs).not.toHaveProperty('compositionRejections');
       expect(outputs).not.toHaveProperty('compositionCallerCoverage');
@@ -219,9 +213,7 @@ describe('source call-site production wiring', () => {
         expect(step.status).toBe('complete');
         const saved = readSavedSource(db, response.sessionId).observations;
         expect(saved).not.toHaveProperty('accepted');
-        expect(storedRenderReferences(saved, response.sourceCallSiteEvidence)).toEqual(
-          expectedRenderReferences(response.sourceCallSiteEvidence),
-        );
+        expect(storedSettledRenders(saved)).toEqual(expectedSettledRenders(response.sourceCallSiteEvidence));
       } finally {
         db.close();
       }
@@ -256,9 +248,7 @@ describe('source call-site production wiring', () => {
     try {
       const saved = readSavedSource(db, response.sessionId).observations;
       expect(saved).not.toHaveProperty('accepted');
-      expect(storedRenderReferences(saved, response.sourceCallSiteEvidence)).toEqual(
-        expectedRenderReferences(response.sourceCallSiteEvidence),
-      );
+      expect(storedSettledRenders(saved)).toEqual(expectedSettledRenders(response.sourceCallSiteEvidence));
     } finally {
       db.close();
     }
