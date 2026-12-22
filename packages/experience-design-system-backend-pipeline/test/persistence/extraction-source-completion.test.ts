@@ -74,7 +74,7 @@ export function Surface(props: { label: string; mode?: 'a' | 'b'; children?: unk
     stepId: identity.extractionStepId,
     components: result.components,
     capture,
-    observations: { accepted: [{ component: 'Surface', source: 'call-site' }], rejected: [] },
+    observations: { rejected: [] },
     extractionDiagnostics: result.extractionDiagnostics,
     scannedFiles: ['Surface.tsx', 'Caller.tsx'],
   };
