@@ -31,6 +31,17 @@ const conditions = (value: unknown) =>
 type Shape = 'facts' | 'stored';
 const withReasons = (shape: Shape, keys: string[]) => (shape === 'facts' ? [...keys, 'reasons'] : keys);
 const reasonsOf = (shape: Shape, value: Record<string, unknown>) => shape === 'stored' || strings(value.reasons);
+const coverageOf = (shape: Shape, value: Record<string, unknown>) =>
+  shape === 'stored' ||
+  (['partial', 'unavailable', 'complete-within-declared-bound'].includes(value.coverage as string) &&
+    array(
+      value.omissions,
+      (item) =>
+        record(item, ['reason', 'location', 'count']) &&
+        text(item.reason) &&
+        nullableLocation(item.location) &&
+        count(item.count),
+    ));
 function caller(shape: Shape, value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const keys = withReasons(shape, [
@@ -136,6 +147,17 @@ function summary(shape: Shape, value: unknown): boolean {
     reasonsOf(shape, value)
   );
 }
+const indexKeys = [
+  'schemaVersion',
+  'semantics',
+  'componentDeclarationId',
+  'declaration',
+  'files',
+  'references',
+  'summaries',
+  'limits',
+  'used',
+];
 type ReferencesRead<T> =
   | { status: 'available'; evidence: T }
   | { status: 'corrupt' | 'unsupported' | 'unknown-legacy' };
@@ -151,19 +173,7 @@ function readReferences(shape: Shape, value: unknown): ReferencesRead<StoredSour
   if (value && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion !== 1)
     return { status: 'unsupported' };
   if (
-    !record(value, [
-      'schemaVersion',
-      'semantics',
-      'componentDeclarationId',
-      'declaration',
-      'files',
-      'references',
-      'summaries',
-      'coverage',
-      'limits',
-      'used',
-      'omissions',
-    ]) ||
+    !record(value, shape === 'facts' ? [...indexKeys, 'coverage', 'omissions'] : indexKeys) ||
     value.schemaVersion !== 1 ||
     value.semantics !== 'lexical-reference-observations' ||
     !text(value.componentDeclarationId) ||
@@ -178,19 +188,11 @@ function readReferences(shape: Shape, value: unknown): ReferencesRead<StoredSour
     ) ||
     !array(value.references, (item) => reference(shape, item)) ||
     !array(value.summaries, (item) => summary(shape, item)) ||
-    !['partial', 'unavailable', 'complete-within-declared-bound'].includes(value.coverage as string) ||
     !record(value.limits, ['maxNodes', 'maxReferences', 'maxDepth']) ||
     !Object.values(value.limits).every(count) ||
     !record(value.used, ['nodes', 'references', 'files', 'depth']) ||
     !Object.values(value.used).every(count) ||
-    !array(
-      value.omissions,
-      (item) =>
-        record(item, ['reason', 'location', 'count']) &&
-        text(item.reason) &&
-        nullableLocation(item.location) &&
-        count(item.count),
-    )
+    !coverageOf(shape, value)
   )
     return { status: 'corrupt' };
   const index = value as unknown as StoredSourceReferenceIndex;

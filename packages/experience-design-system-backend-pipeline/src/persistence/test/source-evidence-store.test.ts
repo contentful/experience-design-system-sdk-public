@@ -93,7 +93,7 @@ function capture(files: CapturedSourceFile[]): SourceCapture {
 }
 function publish(
   source: SourceCapture,
-  observations: SharedSourceEnvelope['observations'] = { accepted: [], rejected: [] },
+  observations: SharedSourceEnvelope['observations'] = { rejected: [] },
   candidates: Record<string, string> | null = { 'owner-a': hash('bundle-a'), 'owner-b': hash('bundle-b') },
 ) {
   const context = setup(),
@@ -416,7 +416,6 @@ describe('captured source record authority', () => {
       { key: 'only', value: only },
     ]);
     const observations = writer.object([
-      { key: 'accepted', value: writer.array([]) },
       { key: 'rejected', value: writer.array([]) },
       { key: 'kept', value: shared },
     ]);
@@ -464,10 +463,7 @@ describe('captured source record authority', () => {
     const orphan = writer.object([{ key: 'only', value: only }]);
     const descriptor = finalizeCapturedSource(writer, {
       capture: writer.encode(source),
-      observations: writer.object([
-        { key: 'accepted', value: writer.array([]) },
-        { key: 'rejected', value: writer.array([]) },
-      ]),
+      observations: writer.object([{ key: 'rejected', value: writer.array([]) }]),
       extractionByteBinding: source.extractionByteBinding,
     });
     const index = join(writer.directory, 'record-index.sqlite');
@@ -552,7 +548,7 @@ describe('captured source record authority', () => {
     const candidates = writer.collection('candidateDigests', 'object');
     writer.finalize({
       capture: writer.encode(capture([file('one')])),
-      observations: writer.encode({ accepted: [], rejected: [] }),
+      observations: writer.encode({ rejected: [] }),
       candidateDigests: candidates,
       extractionByteBinding: 'unverified',
     });
@@ -566,7 +562,7 @@ describe('captured source record authority', () => {
       codec.close();
       writer.abort();
     }
-    const fixture = publish(capture([file('one')]), { accepted: [], rejected: [] }, null);
+    const fixture = publish(capture([file('one')]), { rejected: [] }, null);
     try {
       expect(fixture.authority.candidateDigest('owner-a')).toBeUndefined();
       expect(fixture.authority.candidateDigest('__proto__')).toBeUndefined();
@@ -773,7 +769,6 @@ describe('captured source record authority', () => {
       used: { nodes: 1, references: 1, files: 0, depth: 0 },
     };
     const fixture = publish(capture([first, second]), {
-      accepted: [],
       rejected: [],
       referenceIndexes: [storedReferenceIndex(index as SourceReferenceIndex).index],
     });
@@ -902,7 +897,7 @@ describe('captured source record authority', () => {
       expect(
         finalizeCapturedSource(writer, {
           capture: writer.encode(source),
-          observations: writer.encode({ accepted: [], rejected: [] }),
+          observations: writer.encode({ rejected: [] }),
           referenceIndexes: [index] as never,
           extractionByteBinding: source.extractionByteBinding,
         }).handle.readiness,
@@ -938,7 +933,7 @@ describe('captured source record authority', () => {
     const encoded = writer.encode(value);
     const descriptor = writer.finalize({
       capture: writer.encode(source),
-      observations: writer.encode({ accepted: [value], rejected: [] }),
+      observations: writer.encode({ rejected: [value] }),
       extractionByteBinding: 'unverified',
     });
     const codec = new ExactSourceCodec(writer.directory);
@@ -977,7 +972,7 @@ describe('captured source record authority', () => {
     );
     const descriptor = writer.finalize({
       capture: captureRoot,
-      observations: writer.encode({ accepted: [], rejected: [] }),
+      observations: writer.encode({ rejected: [] }),
       extractionByteBinding: 'unverified',
     });
     writer.publish(descriptor, (handle) =>
@@ -1107,7 +1102,7 @@ describe('captured source record authority', () => {
       source = capture([file('one')]);
     const descriptor = writer.finalize({
       capture: writer.encode(source),
-      observations: writer.encode({ accepted: [], rejected: [] }),
+      observations: writer.encode({ rejected: [] }),
       extractionByteBinding: 'unverified',
     });
     expect(openCapturedSource(context.db, context.sessionId).readiness).toBe('unavailable');
@@ -1127,7 +1122,7 @@ describe('captured source record authority', () => {
       writer = beginCapturedSource(context.db, context),
       descriptor = writer.finalize({
         capture: writer.encode(capture([file('one'), file('two', 'owner-b')])),
-        observations: writer.encode({ accepted: [], rejected: [] }),
+        observations: writer.encode({ rejected: [] }),
         extractionByteBinding: 'unverified',
       });
     try {
@@ -1228,8 +1223,8 @@ describe('captured source record authority', () => {
   });
   it('rejects logical/capture digest mismatch and invalid global reference/composition evidence before seal', () => {
     for (const observations of [
-      { accepted: [], rejected: [], referenceIndexes: [{ schemaVersion: 1 }] },
-      { accepted: [], rejected: [], composition: { claims: [], conflicts: {} } },
+      { rejected: [], referenceIndexes: [{ schemaVersion: 1 }] },
+      { rejected: [], composition: { claims: [], conflicts: {} } },
     ]) {
       const context = setup(),
         writer = beginCapturedSource(context.db, context),

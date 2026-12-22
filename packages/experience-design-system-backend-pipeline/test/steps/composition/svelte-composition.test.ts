@@ -130,7 +130,7 @@ it('saves typed snippet restrictions and empty Svelte call-site evidence from an
       status: string;
     };
     expect(step.status).toBe('complete');
-    expect(readSavedSource(db, response.sessionId).observations.accepted).toEqual([]);
+    expect(readSavedSource(db, response.sessionId).observations).not.toHaveProperty('accepted');
   } finally {
     db.close();
   }
