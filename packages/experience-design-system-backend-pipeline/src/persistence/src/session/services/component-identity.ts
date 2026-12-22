@@ -31,6 +31,7 @@ export function resolveComponentIds(
 export interface BindableComponent {
   component_id: string;
   name: string;
+  source: string;
   props: ReadonlyArray<{ name: string }>;
   slots: ReadonlyArray<{ name: string }>;
 }
@@ -111,38 +112,6 @@ function matchGroup(locals: Side[], remotes: Side[], plan: RemoteBindingPlan): v
   }
 }
 
-export function planRemoteBindings(
-  locals: readonly BindableComponent[],
-  remotes: readonly ExistingComponent[],
-): RemoteBindingPlan {
-  const groups = new Map<string, { locals: Side[]; remotes: Side[] }>();
-  for (const remote of remotes) {
-    const key = remote.sys.id.toLowerCase();
-    const group = groups.get(key) ?? { locals: [], remotes: [] };
-    group.remotes.push({
-      id: remoteComponentId(remote.sys.id),
-      name: remote.sys.id,
-      shape: shapeOf(
-        [...remote.contentProperties, ...remote.designProperties].map((property) => property.id),
-        remote.slots.map((slot) => slot.id),
-      ),
-    });
-    groups.set(key, group);
-  }
-  for (const local of locals)
-    groups.get(local.name.toLowerCase())?.locals.push({
-      id: local.component_id,
-      name: local.name,
-      shape: shapeOf(
-        local.props.map((prop) => prop.name),
-        local.slots.map((slot) => slot.name),
-      ),
-    });
-  const plan: RemoteBindingPlan = { bindings: [], held: [] };
-  for (const group of groups.values()) if (group.locals.length > 0) matchGroup(group.locals, group.remotes, plan);
-  return plan;
-}
-
 export interface QualifiableComponent {
   component_id: string;
   name: string;
@@ -211,6 +180,97 @@ const byDepthThenId = (a: QualifiableComponent, b: QualifiableComponent): number
   a.source.split(/[\\/]/).length - b.source.split(/[\\/]/).length || compareIds(a.component_id, b.component_id);
 
 const MAX_EXPORT_KEY_LENGTH = 64;
+
+const remoteSide = (remote: ExistingComponent): Side => ({
+  id: remoteComponentId(remote.sys.id),
+  name: remote.sys.id,
+  shape: shapeOf(
+    [...remote.contentProperties, ...remote.designProperties].map((property) => property.id),
+    remote.slots.map((slot) => slot.id),
+  ),
+});
+
+const localSide = (local: BindableComponent): Side => ({
+  id: local.component_id,
+  name: local.name,
+  shape: shapeOf(
+    local.props.map((prop) => prop.name),
+    local.slots.map((slot) => slot.name),
+  ),
+});
+
+function previousKeys(
+  component: QualifiableComponent,
+  parentsOf: (componentId: string) => readonly string[],
+): string[] {
+  const room = MAX_EXPORT_KEY_LENGTH - component.name.length;
+  const dirs = folders(component);
+  const qualifiers = [
+    ...dirs.map((_, index) => folderSuffix(dirs, index + 1).slice(0, room)),
+    ...parentsOf(component.component_id).map((parent) => pascal(parent).slice(0, room)),
+    hashQualifier(component.component_id, () => false),
+  ];
+  return [...new Set(qualifiers.filter(Boolean).map((qualifier) => (qualifier + component.name).toLowerCase()))];
+}
+
+interface Group {
+  locals: Side[];
+  remotes: Side[];
+}
+
+function previousKeyGroups(
+  locals: readonly BindableComponent[],
+  remotes: ReadonlyMap<string, Side[]>,
+  parentsOf: (componentId: string) => readonly string[],
+): Group[] {
+  const groupOf = new Map<Side, Group>();
+  for (const local of locals) {
+    const matches = previousKeys(local, parentsOf).flatMap((key) => remotes.get(key) ?? []);
+    if (matches.length === 0) continue;
+    const group: Group = { locals: [localSide(local)], remotes: [] };
+    for (const remote of matches) {
+      const existing = groupOf.get(remote);
+      if (existing === group) continue;
+      if (existing) {
+        group.locals.push(...existing.locals);
+        group.remotes.push(...existing.remotes);
+        for (const member of existing.remotes) groupOf.set(member, group);
+      } else {
+        group.remotes.push(remote);
+        groupOf.set(remote, group);
+      }
+    }
+  }
+  return [...new Set(groupOf.values())];
+}
+
+export function planRemoteBindings(
+  locals: readonly BindableComponent[],
+  remotes: readonly ExistingComponent[],
+  parentsOf: (componentId: string) => readonly string[] = () => [],
+): RemoteBindingPlan {
+  const plan: RemoteBindingPlan = { bindings: [], held: [] };
+  const localNames = new Set(locals.map((local) => local.name.toLowerCase()));
+  const sides = remotes.map((remote) => ({ key: remote.sys.id.toLowerCase(), side: remoteSide(remote) }));
+  const unnamed = new Map<string, Side[]>();
+  for (const { key, side } of sides) if (!localNames.has(key)) unnamed.set(key, [...(unnamed.get(key) ?? []), side]);
+  if (unnamed.size > 0)
+    for (const group of previousKeyGroups(locals, unnamed, parentsOf)) matchGroup(group.locals, group.remotes, plan);
+  const matched = new Set(
+    [...plan.bindings, ...plan.held].flatMap(({ componentId, remoteComponentId }) => [componentId, remoteComponentId]),
+  );
+  const groups = new Map<string, Group>();
+  for (const { key, side } of sides) {
+    if (matched.has(side.id)) continue;
+    const group = groups.get(key) ?? { locals: [], remotes: [] };
+    group.remotes.push(side);
+    groups.set(key, group);
+  }
+  for (const local of locals)
+    if (!matched.has(local.component_id)) groups.get(local.name.toLowerCase())?.locals.push(localSide(local));
+  for (const group of groups.values()) if (group.locals.length > 0) matchGroup(group.locals, group.remotes, plan);
+  return plan;
+}
 
 export function planNameQualifiers(
   locals: readonly QualifiableComponent[],
@@ -292,15 +352,15 @@ export interface ExportNamePlan extends RemoteBindingPlan {
 export function bindRemoteComponents(
   db: DatabaseSync,
   sessionId: string,
-  locals: readonly (BindableComponent & QualifiableComponent)[],
+  locals: readonly BindableComponent[],
   remotes: readonly ExistingComponent[],
 ): ExportNamePlan {
-  const plan = planRemoteBindings(locals, remotes);
   let parents: Map<string, string[]> | undefined;
   const parentsOf = (componentId: string): readonly string[] => {
     parents ??= sessionParents(db, sessionId);
     return parents.get(componentId) ?? [];
   };
+  const plan = planRemoteBindings(locals, remotes, parentsOf);
   const qualifiers = planNameQualifiers(
     locals,
     plan.bindings,
