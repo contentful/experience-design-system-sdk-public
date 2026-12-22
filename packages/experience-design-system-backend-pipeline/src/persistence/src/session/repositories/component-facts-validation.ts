@@ -561,12 +561,3 @@ export function readComponentFacts(value: unknown): ComponentFactsRead {
     return { status: 'corrupt' };
   return validated.success ? { status: 'available', facts: validated.data } : { status: 'corrupt' };
 }
-
-export function readComponentFactsJson(payload: string | null): ComponentFactsRead {
-  if (payload === null) return readComponentFacts(undefined);
-  try {
-    return readComponentFacts(JSON.parse(payload) as unknown);
-  } catch {
-    return { status: 'corrupt' };
-  }
-}

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runExtractAndComposeInProcess as runExtractAndComposeSession } from '../helpers/run-extraction-in-process.js';
-import { openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
+import { loadRawComponents, openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
 import { readSavedSource } from '../helpers/captured-extraction.js';
 import { runAgent } from '../../src/agents/services/run-agent.js';
 import { emitPreClassificationExclusions } from '../../src/orchestrators/run-extract-and-compose-session/helpers/emit-pre-classification-exclusions.js';
@@ -105,17 +105,10 @@ it('saves session components without their facts or candidates while returning t
   expect(result.components[0]?.componentFacts).toBeDefined();
   const db = openPipelineDb();
   try {
-    expect(
-      db
-        .prepare(
-          `SELECT COUNT(*) AS count FROM raw_component_source_evidence WHERE session_id = ?
-           AND (component_facts_json IS NOT NULL OR candidates_json IS NOT NULL)`,
-        )
-        .get(result.sessionId),
-    ).toEqual({ count: 0 });
-    expect(
-      db.prepare('SELECT COUNT(*) AS count FROM raw_components WHERE session_id = ?').get(result.sessionId),
-    ).toEqual({ count: 1 });
+    const saved = loadRawComponents(db, result.sessionId);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).not.toHaveProperty('componentFacts');
+    expect(saved[0]).not.toHaveProperty('sourceCandidates');
   } finally {
     db.close();
   }

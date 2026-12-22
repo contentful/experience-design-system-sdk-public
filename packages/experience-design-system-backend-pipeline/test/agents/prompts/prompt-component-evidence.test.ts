@@ -78,12 +78,11 @@ describe('component evidence in prompts', () => {
     expect(prompts[0]).toBe(prompts[1]);
   });
 
-  it('builds the same generation prompt for reloaded components with or without saved evidence', async () => {
+  it('builds the same generation prompt for reloaded components with or without extracted evidence', async () => {
     const db = openPipelineDb(join(root, 'pipeline.db'));
     const reloaded: RawComponentDefinition[] = [];
     try {
-      const { componentFacts: _facts, ...withCandidates } = withEvidence;
-      for (const component of [withCandidates, withoutEvidence]) {
+      for (const component of [withEvidence, withoutEvidence]) {
         const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
         storeRawComponents(db, sessionId, [component]);
         reloaded.push(loadRawComponents(db, sessionId)[0]!);
@@ -91,9 +90,8 @@ describe('component evidence in prompts', () => {
     } finally {
       db.close();
     }
-    expect(reloaded[0]!.sourceEvidenceReadStatus).toBe('available');
-    expect(reloaded[0]!.factSchemaVersion).toBeDefined();
-    expect(reloaded[1]!.sourceEvidenceReadStatus).toBe('unknown-legacy');
+    expect(reloaded[0]).toEqual(reloaded[1]);
+    expect(reloaded[0]).not.toHaveProperty('sourceCandidates');
     for (const component of reloaded) await runCdfGenerationService({ components: [component], agent: 'claude' });
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).toBe(prompts[1]);

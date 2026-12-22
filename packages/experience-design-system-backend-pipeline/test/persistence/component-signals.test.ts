@@ -116,6 +116,28 @@ describe('componentSignalRows', () => {
     expect(rows).toEqual([expect.objectContaining({ componentId: 'id-button-b', subjectId: null, subjectName: null })]);
   });
 
+  it('keeps a signal with nothing stored to point at as a row without a pointer', () => {
+    const rows = componentSignalRows(
+      [
+        {
+          category: 'caller-unknown',
+          pointer: null,
+          owner: { name: 'Card', sourcePaths: ['/src/Card.tsx'] },
+          reason: 'no index',
+          certainty: 'unknown',
+        },
+      ],
+      components,
+    );
+    expect(rows).toEqual([
+      expect.objectContaining({
+        componentId: 'id-card',
+        pointer: null,
+        signalId: signalId('caller-unknown', null, 'null', 'no index'),
+      }),
+    ]);
+  });
+
   it('drops a body whose owner is not a discovered component', () => {
     expect(
       componentSignalRows(
@@ -217,12 +239,17 @@ const location = (path: string, start: number) => ({
   startLine: 1,
   endLine: 1,
 });
-const coverage = (outcome: 'observed' | 'not-observed' | 'unknown', name: string) => ({
+const coverage = (
+  outcome: 'observed' | 'not-observed' | 'unknown',
+  name: string,
+  componentDeclarationId: string | null,
+) => ({
   name,
   sourcePath: `/src/${name}.tsx`,
   referenceCount: outcome === 'observed' ? 1 : 0,
   outcome,
   reason: `${outcome} reason`,
+  componentDeclarationId,
 });
 function referenceIndex(declaration: string, reasons: string[]): SourceReferenceIndex {
   const declared = location(declaration, 0);
@@ -261,7 +288,9 @@ describe('splitCapturedObservationStatus', () => {
   const split = (input: Partial<Parameters<typeof splitCapturedObservationStatus>[0]>) =>
     splitCapturedObservationStatus({ rejected: [], referenceIndexes: [], owners: new Map(), ...input });
 
-  it('strips rejected-call reasons and keeps them as statuses pointing at the stored body', () => {
+  it('points a rejected call at the stored reference it rejects and stores no copy of it', () => {
+    const card = referenceIndex('/src/Card.tsx', []);
+    const header = referenceIndex('/src/Header.tsx', []);
     const result = split({
       rejected: [
         {
@@ -273,16 +302,20 @@ describe('splitCapturedObservationStatus', () => {
           excerpt: '<Tag />',
           reason: 'ambiguous-component',
           compilerReasons: ['target-unresolved'],
+          referenceId: header.references[0]!.id,
         },
       ],
+      referenceIndexes: [card, header],
+      owners: new Map([
+        [card.componentDeclarationId, { name: 'Card', source: '/src/Card.tsx' }],
+        [header.componentDeclarationId, { name: 'Header', source: '/src/Header.tsx' }],
+      ]),
     });
-    expect(result.rejected).toEqual([
-      { parent: 'Card', candidate: 'Tag', sourcePath: '/src/Card.tsx', startLine: 1, endLine: 1, excerpt: '<Tag />' },
-    ]);
-    expect(result.statuses).toEqual([
+    expect(result).not.toHaveProperty('rejected');
+    expect(result.statuses.filter(({ category }) => category === 'rejected-call')).toEqual([
       {
         category: 'rejected-call',
-        path: ['rejected', 0],
+        path: ['referenceIndexes', 1, 'references', 0],
         owner: { name: 'Card', sourcePaths: ['/src/Card.tsx'] },
         subject: 'Tag',
         reason: 'ambiguous-component',
@@ -291,7 +324,26 @@ describe('splitCapturedObservationStatus', () => {
     ]);
   });
 
-  it('keeps only unknown caller coverage as a status and strips every outcome', () => {
+  it('refuses a rejected call whose reference is not stored', () => {
+    const rejected = {
+      parent: 'Card',
+      candidate: 'Tag',
+      sourcePath: '/src/Card.tsx',
+      startLine: 1,
+      endLine: 1,
+      excerpt: '<Tag />',
+      reason: 'unknown-component' as const,
+    };
+    expect(() => split({ rejected: [{ ...rejected, referenceId: 'missing' }] })).toThrow(
+      'Rejected call has no stored reference',
+    );
+    expect(() => split({ rejected: [{ ...rejected, referenceId: null }] })).toThrow(
+      'Rejected call has no stored reference',
+    );
+  });
+
+  it('points unknown caller coverage at the stored reference index, or at nothing without one, and stores no copy', () => {
+    const card = referenceIndex('/src/C.tsx', []);
     const result = split({
       callerCoverage: {
         scope: 'admitted-source',
@@ -300,28 +352,49 @@ describe('splitCapturedObservationStatus', () => {
         files: [],
         unresolvedReferences: 0,
         unownedReferences: 0,
-        components: [coverage('observed', 'A'), coverage('not-observed', 'B'), coverage('unknown', 'C')],
+        components: [
+          coverage('observed', 'A', card.componentDeclarationId),
+          coverage('not-observed', 'B', card.componentDeclarationId),
+          coverage('unknown', 'C', card.componentDeclarationId),
+          coverage('unknown', 'D', null),
+        ],
       },
+      referenceIndexes: [card],
+      owners: new Map([[card.componentDeclarationId, { name: 'C', source: '/src/C.tsx' }]]),
     });
-    expect(result.callerCoverage).toEqual({
-      scope: 'admitted-source',
-      analysis: 'configured-lexical-references',
-      components: [
-        { name: 'A', sourcePath: '/src/A.tsx', referenceCount: 1 },
-        { name: 'B', sourcePath: '/src/B.tsx', referenceCount: 0 },
-        { name: 'C', sourcePath: '/src/C.tsx', referenceCount: 0 },
-      ],
-    });
-    expect(result.statuses).toEqual([
+    expect(result).not.toHaveProperty('callerCoverage');
+    expect(result.statuses.filter(({ category }) => category === 'caller-unknown')).toEqual([
       {
         category: 'caller-unknown',
-        path: ['callerCoverage', 'components', 2],
+        path: ['referenceIndexes', 0],
         owner: { name: 'C', sourcePaths: ['/src/C.tsx'] },
         reason: 'unknown reason',
         certainty: 'unknown',
       },
+      {
+        category: 'caller-unknown',
+        path: null,
+        owner: { name: 'D', sourcePaths: ['/src/D.tsx'] },
+        reason: 'unknown reason',
+        certainty: 'unknown',
+      },
     ]);
-    expect(split({}).callerCoverage).toBeUndefined();
+  });
+
+  it('refuses unknown caller coverage naming a reference index that is not stored', () => {
+    expect(() =>
+      split({
+        callerCoverage: {
+          scope: 'admitted-source',
+          analysis: 'configured-lexical-references',
+          coverage: 'partial',
+          files: [],
+          unresolvedReferences: 0,
+          unownedReferences: 0,
+          components: [coverage('unknown', 'C', 'missing-declaration')],
+        },
+      }),
+    ).toThrow('Caller coverage names a reference index that is not stored');
   });
 
   it('files reference index reasons under the indexed component', () => {

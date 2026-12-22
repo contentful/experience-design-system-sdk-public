@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  bindCompilerReadsToCapture,
   bindSourceCandidatesToCapture,
   bindSourceClosureToCapture,
   canonicalSourceFactPath,
@@ -131,35 +130,5 @@ describe('canonical source binding operation reuse', () => {
     expect(candidates[0]!.componentFacts!.members![0]!.location!.binding).toBe(expected);
     expect(boundClosure.nodes[0]!.location.binding).toBe(expected);
     record(`binding-${expected}`, { candidates, boundClosure });
-  });
-
-  it('resolves repeated compiler reads once and refreshes on later calls', () => {
-    const path = '/example/Panel.tsx';
-    const native = vi.spyOn(realpathSync, 'native').mockImplementation((value) => String(value));
-    const diagnostics = {
-      schemaVersion: 1 as const,
-      projects: [],
-      modules: [],
-      references: [],
-      used: {},
-      coverage: 'complete-within-declared-bound' as const,
-      limits: {},
-      reads: Array.from({ length: 20 }, () => ({
-        path,
-        kind: 'compiler' as const,
-        outcome: 'read' as const,
-        textHash: 'exact',
-        byteLength: 4,
-        reason: null,
-      })),
-    };
-    const files = [{ canonicalPath: path, textHash: 'exact' }];
-    const result = bindCompilerReadsToCapture(diagnostics, files);
-    record('binding-reads', result);
-    expect(result!.reads!.every((read) => read.binding === 'verified')).toBe(true);
-    expect(native).toHaveBeenCalledTimes(1);
-    bindCompilerReadsToCapture(diagnostics, files);
-    expect(native).toHaveBeenCalledTimes(2);
-    expect(bindCompilerReadsToCapture(undefined, files)).toBeUndefined();
   });
 });
