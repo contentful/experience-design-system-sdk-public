@@ -25,7 +25,7 @@ import { StagedTextDigest } from './staged-text.js';
 import { SOURCE_UNIT_BYTES } from './types.js';
 import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
 
-export const SOURCE_LOOKUP_VERSION = 6;
+export const SOURCE_LOOKUP_VERSION = 7;
 const MIGRATION_LOCK_FILE = '.lookup-migration.sqlite';
 export const lookupKey = (value: string): string => JSON.stringify(value);
 export const lookupString = (value: unknown): string => JSON.parse(String(value)) as string;
@@ -67,6 +67,7 @@ const LOOKUP_TABLES = [
   'files',
   'owners',
   'owner_refs',
+  'owner_roles',
   'edges',
   'contexts',
   'configs',
@@ -78,18 +79,19 @@ const LOOKUP_TABLES = [
 
 export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts): void {
   db.exec(`CREATE TABLE input_inventory_proof (id INTEGER PRIMARY KEY CHECK(id=1), payload_json TEXT NOT NULL);
-    CREATE TABLE input_file_bounds (record_id TEXT PRIMARY KEY, code_units INTEGER NOT NULL, lines INTEGER NOT NULL) WITHOUT ROWID;
     CREATE TABLE files (ordinal INTEGER PRIMARY KEY, record_id TEXT, file_id TEXT, canonical_path TEXT,
-      display_path TEXT, context_id TEXT, text_hash TEXT, kind TEXT);
+      display_path TEXT, context_id TEXT, text_hash TEXT, kind TEXT, code_units INTEGER, lines INTEGER);
     CREATE INDEX paths ON files(canonical_path,ordinal);
     CREATE INDEX ids ON files(file_id,ordinal);
-    CREATE TABLE owners (owner TEXT, file_ordinal INTEGER, ref_ordinal INTEGER, role TEXT, name TEXT);
-    CREATE INDEX owner_files ON owners(owner,file_ordinal);
-    CREATE TABLE owner_refs (owner TEXT, file_ordinal INTEGER, ref_ordinal INTEGER, name TEXT);
+    CREATE TABLE owner_refs (file_ordinal INTEGER, ref_ordinal INTEGER, owner TEXT, name TEXT,
+      PRIMARY KEY(file_ordinal,ref_ordinal)) WITHOUT ROWID;
     CREATE INDEX owner_membership ON owner_refs(owner,file_ordinal);
-    CREATE INDEX file_owners ON owner_refs(file_ordinal,owner);
-    CREATE TABLE edges (ordinal INTEGER PRIMARY KEY, from_id TEXT, target_id TEXT, record_id TEXT);
+    CREATE INDEX symbols ON owner_refs(name);
+    CREATE TABLE owner_roles (file_ordinal INTEGER, ref_ordinal INTEGER, role TEXT,
+      PRIMARY KEY(file_ordinal,ref_ordinal,role)) WITHOUT ROWID;
+    CREATE TABLE edges (ordinal INTEGER PRIMARY KEY, from_id TEXT, target_id TEXT, record_id TEXT, outcome TEXT);
     CREATE INDEX outgoing ON edges(from_id,ordinal);
+    CREATE INDEX importers ON edges(target_id,ordinal) WHERE target_id IS NOT NULL;
     CREATE TABLE contexts (ordinal INTEGER PRIMARY KEY, context_id TEXT, record_id TEXT);
     CREATE TABLE configs (context_id TEXT, file_id TEXT);
     CREATE TABLE evidence (ordinal INTEGER PRIMARY KEY, kind TEXT NOT NULL, owner TEXT, file_ref INTEGER,
@@ -212,7 +214,7 @@ function writeInputInventoryProof(
     const ids = new Set<string>();
     let identityBytes = 0;
     let partial = false;
-    const insertBounds = db.prepare('INSERT INTO input_file_bounds VALUES(?,?,?)');
+    const insertBounds = db.prepare('UPDATE files SET code_units=?, lines=? WHERE ordinal=?');
     for (const entry of codec.entries(requiredField(codec, capture, 'files'))) {
       timing?.count('recordVisits');
       const file = entry.value;
@@ -244,7 +246,7 @@ function writeInputInventoryProof(
       if (typeof text === 'string') update(text);
       else for (const chunk of codec.entries(text)) update(String(chunk.value));
       const checked = measure('logicalHashMs', () => digest.finish());
-      insertBounds.run(recordId(file), codeUnits, lines);
+      insertBounds.run(codeUnits, lines, Number(entry.key));
       timing?.count('readBytes', checked.utf8Bytes);
       timing?.count('hashedBytes', checked.utf8Bytes);
       fullFiles++;
@@ -295,8 +297,8 @@ function writeMetadata(
     throw new Error('Invalid completed source inventory');
   const files = requiredField(codec, capture, 'files');
   array(codec, files);
-  const insertFile = db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?)');
-  const insertOwner = db.prepare('INSERT INTO owners VALUES(?,?,?,?,?)');
+  const insertFile = db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,NULL,NULL)');
+  const insertRole = db.prepare('INSERT INTO owner_roles VALUES(?,?,?)');
   const insertReference = db.prepare('INSERT INTO owner_refs VALUES(?,?,?,?)');
   profileImportWork('source.lookup.files', () => {
     for (const entry of codec.entries(files)) {
@@ -351,20 +353,14 @@ function writeMetadata(
           typeof ref.componentId !== 'string' ||
           typeof ref.name !== 'string' ||
           !Array.isArray(ref.roles) ||
-          ref.roles.some((role) => typeof role !== 'string')
+          ref.roles.some((role) => typeof role !== 'string') ||
+          new Set(ref.roles).size !== ref.roles.length
         )
           throw new Error('Invalid captured owner reference');
         countImportWork('rowsWritten', 1 + ref.roles.length);
         measureImportWork('insertMs', () => {
-          insertReference.run(lookupKey(ref.componentId), ordinal, Number(refEntry.key), lookupKey(ref.name));
-          for (const role of ref.roles)
-            insertOwner.run(
-              lookupKey(ref.componentId),
-              ordinal,
-              Number(refEntry.key),
-              lookupKey(role),
-              lookupKey(ref.name),
-            );
+          insertReference.run(ordinal, Number(refEntry.key), lookupKey(ref.componentId), lookupKey(ref.name));
+          for (const role of ref.roles) insertRole.run(ordinal, Number(refEntry.key), lookupKey(role));
         });
       }
     }
@@ -372,17 +368,23 @@ function writeMetadata(
   profileImportSync('source.lookup.resolution', () => {
     const resolution = requiredField(codec, capture, 'resolution');
     array(codec, resolution);
-    const insertEdge = db.prepare('INSERT INTO edges VALUES(?,?,?,?)');
+    const insertEdge = db.prepare('INSERT INTO edges VALUES(?,?,?,?,?)');
     for (const entry of codec.entries(resolution)) {
       const from = scalar(codec, entry.value, 'fromFileId');
       const target = scalar(codec, entry.value, 'targetFileId');
-      if (typeof from !== 'string' || (target !== undefined && typeof target !== 'string'))
+      const outcome = scalar(codec, entry.value, 'outcome');
+      if (
+        typeof from !== 'string' ||
+        (target !== undefined && typeof target !== 'string') ||
+        typeof outcome !== 'string'
+      )
         throw new Error('Invalid captured resolution');
       insertEdge.run(
         Number(entry.key),
         lookupKey(from),
         target === undefined ? null : lookupKey(target),
         recordId(entry.value),
+        outcome,
       );
     }
   });
@@ -508,9 +510,22 @@ export class SourceLookup {
     if (!row) throw new Error('Captured input inventory proof unavailable');
     return JSON.parse(String(row.payload_json)) as CapturedInputInventoryProof;
   }
-  fullFileBounds(recordId: string): { codeUnits: number; lines: number } | undefined {
-    const row = this.db.prepare('SELECT code_units,lines FROM input_file_bounds WHERE record_id=?').get(recordId);
-    return row ? { codeUnits: Number(row.code_units), lines: Number(row.lines) } : undefined;
+  fullFileBounds(ordinal: number): { codeUnits: number; lines: number } | undefined {
+    const row = this.db.prepare('SELECT code_units,lines FROM files WHERE ordinal=?').get(ordinal);
+    return row && row.lines !== null ? { codeUnits: Number(row.code_units), lines: Number(row.lines) } : undefined;
+  }
+  importOutcomes(settled: readonly string[]): Array<{ path: string; outcome: string; pointer: string }> {
+    return this.db
+      .prepare(
+        `SELECT e.outcome,e.record_id,(SELECT f.canonical_path FROM files f WHERE f.file_id=e.from_id
+          ORDER BY f.ordinal LIMIT 1) AS path FROM edges e
+        WHERE e.outcome NOT IN (SELECT value FROM json_each(?)) ORDER BY e.ordinal`,
+      )
+      .all(JSON.stringify(settled))
+      .map((row) => {
+        if (row.path === null) throw new Error('Captured resolution names a file outside the capture');
+        return { path: lookupString(row.path), outcome: String(row.outcome), pointer: String(row.record_id) };
+      });
   }
   file(row: Record<string, unknown>): CapturedFileHandle {
     return {
