@@ -1,10 +1,11 @@
 import type { SourceAnalysisTask, SourceAnalysisTasks } from './types.js';
 import type { ExtractionEndpointProgress } from '../steps/extraction/src/types/contract.js';
 import { throwIfAborted } from '../helpers/abort.js';
+import { clearOperationCaches } from '../helpers/operation-caches.js';
 import type { ExtractionOperation } from '../orchestrators/run-extract-and-compose-session/run-extract-and-compose-session-core.js';
 
 type ExtractionTask = Extract<SourceAnalysisTask, { kind: ExtractionOperation }>;
-export async function executeExtractionOperation(
+async function runExtractionOperation(
   task: ExtractionTask,
   options: {
     signal?: AbortSignal;
@@ -46,6 +47,16 @@ export async function executeExtractionOperation(
       }
       return;
     }
+  }
+}
+
+export async function executeExtractionOperation(
+  ...args: Parameters<typeof runExtractionOperation>
+): ReturnType<typeof runExtractionOperation> {
+  try {
+    return await runExtractionOperation(...args);
+  } finally {
+    clearOperationCaches();
   }
 }
 
