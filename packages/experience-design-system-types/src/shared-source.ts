@@ -81,7 +81,6 @@ export interface SharedSource {
   omittedObservations?: number;
   diagnostics?: unknown[];
   observations?: {
-    accepted: unknown[];
     rejected: unknown[];
     callerCoverage?: SharedSourceCallerCoverage;
     referenceIndexes?: unknown[];

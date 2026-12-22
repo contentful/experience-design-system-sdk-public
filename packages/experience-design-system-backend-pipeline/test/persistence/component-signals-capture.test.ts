@@ -243,7 +243,7 @@ describe('a store written at an older revision', () => {
     vi.resetModules();
     vi.doMock('../../src/persistence/src/session/repositories/source-evidence-store/types.js', async (original) => ({
       ...(await original<object>()),
-      CAPTURED_SOURCE_REVISION: 'source-evidence-v2',
+      CAPTURED_SOURCE_REVISION: 'source-evidence-v3',
     }));
     try {
       const older = await import('../../src/steps/extraction/source-evidence/capture-compose-and-publish.js');

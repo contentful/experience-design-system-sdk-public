@@ -107,11 +107,10 @@ function prepareInput(request: IndexedEvidenceRequest, preprocessing: EvidencePr
         const observations = record(source.observations) ? source.observations : {};
         input[sourceKey] = {
           ...source,
-          observations: { accepted: [], rejected: [] },
+          observations: { rejected: [] },
           omittedObservations:
             Number(source.omittedObservations ?? 0) +
             Number(input.omittedComponentFacts) +
-            (Array.isArray(observations.accepted) ? observations.accepted.length : 0) +
             (Array.isArray(observations.rejected) ? observations.rejected.length : 0) +
             (observations.callerCoverage ? 1 : 0) +
             (record(observations.composition) && Array.isArray(observations.composition.claims)
