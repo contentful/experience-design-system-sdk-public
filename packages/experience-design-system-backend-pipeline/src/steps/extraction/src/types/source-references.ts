@@ -114,7 +114,10 @@ export type StoredCompilerReference = Omit<SourceCompilerReference, 'reasons' | 
   history: StoredCallerValue[];
   arguments: StoredCallerValue[];
 };
-export type StoredSourceReferenceIndex = Omit<SourceReferenceIndex, 'references' | 'summaries'> & {
+export type StoredSourceReferenceIndex = Omit<
+  SourceReferenceIndex,
+  'references' | 'summaries' | 'coverage' | 'omissions'
+> & {
   references: StoredCompilerReference[];
   summaries: Array<Omit<SourceCallerSummary, 'reasons'>>;
 };
@@ -228,9 +231,10 @@ function compactReferenceIndex(
   return compacted ? ({ ...index, declaredInputs, references } as CompactedReferenceIndex) : index;
 }
 
-export function storedReferenceIndex(index: SourceReferenceIndex): {
+export function storedReferenceIndex({ coverage, omissions, ...index }: SourceReferenceIndex): {
   index: StoredSourceReferenceIndex;
   reasons: StoredReferenceReasons[];
+  omissions: string[];
 } {
   const found: StoredReferenceReasons[] = [];
   const note = (path: Array<string | number>, reasons: readonly string[]) => {
@@ -271,7 +275,16 @@ export function storedReferenceIndex(index: SourceReferenceIndex): {
     const key = JSON.stringify(path);
     reasons.set(key, { path, reasons: [...new Set([...(reasons.get(key)?.reasons ?? []), ...item.reasons])] });
   }
-  return { index: stored, reasons: [...reasons.values()] };
+  return {
+    index: stored,
+    reasons: [...reasons.values()],
+    omissions: [
+      ...new Set([
+        ...(coverage === 'complete-within-declared-bound' ? [] : [`coverage-${coverage}`]),
+        ...omissions.map((item) => item.reason),
+      ]),
+    ],
+  };
 }
 
 export function expandStoredReferenceIndex(index: StoredSourceReferenceIndex): StoredSourceReferenceIndex {

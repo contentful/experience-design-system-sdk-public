@@ -331,6 +331,29 @@ it('moves every reference, caller value and summary reason out of the stored ind
   expect(readSourceReferences(expandStoredReferenceIndex(stored)).status).toBe('corrupt');
   expect(readStoredSourceReferences(index).status).toBe('corrupt');
 });
+it('moves coverage and omissions out of the stored index as omission reasons', async () => {
+  const f = await fixture(
+    `import {Surface} from '@surface';const label='uncertain';export const Caller=()=> <Surface label={label} mode="a"/>;`,
+    { 'A-large.ts': Array.from({ length: 1200 }, (_, n) => `const v${n}=${n};`).join('\n') },
+  );
+  const result = await extractReactComponents([f.selected], undefined, {
+    projectRoot: f.root,
+    evidenceFilePaths: [f.evidence, join(f.root, 'A-large.ts')],
+  });
+  const index = result.components[0]!.componentFacts!.sourceObservations!.referenceIndex!;
+  expect(index.omissions.length).toBeGreaterThan(0);
+  const { index: stored, omissions } = storedReferenceIndex(index);
+  expect(stored).not.toHaveProperty('coverage');
+  expect(stored).not.toHaveProperty('omissions');
+  expect(omissions).toEqual([
+    ...new Set([`coverage-${index.coverage}`, ...index.omissions.map((item) => item.reason)]),
+  ]);
+  expect(
+    storedReferenceIndex({ ...index, coverage: 'complete-within-declared-bound', omissions: [] }).omissions,
+  ).toEqual([]);
+  expect(readStoredSourceReferences(expandStoredReferenceIndex(stored)).status).toBe('available');
+  expect(readStoredSourceReferences({ ...expandStoredReferenceIndex(stored), omissions: [] }).status).toBe('corrupt');
+});
 it('keeps an omitted or unknown input that carries its own reasons out of the filler compaction', async () => {
   const { component } = await fixture(
     `import { Surface } from './Surface'; export const A = (rest: Record<string, never>) => <><Surface label="x" mode="a" /><Surface {...rest} label="y" /></>;`,
@@ -370,7 +393,8 @@ function originalReasons(
   return [...own, ...inputs.flatMap((input) => input.reasons)];
 }
 function withoutReasons(value: unknown): unknown {
-  return JSON.parse(JSON.stringify(value, (key, item: unknown) => (key === 'reasons' ? undefined : item)));
+  const { coverage: _coverage, omissions: _omissions, ...rest } = value as Record<string, unknown>;
+  return JSON.parse(JSON.stringify(rest, (key, item: unknown) => (key === 'reasons' ? undefined : item)));
 }
 function allReasons(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(allReasons);

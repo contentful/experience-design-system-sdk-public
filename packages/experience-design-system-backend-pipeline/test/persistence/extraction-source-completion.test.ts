@@ -342,8 +342,16 @@ describe('detached extraction source completion', () => {
         );
         expect(referenceRead.status).toBe('available');
         if (referenceRead.status !== 'available') throw new Error('Prepared reference index is unavailable');
-        expect(referenceRead.evidence.coverage).toBe('partial');
-        expect(referenceRead.evidence.omissions.at(-1)!.reason).toBe('saved-reference-binding-unavailable');
+        expect(
+          prepared.capturedSignals
+            .filter((status) => status.category === 'omission')
+            .map(({ path, reason }) => [path, reason]),
+        ).toEqual(
+          expect.arrayContaining([
+            [['referenceIndexes', 0], 'coverage-partial'],
+            [['referenceIndexes', 0], 'saved-reference-binding-unavailable'],
+          ]),
+        );
       }
     },
   );
