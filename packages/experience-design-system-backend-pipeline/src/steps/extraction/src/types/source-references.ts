@@ -118,6 +118,7 @@ export type StoredSourceReferenceIndex = Omit<
   SourceReferenceIndex,
   'references' | 'summaries' | 'coverage' | 'omissions'
 > & {
+  componentId: string;
   references: StoredCompilerReference[];
   summaries: Array<Omit<SourceCallerSummary, 'reasons'>>;
 };
@@ -231,7 +232,10 @@ function compactReferenceIndex(
   return compacted ? ({ ...index, declaredInputs, references } as CompactedReferenceIndex) : index;
 }
 
-export function storedReferenceIndex({ coverage, omissions, ...index }: SourceReferenceIndex): {
+export function storedReferenceIndex(
+  { coverage, omissions, ...index }: SourceReferenceIndex,
+  componentId: string,
+): {
   index: StoredSourceReferenceIndex;
   reasons: StoredReferenceReasons[];
   omissions: string[];
@@ -249,6 +253,7 @@ export function storedReferenceIndex({ coverage, omissions, ...index }: SourceRe
     items.map((item, position) => value(item, [...path, position]));
   const stored = compactReferenceIndex(
     {
+      componentId,
       ...index,
       references: index.references.map(({ reasons, ...rest }, position) => {
         const path = ['references', position];

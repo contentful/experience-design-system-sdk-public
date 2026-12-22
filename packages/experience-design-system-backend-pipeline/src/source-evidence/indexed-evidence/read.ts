@@ -640,13 +640,11 @@ export class IndexedEvidenceReader {
     if (typeof declaration !== 'string') throw new Error('Component declaration unavailable');
     return {
       componentDeclarationId: declaration,
-      ...this.capturedSource().ownerEvidence(declaration, offset, limit, { includeUsages: true }),
+      ...this.capturedSource().componentUsages(this.componentIdentity(pointer), offset, limit),
     };
   }
   componentStories(pointer: string, offset = 0, limit = 20): unknown {
-    return this.capturedSource().ownerEvidence(this.componentIdentity(pointer), offset, limit, {
-      includeStories: true,
-    });
+    return this.capturedSource().componentStories(this.componentIdentity(pointer), offset, limit);
   }
   componentFiles(pointer: string, offset = 0, limit = 20): unknown {
     return this.capturedSource().readOwner(this.componentIdentity(pointer), offset, limit);

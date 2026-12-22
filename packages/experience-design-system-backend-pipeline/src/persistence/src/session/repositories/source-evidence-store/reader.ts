@@ -452,19 +452,20 @@ export class CapturedSourceReader {
       evidenceOrdinal: Number(row.ordinal),
     };
   }
-  ownerEvidence(
-    owner: string,
-    offset = 0,
-    limit = 20,
-    options: { includeStories?: boolean; includeUsages?: boolean } = {},
-  ): CapturedPage<{ evidenceKind: string; evidenceOrdinal: number } & Record<string, unknown>> {
-    const kinds = JSON.stringify([
-      ...(options.includeUsages ? ['usage'] : []),
-      ...(options.includeStories ? ['story'] : []),
-    ]);
+  componentStories(componentId: string, offset = 0, limit = 20) {
     return this.pageRows(
-      'FROM evidence WHERE kind IN (SELECT value FROM json_each(?)) AND owner=?',
-      [kinds, lookupKey(owner)],
+      "FROM evidence WHERE kind='story' AND owner=?",
+      [lookupKey(componentId)],
+      'ordinal,kind,payload_json',
+      offset,
+      limit,
+      CapturedSourceReader.evidenceEntry,
+    );
+  }
+  componentUsages(componentId: string, offset = 0, limit = 20) {
+    return this.pageRows(
+      "FROM evidence WHERE kind='usage' AND owner=?",
+      [lookupKey(componentId)],
       'ordinal,kind,payload_json',
       offset,
       limit,
