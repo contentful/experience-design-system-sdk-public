@@ -186,6 +186,27 @@ describe('components', () => {
       },
       { name: 'stale', omission_proof_json: null },
     ]);
+    const loaded = session.loadRawComponents(db, sessionId)[0]!.props;
+    expect(loaded.map((prop) => prop.omissionProof?.calls)).toEqual([
+      undefined,
+      [
+        {
+          fileId: 'src-1',
+          canonicalPath: null,
+          textHash: null,
+          startLine: null,
+          endLine: null,
+          startOffset: 40,
+          endOffset: 55,
+          binding: 'verified',
+        },
+      ],
+      undefined,
+    ]);
+    session.storeRawComponents(db, sessionId, [{ ...component('Card'), props: loaded }]);
+    expect(db.prepare("SELECT omission_proof_json FROM raw_props WHERE name = 'legacy'").get()).toEqual({
+      omission_proof_json: rows[1]!.omission_proof_json,
+    });
   });
 
   it('writes stored representation candidates per prop and leaves props without them empty', () => {

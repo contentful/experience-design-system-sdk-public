@@ -35,6 +35,24 @@ export function storedOmissionProof(proof: OmissionProof | undefined): string | 
   return JSON.stringify({ kind: proof.kind, calls });
 }
 
+export function loadOmissionProof(stored: string | null): OmissionProof | undefined {
+  const proof = readOmissionProof(stored);
+  if (!proof) return undefined;
+  return {
+    kind: proof.kind,
+    calls: proof.calls.map(({ fileId, start, end }) => ({
+      fileId,
+      canonicalPath: null,
+      textHash: null,
+      startLine: null,
+      endLine: null,
+      startOffset: start,
+      endOffset: end,
+      binding: 'verified',
+    })),
+  };
+}
+
 export function readOmissionProof(stored: string | null): StoredOmissionProof | null {
   if (stored === null) return null;
   try {

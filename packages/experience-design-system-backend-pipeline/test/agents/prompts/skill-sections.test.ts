@@ -75,6 +75,18 @@ describe('generation skill sections', () => {
     for (const prompt of [fromSpace, fromRun, fromProp]) expect(prompt).toContain(HEADINGS.tokens);
   });
 
+  it('passes a prop omission proof through to the generation prompt', async () => {
+    const prompt = await build({
+      rawComponentsInline: component([
+        { name: 'label', type: 'string', required: true },
+        { name: 'onClose', type: '() => void', required: false, omissionProof: { kind: 'runtime-callback' } },
+      ]),
+    });
+
+    expect(prompt).toContain('"omissionProof":{"kind":"runtime-callback"}');
+    await expect(prompt).toMatchFileSnapshot('__snapshots__/generation-prompt.md');
+  });
+
   it('keeps every section when the component data cannot be read', async () => {
     const prompt = await build({ rawComponentsInline: 'not json' });
 
