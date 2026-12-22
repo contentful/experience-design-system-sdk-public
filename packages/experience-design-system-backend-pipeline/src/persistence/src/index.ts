@@ -156,9 +156,6 @@ export {
 } from './session/repositories/db.js';
 export type { StoredSlotCycle, UnknownSlotAllowedComponent } from './session/repositories/db.js';
 
-// --- Scanned files tracking ---
-export { storeScannedFiles, loadScannedFiles } from './session/repositories/db.js';
-
 // --- Token writers (services wrapping repositories) ---
 export { storeDtcgTokens } from './session/services/tokens/store-dtcg-tokens.js';
 export { applyTokenToolCalls } from './session/services/tokens/apply-tool-calls.js';

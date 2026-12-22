@@ -38,7 +38,6 @@ export function createRecordedExtractionBindings(
   return {
     candidate: hashes.candidate,
     closure: hashes.closure,
-    compiler: hashes.compiler,
     fileCount: hashes.fileCount,
     withinCurrent: (work) =>
       hashes.withinCurrent(() => {

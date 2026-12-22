@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { captureComposeAndPublishExtractionSource } from '../../../../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import { openCapturedSource } from '../../../../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
@@ -94,9 +94,7 @@ describe('story evidence', () => {
       const { sessionId } = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
       const stepId = session.createStep(db, sessionId, 'analyze extract', {});
       const components = structuredClone(extraction.components);
-      session.storeRawComponents(db, sessionId, components, {
-        extractionDiagnostics: extraction.extractionDiagnostics,
-      });
+      session.storeRawComponents(db, sessionId, components);
       const componentId = deriveComponentId(components[0]!.name, components[0]!.source);
       const options = { storageDirectory: join(directory, 'artifacts') };
       const result = await captureComposeAndPublishExtractionSource(
@@ -112,7 +110,6 @@ describe('story evidence', () => {
             compilerSources: extraction.compilerSources,
             components: [{ componentId, name: components[0]!.name, sourcePath: components[0]!.sourcePath }],
           },
-          scannedFiles: filePaths.map((path) => relative(root, path)),
           extractionDiagnostics: extraction.extractionDiagnostics,
         },
         options,

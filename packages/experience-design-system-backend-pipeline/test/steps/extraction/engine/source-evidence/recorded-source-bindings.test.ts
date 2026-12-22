@@ -29,7 +29,6 @@ import {
   bindSourceCandidatesToCapture,
   bindSourceCandidatesWithBindings,
   bindSourceClosureToCapture,
-  bindCompilerReadsToCapture,
 } from '../../../../../src/steps/extraction/src/candidates/bind-source-candidates.js';
 import type { SourceFactLocation } from '../../../../../src/steps/extraction/src/candidates/types.js';
 import type {
@@ -106,7 +105,7 @@ function closure(loc: SourceFactLocation): SourceClosureEvidence {
   };
 }
 
-it('binds the complete original native candidate, fact, closure and compiler policies before publication', async () => {
+it('binds the complete original native candidate, fact and closure policies before publication', async () => {
   const context = await setup(),
     bindings = open(context),
     loc = location(context);
@@ -130,28 +129,6 @@ it('binds the complete original native candidate, fact, closure and compiler pol
   );
   expect(bindSourceClosureToCapture(closure(loc), [], null, bindings.closure)).toEqual(
     bindSourceClosureToCapture(closure(loc), context.native.files),
-  );
-  const diagnostics = {
-    schemaVersion: 1 as const,
-    projects: [],
-    modules: [],
-    references: [],
-    used: {},
-    coverage: 'partial' as const,
-    limits: {},
-    reads: [
-      {
-        path: context.path,
-        kind: 'compiler' as const,
-        outcome: 'read' as const,
-        textHash: loc.textHash,
-        byteLength: 8,
-        reason: null,
-      },
-    ],
-  };
-  expect(bindCompilerReadsToCapture(diagnostics, [], bindings.compiler)).toEqual(
-    bindCompilerReadsToCapture(diagnostics, context.native.files),
   );
   expect(context.db.prepare('SELECT count(*) AS n FROM session_source_envelopes').get()!.n).toBe(0);
   expect(context.db.prepare('SELECT status FROM steps WHERE id=?').get(context.stepId)!.status).toBe('pending');
@@ -271,7 +248,7 @@ it.each(['abort', 'seal', 'close', 'cancel'] as const)(
         extractionByteBinding: context.recorded.extractionByteBinding,
       });
     expect(() => bindings.candidate.captured.get(context.path)).toThrow();
-    expect(() => bindings.compiler.canonicalPath(context.path)).toThrow();
+    expect(() => bindings.closure.canonicalPath(context.path)).toThrow();
     expect(() => bindings.bindLocation(location(context))).toThrow();
     if (phase !== 'close')
       expect(() =>
@@ -422,7 +399,7 @@ it.each([10, 100])(
     cleanups.push(() => bindings.close());
     expect(bindings.fileCount).toBe(native.files.length);
     expect(bindings.fileCount).toBeGreaterThanOrEqual(count);
-    for (const file of native.files) expect(bindings.compiler.captured.get(file.canonicalPath)).toBe(file.textHash);
+    for (const file of native.files) expect(bindings.candidate.captured.get(file.canonicalPath)).toBe(file.textHash);
     bindings.close();
     expect(readdirSync(context.storageDirectory)).toEqual([]);
   },
@@ -450,7 +427,7 @@ it('invalidates earlier producer bindings before replacement acquisition can mut
     inventory: context.native.inventory,
   });
   try {
-    expect(() => bindings.compiler.captured.get(context.path)).toThrow(/stale|replaced/i);
+    expect(() => bindings.closure.captured.get(context.path)).toThrow(/stale|replaced/i);
   } finally {
     await replacement;
   }

@@ -1,10 +1,7 @@
-import { profileImportSync, startImportProfileSpan } from '../../../../profiling/import-profile.js';
-import { loadRawEvidenceRecords, readRawEvidenceFacts, type RawEvidenceRow } from './raw-evidence-records.js';
-import { openManagedRawSourceRead, SourceStoreUnavailableError } from './managed-raw-source-read.js';
+import { profileImportSync } from '../../../../profiling/import-profile.js';
+import { assertCapturedSourceReadable } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
-import { candidateEvidenceDigest } from './extraction-source-completion.js';
-import type { ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
@@ -59,15 +56,7 @@ import {
   type LinkDecider,
 } from './component-links.js';
 import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
-import { jsonValueIssue } from '@contentful/experience-design-system-types';
-import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
-import { bindSourceCandidatesToCapture } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
-import {
-  SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS,
-  type ExtractionDiagnostics,
-  type SourceCandidate,
-  type SourceCandidateSource,
-} from '../../../../steps/extraction/src/candidates/types.js';
+import { capturedModuleOutcomes } from './captured-modules.js';
 
 // Tokens — repositories/tokens/{read,write}.ts and services/tokens/*
 export {
@@ -151,22 +140,6 @@ ${COMPONENTS_TABLE_SQL}
 ${AGENT_CALLS_TABLE_SQL}
 ${rawComponentsTableSql('raw_components')}
 ${componentSignalsTableSql('component_signals')}
-CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
-  session_id          TEXT NOT NULL,
-  component_id        TEXT NOT NULL,
-  fact_schema_version INTEGER,
-  candidates_json     TEXT,
-  alternate_sources_json TEXT,
-  component_facts_json TEXT,
-  PRIMARY KEY (session_id, component_id),
-  FOREIGN KEY (session_id, component_id) REFERENCES raw_components(session_id, component_id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS extraction_source_diagnostics (
-  session_id  TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-  payload_json TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS file_signals (
   session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   path        TEXT NOT NULL,
@@ -238,12 +211,6 @@ CREATE TABLE IF NOT EXISTS raw_tokens (
   FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS scanned_files (
-  session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  path        TEXT NOT NULL,
-  PRIMARY KEY (session_id, path)
-);
-
 CREATE TABLE IF NOT EXISTS slot_cycles (
   session_id             TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   cycle_index            INTEGER NOT NULL,
@@ -292,14 +259,8 @@ CREATE TABLE IF NOT EXISTS raw_token_name_paths (
   PRIMARY KEY (session_id, raw_name)
 );
 
-CREATE INDEX IF NOT EXISTS idx_steps_session            ON steps(session_id);
-CREATE INDEX IF NOT EXISTS idx_steps_command            ON steps(session_id, command);
-CREATE INDEX IF NOT EXISTS idx_raw_components_session   ON raw_components(session_id);
-CREATE INDEX IF NOT EXISTS idx_raw_props_session        ON raw_props(session_id, component_id);
-CREATE INDEX IF NOT EXISTS idx_raw_slots_session        ON raw_slots(session_id, component_id);
-CREATE INDEX IF NOT EXISTS idx_raw_tokens_session       ON raw_tokens(session_id);
-CREATE INDEX IF NOT EXISTS idx_raw_token_groups_session ON raw_token_groups(session_id);
-CREATE INDEX IF NOT EXISTS idx_scanned_files_session    ON scanned_files(session_id);
+CREATE INDEX IF NOT EXISTS idx_steps_command          ON steps(session_id, command);
+CREATE INDEX IF NOT EXISTS idx_raw_components_session ON raw_components(session_id);
 `;
 
 export function openPipelineDb(dbPath?: string): DatabaseSync {
@@ -400,7 +361,6 @@ function applyDbMigrations(db: DatabaseSync): void {
 
         DROP TABLE raw_props;
         ALTER TABLE raw_props__new RENAME TO raw_props;
-        CREATE INDEX IF NOT EXISTS idx_raw_props_session ON raw_props(session_id, component_id);
 
         UPDATE raw_props
         SET cdf_category = 'unattached',
@@ -523,6 +483,14 @@ function applyDbMigrations(db: DatabaseSync): void {
     DROP TABLE IF EXISTS generation_cache;
     DROP TABLE IF EXISTS composition_cache;
     DROP TABLE IF EXISTS selection_cache;
+    DROP TABLE IF EXISTS raw_component_source_evidence;
+    DROP TABLE IF EXISTS extraction_source_diagnostics;
+    DROP TABLE IF EXISTS scanned_files;
+    DROP INDEX IF EXISTS idx_steps_session;
+    DROP INDEX IF EXISTS idx_raw_props_session;
+    DROP INDEX IF EXISTS idx_raw_slots_session;
+    DROP INDEX IF EXISTS idx_raw_tokens_session;
+    DROP INDEX IF EXISTS idx_raw_token_groups_session;
   `);
 }
 
@@ -922,7 +890,6 @@ export function storeRawComponents(
     preserveCDF?: boolean;
     preserveStatus?: boolean;
     withinTransaction?: boolean;
-    extractionDiagnostics?: ExtractionDiagnostics;
   },
 ): void {
   const now = new Date().toISOString();
@@ -932,11 +899,6 @@ export function storeRawComponents(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertIdentity = prepareComponentInsert(db);
-  const insertSourceEvidence = db.prepare(
-    `INSERT INTO raw_component_source_evidence
-       (session_id, component_id, fact_schema_version, candidates_json, alternate_sources_json, component_facts_json)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
        (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape)
@@ -1034,33 +996,6 @@ export function storeRawComponents(
         JSON.stringify(comp.reviewReasons ?? []),
         comp.needsReview ? 1 : 0,
       );
-
-      if (
-        comp.factSchemaVersion !== undefined ||
-        comp.sourceCandidates !== undefined ||
-        comp.sourceCandidateSources !== undefined ||
-        comp.componentFacts !== undefined
-      ) {
-        const sourcePayload = profileImportSync(
-          'raw-components.store.serialize-source',
-          () => [
-            comp.factSchemaVersion ?? null,
-            comp.sourceCandidates === undefined ? null : JSON.stringify(comp.sourceCandidates),
-            comp.sourceCandidateSources === undefined ? null : JSON.stringify(comp.sourceCandidateSources),
-            comp.componentFacts === undefined
-              ? null
-              : jsonValueIssue(comp.componentFacts)
-                ? 'null'
-                : JSON.stringify(comp.componentFacts),
-          ],
-          { component: comp.name },
-        );
-        profileImportSync(
-          'raw-components.store.source-write',
-          () => insertSourceEvidence.run(sessionId, componentId, ...sourcePayload),
-          { component: comp.name },
-        );
-      }
 
       for (let i = 0; i < comp.props.length; i++) {
         const prop = comp.props[i]!;
@@ -1188,12 +1123,6 @@ export function storeRawComponents(
     if (options?.status) {
       db.prepare('UPDATE raw_components SET status = ? WHERE session_id = ?').run(options.status, sessionId);
     }
-    if (options?.extractionDiagnostics !== undefined) {
-      db.prepare(
-        `INSERT INTO extraction_source_diagnostics (session_id, payload_json) VALUES (?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET payload_json = excluded.payload_json`,
-      ).run(sessionId, JSON.stringify(options.extractionDiagnostics));
-    }
     db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
     if (ownsTransaction) db.exec('COMMIT');
   } catch (e) {
@@ -1295,127 +1224,10 @@ function loadRawComponentsCore(
       `SELECT component_id, slot_name, child_name
      FROM (${SLOT_CHILD_NAMES_SQL}) WHERE ${admission.where} ORDER BY component_id, slot_name, child_name`,
     );
-    const sourceEvidenceRows =
-      options.sourceEvidenceMode === 'records'
-        ? loadRawEvidenceRecords(db, admission)
-        : rows<RawEvidenceRow>(
-            `SELECT component_id, fact_schema_version, candidates_json, alternate_sources_json, component_facts_json
-         FROM raw_component_source_evidence WHERE ${admission.where}`,
-          );
     admission.check();
-    const componentFactsByComponent = new Map<string, ComponentFactsRead>(
-      sourceEvidenceRows.map((row) => {
-        admission.check();
-        return [row.component_id, profileImportSync('raw-components.facts.validate', () => readRawEvidenceFacts(row))];
-      }),
+    profileImportSync('raw-components.source-open', () =>
+      assertCapturedSourceReadable(db, sessionId, { signal: options.signal }),
     );
-    admission.check();
-    const managedSource = profileImportSync('raw-components.source-open', () =>
-      openManagedRawSourceRead(db, sessionId, undefined, { signal: options.signal }),
-    );
-    if (
-      managedSource.kind === 'absent' &&
-      [...componentFactsByComponent.values()].some(
-        (read) => read.facts?.sourceClosure || read.facts?.sourceObservations,
-      )
-    )
-      throw new SourceStoreUnavailableError(sessionId, managedSource.reason);
-    const sourceEvidenceByComponent = new Map<
-      string,
-      {
-        status: NonNullable<RawComponentDefinition['sourceEvidenceReadStatus']>;
-        factSchemaVersion?: number;
-        candidates?: SourceCandidate[];
-        alternates?: SourceCandidateSource[];
-      }
-    >();
-    try {
-      if (managedSource.kind === 'managed') {
-        for (const [id, read] of componentFactsByComponent) {
-          admission.check();
-          if (read.facts && (read.facts.sourceClosure || read.facts.sourceObservations)) {
-            componentFactsByComponent.set(id, {
-              ...read,
-              facts: profileImportSync('raw-components.facts.bind', () => managedSource.source.bindFacts(read.facts!)),
-            });
-          }
-        }
-      }
-      profileImportSync('raw-components.candidates.validate', () => {
-        for (const row of sourceEvidenceRows) {
-          admission.check();
-          if (row.fact_schema_version === null && row.candidates_json === null && row.alternate_sources_json === null) {
-            sourceEvidenceByComponent.set(row.component_id, { status: 'unknown-legacy' });
-            continue;
-          }
-          if (
-            row.fact_schema_version === null ||
-            !SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS.includes(row.fact_schema_version as 3 | 4)
-          ) {
-            sourceEvidenceByComponent.set(row.component_id, { status: 'unsupported' });
-            continue;
-          }
-          let parsedManagedCandidate: RawComponentDefinition | undefined;
-          const managedExpectedDigest =
-            managedSource.kind === 'managed' ? managedSource.source.candidateDigest(row.component_id) : undefined;
-          try {
-            if (row.candidates_json === null) throw new Error('candidate-payload-missing');
-            const candidates = row.records ? row.records.candidates : (JSON.parse(row.candidates_json) as unknown);
-            const alternates = row.records
-              ? row.records.alternates
-              : row.alternate_sources_json === null
-                ? []
-                : (JSON.parse(row.alternate_sources_json) as unknown);
-            const schemaSpan = startImportProfileSpan('raw-components.candidates.schema');
-            const validCandidates = isSourceCandidatePayload(candidates);
-            const validAlternates = isAlternateSourcePayload(alternates);
-            schemaSpan.end(validCandidates && validAlternates ? 'success' : 'error');
-            if (!validCandidates || !validAlternates) throw new Error('candidate-payload-invalid');
-            const candidateComponent: RawComponentDefinition = {
-              name: '',
-              source: '',
-              framework: 'react',
-              props: [],
-              slots: [],
-              factSchemaVersion: row.fact_schema_version,
-              sourceCandidates: candidates,
-              sourceCandidateSources: alternates,
-            };
-            if (
-              managedExpectedDigest &&
-              managedExpectedDigest !==
-                profileImportSync('raw-components.candidates.digest', () => candidateEvidenceDigest(candidateComponent))
-            )
-              throw new Error('candidate-source-digest-mismatch');
-            const rebound =
-              managedSource.kind === 'managed'
-                ? candidateComponent
-                : bindSourceCandidatesToCapture([candidateComponent], [])[0]!;
-            if (managedSource.kind === 'managed') parsedManagedCandidate = candidateComponent;
-            sourceEvidenceByComponent.set(row.component_id, {
-              status: 'available',
-              factSchemaVersion: row.fact_schema_version,
-              candidates: rebound.sourceCandidates,
-              alternates: rebound.sourceCandidateSources,
-            });
-          } catch {
-            sourceEvidenceByComponent.set(row.component_id, { status: 'corrupt' });
-          }
-          if (managedSource.kind === 'managed' && parsedManagedCandidate) {
-            const rebound = managedSource.source.bindCandidates(parsedManagedCandidate);
-            sourceEvidenceByComponent.set(row.component_id, {
-              status: 'available',
-              factSchemaVersion: row.fact_schema_version!,
-              candidates: rebound.sourceCandidates,
-              alternates: rebound.sourceCandidateSources,
-            });
-          }
-        }
-      });
-      if (managedSource.kind === 'managed') managedSource.source.assertCurrent();
-    } finally {
-      if (managedSource.kind === 'managed') managedSource.source.close();
-    }
 
     const propsByComponent = indexRowsByKey(props, (p) => p.component_id);
     const allowedValuesByProp = indexRowsByKey(allowedValues, (av) => `${av.component_id}::${av.prop_name}`);
@@ -1433,20 +1245,8 @@ function loadRawComponentsCore(
           extractionConfidence: c.extraction_confidence ?? null,
           reviewReasons: parseReviewReasons(c.review_reasons),
           needsReview: Boolean(c.needs_review),
-          componentEvidenceReadStatus: componentFactsByComponent.get(c.component_id)?.status ?? 'unknown-legacy',
-          ...(componentFactsByComponent.get(c.component_id)?.status === 'available'
-            ? { componentFacts: componentFactsByComponent.get(c.component_id)!.facts! }
-            : {}),
-          sourceEvidenceReadStatus: sourceEvidenceByComponent.get(c.component_id)?.status ?? 'unknown-legacy',
-          ...(sourceEvidenceByComponent.get(c.component_id)?.factSchemaVersion !== undefined
-            ? { factSchemaVersion: sourceEvidenceByComponent.get(c.component_id)!.factSchemaVersion! }
-            : {}),
-          ...(sourceEvidenceByComponent.get(c.component_id)?.status === 'available'
-            ? {
-                sourceCandidates: sourceEvidenceByComponent.get(c.component_id)!.candidates!,
-                sourceCandidateSources: sourceEvidenceByComponent.get(c.component_id)!.alternates!,
-              }
-            : {}),
+          componentEvidenceReadStatus: 'unknown-legacy',
+          sourceEvidenceReadStatus: 'unknown-legacy',
           props: (propsByComponent.get(c.component_id) ?? []).map((p): RawPropDefinition => {
             admission.check();
             const av = allowedValuesByProp.get(`${c.component_id}::${p.name}`);
@@ -2484,34 +2284,6 @@ export function backfillUnclassifiedProps(db: DatabaseSync, sessionId: string): 
   return Number(withCategory.changes) + Number(withoutCategory.changes);
 }
 
-export function storeScannedFiles(
-  db: DatabaseSync,
-  sessionId: string,
-  filePaths: string[],
-  options?: { withinTransaction?: boolean },
-): void {
-  const ownsTransaction = !options?.withinTransaction;
-  if (ownsTransaction) db.exec('BEGIN');
-  try {
-    db.prepare('DELETE FROM scanned_files WHERE session_id = ?').run(sessionId);
-    const insert = db.prepare('INSERT INTO scanned_files (session_id, path) VALUES (?, ?)');
-    for (const path of filePaths) {
-      insert.run(sessionId, path);
-    }
-    if (ownsTransaction) db.exec('COMMIT');
-  } catch (e) {
-    if (ownsTransaction) db.exec('ROLLBACK');
-    throw e;
-  }
-}
-
-export function loadScannedFiles(db: DatabaseSync, sessionId: string): string[] {
-  const rows = db.prepare('SELECT path FROM scanned_files WHERE session_id = ? ORDER BY path').all(sessionId) as Array<{
-    path: string;
-  }>;
-  return rows.map((r) => r.path);
-}
-
 export function storeSlotCycles(
   db: DatabaseSync,
   sessionId: string,
@@ -2565,8 +2337,6 @@ export interface ExtractionCompletionWrite {
   stepId: number;
   components: RawComponentDefinition[];
   cycles: Array<SlotCycle & { suggestedBreak?: SlotEdge | null }>;
-  scannedFiles: string[];
-  extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
   capturedSource?: SealedCapturedSource;
   capturedSignals?: readonly CapturedSignalStatus[];
@@ -2584,7 +2354,6 @@ export function writePreparedExtractionCompletion(
       preserveStatus: true,
       preserveCDF: true,
       withinTransaction: true,
-      extractionDiagnostics: input.extractionDiagnostics,
     }),
   );
   const source = input.capturedSource;
@@ -2596,9 +2365,6 @@ export function writePreparedExtractionCompletion(
   profileImportSync('extraction.persist.cycles', () =>
     storeSlotCycles(db, input.sessionId, input.cycles, { withinTransaction: true }),
   );
-  profileImportSync('extraction.persist.scanned-files', () =>
-    storeScannedFiles(db, input.sessionId, input.scannedFiles, { withinTransaction: true }),
-  );
   profileImportSync('extraction.persist.file-signals', () => storeExtractionFileSignals(db, input));
   publishSource?.();
   profileImportSync('extraction.persist.complete-step', () =>
@@ -2608,7 +2374,7 @@ export function writePreparedExtractionCompletion(
 
 function storeExtractionFileSignals(db: DatabaseSync, input: ExtractionCompletionWrite): void {
   const rows = input.capturedSource
-    ? fileSignalRows(capturedImportOutcomes(input.capturedSource), input.extractionDiagnostics?.modules ?? [])
+    ? fileSignalRows(capturedImportOutcomes(input.capturedSource), capturedModuleOutcomes(input.capturedSource))
     : [];
   storeFileSignals(db, input.sessionId, rows);
 }

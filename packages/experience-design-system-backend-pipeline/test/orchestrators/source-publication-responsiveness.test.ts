@@ -9,7 +9,6 @@ import {
   loadRawComponents,
   storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
-import { withoutComponentFacts } from '../../src/orchestrators/run-extract-and-compose-session/helpers/without-component-facts.js';
 import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 import { captureComposeAndPublishExtractionSource } from '../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import { collectSourceCallSiteEvidence } from '../../src/steps/composition/src/helpers/edges/source-call-site-evidence.js';
@@ -82,11 +81,11 @@ it('preserves caller bytes for configured composition when configuration resolut
 
 it('rejects an invalid captured publication without changing component rows or completing the extraction step', async () => {
   const input = await fixture();
-  const { sessionId, stepId, components, scannedFiles } = input.extraction;
+  const { sessionId, stepId, components } = input.extraction;
   components[0]!.componentFacts!.sourceObservations!.referenceIndex!.used.references++;
   const db = openPipelineDb(input.dbPath);
   try {
-    storeRawComponents(db, sessionId, withoutComponentFacts(components));
+    storeRawComponents(db, sessionId, components);
     const stored = loadRawComponents(db, sessionId);
     expect(stored.map((component) => component.name)).toEqual(['Surface']);
     await expect(
@@ -94,7 +93,6 @@ it('rejects an invalid captured publication without changing component rows or c
         sessionId,
         stepId,
         components,
-        scannedFiles,
         captureRequest: {
           projectRoot: input.root,
           filePaths: [input.source],

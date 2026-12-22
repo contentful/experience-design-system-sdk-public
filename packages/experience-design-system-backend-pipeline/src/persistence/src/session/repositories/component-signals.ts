@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { CDFComponentEntry, SharedSourceCallerCoverage } from '@contentful/experience-design-system-types';
+import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
 import type { EvidenceValue } from '../../../../source-evidence/indexed-evidence/types.js';
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
@@ -46,20 +46,18 @@ CREATE TABLE IF NOT EXISTS ${table} (
 
 export interface ComponentSignalBody {
   category: (typeof CAPTURED_SIGNAL_CATEGORIES)[number];
-  pointer: string;
+  pointer: string | null;
   owner: { name: string; sourcePaths: readonly string[] };
   subject?: string;
   reason: string;
   certainty: ComponentSignalCertainty;
 }
 
-export type CapturedSignalStatus = Omit<ComponentSignalBody, 'pointer'> & { path: ReadonlyArray<string | number> };
-
-export type StoredSourceCallSiteRejection = Omit<SourceCallSiteRejection, 'reason' | 'compilerReasons'>;
+export type CapturedSignalStatus = Omit<ComponentSignalBody, 'pointer'> & {
+  path: ReadonlyArray<string | number> | null;
+};
 
 export interface CapturedObservationStatus {
-  rejected: StoredSourceCallSiteRejection[];
-  callerCoverage?: SharedSourceCallerCoverage;
   referenceIndexes: StoredSourceReferenceIndex[];
   statuses: CapturedSignalStatus[];
 }
@@ -71,32 +69,39 @@ export function splitCapturedObservationStatus(input: {
   owners: ReadonlyMap<string, { name: string; source: string }>;
 }): CapturedObservationStatus {
   const statuses: CapturedSignalStatus[] = [];
-  const rejected = input.rejected.map(({ reason, compilerReasons: _compilerReasons, ...body }, position) => {
+  const indexPositions = new Map<string, number>();
+  const referencePaths = new Map<string, ReadonlyArray<string | number>>();
+  input.referenceIndexes.forEach((index, position) => {
+    indexPositions.set(index.componentDeclarationId, position);
+    index.references.forEach((reference, ordinal) =>
+      referencePaths.set(reference.id, ['referenceIndexes', position, 'references', ordinal]),
+    );
+  });
+  for (const { reason, referenceId, parent, candidate, sourcePath } of input.rejected) {
+    const path = referenceId === null ? undefined : referencePaths.get(referenceId);
+    if (!path) throw new Error('Rejected call has no stored reference');
     statuses.push({
       category: 'rejected-call',
-      path: ['rejected', position],
-      owner: { name: body.parent, sourcePaths: [body.sourcePath] },
-      subject: body.candidate,
+      path,
+      owner: { name: parent, sourcePaths: [sourcePath] },
+      subject: candidate,
       reason,
       certainty: reason === 'ambiguous-component' ? 'ambiguous' : 'unknown',
     });
-    return body;
-  });
-  const callerCoverage: SharedSourceCallerCoverage | undefined = input.callerCoverage && {
-    scope: input.callerCoverage.scope,
-    analysis: input.callerCoverage.analysis,
-    components: input.callerCoverage.components.map(({ outcome, reason, ...body }, position) => {
-      if (outcome === 'unknown')
-        statuses.push({
-          category: 'caller-unknown',
-          path: ['callerCoverage', 'components', position],
-          owner: { name: body.name, sourcePaths: [body.sourcePath] },
-          reason,
-          certainty: 'unknown',
-        });
-      return body;
-    }),
-  };
+  }
+  for (const component of input.callerCoverage?.components ?? []) {
+    if (component.outcome !== 'unknown') continue;
+    const position =
+      component.componentDeclarationId === null ? null : indexPositions.get(component.componentDeclarationId);
+    if (position === undefined) throw new Error('Caller coverage names a reference index that is not stored');
+    statuses.push({
+      category: 'caller-unknown',
+      path: position === null ? null : ['referenceIndexes', position],
+      owner: { name: component.name, sourcePaths: [component.sourcePath] },
+      reason: component.reason,
+      certainty: 'unknown',
+    });
+  }
   const referenceIndexes = input.referenceIndexes.map((index, position) => {
     const stored = storedReferenceIndex(index);
     const owner = input.owners.get(index.componentDeclarationId);
@@ -120,7 +125,7 @@ export function splitCapturedObservationStatus(input: {
         });
     return stored.index;
   });
-  return { rejected, ...(callerCoverage ? { callerCoverage } : {}), referenceIndexes, statuses };
+  return { referenceIndexes, statuses };
 }
 
 export interface ComponentSignalRow {
@@ -131,7 +136,7 @@ export interface ComponentSignalRow {
   certainty: ComponentSignalCertainty;
   subjectId: string | null;
   subjectName: string | null;
-  pointer: string;
+  pointer: string | null;
 }
 
 export interface SignalComponent {
@@ -203,7 +208,7 @@ export function* capturedComponentSignalBodies(
     return typeof read === 'string' ? read : undefined;
   };
   const bodyAt = capturedBodyAt(reader);
-  for (const { path, ...status } of statuses) yield { ...status, pointer: recordId(bodyAt(path)) };
+  for (const { path, ...status } of statuses) yield { ...status, pointer: path && recordId(bodyAt(path)) };
   const composition = codec.field(reader.observations, 'composition');
   if (composition !== undefined)
     for (const { value } of codec.entries(requiredField(codec, composition, 'conflicts'))) {
