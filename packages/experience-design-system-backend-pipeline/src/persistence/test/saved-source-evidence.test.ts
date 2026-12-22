@@ -8,7 +8,6 @@ import {
   beginCapturedSource,
   finalizeCapturedSource,
 } from '../src/session/repositories/source-evidence-store/index.js';
-import { candidateEvidenceDigest } from '../src/session/repositories/extraction-source-completion.js';
 import { deriveComponentId } from '../src/session/helpers/components/derive-component-id.js';
 import {
   createStep,
@@ -139,65 +138,7 @@ function publishJsonEnvelope(context: ReturnType<typeof session>) {
   });
 }
 
-describe('saved source candidates', () => {
-  it('reloads candidates without a saved source capture', () => {
-    const context = session();
-    try {
-      storeRawComponents(context.db, context.sessionId, [component]);
-      const saved = loadRawComponents(context.db, context.sessionId)[0]!;
-      expect(saved.sourceEvidenceReadStatus).toBe('available');
-      expect(saved.factSchemaVersion).toBe(4);
-      expect(saved.sourceCandidates).toEqual([candidate]);
-      expect(saved.sourceCandidateSources).toEqual([]);
-      expect(saved.componentEvidenceReadStatus).toBe('unknown-legacy');
-    } finally {
-      context.db.close();
-    }
-  });
-
-  it('checks candidates against the captured source digest', () => {
-    for (const [digest, status] of [
-      [candidateEvidenceDigest(component), 'available'],
-      [hash('other'), 'corrupt'],
-    ] as const) {
-      const context = session();
-      try {
-        storeRawComponents(context.db, context.sessionId, [component]);
-        publishManaged(context, { [componentId]: digest });
-        const saved = loadRawComponents(context.db, context.sessionId)[0]!;
-        expect(saved.sourceEvidenceReadStatus).toBe(status);
-        expect(saved.sourceCandidates).toEqual(status === 'available' ? [candidate] : undefined);
-      } finally {
-        context.db.close();
-      }
-    }
-  });
-
-  it.each([
-    [{ fact_schema_version: 2 }, 'unsupported'],
-    [{ fact_schema_version: null }, 'unsupported'],
-    [{ candidates_json: null }, 'corrupt'],
-    [{ candidates_json: '{' }, 'corrupt'],
-    [{ candidates_json: '[{}]' }, 'corrupt'],
-    [{ alternate_sources_json: '{}' }, 'corrupt'],
-    [{ fact_schema_version: null, candidates_json: null, alternate_sources_json: null }, 'unknown-legacy'],
-  ] as const)('reads saved candidate columns %j as %s', (columns, status) => {
-    const context = session();
-    try {
-      storeRawComponents(context.db, context.sessionId, [component]);
-      for (const [column, value] of Object.entries(columns))
-        context.db
-          .prepare(`UPDATE raw_component_source_evidence SET ${column} = ? WHERE session_id = ?`)
-          .run(value, context.sessionId);
-      const saved = loadRawComponents(context.db, context.sessionId)[0]!;
-      expect(saved.sourceEvidenceReadStatus).toBe(status);
-      expect(saved.sourceCandidates).toBeUndefined();
-      expect(saved.props).toEqual(component.props);
-    } finally {
-      context.db.close();
-    }
-  });
-
+describe('saved source store on raw component load', () => {
   it.each([
     [
       'a session saved with a JSON source envelope',

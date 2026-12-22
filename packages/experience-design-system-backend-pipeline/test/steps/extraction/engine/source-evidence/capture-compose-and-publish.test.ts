@@ -136,7 +136,6 @@ const preservedTables = [
   'sessions',
   'steps',
   'raw_components',
-  'raw_component_source_evidence',
   'raw_props',
   'raw_prop_token_paths',
   'extraction_source_diagnostics',

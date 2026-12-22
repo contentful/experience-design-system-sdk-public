@@ -3,7 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { getPipelineDbPath, openPipelineDb } from '../src/session/repositories/db.js';
+import {
+  getOrCreateSession,
+  getPipelineDbPath,
+  loadRawComponents,
+  openPipelineDb,
+  storeRawComponents,
+} from '../src/session/repositories/db.js';
 import { configRoot } from '../src/session/helpers/config-root.js';
 
 describe('openPipelineDb + schema', () => {
@@ -66,6 +72,42 @@ describe('openPipelineDb + schema', () => {
       ).map((row) => row.name);
       expect(names).toContain('sessions');
       expect(names.filter((name) => name.includes('cache'))).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('drops the per-component source evidence table an older version created', () => {
+    const path = join(dbDir, 'pipeline.db');
+    const first = openPipelineDb(path);
+    const { sessionId } = getOrCreateSession(first, 'new', undefined, { command: 'analyze extract' });
+    storeRawComponents(first, sessionId, [
+      { name: 'Card', source: 'src/Card.tsx', framework: 'react', props: [], slots: [] },
+    ]);
+    first.exec(`CREATE TABLE raw_component_source_evidence (
+      session_id TEXT NOT NULL,
+      component_id TEXT NOT NULL,
+      fact_schema_version INTEGER,
+      candidates_json TEXT,
+      alternate_sources_json TEXT,
+      component_facts_json TEXT,
+      PRIMARY KEY (session_id, component_id),
+      FOREIGN KEY (session_id, component_id) REFERENCES raw_components(session_id, component_id) ON DELETE CASCADE
+    )`);
+    first
+      .prepare(
+        `INSERT INTO raw_component_source_evidence (session_id, component_id, fact_schema_version, candidates_json)
+         SELECT session_id, component_id, 4, '[]' FROM raw_components`,
+      )
+      .run();
+    first.close();
+
+    const db = openPipelineDb(path);
+    try {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'raw_component_source_evidence'").all()).toEqual(
+        [],
+      );
+      expect(loadRawComponents(db, sessionId).map((component) => component.name)).toEqual(['Card']);
     } finally {
       db.close();
     }
