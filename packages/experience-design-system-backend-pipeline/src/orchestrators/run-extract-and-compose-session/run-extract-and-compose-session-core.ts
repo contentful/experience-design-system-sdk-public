@@ -1,12 +1,10 @@
 import { profileImportAsync, profileImportSync } from '../../profiling/import-profile.js';
 import { mkdir } from 'node:fs/promises';
-import { relative } from 'node:path';
 import { evaluateExtractionQuality } from '../../steps/extraction/src/helpers/quality/evaluate-extraction-quality.js';
 import { preClassifyComponent } from '../../steps/extraction/src/helpers/pre-classify.js';
 import { createStep, getOrCreateSession, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
 import { emitPreClassificationExclusions } from './helpers/emit-pre-classification-exclusions.js';
 import { extractSessionComponents } from './helpers/extract-session-components.js';
-import { withoutComponentFacts } from './helpers/without-component-facts.js';
 import { withSourceShapes } from './helpers/with-source-shapes.js';
 import { parsePromptOverrides } from '../../agents/helpers/prompt-overrides/parse-prompt-overrides.js';
 import {
@@ -142,8 +140,7 @@ export async function runExtractAndComposeSessionCore(
         {
           dbPath: execution.dbPath,
           sessionId,
-          components: withoutComponentFacts(initialValidatedComponents),
-          extractionDiagnostics: extraction.extractionDiagnostics,
+          components: initialValidatedComponents,
         },
         {
           signal: request.signal,
@@ -180,7 +177,6 @@ export async function runExtractAndComposeSessionCore(
         stepId,
         captureRequest,
         components: initialValidatedComponents,
-        scannedFiles: sourceFiles.map((file) => relative(projectPath, file)),
         extractionDiagnostics: extraction.extractionDiagnostics,
       },
       {

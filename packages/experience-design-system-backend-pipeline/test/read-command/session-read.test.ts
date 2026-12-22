@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -51,7 +51,7 @@ beforeAll(async () => {
   sessionId = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
   const stepId = session.createStep(db, sessionId, 'analyze extract', {});
   const { components } = extraction;
-  session.storeRawComponents(db, sessionId, components, { extractionDiagnostics: extraction.extractionDiagnostics });
+  session.storeRawComponents(db, sessionId, components);
   await captureComposeAndPublishExtractionSource(
     db,
     {
@@ -70,7 +70,6 @@ beforeAll(async () => {
           sourcePath: component.sourcePath,
         })),
       },
-      scannedFiles: filePaths.map((path) => relative(root, path)),
       extractionDiagnostics: extraction.extractionDiagnostics,
     },
     {},
@@ -182,7 +181,11 @@ describe('signals by id', () => {
     expect(json.total).toBe(json.entries.length);
     const rejected = json.entries.find((entry: { category: string }) => entry.category === 'rejected-call');
     expect(rejected.pointer).toMatch(/^@[a-f0-9]{64}$/);
-    expect(read(['exact', rejected.pointer]).json).toMatchObject({ parent: 'Card', candidate: 'Tag' });
+    expect(read(['exact', rejected.pointer]).json).toMatchObject({
+      kind: 'jsx',
+      expression: '<Tag />',
+      location: expect.objectContaining({ canonicalPath: file('Card.tsx') }),
+    });
   });
 
   it('leaves out the signals of files that only use the component', () => {

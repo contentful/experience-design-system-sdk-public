@@ -342,7 +342,6 @@ export {
   filterUnknownSlotAllowedComponents,
 } from './persistence/src/index.js';
 export type { StoredSlotCycle, UnknownSlotAllowedComponent } from './persistence/src/index.js';
-export { storeScannedFiles, loadScannedFiles } from './persistence/src/index.js';
 export {
   storeDtcgTokens,
   applyTokenToolCalls,
