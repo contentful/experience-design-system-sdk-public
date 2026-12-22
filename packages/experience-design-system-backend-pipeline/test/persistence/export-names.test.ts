@@ -145,6 +145,43 @@ describe('planNameQualifiers', () => {
     expect(qualifier!.qualifier).not.toBe('Forms');
   });
 
+  it('never qualifies into the id of a space component it is not bound to', () => {
+    const locals = [local('a', 'Button', 'src/Button.tsx'), local('b', 'Button', 'src/forms/Button.tsx')];
+    const [qualifier] = planNameQualifiers(locals, [], noParents, ['FormsButton']);
+    expect(qualifier!.componentId).toBe('b');
+    expect(qualifier!.qualifier).toMatch(/^[A-P][a-p]{5}$/);
+  });
+
+  it('treats keys that differ only in case as taken', () => {
+    const taken = planNameQualifiers(
+      [
+        local('a', 'Button', 'src/Button.tsx'),
+        local('b', 'Button', 'src/forms/Button.tsx'),
+        local('c', 'formsbutton', 'lib/formsbutton.tsx'),
+      ],
+      [],
+      noParents,
+    );
+    expect(taken.map((q) => q.qualifier)).not.toContain('Forms');
+    const caseOnly = planNameQualifiers(
+      [
+        local('a', 'Button', 'Button.tsx'),
+        local('b', 'Button', 'src/UI/Button.tsx'),
+        local('c', 'Button', 'src/ui/Button.tsx'),
+      ],
+      [],
+      noParents,
+    );
+    expect(caseOnly.map((q) => q.componentId)).toEqual(['b', 'c']);
+    expect(caseOnly.every((q) => /^[A-P][a-p]{5}$/.test(q.qualifier))).toBe(true);
+  });
+
+  it('keeps an exported key within 64 characters by shortening a folder qualifier', () => {
+    const name = `Long${'x'.repeat(56)}`;
+    const locals = [local('a', name, `src/${name}.tsx`), local('b', name, `src/deeplynested/${name}.tsx`)];
+    expect(planNameQualifiers(locals, [], noParents)).toEqual([{ componentId: 'b', qualifier: 'Deep' }]);
+  });
+
   it('gives the same qualifiers whatever the input order', () => {
     const locals = [
       local('a', 'Button', 'src/Button.tsx'),
@@ -240,6 +277,17 @@ describe('stored export names', () => {
         { name: 'Button', name_qualifier: 'Forms' },
         { name: 'Button', name_qualifier: null },
       ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('leaves an unrelated space component alone when a qualified key would match it', () => {
+    const { db, sessionId, bind, id } = setup([remote('FormsButton')]);
+    try {
+      const { exportKeys } = bind();
+      expect(exportKeys.get(id('src/forms/Button.tsx'))).not.toBe('FormsButton');
+      expect(new Set(loadCDFComponents(db, sessionId).map(({ key }) => key)).has('FormsButton')).toBe(false);
     } finally {
       db.close();
     }

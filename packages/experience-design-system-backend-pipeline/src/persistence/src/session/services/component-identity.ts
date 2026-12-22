@@ -210,10 +210,13 @@ const compareIds = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0
 const byDepthThenId = (a: QualifiableComponent, b: QualifiableComponent): number =>
   a.source.split(/[\\/]/).length - b.source.split(/[\\/]/).length || compareIds(a.component_id, b.component_id);
 
+const MAX_EXPORT_KEY_LENGTH = 64;
+
 export function planNameQualifiers(
   locals: readonly QualifiableComponent[],
   bindings: readonly RemoteBinding[],
   parentsOf: (componentId: string) => readonly string[],
+  remoteIds: Iterable<string> = [],
 ): NameQualifier[] {
   const bound = new Map(bindings.map((binding) => [binding.componentId, remoteSysId(binding.remoteComponentId)]));
   const groups = new Map<string, QualifiableComponent[]>();
@@ -223,7 +226,9 @@ export function planNameQualifiers(
     if (group) group.push(component);
     else groups.set(key, [component]);
   }
-  const taken = new Set(groups.keys());
+  const taken = new Set([...groups.keys(), ...remoteIds].map((key) => key.toLowerCase()));
+  const isTaken = (qualifier: string, key: string) => taken.has((qualifier + key).toLowerCase());
+  const take = (qualifier: string, key: string) => taken.add((qualifier + key).toLowerCase());
   const qualifiers: NameQualifier[] = [];
   for (const key of [...groups.keys()].sort()) {
     const group = groups.get(key)!.sort(byDepthThenId);
@@ -234,23 +239,27 @@ export function planNameQualifiers(
     const tiers = [() => folderTier, () => parentQualifiers(open, parentsOf)];
     for (const tier of tiers) {
       if (open.length === 0) break;
-      const candidates = tier();
+      const room = MAX_EXPORT_KEY_LENGTH - key.length;
+      const candidates = new Map(
+        [...tier()].map(([component, qualifier]) => [component, qualifier?.slice(0, room) || undefined]),
+      );
       const counts = new Map<string, number>();
       for (const component of open) {
-        const qualifier = candidates.get(component);
+        const qualifier = candidates.get(component)?.toLowerCase();
         if (qualifier !== undefined) counts.set(qualifier, (counts.get(qualifier) ?? 0) + 1);
       }
       open = open.filter((component) => {
         const qualifier = candidates.get(component);
-        if (qualifier === undefined || counts.get(qualifier) !== 1 || taken.has(qualifier + key)) return true;
-        taken.add(qualifier + key);
+        if (qualifier === undefined || counts.get(qualifier.toLowerCase()) !== 1 || isTaken(qualifier, key))
+          return true;
+        take(qualifier, key);
         qualifiers.push({ componentId: component.component_id, qualifier });
         return false;
       });
     }
     for (const component of open) {
-      const qualifier = hashQualifier(component.component_id, (candidate) => taken.has(candidate + key));
-      taken.add(qualifier + key);
+      const qualifier = hashQualifier(component.component_id, (candidate) => isTaken(candidate, key));
+      take(qualifier, key);
       qualifiers.push({ componentId: component.component_id, qualifier });
     }
   }
@@ -292,7 +301,12 @@ export function bindRemoteComponents(
     parents ??= sessionParents(db, sessionId);
     return parents.get(componentId) ?? [];
   };
-  const qualifiers = planNameQualifiers(locals, plan.bindings, parentsOf);
+  const qualifiers = planNameQualifiers(
+    locals,
+    plan.bindings,
+    parentsOf,
+    remotes.map((remote) => remote.sys.id),
+  );
   replaceRemoteBindings(db, sessionId, plan.bindings, plan.held, qualifiers);
   const exportKeys = new Map(
     (
