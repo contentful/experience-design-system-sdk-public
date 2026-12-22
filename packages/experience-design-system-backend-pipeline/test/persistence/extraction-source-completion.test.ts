@@ -20,6 +20,7 @@ import { readComponentFacts } from '../../src/persistence/src/session/repositori
 import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 import { createStep, getOrCreateSession, openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
 import { publishCapturedExtraction, readSavedSource, type CapturedExtraction } from '../helpers/captured-extraction.js';
+import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
 import { withCapturedProjectionReference } from '../../src/source-evidence/with-captured-projection-reference.js';
 import { writeIndexedEvidence } from '../../src/source-evidence/indexed-evidence/write.js';
 import {
@@ -447,10 +448,9 @@ describe('detached extraction source completion', () => {
       const input = { ...native, sessionId, stepId };
       const handle = publishCapturedExtraction(db, input);
       const binding = { dbPath, sessionId, handle };
-      const kinds = withCapturedProjectionReference(binding, (source) =>
-        source.diagnostics.map((diagnostic) => (diagnostic as { kind?: string }).kind),
-      );
-      expect(kinds).not.toContain('compiler-run');
+      const diagnostics = withCapturedProjectionReference(binding, (source) => structuredClone(source.diagnostics));
+      expect(diagnostics).toEqual(input.capture.diagnostics);
+      expect(diagnostics.map((diagnostic) => (diagnostic as { kind?: string }).kind)).not.toContain('compiler-run');
       const evidence = join(directory, 'evidence');
       mkdirSync(evidence);
       withCapturedProjectionReference(binding, (source) =>
@@ -461,6 +461,16 @@ describe('detached extraction source completion', () => {
         .split('\n')
         .map((line) => JSON.parse(line) as { entries: Record<string, unknown> });
       expect(records.some((record) => record.entries.kind === 'compiler-run')).toBe(false);
+      const opened = openCapturedSource(db, sessionId, handle);
+      if (opened.readiness !== 'ready') throw new Error(opened.reason);
+      try {
+        const captured = opened.authority.codec.field(opened.authority.capture, 'diagnostics');
+        expect(
+          records.filter((record) => 'diagnostics' in record.entries).map((record) => record.entries.diagnostics),
+        ).toEqual([captured]);
+      } finally {
+        opened.authority.close();
+      }
     } finally {
       db.close();
     }
