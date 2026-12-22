@@ -165,7 +165,7 @@ describe('reading a component by id', () => {
 
   it('names the valid operations for an unknown operation', () => {
     expect(read(['components', id('Card')]).json.error).toBe(
-      'Expected component, signals, tree, files, file, read, exact or list',
+      'Expected component, signals, tree, files, file, remote_names, remote_similar, remote, remote_diff, tokens, read, exact or list',
     );
   });
 });

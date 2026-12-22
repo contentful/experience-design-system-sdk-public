@@ -235,7 +235,24 @@ function toProperty(row: PropRow, allowedValues: unknown[] | undefined): SpacePr
 }
 
 export function loadRemoteEntities(db: DatabaseSync, sessionId: string): ExistingContentfulEntities | undefined {
-  const all = <T>(sql: string): T[] => db.prepare(sql).all(sessionId) as T[];
+  const components = loadComponents(db, sessionId);
+  const tokens = loadRemoteTokens(db, sessionId);
+  if (components.length === 0 && tokens.length === 0) return undefined;
+  return { components, tokens };
+}
+
+export function loadRemoteComponent(
+  db: DatabaseSync,
+  sessionId: string,
+  componentId: string,
+): ExistingComponent | undefined {
+  return loadComponents(db, sessionId, componentId)[0];
+}
+
+function loadComponents(db: DatabaseSync, sessionId: string, componentId?: string): ExistingComponent[] {
+  const only = (column: string) => (componentId === undefined ? '' : ` AND ${column} = ?`);
+  const all = <T>(sql: string): T[] =>
+    db.prepare(sql).all(...(componentId === undefined ? [sessionId] : [sessionId, componentId])) as T[];
   const components = all<{
     component_id: string;
     name: string;
@@ -243,14 +260,13 @@ export function loadRemoteEntities(db: DatabaseSync, sessionId: string): Existin
     description: string;
     version: number;
   }>(
-    'SELECT component_id, name, name_key, description, version FROM remote_components WHERE session_id = ? ORDER BY position',
+    `SELECT component_id, name, name_key, description, version FROM remote_components WHERE session_id = ?${only('component_id')} ORDER BY position`,
   );
-  const tokens = loadRemoteTokens(db, sessionId);
-  if (components.length === 0 && tokens.length === 0) return undefined;
+  if (components.length === 0) return [];
 
   const allowed = new Map<string, unknown[]>();
   for (const row of all<{ component_id: string; category: string; prop_id: string; value_json: string }>(
-    'SELECT component_id, category, prop_id, value_json FROM remote_prop_allowed_values WHERE session_id = ? ORDER BY component_id, category, prop_id, position',
+    `SELECT component_id, category, prop_id, value_json FROM remote_prop_allowed_values WHERE session_id = ?${only('component_id')} ORDER BY component_id, category, prop_id, position`,
   )) {
     const key = `${row.component_id}\0${row.category}\0${row.prop_id}`;
     const values = allowed.get(key) ?? [];
@@ -273,7 +289,7 @@ export function loadRemoteEntities(db: DatabaseSync, sessionId: string): Existin
   );
   for (const row of all<PropRow>(
     `SELECT component_id, category, prop_id, name, type, required, description, default_json, definition_json
-     FROM remote_props WHERE session_id = ? ORDER BY component_id, category, position`,
+     FROM remote_props WHERE session_id = ?${only('component_id')} ORDER BY component_id, category, position`,
   )) {
     const component = byComponent.get(row.component_id)!;
     const property = toProperty(row, allowed.get(`${row.component_id}\0${row.category}\0${row.prop_id}`));
@@ -284,7 +300,7 @@ export function loadRemoteEntities(db: DatabaseSync, sessionId: string): Existin
   for (const row of all<{ parent_id: string; slot_name: string; child_id: string }>(
     `SELECT l.parent_id, l.slot_name, l.child_id FROM component_links l
      JOIN remote_components r ON r.session_id = l.session_id AND r.component_id = l.parent_id
-     WHERE l.session_id = ? AND l.kind = 'slot' ORDER BY l.parent_id, l.slot_name, l.child_id`,
+     WHERE l.session_id = ?${only('l.parent_id')} AND l.kind = 'slot' ORDER BY l.parent_id, l.slot_name, l.child_id`,
   )) {
     const key = `${row.parent_id}\0${row.slot_name}`;
     children.set(key, [...(children.get(key) ?? []), row.child_id.slice(REMOTE_PREFIX_LENGTH)]);
@@ -296,7 +312,7 @@ export function loadRemoteEntities(db: DatabaseSync, sessionId: string): Existin
     required: number;
     validations_json: string;
   }>(
-    'SELECT component_id, slot_id, name, required, validations_json FROM remote_slots WHERE session_id = ? ORDER BY component_id, position',
+    `SELECT component_id, slot_id, name, required, validations_json FROM remote_slots WHERE session_id = ?${only('component_id')} ORDER BY component_id, position`,
   )) {
     const allowedTypes = children.get(`${row.component_id}\0${row.slot_id}`);
     const slot: ComponentSlotDefinition = {
@@ -310,7 +326,7 @@ export function loadRemoteEntities(db: DatabaseSync, sessionId: string): Existin
     };
     byComponent.get(row.component_id)!.slots.push(slot);
   }
-  return { components: [...byComponent.values()], tokens };
+  return [...byComponent.values()];
 }
 
 export function loadRemoteTokens(db: DatabaseSync, sessionId: string): ExistingToken[] {

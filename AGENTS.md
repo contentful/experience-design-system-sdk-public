@@ -10,11 +10,12 @@ Path shorthand used below:
 
 ## Repo at a Glance
 
-Nx monorepo with four packages:
+Nx monorepo with five packages:
 
 - **`CLI/`** (`@contentful/experience-design-system-cli`, bins `experiences`, `exo`, `experience-design-system-cli`): the published Ink TUI. `import` is the only command (`program.ts`, `CLI/src/commands/import.ts`) and bare `experiences` runs it. Settings, help and the import wizard are screens inside the TUI. It holds no pipeline logic; the wizard screens call the backend pipeline.
 - **`packages/experience-design-system-backend-pipeline`**: all pipeline logic (extraction, composition, selection, agent invocation and prompts, generation, apply, the SQLite session database, run records, credentials, analytics). Everything it offers the CLI is exported from `BP/index.ts`.
 - **`packages/experience-design-system-client`**: generated Integrations API client (from `openapi.json` via `@hey-api/openapi-ts`; `pnpm -F @contentful/experience-design-system-client codegen`), used by the apply step.
+- **`packages/experience-design-system-component-comparison`**: compares a proposed component definition with a current one (props, allowed values, tokens, slots); used by the read command's `remote_diff` op.
 - **`packages/experience-design-system-types`**: shared types, schemas and validation (CDF, DTCG, `handoff`, config, property contract).
 
 The CLI extracts React, Vue, Svelte, Astro, Angular, Stencil and Web Component definitions from customer codebases with the TypeScript compiler API (ts-morph), has a coding agent produce CDF artifacts, validates them against JSON schemas, and lets the user review and push them to Contentful ExO.

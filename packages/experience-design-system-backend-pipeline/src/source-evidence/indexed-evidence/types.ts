@@ -91,6 +91,11 @@ export type SessionReadOperation =
   | { op: 'tree'; componentId: string; direction?: TreeDirection; depth?: number }
   | { op: 'files'; componentId: string; offset?: number; limit?: number }
   | { op: 'file'; path: string; offset?: number; limit?: number }
+  | { op: 'remote_names'; offset?: number; limit?: number }
+  | { op: 'remote_similar'; name: string; limit?: number }
+  | { op: 'remote'; remote: string }
+  | { op: 'remote_diff'; componentId: string; remoteId: string }
+  | { op: 'tokens'; offset?: number; limit?: number }
   | Extract<EvidenceReadOperation, { op: 'read' | 'exact' | 'list' }>;
 
 export type ReadOperationName = EvidenceReadOperation['op'] | SessionReadOperation['op'];
