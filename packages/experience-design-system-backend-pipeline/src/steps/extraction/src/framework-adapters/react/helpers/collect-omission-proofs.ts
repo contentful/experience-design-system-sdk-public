@@ -2,7 +2,7 @@ import ts from 'typescript';
 import type { OmissionProof } from '../../../types/omission-proof.js';
 
 type Callable = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
-type Range = OmissionProof['declaration'];
+type Range = OmissionProof['evidence'][number];
 
 const isCallable = (node: ts.Node): node is Callable =>
   ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
@@ -77,30 +77,23 @@ function guardOnly(reference: ts.Node): boolean {
   );
 }
 
-export function collectOmissionProofs(
-  component: Callable,
-  checker: ts.TypeChecker,
-  textHash: string,
-): Map<string, OmissionProof> {
+export function collectOmissionProofs(component: Callable, contract: ts.Type): Map<string, OmissionProof> {
   const proofs = new Map<string, OmissionProof>();
   const parameter = component.parameters[0];
   if (!parameter || !component.body || parameter.dotDotDotToken || parameter.initializer) return proofs;
   const ast = component.getSourceFile();
   const range = (node: ts.Node): Range => ({ startOffset: node.getStart(ast), endOffset: node.getEnd() });
-  const callbacks = checker
-    .getTypeAtLocation(parameter)
-    .getProperties()
-    .flatMap((symbol) => {
-      const declaration = symbol.declarations?.length === 1 ? symbol.declarations[0] : undefined;
-      return declaration &&
-        ts.isPropertySignature(declaration) &&
-        declaration.questionToken &&
-        symbol.flags & ts.SymbolFlags.Optional &&
-        declaration.getSourceFile() === ast &&
-        voidCallback(declaration.type)
-        ? [{ name: symbol.getName(), declaration }]
-        : [];
-    });
+  const callbacks = contract.getProperties().flatMap((symbol) => {
+    const declaration = symbol.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+    return declaration &&
+      ts.isPropertySignature(declaration) &&
+      declaration.questionToken &&
+      symbol.flags & ts.SymbolFlags.Optional &&
+      declaration.getSourceFile() === ast &&
+      voidCallback(declaration.type)
+      ? [symbol.getName()]
+      : [];
+  });
   if (!callbacks.length) return proofs;
 
   const references = new Map<string, ts.Identifier[]>();
@@ -175,10 +168,9 @@ export function collectOmissionProofs(
     };
   } else return proofs;
 
-  for (const { name, declaration } of callbacks) {
+  for (const name of callbacks) {
     const calls = runtimeCallbackCalls(usesOf(name));
-    if (calls)
-      proofs.set(name, { kind: 'runtime-callback', textHash, declaration: range(declaration), evidence: calls });
+    if (calls) proofs.set(name, { kind: 'runtime-callback', evidence: calls });
   }
   return proofs;
 }

@@ -146,8 +146,6 @@ describe('components', () => {
     const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'analyze extract' });
     const proof = {
       kind: 'runtime-callback' as const,
-      textHash: 'a'.repeat(64),
-      declaration: { startOffset: 10, endOffset: 30 },
       evidence: [{ startOffset: 40, endOffset: 55 }],
     };
     session.storeRawComponents(db, sessionId, [

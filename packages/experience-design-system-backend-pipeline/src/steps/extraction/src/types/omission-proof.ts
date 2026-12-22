@@ -7,16 +7,47 @@ const SourceRangeSchema = z
 const OmissionProofSchema = z
   .object({
     kind: z.enum(['runtime-callback']),
-    textHash: z.string().min(1),
-    declaration: SourceRangeSchema,
     evidence: z.array(SourceRangeSchema).min(1),
   })
   .strict();
 
 export type OmissionProof = z.infer<typeof OmissionProofSchema>;
 
-export function readOmissionProof(stored: string | null, textHash: string | null | undefined): OmissionProof | null {
-  if (stored === null) return null;
-  const proof = OmissionProofSchema.parse(JSON.parse(stored));
-  return proof.textHash === textHash ? proof : null;
+export interface OmissionProofSubject {
+  name: string;
+  sourceStartLine: number | null;
+  sourceEndLine: number | null;
+  capturedText: string | null;
+}
+
+const escape = (text: string): string => text.replace(/[$]/g, '\\$&');
+
+function parse(stored: string): OmissionProof | null {
+  try {
+    const result = OmissionProofSchema.safeParse(JSON.parse(stored));
+    return result.success ? result.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readOmissionProof(stored: string | null, subject: OmissionProofSubject): OmissionProof | null {
+  const { name, sourceStartLine, sourceEndLine, capturedText } = subject;
+  if (stored === null || capturedText === null || sourceStartLine === null || sourceEndLine === null) return null;
+  const proof = parse(stored);
+  if (!proof) return null;
+  const declaration = capturedText
+    .split('\n')
+    .slice(sourceStartLine - 1, sourceEndLine)
+    .join('\n');
+  if (!new RegExp(`(^|[^\\w$])${escape(name)}\\s*\\?\\s*:`).test(declaration)) return null;
+  const call = new RegExp(`^(?:[A-Za-z_$][\\w$]*\\.)?${escape(name)}(?:\\?\\.)?\\(`);
+  const current = proof.evidence.every(
+    ({ startOffset, endOffset }) =>
+      startOffset < endOffset &&
+      endOffset <= capturedText.length &&
+      call.test(capturedText.slice(startOffset, endOffset)) &&
+      capturedText[endOffset - 1] === ')',
+  );
+  return current ? proof : null;
 }

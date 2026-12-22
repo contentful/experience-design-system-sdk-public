@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,11 +15,17 @@ async function extract(source: string, name = 'Example') {
   writeFileSync(path, source);
   const component = (await extractReactComponents([path])).components.find((entry) => entry.name === name)!;
   const proofs = Object.fromEntries(component.props.map((prop) => [prop.name, prop.omissionProof ?? null]));
+  const lines = Object.fromEntries(
+    component.props.map((prop) => [
+      prop.name,
+      { start: prop.sourceStartLine ?? null, end: prop.sourceEndLine ?? null },
+    ]),
+  );
   const at = (text: string) => {
     const start = source.indexOf(text);
     return { startOffset: start, endOffset: start + text.length };
   };
-  return { proofs, at, textHash: createHash('sha256').update(source).digest('hex') };
+  return { proofs, at, lines };
 }
 
 describe('omission proofs at extraction', () => {
@@ -43,19 +48,15 @@ describe('omission proofs at extraction', () => {
         );
       }
     `;
-    const { proofs, at, textHash } = await extract(source);
+    const { proofs, at } = await extract(source);
     expect(proofs).toEqual({
       label: null,
       onDismiss: {
         kind: 'runtime-callback',
-        textHash,
-        declaration: at('onDismiss?: () => void;'),
         evidence: [at('onDismiss?.()')],
       },
       onOpen: {
         kind: 'runtime-callback',
-        textHash,
-        declaration: at('onOpen?: () => void;'),
         evidence: [at('onOpen()')],
       },
     });
@@ -144,13 +145,24 @@ describe('omission proofs at extraction', () => {
     }
   });
 
-  it('ignores a stored proof whose text hash no longer matches the source', async () => {
+  it('trusts a stored proof only while the captured file still shows the declaration and the calls', async () => {
     const source = `export function Example({ onClose }: { onClose?: () => void }) { return <button onClick={() => onClose?.()} />; }`;
-    const { proofs, textHash } = await extract(source);
+    const { proofs, lines } = await extract(source);
     const stored = JSON.stringify(proofs.onClose);
-    expect(readOmissionProof(stored, textHash)).toEqual(proofs.onClose);
-    expect(readOmissionProof(stored, createHash('sha256').update(`${source} `).digest('hex'))).toBeNull();
-    expect(readOmissionProof(null, textHash)).toBeNull();
-    expect(() => readOmissionProof(JSON.stringify({ ...proofs.onClose, evidence: [] }), textHash)).toThrow();
+    const subject = (capturedText: string | null, start = lines.onClose!.start, end = lines.onClose!.end) => ({
+      name: 'onClose',
+      sourceStartLine: start,
+      sourceEndLine: end,
+      capturedText,
+    });
+    expect(readOmissionProof(stored, subject(source))).toEqual(proofs.onClose);
+    expect(readOmissionProof(stored, subject(`\n${source}`))).toBeNull();
+    expect(readOmissionProof(stored, subject(source.replace('onClose?: ', 'onClose: ')))).toBeNull();
+    expect(readOmissionProof(stored, subject(null))).toBeNull();
+    expect(readOmissionProof(stored, subject(source, null, null))).toBeNull();
+    expect(readOmissionProof(null, subject(source))).toBeNull();
+    expect(readOmissionProof('{not json', subject(source))).toBeNull();
+    expect(readOmissionProof(JSON.stringify({ ...proofs.onClose, evidence: [] }), subject(source))).toBeNull();
+    expect(readOmissionProof(JSON.stringify({ ...proofs.onClose, kind: 'unread' }), subject(source))).toBeNull();
   });
 });

@@ -31,7 +31,6 @@ import { collectReactSourceObservations } from './collect-react-source-observati
 import { recordSourceCandidateDiagnostics } from '../../../compiler/diagnostics.js';
 import type { ExtractionDiagnostics } from '../../../candidates/types.js';
 import { SOURCE_FACT_SCHEMA_VERSION } from '../../../candidates/types.js';
-import { sourceFileTextHash } from '../../../candidates/source-location.js';
 import { collectOmissionProofs } from './collect-omission-proofs.js';
 
 export type RawComponentDefinitionInternal = RawComponentDefinition & {
@@ -162,19 +161,16 @@ export function extractReactComponentFromExport(
     () => collectPropDataflow(funcNode, params[0], new Set(propsWithDefaults.map((p) => p.name))),
     { component: name },
   );
-  const omissionProofs = profileImportSync(
-    'compiler.react.omission-proofs',
-    () =>
-      collectOmissionProofs(
-        funcNode.compilerNode,
-        funcNode.getProject().getTypeChecker().compilerObject,
-        sourceFileTextHash(sourceFile),
-      ),
-    { component: name },
-  );
+  const omissionProofs = resolvedPropsType.suppressProps
+    ? undefined
+    : profileImportSync(
+        'compiler.react.omission-proofs',
+        () => collectOmissionProofs(funcNode.compilerNode, firstParamType.compilerType),
+        { component: name },
+      );
   const { props: annotatedProps, slots } = guessReactSlots(
     propsWithDefaults.map((prop) => {
-      const omissionProof = omissionProofs.get(prop.name);
+      const omissionProof = omissionProofs?.get(prop.name);
       return {
         ...prop,
         ...(propDataflow.intrinsicDomProps.has(prop.name) && { domAttribute: true }),
