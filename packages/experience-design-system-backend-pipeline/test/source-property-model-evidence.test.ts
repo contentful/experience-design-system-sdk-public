@@ -2,7 +2,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { validateUnionAuthoringSource, type ClassifiedPropertyCall } from '@contentful/experience-design-system-types';
+import {
+  prepareAnalysisRepresentationCandidates,
+  validateUnionAuthoringSource,
+  type ClassifiedPropertyCall,
+} from '@contentful/experience-design-system-types';
 import { captureSourceEvidence } from '../src/steps/extraction/index.js';
 import { extractReactComponents } from '../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import type { RawComponentDefinition } from '../src/steps/extraction/src/types/component.js';
@@ -13,7 +17,7 @@ import {
   openPipelineDb,
 } from '../src/persistence/src/session/repositories/db.js';
 import { publishCapturedExtraction, readSavedSource } from './helpers/captured-extraction.js';
-import { sourcePropertyModel } from '../src/steps/generation/src/services/property/source-property-model.js';
+import { prepareSourcePropertyModels } from '../src/steps/generation/src/services/property/source-property-model.js';
 
 const directories: string[] = [];
 const databases: ReturnType<typeof openPipelineDb>[] = [];
@@ -62,7 +66,7 @@ function outputWitness(component: RawComponentDefinition) {
 }
 
 function judgmentFor(component: RawComponentDefinition, reference: string) {
-  const model = sourcePropertyModel(component, 'input')!;
+  const model = prepareSourcePropertyModels(component).model('input')!;
   const union = model.source.graph.nodes.find((node) => node.kind === 'union')!;
   const members = union.alternatives!.map((id) => model.source.graph.nodes.find((node) => node.id === id)!);
   const booleans = members.filter((node) => node.kind === 'boolean');
@@ -202,8 +206,21 @@ it('preserves a known conditional positive beside unrelated open receiver output
   const witness = outputWitness(saved);
   expect(flow.coverage).toBe('partial');
   expect(flow.summaries.find((summary) => summary.inputName === 'input')?.state).toBe('positive');
-  expect(sourcePropertyModel(saved, 'input')!.source.useEvidence).toContainEqual({
+  expect(prepareSourcePropertyModels(saved).model('input')!.source.useEvidence).toContainEqual({
     reference: witness.id,
     status: 'output-flow-found',
   });
+});
+
+it('stores representation candidates at extraction equal to on-demand derivation from the saved component', async () => {
+  const { db, sessionId, saved } = await fixture(conditional);
+  const models = prepareSourcePropertyModels(saved, saved.component_id);
+  const rows = db
+    .prepare('SELECT name, representation_candidates_json FROM raw_props WHERE session_id = ? AND component_id = ?')
+    .all(sessionId, saved.component_id) as Array<{ name: string; representation_candidates_json: string | null }>;
+  expect(rows.map(({ name }) => name).sort()).toEqual(['gate', 'input']);
+  for (const { name, representation_candidates_json } of rows)
+    expect(JSON.parse(representation_candidates_json!)).toEqual(
+      prepareAnalysisRepresentationCandidates(models.model(name)!),
+    );
 });

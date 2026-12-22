@@ -8,6 +8,7 @@ import * as session from '../../src/persistence/src/session/repositories/db.js';
 import { replaceRemoteEntities } from '../../src/persistence/src/session/repositories/remote-entities.js';
 import { spaceWithComponents } from '../helpers/space-entities.js';
 import { replaceComponentSignals } from '../../src/persistence/src/session/repositories/component-signals.js';
+import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 
 const component = (name: string): RawComponentDefinition => ({
   name,
@@ -141,6 +142,28 @@ describe('components', () => {
     });
   });
 
+  it('writes stored representation candidates per prop and leaves props without them empty', () => {
+    const db = session.openPipelineDb(':memory:');
+    const { sessionId } = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    const card = {
+      ...component('Card'),
+      props: [...component('Card').props, { name: 'tone', type: 'string', required: false }],
+    };
+    const id = deriveComponentId(card.name, card.source);
+    session.storeRawComponents(db, sessionId, [card], {
+      representationCandidates: new Map([[id, new Map([['label', '{"status":"prepared"}']])]]),
+    });
+    expect(
+      db
+        .prepare('SELECT name, representation_candidates_json AS candidates FROM raw_props ORDER BY name')
+        .all()
+        .map((row) => ({ ...row })),
+    ).toEqual([
+      { name: 'label', candidates: '{"status":"prepared"}' },
+      { name: 'tone', candidates: null },
+    ]);
+  });
+
   it('stores no source_path column', () => {
     const db = session.openPipelineDb(':memory:');
     const columns = db.prepare('PRAGMA table_info(raw_components)').all() as Array<{ name: string }>;
@@ -211,6 +234,9 @@ describe('components', () => {
       },
     ]);
     expect(count(db, 'raw_props', 's1')).toBe(1);
+    expect({ ...db.prepare('SELECT representation_candidates_json AS candidates FROM raw_props').get() }).toEqual({
+      candidates: null,
+    });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     db.close();
 

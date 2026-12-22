@@ -1,4 +1,10 @@
-import { cloneJson, freezeJson, type PropertyModel, type JsonValue } from '@contentful/experience-design-system-types';
+import {
+  cloneJson,
+  freezeJson,
+  prepareAnalysisRepresentationCandidates,
+  type PropertyModel,
+  type JsonValue,
+} from '@contentful/experience-design-system-types';
 import type { RawComponentDefinition } from '../../../../extraction/src/types/component.js';
 import type { SourceCandidate, SourceFactLocation } from '../../../../extraction/src/candidates/types.js';
 import { readComponentFacts } from '../../../../../persistence/src/session/repositories/component-facts-validation.js';
@@ -126,12 +132,15 @@ export function prepareSourcePropertyModels(
   });
 }
 
-export function sourcePropertyModel(
+export function serializeRepresentationCandidates(
   component: RawComponentDefinition,
-  propertyName: string,
-  componentId = component.name,
-): PropertyModel | undefined {
-  const candidate = component.sourceCandidates?.find((item) => item.name === propertyName);
-  if (!candidate?.facts?.sourceGraph) return;
-  return buildSourcePropertyModel(candidate, componentId, prepareUseEvidence(component).get(propertyName) ?? []);
+  componentId: string,
+): ReadonlyMap<string, string> {
+  const models = prepareSourcePropertyModels(component, componentId);
+  const serialized = new Map<string, string>();
+  for (const { name } of component.props) {
+    const model = models.model(name);
+    if (model) serialized.set(name, JSON.stringify(prepareAnalysisRepresentationCandidates(model)));
+  }
+  return serialized;
 }

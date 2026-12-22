@@ -21,6 +21,7 @@ import { readComponentFacts } from './component-facts-validation.js';
 import { bindSavedSourceReferences } from './source-reference-binding.js';
 import { createCapturedLocationBinder, type CapturedLocationBinder } from './captured-file-lookup.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
+import { serializeRepresentationCandidates } from '../../../../steps/generation/src/services/property/source-property-model.js';
 import { splitCapturedObservationStatus, type CapturedSignalStatus } from './component-signals.js';
 import { prepareSourceTypeGraphs, type PreparedSourceTypeGraphs } from './source-type-graphs.js';
 import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
@@ -54,6 +55,7 @@ export interface PreparedExtractionSourceCompletion {
   components: RawComponentDefinition[];
   candidateDigests: Record<string, string>;
   sourceTypeGraphs: PreparedSourceTypeGraphs;
+  representationCandidates: ReadonlyMap<string, ReadonlyMap<string, string>>;
   observations: NonNullable<SharedSource['observations']>;
   extractionDiagnostics: ExtractionSourceCompletionInput['extractionDiagnostics'];
   referenceIndexes: StoredSourceReferenceIndex[];
@@ -155,16 +157,28 @@ export function prepareExtractionSourceCompletion(
       ]),
     ),
   );
+  const components = boundComponents.map((component, index) =>
+    unavailableComponentFacts.has(index)
+      ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
+      : component,
+  );
+  const representationCandidates = profileImportSync(
+    'extraction.representation-candidates',
+    () =>
+      new Map(
+        components.map((component) => {
+          const componentId = deriveComponentId(component.name, component.source);
+          return [componentId, serializeRepresentationCandidates(component, componentId)] as const;
+        }),
+      ),
+  );
   return {
-    components: boundComponents.map((component, index) =>
-      unavailableComponentFacts.has(index)
-        ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
-        : component,
-    ),
+    components,
     candidateDigests,
     sourceTypeGraphs: profileImportSync('extraction.bind.type-graphs', () =>
       withinCurrent(() => prepareSourceTypeGraphs(boundComponents, createCapturedLocationBinder(capturedLocations))),
     ),
+    representationCandidates,
     observations: withStoryEvidence(
       {
         ...input.observations,

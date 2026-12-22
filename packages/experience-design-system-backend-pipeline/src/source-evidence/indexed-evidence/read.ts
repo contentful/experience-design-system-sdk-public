@@ -4,9 +4,6 @@ import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path';
 import { shellArgument } from '../../helpers/shell-argument.js';
 import { deriveComponentId } from '../../persistence/src/session/helpers/components/derive-component-id.js';
-import { prepareAnalysisRepresentationCandidates } from '@contentful/experience-design-system-types';
-import { sourcePropertyModel } from '../../steps/generation/src/services/property/source-property-model.js';
-import type { RawComponentDefinition } from '../../steps/extraction/src/types/component.js';
 import type {
   EvidenceManifest,
   EvidenceReadBatchResult,
@@ -580,32 +577,25 @@ export class IndexedEvidenceReader {
     }
   }
   candidates(pointer: string, name: string): unknown {
-    const component = this.read(pointer, 1) as RawComponentDefinition & { component_id?: string; componentId?: string };
-    const all = this.record(this.value(`${pointer}/sourceCandidates`));
-    if (all.kind !== 'array') throw new Error('Source candidates must be an array');
-    const matches = all.entries.filter((value) => {
-      const candidate = this.record(value);
-      return candidate.kind === 'object' && candidate.entries.name === name;
-    });
-    if (matches.length !== 1) throw new Error('Expected one exact source input');
-    component.sourceCandidates = [
-      this.expand(matches[0]!, Infinity) as NonNullable<RawComponentDefinition['sourceCandidates']>[number],
-    ];
-    const value = this.record(this.value(pointer));
-    if (value.kind === 'object' && value.entries.componentFacts)
-      component.componentFacts = this.exact(`${pointer}/componentFacts`) as RawComponentDefinition['componentFacts'];
-    const model = sourcePropertyModel(
-      component,
-      name,
-      component.component_id ?? component.componentId ?? component.name,
-    );
-    if (!model) throw new Error('Source graph unavailable for this input');
-    return prepareAnalysisRepresentationCandidates(model);
+    const captured = this.capturedView();
+    const row = captured.db
+      .prepare(
+        'SELECT representation_candidates_json FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?',
+      )
+      .get(captured.reference.binding.sessionId, this.componentIdentity(pointer), name) as
+      | { representation_candidates_json: string | null }
+      | undefined;
+    if (!row) throw new Error('Expected one exact source input');
+    if (row.representation_candidates_json === null) throw new Error('Source graph unavailable for this input');
+    return JSON.parse(row.representation_candidates_json) as unknown;
   }
-  private capturedSource() {
+  private capturedView() {
     if (!this.captured) throw new Error('Captured source evidence unavailable');
     this.captured.assertCurrent();
-    return this.captured.reader;
+    return this.captured;
+  }
+  private capturedSource() {
+    return this.capturedView().reader;
   }
   private componentIdentity(pointer: string): string {
     const fields = this.fields(this.value(pointer), ['component_id', 'componentId', 'name', 'source']);

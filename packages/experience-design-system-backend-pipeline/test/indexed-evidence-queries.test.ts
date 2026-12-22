@@ -8,10 +8,13 @@ import { deriveComponentId } from '../src/persistence/src/session/helpers/compon
 import { extractReactComponents } from '../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { writeIndexedEvidence } from '../src/source-evidence/indexed-evidence/write.js';
 import { readEvidenceBatch } from '../src/source-evidence/indexed-evidence/read.js';
+import type { RawComponentDefinition } from '../src/steps/extraction/src/types/component.js';
 
 let root: string;
 let evidence: string;
 let buttonIndex: number;
+let extracted: RawComponentDefinition[];
+let fixtureSessionId: string;
 const button = () => `/components/${buttonIndex}`;
 let db: ReturnType<typeof session.openPipelineDb>;
 const write = (path: string, text: string) => {
@@ -77,6 +80,8 @@ beforeAll(async () => {
     { storageDirectory: join(root, 'captured-source-records') },
   );
   buttonIndex = extraction.components.findIndex((component) => component.name === 'Button');
+  extracted = extraction.components;
+  fixtureSessionId = sessionId;
   evidence = join(root, 'evidence');
   mkdirSync(evidence);
   writeIndexedEvidence({
@@ -141,4 +146,22 @@ it('find_symbol pages components under one exact name', () => {
     expect.objectContaining({ role: 'definition', file: expect.objectContaining({ kind: 'full' }) }),
   ]);
   expect(read({ op: 'find_symbol', name: 'Missing' })).toMatchObject({ total: 0, entries: [] });
+});
+
+it('candidates returns the representation candidates stored at extraction', () => {
+  const component = extracted[buttonIndex]!;
+  const rows = db
+    .prepare('SELECT name, representation_candidates_json FROM raw_props WHERE session_id = ? AND component_id = ?')
+    .all(fixtureSessionId, deriveComponentId(component.name, component.source)) as Array<{
+    name: string;
+    representation_candidates_json: string | null;
+  }>;
+  expect(rows.map(({ name }) => name).sort()).toEqual(['label', 'tone']);
+  for (const { name, representation_candidates_json } of rows) {
+    expect(representation_candidates_json).not.toBeNull();
+    expect(read({ op: 'candidates', pointer: button(), name })).toEqual(JSON.parse(representation_candidates_json!));
+  }
+  expect(() => read({ op: 'candidates', pointer: button(), name: 'missing' })).toThrow(
+    'Expected one exact source input',
+  );
 });
