@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -14,6 +23,7 @@ import { publishCapturedExtraction, readSavedSource, type CapturedExtraction } f
 import { loadExtractionSourceDiagnostics } from '../../src/persistence/src/session/repositories/extraction-diagnostics-read.js';
 import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
 import { withCapturedProjectionReference } from '../../src/source-evidence/with-captured-projection-reference.js';
+import { writeIndexedEvidence } from '../../src/source-evidence/indexed-evidence/write.js';
 import {
   bindCompilerReadsToCapture,
   bindSourceCandidatesToCapture,
@@ -469,6 +479,59 @@ describe('detached extraction source completion', () => {
         kind: 'compiler-run',
         diagnostics: { status: 'available', diagnostics: prepared.extractionDiagnostics },
       });
+      const evidence = join(directory, 'evidence');
+      mkdirSync(evidence);
+      const binding = { dbPath, sessionId, handle };
+      withCapturedProjectionReference(binding, (source) =>
+        writeIndexedEvidence({ directory: evidence, input: { sourceInput: source }, savedSource: binding }),
+      );
+      const lines = readFileSync(join(evidence, 'records.jsonl'), 'utf8').trim().split('\n');
+      const byId = new Map(
+        lines.map((line) => [
+          createHash('sha256').update(line).digest('hex'),
+          JSON.parse(line) as { kind: string; entries: Record<string, unknown> },
+        ]),
+      );
+      const field = (record: { entries: Record<string, unknown> } | undefined, key: string) =>
+        byId.get((record!.entries[key] as { ref: string }).ref);
+      const run = [...byId.values()].find((record) => record.entries.kind === 'compiler-run');
+      const viewModules = field(field(run, 'diagnostics'), 'diagnostics')!.entries.modules as { ref: string };
+      const opened = openCapturedSource(db, sessionId, handle);
+      if (opened.readiness !== 'ready') throw new Error(opened.reason);
+      try {
+        expect(viewModules).toEqual(opened.authority.codec.field(opened.authority.observations, 'modules'));
+        expect(byId.has(viewModules.ref)).toBe(false);
+      } finally {
+        opened.authority.close();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('rejects a corrupt or unsupported diagnostics row before reading the source store', () => {
+    const db = openPipelineDb(':memory:');
+    try {
+      const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+      const untouched = {
+        get codec(): never {
+          throw new Error('source store read');
+        },
+        observations: null,
+        capture: null,
+      } as unknown as Parameters<typeof loadExtractionSourceDiagnostics>[2];
+      const row = db.prepare(
+        `INSERT INTO extraction_source_diagnostics (session_id, payload_json) VALUES (?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET payload_json = excluded.payload_json`,
+      );
+      for (const [payload, status] of [
+        ['{', 'corrupt'],
+        ['[]', 'corrupt'],
+        ['{"schemaVersion":2}', 'unsupported'],
+      ] as const) {
+        row.run(sessionId, payload);
+        expect(loadExtractionSourceDiagnostics(db, sessionId, untouched)).toEqual({ status });
+      }
     } finally {
       db.close();
     }

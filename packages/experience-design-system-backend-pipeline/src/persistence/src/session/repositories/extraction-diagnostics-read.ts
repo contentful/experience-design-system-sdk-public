@@ -17,15 +17,14 @@ export function loadExtractionSourceDiagnostics(
     .prepare('SELECT payload_json FROM extraction_source_diagnostics WHERE session_id = ?')
     .get(sessionId) as { payload_json: string } | undefined;
   if (!row) return { status: 'absent' };
-  const modules = capturedModuleOutcomes(source).map(({ module }) => module);
+  let stored: unknown;
   try {
-    const stored = JSON.parse(row.payload_json) as unknown;
-    if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) return { status: 'corrupt' };
-    if ('schemaVersion' in stored && stored.schemaVersion !== 1) return { status: 'unsupported' };
-    const diagnostics = { ...stored, modules };
-    if (!isExtractionDiagnosticsPayload(diagnostics)) return { status: 'corrupt' };
-    return { status: 'available', diagnostics };
+    stored = JSON.parse(row.payload_json);
   } catch {
     return { status: 'corrupt' };
   }
+  if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) return { status: 'corrupt' };
+  if ('schemaVersion' in stored && stored.schemaVersion !== 1) return { status: 'unsupported' };
+  const diagnostics = { ...stored, modules: capturedModuleOutcomes(source).map(({ module }) => module) };
+  return isExtractionDiagnosticsPayload(diagnostics) ? { status: 'available', diagnostics } : { status: 'corrupt' };
 }

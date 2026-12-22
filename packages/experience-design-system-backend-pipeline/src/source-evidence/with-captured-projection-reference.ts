@@ -7,14 +7,21 @@ import {
   openCapturedSource,
   type CapturedSourceReader,
 } from '../persistence/src/session/repositories/source-evidence-store/reader.js';
-import { loadExtractionSourceDiagnostics } from '../persistence/src/session/repositories/extraction-diagnostics-read.js';
+import {
+  loadExtractionSourceDiagnostics,
+  type ExtractionSourceDiagnosticsRead,
+} from '../persistence/src/session/repositories/extraction-diagnostics-read.js';
 import { SOURCE_UNIT_BYTES } from '../persistence/src/session/repositories/source-evidence-store/types.js';
 import { borrowCapturedExplorationSource, CapturedProjectionCapacityError } from './managed-source-projections.js';
 import { profileImportSync } from '../profiling/import-profile.js';
 
 const capturedAuthorities = new WeakMap<
   object,
-  { reader: CapturedSourceReader; binding: CapturedExplorationViewBinding; compilerDiagnostics: unknown }
+  {
+    reader: CapturedSourceReader;
+    binding: CapturedExplorationViewBinding;
+    compilerDiagnostics: ExtractionSourceDiagnosticsRead;
+  }
 >();
 export const capturedProjectionAuthority = (value: unknown) =>
   value && typeof value === 'object' ? capturedAuthorities.get(value) : undefined;
