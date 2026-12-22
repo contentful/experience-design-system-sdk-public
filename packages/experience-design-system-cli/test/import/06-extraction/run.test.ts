@@ -208,14 +208,26 @@ describe('runExtraction — failures', () => {
     expect(deps.storeRemoteEntities).not.toHaveBeenCalled();
   });
 
-  it('fails at the entities step when the space cannot be stored', async () => {
+  it('carries on without the space, keeping why, when the space cannot be stored', async () => {
     const deps = makeDeps({
+      fetchEntities: vi.fn(async () => ({
+        ok: true as const,
+        durationMs: 5,
+        entities: { components: [{ sys: { id: 'card' } }], tokens: [{ type: 'DTCG.Color' }] },
+      })) as unknown as ExtractionDeps['fetchEntities'],
       storeRemoteEntities: vi.fn(() => {
-        throw new Error('database is locked');
+        throw new Error('UNIQUE constraint failed: remote_props.prop_id');
       }),
     });
     const result = await runExtraction(input(), () => {}, deps);
-    expect(result).toEqual({ ok: false, step: 'fetch existing entities', message: 'database is locked' });
+    expect(result.ok && result.extraction.existingEntitiesStatus).toBe('failed');
+    expect(result.ok && result.diagnostics?.existingEntities).toEqual({
+      ok: false,
+      durationMs: 0,
+      stage: 'store',
+      error: 'UNIQUE constraint failed: remote_props.prop_id',
+    });
+    expect(result.ok && result.diagnostics?.imported).not.toHaveProperty('space');
   });
 
   it('keeps no entities failure when the fetch succeeds', async () => {

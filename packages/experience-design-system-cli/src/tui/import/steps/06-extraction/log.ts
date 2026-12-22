@@ -33,6 +33,7 @@ const ENTITIES_STAGE_LABELS: Record<FetchExistingEntitiesFailure['stage'], strin
   client: 'Creating the API client',
   components: 'Fetching components',
   'design tokens': 'Fetching design tokens',
+  store: 'Storing the space in the session',
 };
 
 function entitiesFailureLines(failure: FetchExistingEntitiesFailure, scrub: (text: string) => string): string[] {

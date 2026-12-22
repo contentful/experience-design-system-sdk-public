@@ -291,6 +291,20 @@ describe('remote entities', () => {
     expect(loadRemoteEntities(db, sessionId)?.components).toHaveLength(3);
   });
 
+  it('rolls the whole fetch back when a component is missing a stored field', () => {
+    const { db, sessionId } = open();
+    replaceRemoteEntities(db, sessionId, recorded());
+    const broken = recorded();
+    (broken.components[1] as { description?: string }).description = undefined;
+
+    expect(() => replaceRemoteEntities(db, sessionId, broken)).toThrow();
+    expect(loadRemoteEntities(db, sessionId)?.components.map((component) => component.description)).toEqual([
+      'The main call to action.',
+      '',
+      'A small status label.',
+    ]);
+  });
+
   it('keeps space slot links out of the slot links review and apply read', () => {
     const { db, sessionId } = open();
     replaceRemoteEntities(db, sessionId, recorded());

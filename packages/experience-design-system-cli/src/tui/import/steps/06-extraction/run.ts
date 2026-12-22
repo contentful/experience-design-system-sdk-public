@@ -186,7 +186,9 @@ export async function runExtraction(
     try {
       deps.storeRemoteEntities(extracted.sessionId, fetchedEntities);
     } catch (error) {
-      return fail('fetch existing entities', errorMessage(error));
+      existingEntitiesFailure = { ok: false, durationMs: 0, stage: 'store', error: errorMessage(error) };
+      fetchedEntities = undefined;
+      update({ existingEntities: 'failed' });
     }
   }
 

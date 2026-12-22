@@ -23,7 +23,7 @@ export interface FetchExistingEntitiesSuccess {
   entities: FetchedContentfulEntities;
 }
 
-export type ExistingEntitiesFetchStage = 'client' | ExistingEntitiesRequest;
+export type ExistingEntitiesFetchStage = 'client' | ExistingEntitiesRequest | 'store';
 
 export interface FetchExistingEntitiesFailure extends ExistingEntitiesFailureDetails {
   ok: false;
