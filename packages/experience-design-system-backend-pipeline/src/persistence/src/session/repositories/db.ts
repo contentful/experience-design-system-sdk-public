@@ -62,6 +62,7 @@ import {
   replaceSourceTypeGraphs,
   type PreparedSourceTypeGraphs,
 } from './source-type-graphs.js';
+import { storedOmissionProof } from '../../../../steps/extraction/src/types/omission-proof.js';
 import { capturedModuleOutcomes } from './captured-modules.js';
 
 // Tokens — repositories/tokens/{read,write}.ts and services/tokens/*
@@ -389,6 +390,9 @@ function applyDbMigrations(db: DatabaseSync): void {
   }
   if (!rebuiltPropCols.some((c) => c.name === 'source_shape')) {
     db.exec('ALTER TABLE raw_props ADD COLUMN source_shape TEXT');
+  }
+  if (!rebuiltPropCols.some((c) => c.name === 'omission_proof_json')) {
+    db.exec('ALTER TABLE raw_props ADD COLUMN omission_proof_json TEXT');
   }
   for (const [column, type] of [
     ['source_root_id', 'TEXT'],
@@ -924,8 +928,8 @@ export function storeRawComponents(
   const insertIdentity = prepareComponentInsert(db);
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, representation_candidates_json, source_defaults_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, omission_proof_json, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, representation_candidates_json, source_defaults_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1042,6 +1046,7 @@ export function storeRawComponents(
           prop.sourceStartLine ?? null,
           prop.sourceEndLine ?? null,
           prop.sourceShape ? JSON.stringify(prop.sourceShape) : null,
+          storedOmissionProof(prop.omissionProof),
           sourceGraph?.rootId ?? null,
           sourceGraph ? (sourceGraph.required ? 1 : 0) : null,
           sourceGraph?.fileId ?? null,

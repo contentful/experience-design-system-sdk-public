@@ -135,6 +135,24 @@ export function prepareExtractionSourceCompletion(
       ? bindSourceCandidatesToCapture(bindingComponents, source.capture.files)
       : withinCurrent(() => stampSourceCandidatesWithBindings(bindingComponents, source.bindings)),
   );
+  const bindLocation = createCapturedLocationBinder(capturedLocations);
+  const provenComponents = withinCurrent(() =>
+    boundComponents.map((component) =>
+      component.props.some((prop) => prop.omissionProof)
+        ? {
+            ...component,
+            props: component.props.map((prop) =>
+              prop.omissionProof
+                ? {
+                    ...prop,
+                    omissionProof: { ...prop.omissionProof, calls: prop.omissionProof.calls.map(bindLocation) },
+                  }
+                : prop,
+            ),
+          }
+        : component,
+    ),
+  );
   const stored = splitCapturedObservationStatus({
     rejected: input.observations.rejected,
     callerCoverage: input.observations.callerCoverage,
@@ -156,12 +174,11 @@ export function prepareExtractionSourceCompletion(
       ]),
     ),
   );
-  const components = boundComponents.map((component, index) =>
+  const components = provenComponents.map((component, index) =>
     unavailableComponentFacts.has(index)
       ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
       : component,
   );
-  const bindLocation = createCapturedLocationBinder(capturedLocations);
   const sourceTypeGraphs = profileImportSync('extraction.bind.type-graphs', () =>
     withinCurrent(() => prepareSourceTypeGraphs(boundComponents, bindLocation)),
   );
