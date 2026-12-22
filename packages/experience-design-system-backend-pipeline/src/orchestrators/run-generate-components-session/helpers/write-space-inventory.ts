@@ -1,5 +1,7 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { summarizeForMapTokens } from '../../../steps/generation/src/controller/existing-entities/summarize-for-map-tokens.js';
 import type { ExistingContentfulEntities } from '../../../steps/generation/src/types/existing-entities.js';
 
@@ -43,49 +45,60 @@ export async function writeSpaceInventory(
   baseDirectory: string,
   entities: ExistingContentfulEntities,
 ): Promise<SpaceInventory> {
-  const directory = join(baseDirectory, INVENTORY_DIRECTORY);
-  await rm(directory, { recursive: true, force: true });
-  await mkdir(join(directory, 'tokens'), { recursive: true });
-
-  const componentsPath = join(directory, 'components.jsonl');
-  await writeFile(componentsPath, toJsonLines(entities.components.map((c) => ({ id: c.sys.id, name: c.name }))));
+  const files = new Map<string, string>();
+  files.set('components.jsonl', toJsonLines(entities.components.map((c) => ({ id: c.sys.id, name: c.name }))));
 
   const tokens: InventoryToken[] = summarizeForMapTokens({ entities }).tokens;
-  const files = new Map<string, { type: string; group: string; tokens: InventoryToken[] }>();
+  const groups = new Map<string, { type: string; group: string; tokens: InventoryToken[] }>();
   for (const token of tokens) {
     const type = slug(token.type ?? '');
     const group = slug(token.name.split(/[./]/)[0] ?? '');
-    const path = join(directory, 'tokens', type, `${group}.jsonl`);
-    const file = files.get(path) ?? { type, group, tokens: [] };
-    file.tokens.push(token);
-    files.set(path, file);
+    const file = `${type}/${group}.jsonl`;
+    const entry = groups.get(file) ?? { type, group, tokens: [] };
+    entry.tokens.push(token);
+    groups.set(file, entry);
   }
-  for (const [path, file] of files) {
-    await mkdir(join(directory, 'tokens', file.type), { recursive: true });
-    await writeFile(path, toJsonLines(file.tokens));
-  }
+  for (const [file, entry] of groups) files.set(join('tokens', file), toJsonLines(entry.tokens));
 
-  const listed = [...files]
-    .map(([path, entry]) => ({
-      file: `${entry.type}/${entry.group}.jsonl`,
-      type: entry.type,
-      group: entry.group,
-      count: entry.tokens.length,
-      path,
-    }))
-    .sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))
-    .map(({ path: _path, ...file }) => file);
-  const indexPath = join(directory, 'index.json');
-  const components = { file: componentsPath, count: entities.components.length };
+  const tokensByType = Object.fromEntries(countBy(tokens, (token) => token.type));
+  const digest = createHash('sha256').update(`${JSON.stringify(tokensByType)}\0`);
+  for (const [path, content] of [...files].sort(([a], [b]) => a.localeCompare(b)))
+    digest.update(`${path}\0${content}\0`);
+  const root = join(baseDirectory, INVENTORY_DIRECTORY);
+  const directory = join(root, digest.digest('hex'));
+
+  const listed = [...groups]
+    .map(([file, entry]) => ({ file, type: entry.type, group: entry.group, count: entry.tokens.length }))
+    .sort((a, b) => b.count - a.count || a.file.localeCompare(b.file));
+  const components = { file: join(directory, 'components.jsonl'), count: entities.components.length };
   const tokensDirectory = join(directory, 'tokens');
-  await writeFile(
-    indexPath,
+  const indexPath = join(directory, 'index.json');
+  files.set(
+    'index.json',
     `${JSON.stringify({
       components,
       tokens: { directory: tokensDirectory, count: tokens.length, files: listed },
-      tokensByType: Object.fromEntries(countBy(tokens, (token) => token.type)),
+      tokensByType,
     })}\n`,
   );
+
+  if (!existsSync(directory)) await publishInventory(root, directory, files);
   const pointer = { index: indexPath, components, tokens: { directory: tokensDirectory, count: tokens.length } };
   return { directory, indexInline: JSON.stringify(pointer) };
+}
+
+async function publishInventory(root: string, directory: string, files: Map<string, string>): Promise<void> {
+  await mkdir(root, { recursive: true });
+  const staging = await mkdtemp(join(root, '.staging-'));
+  try {
+    for (const [path, content] of files) {
+      await mkdir(dirname(join(staging, path)), { recursive: true });
+      await writeFile(join(staging, path), content);
+    }
+    await rename(staging, directory);
+  } catch (error) {
+    if (!existsSync(directory)) throw error;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }

@@ -122,6 +122,11 @@ describe('readAgentRunTrace', () => {
           type: 'item.completed',
           item: { id: 'item_1', type: 'command_execution', command: 'rg Button', aggregated_output: 'y'.repeat(500) },
         },
+        { type: 'item.completed', item: { id: 'item_2', type: 'web_search', query: 'button docs' } },
+        { type: 'item.completed', item: { id: 'item_3', type: 'file_change', changes: [] } },
+        { type: 'item.completed', item: { id: 'item_4', type: 'reasoning', text: 'thinking' } },
+        { type: 'item.completed', item: { id: 'item_5', type: 'agent_message', text: 'done' } },
+        { type: 'item.completed', item: { id: 'item_6', type: 'todo_list', items: [] } },
         { type: 'turn.completed', usage: { input_tokens: 46_449, cached_input_tokens: 22_378, output_tokens: 221 } },
         { type: 'turn.failed', error: { message: 'context window exceeded' } },
       ),
@@ -130,7 +135,11 @@ describe('readAgentRunTrace', () => {
     expect(trace).toEqual({
       requests: [{ input_tokens: 46_449, output_tokens: 221 }],
       peak_input_tokens: 46_449,
-      tool_calls: [{ name: 'command_execution', input_chars: 9, result_chars: 500 }],
+      tool_calls: [
+        { name: 'command_execution', input_chars: 9, result_chars: 500 },
+        { name: 'web_search', input_chars: 0 },
+        { name: 'file_change', input_chars: 0 },
+      ],
       errors: ['failed to load skill', 'context window exceeded'],
     });
   });

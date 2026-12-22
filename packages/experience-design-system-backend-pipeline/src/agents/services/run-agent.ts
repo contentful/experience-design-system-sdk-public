@@ -9,6 +9,7 @@ import {
   shouldUseStdinForPrompt,
 } from '@contentful/experience-design-system-types';
 import { BEDROCK_ENV_BY_AGENT } from '../constants/bedrock.js';
+import { resolveBedrock } from '../helpers/bedrock/resolve-bedrock.js';
 import { OUTPUT_CAP_ENV_BY_AGENT } from '../constants/output-caps.js';
 import { buildArgs } from '../helpers/build-agent-args.js';
 import { resolveBinary } from '../helpers/resolution/resolve-binary.js';
@@ -45,7 +46,7 @@ export interface RunAgentOptions {
 
 export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult> {
   const { agent, prompt, timeoutMs, model, onOutput, promptViaStdin, onDebugEvent, signal } = options;
-  const bedrock = options.bedrock ?? process.env.EDS_BEDROCK === '1';
+  const bedrock = resolveBedrock(options.bedrock);
 
   if (signal?.aborted) return createAgentCancellationResult();
   if (options.conversation && !isAgentConversation(options.conversation, agent))

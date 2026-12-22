@@ -2,6 +2,7 @@ import {
   checkAgentAuth,
   runGenerateTokensSession,
   type AgentName,
+  type AgentReplyStoreLocation,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
 import { agentAuthMessage } from './logic.js';
@@ -15,6 +16,7 @@ export interface TokensOnlyInput {
   agent: string;
   agentModel?: string;
   promptOverrides: string[];
+  agentReplies?: AgentReplyStoreLocation;
 }
 
 export type TokensOnlyResult =
@@ -50,6 +52,7 @@ export async function runTokensOnly(
       ...(input.agentModel ? { agentModel: input.agentModel } : {}),
       promptOverrides: input.promptOverrides,
       skillPath: TOKENS_SKILL_PATH,
+      ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
     });
     return {
       ok: true,

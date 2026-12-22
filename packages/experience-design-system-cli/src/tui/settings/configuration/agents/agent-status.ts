@@ -5,6 +5,7 @@ import {
   DEFAULT_MODELS,
   checkAgentAuth,
   createLocalCliAgentInvoker,
+  ISOLATED_AGENT_ENV,
   type AgentName,
 } from '@contentful/experience-design-system-backend-pipeline';
 
@@ -147,6 +148,7 @@ export async function testAgent(name: AgentName, binary: string, model: string):
       ...(model.trim() ? { model: model.trim() } : {}),
       prompt: TEST_PROMPT,
       timeoutMs: PROMPT_TIMEOUT_MS,
+      env: ISOLATED_AGENT_ENV,
       purpose: 'agent test',
     }),
   );

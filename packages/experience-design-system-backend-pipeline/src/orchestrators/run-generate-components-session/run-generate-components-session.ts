@@ -3,6 +3,7 @@ import { alignComponentIds } from '../../persistence/src/session/services/compon
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
 import { loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
+import { openAgentReplyStore, type AgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
 import {
   componentReferences,
   remoteComponentReferences,
@@ -38,7 +39,9 @@ export async function runGenerateComponentsSession(
   await bindAnalyticsSessionId(request.sessionId);
 
   const db = openPipelineDb();
+  let replies: AgentReplyStore | undefined;
   try {
+    replies = request.agentReplies && openAgentReplyStore(request.agentReplies);
     const acceptedIds = new Set(request.acceptedIds);
     let components = loadRawComponents(db, request.sessionId, undefined, acceptedIds);
     if (components.length === 0) return buildEmptySessionResponse(request.sessionId);
@@ -80,6 +83,7 @@ export async function runGenerateComponentsSession(
           existingContentfulEntities: existingEntities,
           spaceInventory,
           componentReferences: references,
+          replies,
           onProgress: request.onProgress,
         },
         component,
@@ -118,6 +122,7 @@ export async function runGenerateComponentsSession(
       emptySession: false,
     };
   } finally {
+    replies?.close();
     db.close();
   }
 }

@@ -68,12 +68,14 @@ function applyProgressEvent(
     return { ...previous, done: previous?.done ?? 0, total: event.total || total, current: event.name, failed };
   }
   if (event.kind === 'component:completed' || event.kind === 'component:failed') {
+    const reused = event.kind === 'component:completed' && event.reused;
     return {
       ...previous,
       done: (previous?.done ?? 0) + 1,
       total: event.total || total,
       current: event.name,
       failed: failed + (event.kind === 'component:failed' ? 1 : 0),
+      ...(reused ? { reused: (previous?.reused ?? 0) + 1 } : {}),
     };
   }
   return previous;
