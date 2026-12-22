@@ -586,8 +586,24 @@ export class IndexedEvidenceReader {
       | { representation_candidates_json: string | null }
       | undefined;
     if (!row) throw new Error('Expected one exact source input');
-    if (row.representation_candidates_json === null) throw new Error('Source graph unavailable for this input');
+    if (row.representation_candidates_json === null)
+      throw new Error(
+        this.hasSourceGraph(pointer, name)
+          ? 'Representation candidates were not stored for this input; re-run extraction'
+          : 'Source graph unavailable for this input',
+      );
     return JSON.parse(row.representation_candidates_json) as unknown;
+  }
+  private hasSourceGraph(pointer: string, name: string): boolean {
+    const all = this.record(this.value(`${pointer}/sourceCandidates`));
+    if (all.kind !== 'array') return false;
+    const index = all.entries.findIndex((value) => {
+      const candidate = this.record(value);
+      return candidate.kind === 'object' && candidate.entries.name === name;
+    });
+    if (index < 0) return false;
+    const facts = this.record(this.value(`${pointer}/sourceCandidates/${index}/facts`));
+    return facts.kind === 'object' && !!facts.entries.sourceGraph;
   }
   private capturedView() {
     if (!this.captured) throw new Error('Captured source evidence unavailable');

@@ -165,3 +165,19 @@ it('candidates returns the representation candidates stored at extraction', () =
     'Expected one exact source input',
   );
 });
+
+it('candidates asks for a re-run when the session was extracted before candidates were stored', () => {
+  const component = extracted[buttonIndex]!;
+  const key = [fixtureSessionId, deriveComponentId(component.name, component.source), 'label'] as const;
+  const select = 'SELECT representation_candidates_json AS stored FROM raw_props';
+  const where = ' WHERE session_id = ? AND component_id = ? AND name = ?';
+  const { stored } = db.prepare(select + where).get(...key) as { stored: string };
+  db.prepare('UPDATE raw_props SET representation_candidates_json = NULL' + where).run(...key);
+  try {
+    expect(() => read({ op: 'candidates', pointer: button(), name: 'label' })).toThrow(
+      'Representation candidates were not stored for this input; re-run extraction',
+    );
+  } finally {
+    db.prepare('UPDATE raw_props SET representation_candidates_json = ?' + where).run(stored, ...key);
+  }
+});
