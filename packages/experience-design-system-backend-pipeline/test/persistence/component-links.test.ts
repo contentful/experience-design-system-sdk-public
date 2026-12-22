@@ -230,7 +230,7 @@ describe('component links migration', () => {
   let dir: string;
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('moves name-keyed slot children into links and drops the old table', () => {
+  it('moves name-keyed slot children into links, keeps an unknown child as a reference signal, and drops the old table', () => {
     dir = mkdtempSync(join(tmpdir(), 'component-links-'));
     const path = join(dir, 'pipeline.db');
     let db = openPipelineDb(path);
@@ -258,6 +258,21 @@ describe('component links migration', () => {
       ).toEqual([
         { child_id: id('Button'), decided_by: 'host' },
         { child_id: 'remote:hero-id', decided_by: 'host' },
+      ]);
+      expect(
+        db
+          .prepare(
+            'SELECT component_id, category, reason, slot_name, subject_name FROM component_signals WHERE session_id = ?',
+          )
+          .all(sessionId),
+      ).toEqual([
+        {
+          component_id: id('Card'),
+          category: 'reference',
+          reason: 'unknown-slot-child',
+          slot_name: 'children',
+          subject_name: 'Gone',
+        },
       ]);
     } finally {
       db.close();
