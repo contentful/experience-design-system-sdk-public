@@ -5,7 +5,7 @@ import { filterAllowedPaths } from '../../helpers/map-tokens/filter-allowed-path
 import { isPropReviewed } from '../../helpers/map-tokens/is-prop-reviewed.js';
 import { loadTokenTypeByPath } from '../../helpers/map-tokens/load-token-type-by-path.js';
 import type { ApplyMapTokenPropCallsResult } from '../../types/map-tokens.js';
-import { boundKeySql } from '../../../../../persistence/src/session/repositories/remote-bindings.js';
+import { exportKeySql } from '../../../../../persistence/src/session/repositories/remote-bindings.js';
 
 /**
  * Apply parsed `map_token_prop` calls to the session database. Each call is
@@ -24,7 +24,7 @@ export function applyMapTokenPropCalls(
   const tokenTypeByPath = loadTokenTypeByPath(db, sessionId);
 
   const findComponent = db.prepare(
-    `SELECT c.component_id FROM raw_components c WHERE c.session_id = ? AND ${boundKeySql('c')} = ?`,
+    `SELECT c.component_id FROM raw_components c WHERE c.session_id = ? AND c.status = 'generated' AND ${exportKeySql('c')} = ?`,
   );
   const findProp = db.prepare(
     'SELECT cdf_type, cdf_category, cdf_token_kind FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?',

@@ -112,6 +112,7 @@ export type { RawComponentWithId } from './session/repositories/db.js';
 export { replaceRemoteEntities } from './session/repositories/remote-entities.js';
 export { agentCallRecorder } from './session/repositories/agent-calls.js';
 export { openAgentReplyStore, type AgentReplyStoreLocation } from './agent-replies/agent-reply-store.js';
+export { sessionSlotTargetNames } from './session/repositories/component-links.js';
 export {
   loadUnresolvedSlotChildren,
   withUnresolvedSlotChildren,

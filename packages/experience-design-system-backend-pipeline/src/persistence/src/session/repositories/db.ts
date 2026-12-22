@@ -9,7 +9,7 @@ import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
 import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
 import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
-import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, boundKeySql } from './remote-bindings.js';
+import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -65,6 +65,7 @@ import {
   replaceSourceTypeGraphs,
   type PreparedSourceTypeGraphs,
 } from './source-type-graphs.js';
+import { storedOmissionProof } from '../../../../steps/extraction/src/types/omission-proof.js';
 import { capturedModuleOutcomes } from './captured-modules.js';
 
 // Tokens — repositories/tokens/{read,write}.ts and services/tokens/*
@@ -108,13 +109,14 @@ CREATE TABLE IF NOT EXISTS ${table} (
   component_description_rationale  TEXT,
   props_rationale                  TEXT,
   slots_rationale                  TEXT,
+  name_qualifier                   TEXT,
   PRIMARY KEY (session_id, component_id),
   FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
 );
 `;
 
 const RAW_COMPONENTS_COLUMNS =
-  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, review_reasons, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale';
+  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, review_reasons, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale, name_qualifier';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -397,6 +399,9 @@ function applyDbMigrations(db: DatabaseSync): void {
   if (!rebuiltPropCols.some((c) => c.name === 'source_shape')) {
     db.exec('ALTER TABLE raw_props ADD COLUMN source_shape TEXT');
   }
+  if (!rebuiltPropCols.some((c) => c.name === 'omission_proof_json')) {
+    db.exec('ALTER TABLE raw_props ADD COLUMN omission_proof_json TEXT');
+  }
   for (const [column, type] of [
     ['source_root_id', 'TEXT'],
     ['source_required', 'INTEGER'],
@@ -431,6 +436,9 @@ function applyDbMigrations(db: DatabaseSync): void {
   }
   if (!rawCompColNames.has('slots_rationale')) {
     db.exec('ALTER TABLE raw_components ADD COLUMN slots_rationale TEXT');
+  }
+  if (!rawCompColNames.has('name_qualifier')) {
+    db.exec('ALTER TABLE raw_components ADD COLUMN name_qualifier TEXT');
   }
   const rawComponentsDdl = db
     .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'raw_components'`)
@@ -486,7 +494,7 @@ function applyDbMigrations(db: DatabaseSync): void {
   }
 
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_slot_allowed_components'").get()) {
-    withTransaction(db, () =>
+    withTransaction(db, () => {
       db.exec(`
         INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
           SELECT a.session_id, a.component_id, 'slot', a.slot_name, c.component_id, 'host'
@@ -497,9 +505,21 @@ function applyDbMigrations(db: DatabaseSync): void {
           FROM raw_slot_allowed_components a
           JOIN components r ON r.session_id = a.session_id AND r.component_id = 'remote:' || a.allowed_component
           WHERE NOT EXISTS (SELECT 1 FROM raw_components c WHERE c.session_id = a.session_id AND c.name = a.allowed_component);
-        DROP TABLE raw_slot_allowed_components;
-      `),
-    );
+      `);
+      const writeReferenceSignal = prepareReferenceSignalWrite(db);
+      const unmatched = db
+        .prepare(
+          `SELECT a.session_id, a.component_id, a.slot_name, a.allowed_component
+           FROM raw_slot_allowed_components a
+           WHERE NOT EXISTS (SELECT 1 FROM raw_components c WHERE c.session_id = a.session_id AND c.name = a.allowed_component)
+             AND NOT EXISTS (
+               SELECT 1 FROM components r WHERE r.session_id = a.session_id AND r.component_id = 'remote:' || a.allowed_component)`,
+        )
+        .all() as Array<{ session_id: string; component_id: string; slot_name: string; allowed_component: string }>;
+      for (const row of unmatched)
+        writeReferenceSignal(row.session_id, row.component_id, row.slot_name, row.allowed_component);
+      db.exec('DROP TABLE raw_slot_allowed_components');
+    });
   }
 
   db.exec(`
@@ -928,8 +948,8 @@ export function storeRawComponents(
   const insertIdentity = prepareComponentInsert(db);
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, representation_candidates_json, source_defaults_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, omission_proof_json, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, representation_candidates_json, source_defaults_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1046,6 +1066,7 @@ export function storeRawComponents(
           prop.sourceStartLine ?? null,
           prop.sourceEndLine ?? null,
           prop.sourceShape ? JSON.stringify(prop.sourceShape) : null,
+          storedOmissionProof(prop.omissionProof),
           sourceGraph?.rootId ?? null,
           sourceGraph ? (sourceGraph.required ? 1 : 0) : null,
           sourceGraph?.fileId ?? null,
@@ -1575,7 +1596,7 @@ export async function loadComponentSourceRef(
 export async function loadComponentSourceRefs(db: DatabaseSync, sessionId: string): Promise<ComponentSourceRef[]> {
   const rows = db
     .prepare(
-      `SELECT c.component_id, ${boundKeySql('c')} AS name, c.source FROM raw_components c WHERE c.session_id = ? AND c.status = 'generated' ORDER BY c.rowid`,
+      `SELECT c.component_id, ${exportKeySql('c')} AS name, c.source FROM raw_components c WHERE c.session_id = ? AND c.status = 'generated' ORDER BY c.rowid`,
     )
     .all(sessionId) as Array<{
     component_id: string;
@@ -1876,7 +1897,7 @@ export function loadCDFComponents(
   const ids = componentIds ?? [];
   const components = db
     .prepare(
-      `SELECT c.component_id, ${boundKeySql('c')} AS key, c.description, c.cdf_schema FROM raw_components c
+      `SELECT c.component_id, ${exportKeySql('c')} AS key, c.description, c.cdf_schema FROM raw_components c
        WHERE c.session_id = ? AND c.status = 'generated' ${only} ORDER BY c.rowid`,
     )
     .all(sessionId, ...ids) as Array<{

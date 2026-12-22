@@ -8,7 +8,6 @@ import {
   componentReferences,
   remoteComponentReferences,
 } from '../../persistence/src/session/repositories/component-links.js';
-import { remoteSysId } from '../../persistence/src/session/repositories/components.js';
 import { loadRemoteEntities } from '../../persistence/src/session/repositories/remote-entities.js';
 import { buildEmptySessionResponse } from './helpers/build-empty-session-response.js';
 import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
@@ -48,11 +47,14 @@ export async function runGenerateComponentsSession(
     if (components.length === 0) return buildEmptySessionResponse(request.sessionId);
 
     const existingEntities = loadRemoteEntities(db, request.sessionId);
-    const { bindings } = bindRemoteComponents(db, request.sessionId, components, existingEntities?.components ?? []);
+    const { exportKeys } = bindRemoteComponents(db, request.sessionId, components, existingEntities?.components ?? []);
     const references = componentReferences(
       [
         ...components.map((c) => [c.name, c.component_id] as const),
-        ...bindings.map((b) => [remoteSysId(b.remoteComponentId), b.componentId] as const),
+        ...components.flatMap((c) => {
+          const key = exportKeys.get(c.component_id);
+          return key && key !== c.name ? [[key, c.component_id] as const] : [];
+        }),
       ],
       remoteComponentReferences(db, request.sessionId),
     );
@@ -102,10 +104,8 @@ export async function runGenerateComponentsSession(
       request.sessionId,
       (existingEntities?.components ?? []).map((c) => c.sys.id),
     );
-    const boundKeys = new Map(bindings.map((b) => [b.componentId, remoteSysId(b.remoteComponentId)]));
     results.forEach((result, index) => {
-      const key = boundKeys.get(components[index]!.component_id);
-      if (result.failureKind === 'preflight' && key) result.componentName = key;
+      result.componentName = exportKeys.get(components[index]!.component_id) ?? result.componentName;
     });
     const allOk = results.every((r) => !r.failed);
     const renamedSlotsCount = results.reduce((sum, r) => sum + r.renamedSlotsCount, 0);

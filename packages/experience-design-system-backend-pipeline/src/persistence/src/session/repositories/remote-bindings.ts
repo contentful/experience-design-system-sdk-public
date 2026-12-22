@@ -29,16 +29,29 @@ export interface HeldBinding {
   remoteComponentId: string;
 }
 
-export const boundKeySql = (alias: string): string =>
-  `COALESCE((SELECT ${remoteSysIdSql('b.remote_component_id')} FROM remote_bindings b WHERE b.session_id = ${alias}.session_id AND b.component_id = ${alias}.component_id), ${alias}.name)`;
+export interface NameQualifier {
+  componentId: string;
+  qualifier: string;
+}
+
+export const exportKeySql = (alias: string): string =>
+  `COALESCE((SELECT ${remoteSysIdSql('b.remote_component_id')} FROM remote_bindings b WHERE b.session_id = ${alias}.session_id AND b.component_id = ${alias}.component_id), ${alias}.name_qualifier || ${alias}.name, ${alias}.name)`;
 
 export function replaceRemoteBindings(
   db: DatabaseSync,
   sessionId: string,
   bindings: readonly RemoteBinding[],
   held: readonly HeldBinding[],
+  qualifiers: readonly NameQualifier[] = [],
 ): void {
   withTransaction(db, () => {
+    db.prepare(
+      'UPDATE raw_components SET name_qualifier = NULL WHERE session_id = ? AND name_qualifier IS NOT NULL',
+    ).run(sessionId);
+    const qualify = db.prepare(
+      'UPDATE raw_components SET name_qualifier = ? WHERE session_id = ? AND component_id = ?',
+    );
+    for (const { componentId, qualifier } of qualifiers) qualify.run(qualifier, sessionId, componentId);
     db.prepare('DELETE FROM remote_bindings WHERE session_id = ?').run(sessionId);
     db.prepare("DELETE FROM component_signals WHERE session_id = ? AND category = 'binding'").run(sessionId);
     const insert = db.prepare(

@@ -142,6 +142,52 @@ describe('components', () => {
     });
   });
 
+  it('stores an omission proof by captured file id and leaves unbound or absent proofs empty', () => {
+    const db = session.openPipelineDb(':memory:');
+    const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'analyze extract' });
+    const call = {
+      fileId: 'src-1',
+      canonicalPath: '/project/Card.tsx',
+      textHash: 'hash',
+      startLine: 2,
+      endLine: 2,
+      startOffset: 40,
+      endOffset: 55,
+      binding: 'verified' as const,
+    };
+    const proof = { kind: 'runtime-callback' as const, calls: [call] };
+    session.storeRawComponents(db, sessionId, [
+      {
+        ...component('Card'),
+        props: [
+          { name: 'label', type: 'string', required: true },
+          { name: 'legacy', type: 'string', required: false, omissionProof: proof },
+          {
+            name: 'stale',
+            type: 'string',
+            required: false,
+            omissionProof: { ...proof, calls: [call, { ...call, binding: 'changed' as const }] },
+          },
+        ],
+      },
+    ]);
+    const rows = db
+      .prepare('SELECT name, omission_proof_json FROM raw_props WHERE session_id=? ORDER BY position')
+      .all(sessionId)
+      .map((row) => ({ ...row }));
+    expect(rows).toEqual([
+      { name: 'label', omission_proof_json: null },
+      {
+        name: 'legacy',
+        omission_proof_json: JSON.stringify({
+          kind: 'runtime-callback',
+          calls: [{ fileId: 'src-1', start: 40, end: 55 }],
+        }),
+      },
+      { name: 'stale', omission_proof_json: null },
+    ]);
+  });
+
   it('writes stored representation candidates per prop and leaves props without them empty', () => {
     const db = session.openPipelineDb(':memory:');
     const { sessionId } = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
@@ -238,6 +284,7 @@ describe('components', () => {
       },
     ]);
     expect(count(db, 'raw_props', 's1')).toBe(1);
+    expect({ ...db.prepare('SELECT omission_proof_json FROM raw_props').get() }).toEqual({ omission_proof_json: null });
     expect({ ...db.prepare('SELECT representation_candidates_json AS candidates FROM raw_props').get() }).toEqual({
       candidates: null,
     });

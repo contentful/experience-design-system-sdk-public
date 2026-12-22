@@ -38,6 +38,7 @@ import {
   validateGeneratedCDF,
   validateGenerationCalls,
 } from './validate-generation-preflight.js';
+import { stripPropProvenance } from '../../../agents/prompts/helpers/strip-prop-provenance.js';
 
 const GENERATION_TOOLS = ['Read', 'Grep', 'Glob'] as const;
 
@@ -111,7 +112,7 @@ export async function runOneGenerateComponent(
       name: component.name,
       source: component.source,
       framework: component.framework,
-      props: component.props,
+      props: component.props.map(stripPropProvenance),
       slots: effectiveSlots,
     },
   ]);

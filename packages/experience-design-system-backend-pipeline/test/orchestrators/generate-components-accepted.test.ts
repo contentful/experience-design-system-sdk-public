@@ -20,13 +20,16 @@ vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve
   resolveGeneratePrompt: async () => ({}),
 }));
 const inventories = vi.hoisted(() => [] as Array<string | undefined>);
+const generated = vi.hoisted(() => [] as string[]);
+
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js', () => ({
   runOneGenerateComponent: async (
     context: { spaceInventory?: { directory: string } },
     component: { name: string; source: string },
   ) => {
     inventories.push(context.spaceInventory?.directory);
-    return { componentName: `${component.name}:${component.source}`, failed: false, renamedSlotsCount: 0 };
+    generated.push(`${component.name}:${component.source}`);
+    return { componentName: component.name, failed: false, renamedSlotsCount: 0 };
   },
 }));
 
@@ -35,6 +38,7 @@ describe('which components generation runs for', () => {
   let sessionId: string;
 
   beforeEach(() => {
+    generated.length = 0;
     db = sessionDb.openPipelineDb(':memory:');
     vi.spyOn(sessionDb, 'openPipelineDb').mockReturnValue(db);
     vi.spyOn(db, 'close').mockImplementation(() => {});
@@ -63,21 +67,20 @@ describe('which components generation runs for', () => {
 
   it('generates exactly the accepted components', async () => {
     const response = await generate([idOf('Card'), idOf('Button')]);
-    expect(response.results.map((result) => result.componentName).sort()).toEqual(['Button:Button', 'Card:Card']);
+    expect(generated.sort()).toEqual(['Button:Button', 'Card:Card']);
     expect(response.emptySession).toBe(false);
   });
 
   it('generates one of two components that share a name when only that one is accepted', async () => {
     const response = await generate([idOf('legacy/Button')]);
-    expect(response.results.map((result) => result.componentName)).toEqual(['Button:legacy/Button']);
+    expect(generated).toEqual(['Button:legacy/Button']);
+    expect(response.results.map((result) => result.componentName)).toEqual(['Button']);
   });
 
   it('generates both components that share a name when both are accepted', async () => {
     const response = await generate([idOf('Button'), idOf('legacy/Button')]);
-    expect(response.results.map((result) => result.componentName).sort()).toEqual([
-      'Button:Button',
-      'Button:legacy/Button',
-    ]);
+    expect(generated.sort()).toEqual(['Button:Button', 'Button:legacy/Button']);
+    expect(response.results.map((result) => result.componentName).sort()).toEqual(['Button', 'LegacyButton']);
   });
 
   it('generates nothing when nothing was accepted', async () => {
@@ -106,7 +109,7 @@ describe('which components generation runs for', () => {
     });
     rmSync(dir, { recursive: true, force: true });
 
-    expect(response.results.map((result) => result.componentName)).toEqual(['Card:Card']);
+    expect(response.results.map((result) => result.componentName)).toEqual(['Card']);
   });
 
   it('writes the space inventory in the stable folder it is given, not beside this run', async () => {

@@ -305,6 +305,7 @@ export { SourceStoreUnavailableError } from './persistence/src/session/repositor
 export { readCommand, type ReadCommandOutput } from './source-evidence/indexed-evidence/read-command.js';
 export {
   replaceRemoteEntities,
+  sessionSlotTargetNames,
   agentCallRecorder,
   openAgentReplyStore,
   type AgentReplyStoreLocation,

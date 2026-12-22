@@ -9,6 +9,7 @@ import {
   loadUnresolvedSlotChildren,
   openPipelineDb,
   recordApplyOutcome,
+  sessionSlotTargetNames,
   updateRun,
   withUnresolvedSlotChildren,
   type UnresolvedSlotChild,
@@ -42,7 +43,7 @@ export interface PushDeps {
   log: (entry: Record<string, unknown>) => void;
   warn: (message: string) => void;
   verboseErrors: boolean;
-  loadUnresolvedSlotChildren: (sessionId: string) => UnresolvedSlotChild[];
+  loadSlotReferences: (sessionId: string) => { unresolved: UnresolvedSlotChild[]; targetNames: Set<string> };
 }
 
 export const realPushDeps = (log: PushDeps['log']): PushDeps => ({
@@ -51,10 +52,13 @@ export const realPushDeps = (log: PushDeps['log']): PushDeps => ({
   log,
   warn: (message) => process.stderr.write(message),
   verboseErrors: process.env['EDSI_VERBOSE_ERRORS'] === '1',
-  loadUnresolvedSlotChildren: (sessionId) => {
+  loadSlotReferences: (sessionId) => {
     const db = openPipelineDb();
     try {
-      return loadUnresolvedSlotChildren(db, sessionId);
+      return {
+        unresolved: loadUnresolvedSlotChildren(db, sessionId),
+        targetNames: sessionSlotTargetNames(db, sessionId),
+      };
     } finally {
       db.close();
     }
@@ -113,11 +117,12 @@ export async function runPush(
     };
   }
 
+  const slotReferences = input.extractSessionId
+    ? deps.loadSlotReferences(input.extractSessionId)
+    : { unresolved: [], targetNames: new Set<string>() };
   const unresolvedSlotReferences = validateSlotReferences(
-    withUnresolvedSlotChildren(
-      componentsOf(input.cdf),
-      input.extractSessionId ? deps.loadUnresolvedSlotChildren(input.extractSessionId) : [],
-    ),
+    withUnresolvedSlotChildren(componentsOf(input.cdf), slotReferences.unresolved),
+    slotReferences.targetNames,
   );
   if (unresolvedSlotReferences.length > 0) {
     return {

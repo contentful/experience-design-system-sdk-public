@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { isRemoteComponentId, remoteSysId, remoteSysIdSql } from './components.js';
-import { boundKeySql } from './remote-bindings.js';
+import { exportKeySql } from './remote-bindings.js';
 
 export const COMPONENT_LINKS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS component_links (
@@ -23,7 +23,7 @@ export type ComponentReferences = ReadonlyMap<string, readonly string[]>;
 
 export const SLOT_LINKS_SQL = `
 SELECT l.session_id, l.parent_id AS component_id, l.slot_name, l.child_id, l.decided_by,
-  COALESCE(${boundKeySql('c')}, ${remoteSysIdSql('l.child_id')}) AS child_name
+  COALESCE(${exportKeySql('c')}, ${remoteSysIdSql('l.child_id')}) AS child_name
 FROM component_links l
 JOIN components p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.origin = 'local'
 LEFT JOIN raw_components c ON c.session_id = l.session_id AND c.component_id = l.child_id
@@ -66,9 +66,10 @@ export function sessionComponentReferences(db: DatabaseSync, sessionId: string):
       `SELECT name, component_id FROM (
          SELECT name, component_id, rowid AS position, 0 AS bound FROM raw_components WHERE session_id = ?
          UNION ALL
-         SELECT ${remoteSysIdSql('b.remote_component_id')}, b.component_id, c.rowid, 1
-         FROM remote_bindings b JOIN raw_components c ON c.session_id = b.session_id AND c.component_id = b.component_id
-         WHERE b.session_id = ?
+         SELECT key, component_id, position, 1 FROM (
+           SELECT ${exportKeySql('c')} AS key, c.name, c.component_id, c.rowid AS position
+           FROM raw_components c WHERE c.session_id = ?
+         ) WHERE key <> name
        ) ORDER BY bound, position`,
     )
     .all(sessionId, sessionId) as Array<{ name: string; component_id: string }>;
@@ -76,6 +77,17 @@ export function sessionComponentReferences(db: DatabaseSync, sessionId: string):
     local.map((row) => [row.name, row.component_id]),
     remoteComponentReferences(db, sessionId),
   );
+}
+
+export function sessionSlotTargetNames(db: DatabaseSync, sessionId: string): Set<string> {
+  const rows = db
+    .prepare(
+      `SELECT ${exportKeySql('c')} AS name FROM raw_components c
+       WHERE c.session_id = ? AND c.status IN ('extracted', 'accepted', 'generated')
+       UNION SELECT ${remoteSysIdSql('component_id')} FROM components WHERE session_id = ? AND origin = 'remote'`,
+    )
+    .all(sessionId, sessionId) as Array<{ name: string }>;
+  return new Set(rows.map((row) => row.name));
 }
 
 export function prepareSlotLinkWrite(
