@@ -82,7 +82,7 @@ it('preserves caller bytes for configured composition when configuration resolut
 
 it('rejects an invalid captured publication without changing component rows or completing the extraction step', async () => {
   const input = await fixture();
-  const { sessionId, stepId, components, scannedFiles } = input.extraction;
+  const { sessionId, stepId, components } = input.extraction;
   components[0]!.componentFacts!.sourceObservations!.referenceIndex!.used.references++;
   const db = openPipelineDb(input.dbPath);
   try {
@@ -94,7 +94,6 @@ it('rejects an invalid captured publication without changing component rows or c
         sessionId,
         stepId,
         components,
-        scannedFiles,
         captureRequest: {
           projectRoot: input.root,
           filePaths: [input.source],

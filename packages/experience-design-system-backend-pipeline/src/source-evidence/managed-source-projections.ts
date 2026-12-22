@@ -631,11 +631,7 @@ export function projectCapturedSourceFile(
   return file ? operation.finish<SharedSourceFile>(projectCapturedFile(operation.capturedFile(file))) : undefined;
 }
 
-function capturedExplorationPlan(
-  reader: CapturedSourceReader,
-  compilerDiagnostics?: unknown,
-  options: CapturedProjectionOptions = {},
-) {
+function capturedExplorationPlan(reader: CapturedSourceReader, options: CapturedProjectionOptions = {}) {
   const operation = new ProjectionOperation(reader, options),
     shared = sharedPlan(operation),
     fields = captureFields(operation);
@@ -685,11 +681,7 @@ function capturedExplorationPlan(
     components: shared.components,
     ...('compilerContexts' in shared ? { compilerContexts: shared.compilerContexts } : {}),
     omittedFiles: 0,
-    diagnostics: new ProjectionArray(function* () {
-      for (const entry of operation.entries(operation.required(reader.capture, 'diagnostics')))
-        yield new RecordProjection(entry.value);
-      if (compilerDiagnostics) yield { kind: 'compiler-run', diagnostics: compilerDiagnostics };
-    }),
+    diagnostics: new RecordProjection(operation.required(reader.capture, 'diagnostics')),
     observations: new RecordProjection(reader.observations),
     ...inventory(operation),
   };
@@ -698,28 +690,17 @@ function capturedExplorationPlan(
 
 export function projectCapturedExplorationSource(
   reader: CapturedSourceReader,
-  compilerDiagnostics?: unknown,
   options: CapturedProjectionOptions = {},
 ): ExplorationSourceInput {
-  const { operation, result } = capturedExplorationPlan(reader, compilerDiagnostics, options);
-  const output = operation.finish<ExplorationSourceInput>(result);
-  if (compilerDiagnostics) {
-    operation.check();
-    output.diagnostics[output.diagnostics.length - 1] = {
-      kind: 'compiler-run',
-      diagnostics: structuredClone(compilerDiagnostics),
-    };
-    operation.check();
-  }
-  return output;
+  const { operation, result } = capturedExplorationPlan(reader, options);
+  return operation.finish<ExplorationSourceInput>(result);
 }
 
 export function borrowCapturedExplorationSource(
   reader: CapturedSourceReader,
-  compilerDiagnostics?: unknown,
   options: CapturedProjectionOptions = {},
 ): ExplorationSourceInput {
-  const { operation, result } = capturedExplorationPlan(reader, compilerDiagnostics, options);
+  const { operation, result } = capturedExplorationPlan(reader, options);
   return operation.view(result) as ExplorationSourceInput;
 }
 

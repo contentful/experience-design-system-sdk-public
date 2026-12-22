@@ -5,10 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { extractVueComponents } from '../../../src/steps/extraction/src/framework-adapters/vue/extract-vue-components.js';
 import { extractVueTsxComponents } from '../../../src/steps/extraction/src/framework-adapters/vue-tsx/extract-vue-tsx-components.js';
-import {
-  isSourceCandidatePayload,
-  isExtractionDiagnosticsPayload,
-} from '../../../src/persistence/src/session/repositories/source-evidence-validation.js';
+import { isSourceCandidatePayload } from '../../../src/persistence/src/session/repositories/source-evidence-validation.js';
 import { bindSourceCandidatesToCapture } from '../../../src/steps/extraction/src/candidates/bind-source-candidates.js';
 import { extractVueComponents as publicSfc } from '../../../src/steps/extraction/src/framework-adapters/vue/extractor.js';
 import { extractVueTsxComponents as publicTsx } from '../../../src/steps/extraction/src/framework-adapters/vue-tsx/extractor.js';
@@ -98,7 +95,6 @@ describe('actual backend shared Vue producers', () => {
       })),
     );
     expect(isSourceCandidatePayload(bound[0]!.sourceCandidates)).toBe(true);
-    expect(isExtractionDiagnosticsPayload(result.extractionDiagnostics)).toBe(true);
     expect(bound[0]!.sourceCandidates?.find((candidate) => candidate.name === 'zero')).toMatchObject({
       sourceDefault: '0',
       observations: [
@@ -172,7 +168,6 @@ describe('actual backend shared Vue producers', () => {
     expect(cancelled.extractionDiagnostics?.modules).toContainEqual(
       expect.objectContaining({ reason: 'vue-analysis-cancelled' }),
     );
-    expect(isExtractionDiagnosticsPayload(cancelled.extractionDiagnostics)).toBe(true);
   });
   it('retains symbol-backed member props and aliased slot accesses through both actual adapters', async () => {
     const options = `{ props: { ...values.group['nested'], ...values.direct }, setup(_, context) { const alias = context; const slots = alias['slots']; const again = slots; again['footer']; again[dynamic]; function unrelated(again: any) { again.pretend; } return () => null; } }`;
@@ -195,7 +190,6 @@ describe('actual backend shared Vue producers', () => {
       expect(component.slots.map((slot) => slot.name)).toEqual(['footer']);
       expect(component.sourceCandidates?.some((candidate) => candidate.name === 'pretend')).toBe(false);
       expect(isSourceCandidatePayload(component.sourceCandidates)).toBe(true);
-      expect(isExtractionDiagnosticsPayload(result.extractionDiagnostics)).toBe(true);
     }
   });
 });

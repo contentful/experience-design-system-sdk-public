@@ -40,18 +40,6 @@ const module = (fromPath: string, specifier: string, outcome: Module['outcome'])
 });
 const stored = (pointer: string, ...value: Parameters<typeof module>) => ({ module: module(...value), pointer });
 
-function diagnostics(modules: Module[]): ExtractionDiagnostics {
-  return {
-    schemaVersion: 1,
-    projects: [],
-    modules,
-    references: [],
-    coverage: 'partial',
-    limits: {},
-    used: {},
-  } as unknown as ExtractionDiagnostics;
-}
-
 function project() {
   const directory = mkdtempSync(join(tmpdir(), 'file-signals-'));
   directories.push(directory);
@@ -104,8 +92,6 @@ async function extract(
       stepId,
       components: [component],
       cycles: [],
-      scannedFiles: [files.surface],
-      extractionDiagnostics: diagnostics(modules),
       ...(options.withSource === false ? {} : { capturedSource }),
       outputs: {
         sessionId,
@@ -191,7 +177,7 @@ describe('file signals at extraction completion', () => {
     expect(imported.pointer).toMatch(/^[a-f0-9]{64}$/);
   });
 
-  it('points a module outcome at its stored record and keeps no copy in the diagnostics', async () => {
+  it('points a module outcome at its stored record', async () => {
     const files = project();
     const outcome = module(files.surface, 'react', 'unresolved');
     const { db, sessionId } = await extract([outcome, module(files.surface, './helper', 'resolved')], { files });
@@ -203,10 +189,6 @@ describe('file signals at extraction completion', () => {
     } finally {
       opened.authority.close();
     }
-    const blob = db
-      .prepare('SELECT payload_json FROM extraction_source_diagnostics WHERE session_id = ?')
-      .get(sessionId);
-    expect(JSON.parse(String(blob!.payload_json))).not.toHaveProperty('modules');
   });
 
   it('gives identical signal ids when the same source is extracted again', async () => {

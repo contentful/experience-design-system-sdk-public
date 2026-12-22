@@ -13,7 +13,6 @@ type SourceAuthority = Pick<CapturedSourceReader, 'handle' | 'assertCurrent' | '
 export interface GenerationHashBindings {
   candidate: CapturedSourceHashBinding;
   closure: CapturedSourceHashBinding;
-  compiler: CapturedSourceHashBinding;
   fileCount: number;
   withinCurrent<T>(work: () => T): T;
   close(): void;
@@ -78,7 +77,6 @@ export function createGenerationHashBindings(
   return {
     candidate: bindings.candidate,
     closure: bindings.closure,
-    compiler: bindings.compiler,
     fileCount: bindings.fileCount,
     withinCurrent: bindings.withinCurrent,
     close: bindings.close,
@@ -184,7 +182,6 @@ function createHashBindings(
   return {
     candidate: binding(normalizedLast),
     closure: binding(normalizedFirst),
-    compiler: binding(),
     fileCount,
     withinCurrent,
     close,

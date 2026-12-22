@@ -12,7 +12,6 @@ import type { EvidenceCatalogPage, EvidenceRecord, EvidenceRecordLocation, Evide
 import type { StreamingEvidenceWriter } from './stream-write.js';
 import { EvidenceRecordIndex, type CapturedScalarTextRecord } from './record-index.js';
 import { streamEvidenceEntries } from './stream-record.js';
-import type { ExtractionSourceDiagnosticsRead } from '../../persistence/src/session/repositories/extraction-diagnostics-read.js';
 
 export interface CapturedEvidenceReference {
   format: 'captured-evidence-view-v1';
@@ -31,7 +30,6 @@ function field(reader: CapturedSourceReader, value: EvidenceValue, key: string):
 export function createCapturedEvidenceEncoding(
   binding: CapturedExplorationViewBinding,
   reader: CapturedSourceReader,
-  compilerDiagnostics: ExtractionSourceDiagnosticsRead,
   candidateFree: boolean | undefined,
   index: EvidenceRecordIndex,
   sourcePointer: string,
@@ -80,27 +78,6 @@ export function createCapturedEvidenceEncoding(
         }
       })(),
     );
-  };
-  const compilerRun = (writer: StreamingEvidenceWriter): EvidenceValue => {
-    const modules = reader.codec.field(reader.observations, 'modules');
-    if (compilerDiagnostics.status !== 'available' || modules === undefined)
-      return writer.encode({ kind: 'compiler-run', diagnostics: compilerDiagnostics });
-    const diagnostics = compilerDiagnostics.diagnostics as unknown as Record<string, unknown>;
-    return entries(writer, {
-      kind: 'compiler-run',
-      diagnostics: entries(writer, {
-        status: compilerDiagnostics.status,
-        diagnostics: entries(
-          writer,
-          Object.fromEntries(
-            Object.keys(diagnostics).map((key) => [
-              key,
-              key === 'modules' ? external(modules) : writer.encode(diagnostics[key]),
-            ]),
-          ),
-        ),
-      }),
-    });
   };
   const encodeFiles = (writer: StreamingEvidenceWriter) =>
     writer.encodeEntries(
@@ -176,16 +153,8 @@ export function createCapturedEvidenceEncoding(
               let value: EvidenceValue;
               if (key === 'files') value = encodeFiles(writer);
               else if (key === 'observations' && !candidateFree) value = external(reader.observations);
-              else if (key === 'diagnostics') {
-                const captured = [...reader.codec.entries(field(reader, reader.capture, 'diagnostics'))];
-                value = writer.encodeEntries(
-                  'array',
-                  (function* () {
-                    for (const entry of captured) yield { key: entry.key, value: external(entry.value) };
-                    yield { key: String(captured.length), value: compilerRun(writer) };
-                  })(),
-                );
-              } else if (key === 'inventory') value = inventory(writer, field(reader, reader.capture, 'inventory'));
+              else if (key === 'diagnostics') value = external(field(reader, reader.capture, 'diagnostics'));
+              else if (key === 'inventory') value = inventory(writer, field(reader, reader.capture, 'inventory'));
               else if (key === 'compilerContexts') {
                 const ids = new Set<string | undefined>();
                 let offset: number | null = 0;
