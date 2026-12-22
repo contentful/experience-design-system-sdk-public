@@ -135,7 +135,7 @@ function nextImportRunDir(session: string): string {
 }
 
 /**
- * Where this import run writes everything it produces (tokens.json, .existing-entities.json, components.json): a new
+ * Where this import run writes everything it produces (tokens.json, components.json): a new
  * `dsi-import-N` folder in this session's folder, next to the debug logs. The session is started here, and waited for,
  * so the answer does not depend on how quickly the boot-time start finished. Without a session (Debug Mode off, or a
  * folder that cannot be created) the files stay in `<project>/.contentful`, as before.

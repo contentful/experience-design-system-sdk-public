@@ -5,8 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
-import { replaceRemoteComponents } from '../../src/persistence/src/session/repositories/components.js';
+import { replaceRemoteEntities } from '../../src/persistence/src/session/repositories/remote-entities.js';
+import { spaceWithComponents } from '../helpers/space-entities.js';
 import { replaceComponentSignals } from '../../src/persistence/src/session/repositories/component-signals.js';
+import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 
 const component = (name: string): RawComponentDefinition => ({
   name,
@@ -42,7 +44,7 @@ describe('components', () => {
         entry: { $description: 'new', $properties: {}, $slots: {} } as never,
       },
     ]);
-    replaceRemoteComponents(db, sessionId, ['space-card']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['space-card']));
 
     const [card] = session.loadRawComponents(db, sessionId);
     const badge = db.prepare("SELECT component_id FROM raw_components WHERE name='Badge'").get() as {
@@ -61,9 +63,9 @@ describe('components', () => {
     const db = session.openPipelineDb(':memory:');
     const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'analyze extract' });
     session.storeRawComponents(db, sessionId, [component('Card'), component('Header')]);
-    replaceRemoteComponents(db, sessionId, ['a', 'b']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['a', 'b']));
     session.storeRawComponents(db, sessionId, [component('Card')]);
-    replaceRemoteComponents(db, sessionId, ['b']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['b']));
 
     expect(identities(db, sessionId).map((row) => row.id)).toEqual([
       session.loadRawComponents(db, sessionId)[0]!.component_id,
@@ -140,6 +142,78 @@ describe('components', () => {
     });
   });
 
+  it('stores an omission proof by captured file id and leaves unbound or absent proofs empty', () => {
+    const db = session.openPipelineDb(':memory:');
+    const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'analyze extract' });
+    const call = {
+      fileId: 'src-1',
+      canonicalPath: '/project/Card.tsx',
+      textHash: 'hash',
+      startLine: 2,
+      endLine: 2,
+      startOffset: 40,
+      endOffset: 55,
+      binding: 'verified' as const,
+    };
+    const proof = { kind: 'runtime-callback' as const, calls: [call] };
+    session.storeRawComponents(db, sessionId, [
+      {
+        ...component('Card'),
+        props: [
+          { name: 'label', type: 'string', required: true },
+          { name: 'legacy', type: 'string', required: false, omissionProof: proof },
+          {
+            name: 'stale',
+            type: 'string',
+            required: false,
+            omissionProof: { ...proof, calls: [call, { ...call, binding: 'changed' as const }] },
+          },
+        ],
+      },
+    ]);
+    const rows = db
+      .prepare('SELECT name, omission_proof_json FROM raw_props WHERE session_id=? ORDER BY position')
+      .all(sessionId)
+      .map((row) => ({ ...row }));
+    expect(rows).toEqual([
+      { name: 'label', omission_proof_json: null },
+      {
+        name: 'legacy',
+        omission_proof_json: JSON.stringify({
+          kind: 'runtime-callback',
+          calls: [{ fileId: 'src-1', start: 40, end: 55 }],
+        }),
+      },
+      { name: 'stale', omission_proof_json: null },
+    ]);
+  });
+
+  it('writes stored representation candidates per prop and leaves props without them empty', () => {
+    const db = session.openPipelineDb(':memory:');
+    const { sessionId } = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    const card = {
+      ...component('Card'),
+      props: [...component('Card').props, { name: 'tone', type: 'string', required: false }],
+    };
+    const id = deriveComponentId(card.name, card.source);
+    session.storeRawComponents(db, sessionId, [card], {
+      representationCandidates: new Map([
+        [id, new Map([['label', { candidates: '{"status":"prepared"}', defaults: '{"state":"value","value":"x"}' }]])],
+      ]),
+    });
+    expect(
+      db
+        .prepare(
+          'SELECT name, representation_candidates_json AS candidates, source_defaults_json AS defaults FROM raw_props ORDER BY name',
+        )
+        .all()
+        .map((row) => ({ ...row })),
+    ).toEqual([
+      { name: 'label', candidates: '{"status":"prepared"}', defaults: '{"state":"value","value":"x"}' },
+      { name: 'tone', candidates: null, defaults: null },
+    ]);
+  });
+
   it('stores no source_path column', () => {
     const db = session.openPipelineDb(':memory:');
     const columns = db.prepare('PRAGMA table_info(raw_components)').all() as Array<{ name: string }>;
@@ -210,6 +284,10 @@ describe('components', () => {
       },
     ]);
     expect(count(db, 'raw_props', 's1')).toBe(1);
+    expect({ ...db.prepare('SELECT omission_proof_json FROM raw_props').get() }).toEqual({ omission_proof_json: null });
+    expect({ ...db.prepare('SELECT representation_candidates_json AS candidates FROM raw_props').get() }).toEqual({
+      candidates: null,
+    });
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     db.close();
 

@@ -97,6 +97,11 @@ export type { CommandName, MatchHints } from './session/repositories/db.js';
 
 // --- Raw component storage ---
 export {
+  capturedSourceTypeGraphFiles,
+  loadPropSourceGraph,
+  type SourceTypeGraphFiles,
+} from './session/repositories/source-type-graphs.js';
+export {
   storeRawComponents,
   loadRawComponents,
   loadComponentSourceRef,
@@ -104,7 +109,10 @@ export {
   renameEmptySlots,
 } from './session/repositories/db.js';
 export type { RawComponentWithId } from './session/repositories/db.js';
-export { replaceRemoteComponents } from './session/repositories/components.js';
+export { replaceRemoteEntities } from './session/repositories/remote-entities.js';
+export { agentCallRecorder } from './session/repositories/agent-calls.js';
+export { openAgentReplyStore, type AgentReplyStoreLocation } from './agent-replies/agent-reply-store.js';
+export { sessionSlotTargetNames } from './session/repositories/component-links.js';
 export {
   loadUnresolvedSlotChildren,
   withUnresolvedSlotChildren,

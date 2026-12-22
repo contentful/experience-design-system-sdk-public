@@ -1,3 +1,4 @@
+import type { AgentReplyStoreLocation } from '../../../../persistence/src/agent-replies/agent-reply-store.js';
 import type { AgentName } from '../../../../agents/types/agent-name.js';
 
 export interface MapTokensRunRequest {
@@ -7,10 +8,10 @@ export interface MapTokensRunRequest {
   printPrompt?: boolean;
   skipAgent?: boolean;
   tokenMapInline?: Record<string, string>;
-  existingEntitiesInline?: string;
   skillContentOverride?: string;
   skillPathOverride?: string;
   agentTimeoutMs?: number;
+  agentReplies?: AgentReplyStoreLocation;
 }
 
 export type MapTokensRunResult =

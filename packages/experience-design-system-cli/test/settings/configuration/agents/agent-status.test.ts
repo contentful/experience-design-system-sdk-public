@@ -56,6 +56,22 @@ esac`,
     expect(statusFromChecks('codex', checks, path)).toBe('ready');
   });
 
+  it('runs the test prompt with the isolated agent environment', async () => {
+    const path = await script(
+      'codex',
+      `case "$1" in
+  --version) echo "codex 9.9.9";;
+  exec)
+    [ "$CLAUDE_CODE_DISABLE_CLAUDE_MDS" = 1 ] || { echo "not isolated" >&2; exit 3; }
+    printf '%s\\n' '{"type":"thread.started","thread_id":"11111111-1111-4111-8111-111111111111"}' \
+      '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}' '{"type":"turn.completed"}';;
+  *) exit 2;;
+esac`,
+    );
+
+    expect((await testAgent('codex', path, '')).at(-1)).toMatchObject({ step: 'prompt', ok: true });
+  });
+
   it('reports a failing agent as a failed test, with its own message', async () => {
     const path = await script(
       'codex',

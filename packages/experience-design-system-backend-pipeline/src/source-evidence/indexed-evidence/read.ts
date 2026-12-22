@@ -4,9 +4,16 @@ import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path';
 import { shellArgument } from '../../helpers/shell-argument.js';
 import { deriveComponentId } from '../../persistence/src/session/helpers/components/derive-component-id.js';
-import { prepareAnalysisRepresentationCandidates } from '@contentful/experience-design-system-types';
-import { sourcePropertyModel } from '../../steps/generation/src/services/property/source-property-model.js';
-import type { RawComponentDefinition } from '../../steps/extraction/src/types/component.js';
+import {
+  loadSourceGraphFromRow,
+  PROP_SOURCE_GRAPH_COLUMNS,
+  type PropSourceGraphRow,
+} from '../../persistence/src/session/repositories/source-type-graphs.js';
+import {
+  expandRepresentationCandidates,
+  type StoredRepresentationCandidates,
+  type StoredSourceDefaults,
+} from '../../persistence/src/session/repositories/representation-candidates.js';
 import type {
   EvidenceManifest,
   EvidenceReadBatchResult,
@@ -44,9 +51,9 @@ export class IndexedEvidenceReader {
   ) {
     signal?.throwIfAborted();
     this.manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')) as EvidenceManifest;
-    if (this.manifest.version !== 1 && this.manifest.version !== 2) throw new Error('Unsupported evidence index');
+    if (![1, 2, 3].includes(this.manifest.version)) throw new Error('Unsupported evidence index');
     try {
-      if (this.manifest.version === 2) this.recordIndex = new EvidenceRecordIndex(directory, 'read');
+      if (this.manifest.version !== 1) this.recordIndex = new EvidenceRecordIndex(directory, 'read');
       if (this.manifest.version === 2 && this.manifest.capturedSource)
         this.captured = new CapturedEvidenceView(this.manifest.capturedSource, directory, signal);
       this.fd = openSync(join(directory, 'records.jsonl'), 'r');
@@ -580,32 +587,45 @@ export class IndexedEvidenceReader {
     }
   }
   candidates(pointer: string, name: string): unknown {
-    const component = this.read(pointer, 1) as RawComponentDefinition & { component_id?: string; componentId?: string };
-    const all = this.record(this.value(`${pointer}/sourceCandidates`));
-    if (all.kind !== 'array') throw new Error('Source candidates must be an array');
-    const matches = all.entries.filter((value) => {
-      const candidate = this.record(value);
-      return candidate.kind === 'object' && candidate.entries.name === name;
-    });
-    if (matches.length !== 1) throw new Error('Expected one exact source input');
-    component.sourceCandidates = [
-      this.expand(matches[0]!, Infinity) as NonNullable<RawComponentDefinition['sourceCandidates']>[number],
-    ];
-    const value = this.record(this.value(pointer));
-    if (value.kind === 'object' && value.entries.componentFacts)
-      component.componentFacts = this.exact(`${pointer}/componentFacts`) as RawComponentDefinition['componentFacts'];
-    const model = sourcePropertyModel(
-      component,
+    const captured = this.capturedView();
+    const componentId = this.componentIdentity(pointer);
+    const sessionId = captured.reference.binding.sessionId;
+    const row = captured.db
+      .prepare(
+        `SELECT representation_candidates_json, source_defaults_json, ${PROP_SOURCE_GRAPH_COLUMNS} FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?`,
+      )
+      .get(sessionId, componentId, name) as
+      | (PropSourceGraphRow & { representation_candidates_json: string | null; source_defaults_json: string | null })
+      | undefined;
+    if (!row) throw new Error('Expected one exact source input');
+    if (row.representation_candidates_json === null && row.source_root_id === null)
+      throw new Error(
+        'Source graph unavailable for this input; re-run extraction if this session predates stored source graphs',
+      );
+    const reader = captured.reader;
+    const graph =
+      row.representation_candidates_json === null
+        ? undefined
+        : loadSourceGraphFromRow(captured.db, sessionId, row, {
+            fileById: (fileId) => reader.fileById(fileId),
+            bindLocation: (location) => reader.bindLocation(location),
+          });
+    if (!graph) throw new Error('Representation candidates were not stored for this input; re-run extraction');
+    return expandRepresentationCandidates(
+      JSON.parse(row.representation_candidates_json!) as StoredRepresentationCandidates,
+      row.source_defaults_json === null ? null : (JSON.parse(row.source_defaults_json) as StoredSourceDefaults),
+      componentId,
       name,
-      component.component_id ?? component.componentId ?? component.name,
+      graph,
     );
-    if (!model) throw new Error('Source graph unavailable for this input');
-    return prepareAnalysisRepresentationCandidates(model);
   }
-  private capturedSource() {
+  private capturedView() {
     if (!this.captured) throw new Error('Captured source evidence unavailable');
     this.captured.assertCurrent();
-    return this.captured.reader;
+    return this.captured;
+  }
+  private capturedSource() {
+    return this.capturedView().reader;
   }
   private componentIdentity(pointer: string): string {
     const fields = this.fields(this.value(pointer), ['component_id', 'componentId', 'name', 'source']);
@@ -627,9 +647,6 @@ export class IndexedEvidenceReader {
     return this.capturedSource().ownerEvidence(this.componentIdentity(pointer), offset, limit, {
       includeStories: true,
     });
-  }
-  componentFiles(pointer: string, offset = 0, limit = 20): unknown {
-    return this.capturedSource().readOwner(this.componentIdentity(pointer), offset, limit);
   }
   propEvidence(pointer: string, name: string, offset = 0, limit = 20): unknown {
     const page = this.capturedSource().storyPropEvidence(this.componentIdentity(pointer), name, offset, limit);

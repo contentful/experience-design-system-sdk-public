@@ -3,6 +3,7 @@ import type { AgentContextBudget, AgentRunTrace } from '../types/agent-run.js';
 import { isRecord } from './agent-event-values.js';
 
 const MAX_MESSAGE_CHARS = 300;
+const CODEX_NON_TOOL_ITEMS = new Set(['agent_message', 'reasoning', 'todo_list']);
 
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
@@ -153,6 +154,8 @@ function readCodexTrace(events: Record<string, unknown>[]): AgentRunTrace | unde
           input_chars: charsOf(item.type === 'command_execution' ? item.command : item.arguments),
           result_chars: charsOf(item.type === 'command_execution' ? item.aggregated_output : item.result),
         });
+      } else if (typeof item.type === 'string' && !CODEX_NON_TOOL_ITEMS.has(item.type)) {
+        trace.tool_calls.push({ name: item.type, input_chars: 0 });
       }
     }
     if (event.type === 'turn.failed') {

@@ -3,8 +3,15 @@ import type { MapTokenPropCall } from '../../../../../agents/types/tool-calls.js
 import {
   openPipelineDb,
   getOrCreateSession,
+  loadRawComponents,
   storeRawComponents,
 } from '../../../../../persistence/src/session/repositories/db.js';
+import {
+  loadRemoteEntities,
+  replaceRemoteEntities,
+} from '../../../../../persistence/src/session/repositories/remote-entities.js';
+import { bindRemoteComponents } from '../../../../../persistence/src/session/services/component-identity.js';
+import { spaceWithComponents } from '../../../../../../test/helpers/space-entities.js';
 import { applyMapTokenPropCalls } from '../../../src/controller/map-tokens/apply-map-token-prop-calls.js';
 import type { RawComponentDefinition } from '../../../../extraction/src/types/component.js';
 
@@ -14,23 +21,32 @@ function seedComponentWithTokenProp(
   componentName: string,
   propName: string,
   tokenKind: string,
+  sources = ['src/x.tsx'],
 ) {
-  const comp: RawComponentDefinition = {
-    name: componentName,
-    source: 'src/x.tsx',
-    framework: 'react',
-    props: [{ name: propName, type: 'string', required: false }],
-    slots: [],
-  };
-  storeRawComponents(db, sessionId, [comp]);
-  const { component_id } = db
-    .prepare('SELECT component_id FROM raw_components WHERE session_id = ? AND name = ?')
-    .get(sessionId, componentName) as { component_id: string };
+  storeRawComponents(
+    db,
+    sessionId,
+    sources.map(
+      (source): RawComponentDefinition => ({
+        name: componentName,
+        source,
+        framework: 'react',
+        props: [{ name: propName, type: 'string', required: false }],
+        slots: [],
+      }),
+    ),
+  );
+  db.prepare("UPDATE raw_components SET status = 'generated' WHERE session_id = ?").run(sessionId);
   db.prepare(
     `UPDATE raw_props SET cdf_type = 'token', cdf_category = 'design', cdf_token_kind = ?
-      WHERE session_id = ? AND component_id = ? AND name = ?`,
-  ).run(tokenKind, sessionId, component_id, propName);
-  return component_id;
+      WHERE session_id = ? AND name = ?`,
+  ).run(tokenKind, sessionId, propName);
+  const ids = (
+    db.prepare('SELECT component_id FROM raw_components WHERE session_id = ? ORDER BY rowid').all(sessionId) as Array<{
+      component_id: string;
+    }>
+  ).map((row) => row.component_id);
+  return ids[0]!;
 }
 
 function seedToken(db: ReturnType<typeof openPipelineDb>, sessionId: string, path: string, type: string) {
@@ -41,6 +57,78 @@ function seedToken(db: ReturnType<typeof openPipelineDb>, sessionId: string, pat
 }
 
 describe('applyMapTokenPropCalls', () => {
+  it('finds a bound component by the space id it exports under', () => {
+    const db = openPipelineDb(':memory:');
+    try {
+      const { sessionId } = getOrCreateSession(db, undefined, undefined, { command: 'map tokens' });
+      seedComponentWithTokenProp(db, sessionId, 'Button', 'color', 'color');
+      seedToken(db, sessionId, 'colors.brand.primary', 'color');
+      replaceRemoteEntities(db, sessionId, spaceWithComponents(['button']));
+      bindRemoteComponents(
+        db,
+        sessionId,
+        loadRawComponents(db, sessionId),
+        loadRemoteEntities(db, sessionId)!.components,
+      );
+
+      const calls: MapTokenPropCall[] = [
+        { tool: 'map_token_prop', component: 'button', prop: 'color', token_allowed: ['colors.brand.primary'] },
+      ];
+      expect(applyMapTokenPropCalls(db, sessionId, calls, [])).toMatchObject({ applied: 1, warnings: [] });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('applies each call to the one same-name component that exports under its key', () => {
+    const db = openPipelineDb(':memory:');
+    try {
+      const { sessionId } = getOrCreateSession(db, undefined, undefined, { command: 'map tokens' });
+      seedComponentWithTokenProp(db, sessionId, 'Button', 'color', 'color', [
+        'src/legacy/Button.tsx',
+        'src/Button.tsx',
+        'src/forms/Button.tsx',
+      ]);
+      const id = (source: string) =>
+        (
+          db
+            .prepare('SELECT component_id FROM raw_components WHERE session_id = ? AND source = ?')
+            .get(sessionId, source) as { component_id: string }
+        ).component_id;
+      const plain = id('src/Button.tsx');
+      const forms = id('src/forms/Button.tsx');
+      db.prepare("UPDATE raw_components SET status = 'generate-rejected' WHERE session_id = ? AND source = ?").run(
+        sessionId,
+        'src/legacy/Button.tsx',
+      );
+      seedToken(db, sessionId, 'colors.brand.primary', 'color');
+      seedToken(db, sessionId, 'colors.brand.secondary', 'color');
+      bindRemoteComponents(
+        db,
+        sessionId,
+        loadRawComponents(db, sessionId).filter((component) => component.source !== 'src/legacy/Button.tsx'),
+        [],
+      );
+
+      const calls: MapTokenPropCall[] = [
+        { tool: 'map_token_prop', component: 'Button', prop: 'color', token_allowed: ['colors.brand.primary'] },
+        { tool: 'map_token_prop', component: 'FormsButton', prop: 'color', token_allowed: ['colors.brand.secondary'] },
+      ];
+      expect(applyMapTokenPropCalls(db, sessionId, calls, [])).toMatchObject({ applied: 2, warnings: [] });
+      expect(
+        db
+          .prepare('SELECT component_id, path FROM raw_prop_token_paths WHERE session_id = ? ORDER BY path')
+          .all(sessionId)
+          .map((row) => ({ ...row })),
+      ).toEqual([
+        { component_id: plain, path: 'colors.brand.primary' },
+        { component_id: forms, path: 'colors.brand.secondary' },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
   it('writes allowed token paths for a valid call', () => {
     const db = openPipelineDb(':memory:');
     try {

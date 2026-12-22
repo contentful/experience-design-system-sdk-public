@@ -1,5 +1,6 @@
 import type { GenerationHandoff } from '@contentful/experience-design-system-types/handoff';
 import type { ComponentDiagnostics, GenerateComponentsProgress } from '../run-generate-components-session/types.js';
+import type { AgentReplyStoreLocation } from '../../persistence/src/agent-replies/agent-reply-store.js';
 
 export interface ImportGenerationInput {
   /** The extraction session the scope was decided on. */
@@ -8,7 +9,7 @@ export interface ImportGenerationInput {
   tokensPath: string;
   /** The token session extraction recorded, or null when an existing tokens.json was reused. */
   tokenSessionId: string | null;
-  existingEntitiesPath: string | null;
+  spaceInventoryRoot?: string;
   agent: string;
   agentModel?: string;
   promptOverrides: string[];
@@ -16,6 +17,7 @@ export interface ImportGenerationInput {
   generatePromptPath?: string;
   componentsSkillPath?: string;
   mapTokensSkillPath?: string;
+  agentReplies?: AgentReplyStoreLocation;
 }
 
 export type ImportGenerationProgress =

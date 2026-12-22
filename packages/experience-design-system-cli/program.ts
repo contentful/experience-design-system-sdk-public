@@ -10,6 +10,7 @@ import {
   setPersistedAnalyticsDisabled,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { registerImportCommand } from './src/commands/import.js';
+import { registerReadCommand } from './src/commands/read.js';
 import { readAgentConfig } from './src/tui/settings/configuration/agents/agent-store.js';
 import { applyBinaryOverrides } from './src/tui/settings/configuration/agents/apply-binary-overrides.js';
 import { readAnalyticsSetting } from './src/tui/settings/opt-in-analytics/analytics-store.js';
@@ -35,8 +36,10 @@ export function createProgram(): Command {
     const { runApp } = await import('./app.js');
     await runApp(render, options);
   });
+  registerReadCommand(program);
 
   program.hook('preAction', async (_thisCommand, actionCommand) => {
+    if (actionCommand.name() === 'read') return;
     const chain: string[] = [];
     for (let c: Command | null = actionCommand; c && c.parent; c = c.parent) chain.unshift(c.name());
     const commandChain = chain.join(' ') || actionCommand.name();
@@ -48,7 +51,8 @@ export function createProgram(): Command {
     noteCommandStart(commandChain);
   });
 
-  program.hook('postAction', async () => {
+  program.hook('postAction', async (_thisCommand, actionCommand) => {
+    if (actionCommand.name() === 'read') return;
     await completeActiveCommand();
     await flushAnalytics();
   });

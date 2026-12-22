@@ -14,8 +14,12 @@ import {
   storeCDFComponents,
   storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
-import { componentReferences } from '../../src/persistence/src/session/repositories/component-links.js';
-import { replaceRemoteComponents } from '../../src/persistence/src/session/repositories/components.js';
+import {
+  componentReferences,
+  sessionSlotTargetNames,
+} from '../../src/persistence/src/session/repositories/component-links.js';
+import { replaceRemoteEntities } from '../../src/persistence/src/session/repositories/remote-entities.js';
+import { spaceWithComponents } from '../helpers/space-entities.js';
 import {
   loadUnresolvedSlotChildren,
   replaceComponentSignals,
@@ -55,6 +59,24 @@ describe('component links', () => {
     sessionId = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
   });
   afterEach(() => db.close());
+
+  it('gives extracted, accepted and generated locals and space sys ids as slot targets, never rejected ones', () => {
+    const statuses = ['extracted', 'accepted', 'generated', 'rejected', 'generate-rejected', 'interrupted'];
+    storeRawComponents(
+      db,
+      sessionId,
+      statuses.map((status) => component(status)),
+    );
+    const setStatus = db.prepare('UPDATE raw_components SET status = ? WHERE session_id = ? AND name = ?');
+    for (const status of statuses) setStatus.run(status, sessionId, status);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id']));
+    expect([...sessionSlotTargetNames(db, sessionId)].sort()).toEqual([
+      'accepted',
+      'extracted',
+      'generated',
+      'hero-id',
+    ]);
+  });
 
   it('links extracted slot children by id and keeps an unknown name as a reference signal', () => {
     storeRawComponents(db, sessionId, [
@@ -113,7 +135,7 @@ describe('component links', () => {
 
   it('keeps who decided an unchanged review child and records a typed unknown name as a reference signal', () => {
     storeRawComponents(db, sessionId, [component('Card', ['Button']), component('Button'), component('Badge')]);
-    replaceRemoteComponents(db, sessionId, ['hero-id']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id']));
     storeCDFComponents(db, sessionId, [
       {
         componentId: id('Card'),
@@ -181,7 +203,7 @@ describe('component links', () => {
 
   it('keeps links to space components that a later fetch still returns', () => {
     storeRawComponents(db, sessionId, [component('Card', [])]);
-    replaceRemoteComponents(db, sessionId, ['hero-id', 'old-id']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id', 'old-id']));
     applyToolCalls(
       db,
       sessionId,
@@ -190,7 +212,7 @@ describe('component links', () => {
       [{ tool: 'classify_slot', slot: 'children', allowed_components: ['hero-id', 'old-id'] }],
       [],
     );
-    replaceRemoteComponents(db, sessionId, ['hero-id', 'new-id']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id', 'new-id']));
     expect(links()).toEqual([
       {
         parent_id: id('Card'),
@@ -230,13 +252,13 @@ describe('component links migration', () => {
   let dir: string;
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('moves name-keyed slot children into links and drops the old table', () => {
+  it('moves name-keyed slot children into links, keeps an unknown child as a reference signal, and drops the old table', () => {
     dir = mkdtempSync(join(tmpdir(), 'component-links-'));
     const path = join(dir, 'pipeline.db');
     let db = openPipelineDb(path);
     const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
     storeRawComponents(db, sessionId, [component('Card', []), component('Button')]);
-    replaceRemoteComponents(db, sessionId, ['hero-id']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id']));
     db.exec(`
       CREATE TABLE raw_slot_allowed_components (
         session_id TEXT NOT NULL, component_id TEXT NOT NULL, slot_name TEXT NOT NULL,
@@ -258,6 +280,21 @@ describe('component links migration', () => {
       ).toEqual([
         { child_id: id('Button'), decided_by: 'host' },
         { child_id: 'remote:hero-id', decided_by: 'host' },
+      ]);
+      expect(
+        db
+          .prepare(
+            'SELECT component_id, category, reason, slot_name, subject_name FROM component_signals WHERE session_id = ?',
+          )
+          .all(sessionId),
+      ).toEqual([
+        {
+          component_id: id('Card'),
+          category: 'reference',
+          reason: 'unknown-slot-child',
+          slot_name: 'children',
+          subject_name: 'Gone',
+        },
       ]);
     } finally {
       db.close();

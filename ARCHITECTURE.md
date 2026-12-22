@@ -2,13 +2,14 @@
 
 ## Overview
 
-An Nx monorepo with four packages. The CLI is the developer-facing ingestion tool: run it against a component library to produce curated, validated artifacts, then push them into Contentful Experience Orchestration (ExO) from the terminal.
+An Nx monorepo with five packages. The CLI is the developer-facing ingestion tool: run it against a component library to produce curated, validated artifacts, then push them into Contentful Experience Orchestration (ExO) from the terminal.
 
 | Package                                                 | Purpose                                                                                                                                                              |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@contentful/experience-design-system-cli`              | The published CLI: an Ink TUI (`experiences import`, or bare `experiences`). Owns screens and user interaction, and calls the backend pipeline in-process            |
 | `@contentful/experience-design-system-backend-pipeline` | All pipeline logic (extraction, composition, selection, generation, apply), persistence (session database, run history, credentials), agent invocation, analytics |
 | `@contentful/experience-design-system-client`           | Generated API client for the Experience Design System Integrations API (from `openapi.json`), used by the apply step                                                 |
+| `@contentful/experience-design-system-component-comparison` | Compares a proposed component definition with a current one (props, allowed values, tokens, slots and slot children); used by the read command's space diff          |
 | `@contentful/experience-design-system-types`            | Shared types, Zod schemas and validation for CDF and DTCG, the sources-API shapes, and the `ImportHandoff` type passed between wizard stages                         |
 
 ## System Context
@@ -91,11 +92,15 @@ Entry points (under `src/`):
 - **Apply:** `steps/apply/src/controller/endpoint/apply-components-endpoint.ts`; the HTTP wrapper (retry, polling) is `helpers/api-client/api-client.ts`.
 - **Orchestration:** `orchestrators/*/run-*-session.ts` tie steps and the session database together.
 
-**Key dependencies:** `ts-morph` (compiles customer sources at run time), `@vue/compiler-sfc` and `svelte` (SFC parsing), `node:sqlite` (`DatabaseSync`), `zod`, `ajv`, `contentful-management`, `@segment/analytics-node`, and the client and types packages.
+**Key dependencies:** `ts-morph` (compiles customer sources at run time), `@vue/compiler-sfc` and `svelte` (SFC parsing), `node:sqlite` (`DatabaseSync`), `zod`, `ajv`, `contentful-management`, `@segment/analytics-node`, and the client, types and component comparison packages.
 
 ### `experience-design-system-client`
 
 TypeScript client for the Integrations API, generated from `openapi.json` with `@hey-api/openapi-ts` (`pnpm codegen`; script in `bin/generate.ts`, output in `src/generated/`). Its only consumer is the apply step's `ApiClient`.
+
+### `experience-design-system-component-comparison`
+
+`compareComponents(proposed, current)` (`src/compare-components.ts`) compares two component definitions given as plain data: props added or removed, and for paired props their types side by side plus category, required, allowed-value and token differences, and the same for slots and slot children. It has no dependencies. The backend pipeline's `remote_diff` read op calls it to compare a discovered component with a space component.
 
 ### `experience-design-system-types`
 
@@ -132,6 +137,7 @@ Main tables in `pipeline.db`:
 - `sessions`, `steps`: one session per import; one `steps` row per pipeline command, with status, inputs, outputs and error.
 - `raw_components`, `raw_props`, `raw_prop_allowed_values`, `raw_slots`, `raw_slot_allowed_components`: the extraction output, later enriched with generated CDF fields (`cdf_type`, `cdf_category`, `cdf_token_kind`, `description`).
 - `raw_token_groups`, `raw_tokens`: the session's DTCG input tokens.
+- `remote_components`, `remote_props`, `remote_prop_allowed_values`, `remote_slots`, `remote_tokens`: the target space's existing components and design tokens, stored once when extraction finishes. Rows are keyed by the `remote:<sys.id>` component id; slot links between space components are `component_links` rows whose parent is a remote id. Generation, token mapping and the `space-inventory/` folder read them. Review resolves allowed-component names against them, so a slot can link to a space component. Space components and their own slot links are never shown in review, saved as CDF or applied.
 - `raw_prop_token_paths`, `raw_token_name_paths`: token-mapping sidecars. The first holds the ordered paths behind `$token.allowed` (source `agent` or `review`; review wins). The second maps an extracted source reference to a canonical DTCG path.
 - `slot_cycles`: detected slot cycles with a suggested break edge.
 - `file_signals`: imports and module lookups extraction couldn't settle, keyed by the file's canonical path. Each row points at a record id in the captured source: the import's resolution record, or the module outcome under `observations.modules`. Which components a file belongs to stays in the captured source's lookup (`pathOwners`).

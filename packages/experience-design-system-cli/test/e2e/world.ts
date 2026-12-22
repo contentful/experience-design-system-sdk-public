@@ -16,23 +16,25 @@ export interface ImportWorld {
   tokensFile: string;
   /** Where the import writes its files; the CDF ends up here. */
   outDir: string;
+  pipelineDb: string;
   /** Puts the environment back and deletes every folder. */
   remove(): Promise<void>;
 }
 
-export async function createWorld(): Promise<ImportWorld> {
+export async function createWorld(settings: Record<string, unknown> = {}): Promise<ImportWorld> {
   const root = await mkdtemp(join(tmpdir(), 'e2e-import-'));
   const projectDir = join(root, 'project');
   const outDir = join(root, 'out');
   const home = join(root, 'home');
+  const pipelineDb = join(root, 'pipeline.db');
   await cp(FIXTURE_PROJECT, projectDir, { recursive: true });
   await mkdir(outDir, { recursive: true });
   await mkdir(home, { recursive: true });
-  await writeFile(join(home, 'config.json'), JSON.stringify({ contentfulBaseDir: outDir }));
+  await writeFile(join(home, 'config.json'), JSON.stringify({ contentfulBaseDir: outDir, ...settings }));
 
   const restoreEnv = setEnv({
     EDS_HOME: home,
-    EDS_PIPELINE_DB_PATH: join(root, 'pipeline.db'),
+    EDS_PIPELINE_DB_PATH: pipelineDb,
     DISABLE_ANALYTICS: '1',
   });
 
@@ -40,6 +42,7 @@ export async function createWorld(): Promise<ImportWorld> {
     projectDir,
     tokensFile: join(projectDir, 'lib', 'design-tokens.ts'),
     outDir,
+    pipelineDb,
     remove: async () => {
       restoreEnv();
       await rm(root, { recursive: true, force: true });

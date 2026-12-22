@@ -26,6 +26,7 @@ packages/
   experience-design-system-backend-pipeline/ # Extraction, agents, selection, composition, apply, persistence;
                                              # the CLI bundles it when it builds
   experience-design-system-client/           # Generated API client (from openapi.json), used by the apply step
+  experience-design-system-component-comparison/ # Compares a proposed component definition with a current one
   experience-design-system-types/            # Shared types, schemas and validation
 .github/workflows/                           # CI/CD
 scripts/                                     # Release automation, CLI linking, quality ratchets

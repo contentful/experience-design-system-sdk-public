@@ -7,7 +7,6 @@ const extraction = {
   tokensPath: '/p/.contentful/tokens.json',
   tokenSessionId: 'tok-1',
   tokenCount: 12,
-  existingEntitiesPath: '/p/.contentful/.existing-entities.json',
   existingEntitiesStatus: 'complete',
   compositionPhase: 'done',
 } as const;
@@ -32,11 +31,11 @@ describe('ImportHandoff', () => {
     expect(parseHandoff(serializeHandoff({ credentialsSkipped: false, tokens: { strategy } })).ok).toBe(true);
   });
 
-  it('allows the entities path and token session to be null', () => {
+  it('allows the token session to be null', () => {
     const nullable: ImportHandoff = {
       credentialsSkipped: true,
       tokens: { strategy: 'generate' },
-      extraction: { ...extraction, tokenSessionId: null, existingEntitiesPath: null, existingEntitiesStatus: 'idle' },
+      extraction: { ...extraction, tokenSessionId: null, existingEntitiesStatus: 'idle' },
     };
     expect(parseHandoff(serializeHandoff(nullable))).toEqual({ ok: true, handoff: nullable });
   });

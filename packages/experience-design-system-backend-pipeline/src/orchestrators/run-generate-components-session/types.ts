@@ -1,5 +1,5 @@
-import type { ExistingContentfulEntities } from '../../steps/generation/src/types/existing-entities.js';
 import type { AgentContextBudget, AgentRunTrace } from '../../agents/types/agent-run.js';
+import type { AgentReplyStoreLocation } from '../../persistence/src/agent-replies/agent-reply-store.js';
 
 export type GenerateComponentsProgress =
   | { kind: 'component:review-required'; index: number; total: number; name: string; error: string }
@@ -29,6 +29,7 @@ export type GenerateComponentsProgress =
       excluded: number;
       slots: number;
       warnings: string[];
+      reused: boolean;
     }
   | {
       kind: 'component:failed';
@@ -107,9 +108,9 @@ export interface RunGenerateComponentsSessionRequest {
   verbose?: boolean;
   skillPath?: string;
 
-  existingEntitiesPath?: string | null;
+  spaceInventoryRoot?: string;
 
-  existingContentfulEntities?: ExistingContentfulEntities | null;
+  agentReplies?: AgentReplyStoreLocation;
 
   onProgress?: (event: GenerateComponentsProgress) => void;
 }

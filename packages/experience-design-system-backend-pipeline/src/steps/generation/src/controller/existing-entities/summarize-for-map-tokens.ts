@@ -2,7 +2,7 @@ import type { ExistingContentfulEntities } from '../../types/existing-entities.j
 import type { MapTokensSummary } from '../../types/summaries.js';
 
 export interface SummarizeForMapTokensRequest {
-  entities: ExistingContentfulEntities;
+  entities: Pick<ExistingContentfulEntities, 'tokens'>;
 }
 
 /** Projection for the map-tokens agent prompt: just the token list. */

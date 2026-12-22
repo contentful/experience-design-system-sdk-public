@@ -11,7 +11,6 @@ const input = (overrides: Partial<GenerationInput> = {}): GenerationInput => ({
   decisions: { accepted: ['Button', 'Card'], rejected: ['Helper'] },
   tokensPath: '/p/.contentful/tokens.json',
   tokenSessionId: 'tok-1',
-  existingEntitiesPath: null,
   agent: 'claude',
   promptOverrides: [],
   ...overrides,

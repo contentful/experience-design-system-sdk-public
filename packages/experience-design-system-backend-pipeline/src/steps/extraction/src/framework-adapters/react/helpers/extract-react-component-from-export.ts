@@ -31,6 +31,7 @@ import { collectReactSourceObservations } from './collect-react-source-observati
 import { recordSourceCandidateDiagnostics } from '../../../compiler/diagnostics.js';
 import type { ExtractionDiagnostics } from '../../../candidates/types.js';
 import { SOURCE_FACT_SCHEMA_VERSION } from '../../../candidates/types.js';
+import { collectOmissionProofs } from './collect-omission-proofs.js';
 
 export type RawComponentDefinitionInternal = RawComponentDefinition & {
   _componentIdentity?: string;
@@ -160,10 +161,22 @@ export function extractReactComponentFromExport(
     () => collectPropDataflow(funcNode, params[0], new Set(propsWithDefaults.map((p) => p.name))),
     { component: name },
   );
+  const omissionProofs = resolvedPropsType.suppressProps
+    ? undefined
+    : profileImportSync(
+        'compiler.react.omission-proofs',
+        () => collectOmissionProofs(funcNode.compilerNode, firstParamType.compilerType),
+        { component: name },
+      );
   const { props: annotatedProps, slots } = guessReactSlots(
-    propsWithDefaults.map((prop) =>
-      propDataflow.intrinsicDomProps.has(prop.name) ? { ...prop, domAttribute: true } : prop,
-    ),
+    propsWithDefaults.map((prop) => {
+      const omissionProof = omissionProofs?.get(prop.name);
+      return {
+        ...prop,
+        ...(propDataflow.intrinsicDomProps.has(prop.name) && { domAttribute: true }),
+        ...(omissionProof && { omissionProof }),
+      };
+    }),
     hasChildren ||
       declaresWrappedChildren(params[0]) ||
       hasSyntheticDomChildren(resolvedPropsType.typeNode) ||

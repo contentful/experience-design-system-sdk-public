@@ -1,6 +1,4 @@
-import { prepareAnalysisRepresentationCandidates } from './analysis-representation-candidates.js';
 import { jsonValueIssue, type PropertyIssue } from './json-value.js';
-import type { PropertyModel } from './property-model.js';
 
 export interface RepresentationSelection {
   strategy: 'native' | 'component-model';
@@ -9,7 +7,7 @@ export interface RepresentationSelection {
   sourceNodeId: string;
 }
 
-export function validateRepresentationSelection(input: unknown, model?: PropertyModel): PropertyIssue[] {
+export function validateRepresentationSelection(input: unknown): PropertyIssue[] {
   const invalid = jsonValueIssue(input);
   if (invalid) return [invalid];
   if (!input || typeof input !== 'object' || Array.isArray(input))
@@ -25,14 +23,5 @@ export function validateRepresentationSelection(input: unknown, model?: Property
     )
   )
     return [{ path: '/representationSelection', message: 'Invalid representation selection identity' }];
-  if (
-    model &&
-    (selection.sourceRevision !== model.identity.sourceRevision ||
-      selection.sourceNodeId !== model.identity.nodeId ||
-      !prepareAnalysisRepresentationCandidates(model).candidates.some(
-        (candidate) => candidate.id === selection.candidateId && candidate.strategy === selection.strategy,
-      ))
-  )
-    return [{ path: '/representationSelection', message: 'Selection is not a current source-derived candidate' }];
   return [];
 }

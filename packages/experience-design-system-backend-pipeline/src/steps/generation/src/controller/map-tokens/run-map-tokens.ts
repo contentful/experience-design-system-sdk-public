@@ -5,6 +5,7 @@ import { describeAgentFailure } from '../../../../../agents/helpers/metadata/des
 import { resolveBinary } from '../../../../../agents/helpers/resolution/resolve-binary.js';
 import { resolveSkillPath } from '../../../../../agents/prompts/resolve-skill-path.js';
 import { parseMapTokenPropToolCalls } from '../../../../../agents/parsers/parse-map-token-prop-tool-calls.js';
+import { acceptReply, runAgentCall } from '../../../../../agents/services/run-agent-call.js';
 import type { AgentName } from '../../../../../agents/types/agent-name.js';
 import {
   createStep,
@@ -17,6 +18,14 @@ import {
   replaceRawTokenNamePaths,
   updateStep,
 } from '../../../../../persistence/src/session/repositories/db.js';
+import { loadRemoteTokens } from '../../../../../persistence/src/session/repositories/remote-entities.js';
+import { summarizeForMapTokens } from '../existing-entities/summarize-for-map-tokens.js';
+import { ISOLATED_AGENT_ENV } from '../../../../../agents/constants/isolated-agent-env.js';
+import {
+  agentCallRecorder,
+  type AgentCallScope,
+} from '../../../../../persistence/src/session/repositories/agent-calls.js';
+import { openAgentReplyStore } from '../../../../../persistence/src/agent-replies/agent-reply-store.js';
 import { binaryExists } from '../../../../../agents/helpers/resolution/binary-exists.js';
 import { applyMapTokenPropCalls } from './apply-map-token-prop-calls.js';
 import { countMappableProps } from '../../helpers/map-tokens/count-mappable-props.js';
@@ -120,6 +129,9 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     const generatedCdf = Object.fromEntries(cdfEntries.map((c) => [c.key, c.entry]));
     const tokenTree = rebuildDTCGTree(groups, tokens);
     const componentSourceRefs = await loadComponentSourceRefs(db, sessionId);
+    const spaceTokens = loadRemoteTokens(db, sessionId);
+    const existingTokensInline =
+      spaceTokens.length > 0 ? JSON.stringify(summarizeForMapTokens({ entities: { tokens: spaceTokens } })) : undefined;
 
     const buildMapPrompt = (): Promise<string> =>
       buildPrompt({
@@ -129,7 +141,7 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
         tokenTree,
         componentSourceRefs,
         outDir: process.cwd(),
-        existingTokensInline: request.existingEntitiesInline,
+        existingTokensInline,
         ...(request.skillContentOverride !== undefined ? { skillContentOverride: request.skillContentOverride } : {}),
         ...(request.skillContentOverride === undefined && request.skillPathOverride
           ? { skillPathOverride: resolve(request.skillPathOverride) }
@@ -165,15 +177,37 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     const stepId = createStep(db, sessionId, 'map tokens', { agent, model: request.model ?? '' });
     const prompt = await buildMapPrompt();
     const invoker = createLocalCliAgentInvoker();
-    const result = await invoker.invoke({ agent, model: request.model, prompt, timeoutMs, purpose: 'map tokens' });
+    const scope: AgentCallScope = { sessionId, agent: 'map-tokens', runtime: agent, model: request.model };
+    const replies = request.agentReplies && openAgentReplyStore(request.agentReplies);
+    const outcome = await runAgentCall({
+      subjectId: 'tokens',
+      prompt,
+      maxAttempts: 1,
+      record: agentCallRecorder(db, scope),
+      reuse: replies?.reuse(scope),
+      invoke: (attemptPrompt) =>
+        invoker.invoke({
+          agent,
+          model: request.model,
+          prompt: attemptPrompt,
+          timeoutMs,
+          env: ISOLATED_AGENT_ENV,
+          purpose: 'map tokens',
+        }),
+      parse: parseMapTokenPropToolCalls,
+      validate: acceptReply,
+    }).finally(() => replies?.close());
 
-    if (result.timedOut || result.exitCode !== 0) {
-      const error = result.timedOut ? `timed out after ${timeoutMs / 60000} minutes` : describeAgentFailure(result);
+    if (outcome.status !== 'accepted') {
+      const error =
+        outcome.status === 'timed-out'
+          ? `timed out after ${timeoutMs / 60000} minutes`
+          : describeAgentFailure(outcome.last.result);
       updateStep(db, stepId, 'failed', {}, error);
       throw new MapTokensRunFailure({ type: 'agent-failed', sessionId, stepId, error });
     }
 
-    const { calls, warnings: parseWarnings } = parseMapTokenPropToolCalls(result.stdout);
+    const { calls, warnings: parseWarnings } = outcome.value;
     const { applied, warnings } = applyMapTokenPropCalls(db, sessionId, calls, parseWarnings);
 
     updateStep(db, stepId, 'complete', { applied: String(applied), warnings: String(warnings.length) });

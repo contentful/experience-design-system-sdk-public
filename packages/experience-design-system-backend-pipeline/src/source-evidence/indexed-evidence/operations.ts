@@ -5,26 +5,30 @@ import type {
   EvidenceReadBatchResult,
   EvidenceReadOperation,
   EvidenceReadResponse,
+  ReadOperationName,
 } from './types.js';
 
 export const MAX_EVIDENCE_BATCH_OPERATIONS = 100;
 
-type EvidenceParameter =
+type ReadParameter =
   | { type: 'integer'; default?: number; optional?: true }
-  | { type: 'string'; nonEmpty: string }
-  | { type: 'boolean'; default: boolean };
-type OperationOf<K extends EvidenceReadOperation['op']> = Extract<EvidenceReadOperation, { op: K }>;
-interface EvidenceOperationSpec<K extends EvidenceReadOperation['op']> {
-  params: Partial<Record<Exclude<keyof OperationOf<K>, 'op'>, EvidenceParameter>>;
-  argv: ReadonlyArray<Exclude<keyof OperationOf<K>, 'op'>>;
-  check?: (request: OperationOf<K>) => void;
+  | { type: 'string'; nonEmpty: string; optional?: true }
+  | { type: 'boolean'; default: boolean }
+  | { type: 'choice'; values: readonly string[]; default: string };
+export interface ReadOperationSpec<C, R extends { op: string }> {
+  params: Partial<Record<Exclude<keyof R, 'op'>, ReadParameter>>;
+  argv: ReadonlyArray<Exclude<keyof R, 'op'>>;
+  check?: (request: R) => void;
   doc: string;
-  run: (reader: IndexedEvidenceReader, request: OperationOf<K>) => unknown;
+  run: (context: C, request: R) => unknown;
 }
+export type ReadOperationSpecs<C, O extends { op: string }> = {
+  [K in O['op']]: ReadOperationSpec<C, Extract<O, { op: K }>>;
+};
 
 const pointer = { type: 'string', nonEmpty: '' } as const;
-const page = { offset: { type: 'integer', default: 0 }, limit: { type: 'integer', default: 20 } } as const;
-const positivePage = (request: { limit?: number }): void => {
+export const page = { offset: { type: 'integer', default: 0 }, limit: { type: 'integer', default: 20 } } as const;
+export const positivePage = (request: { limit?: number }): void => {
   if (!request.limit) throw new Error('Page size must be positive');
 };
 
@@ -35,7 +39,7 @@ const storyPage = (request: { includeStories?: boolean; limit?: number }): void 
   positivePage(request);
 };
 
-export const EVIDENCE_OPERATIONS: { [K in EvidenceReadOperation['op']]: EvidenceOperationSpec<K> } = {
+export const EVIDENCE_OPERATIONS: ReadOperationSpecs<IndexedEvidenceReader, EvidenceReadOperation> = {
   component: {
     params: { pointer },
     argv: ['pointer'],
@@ -92,7 +96,7 @@ export const EVIDENCE_OPERATIONS: { [K in EvidenceReadOperation['op']]: Evidence
   candidates: {
     params: { pointer, name: sourceInputName },
     argv: ['pointer', 'name'],
-    doc: 'derive canonical representation alternatives for one source input on demand.',
+    doc: 'read the representation alternatives stored at extraction for one source input.',
     run: (reader, request) => reader.candidates(request.pointer, request.name),
   },
   component_usages: {
@@ -108,13 +112,6 @@ export const EVIDENCE_OPERATIONS: { [K in EvidenceReadOperation['op']]: Evidence
     check: storyPage,
     doc: 'page story declarations and story usages of one component; requires includeStories true.',
     run: (reader, request) => reader.componentStories(request.pointer, request.offset, request.limit),
-  },
-  component_files: {
-    params: { pointer, ...page },
-    argv: ['pointer', 'offset', 'limit'],
-    check: positivePage,
-    doc: 'page captured files that reference one component.',
-    run: (reader, request) => reader.componentFiles(request.pointer, request.offset, request.limit),
   },
   read_location: {
     params: { ordinal: { type: 'integer' } },
@@ -138,14 +135,6 @@ export const EVIDENCE_OPERATIONS: { [K in EvidenceReadOperation['op']]: Evidence
   },
 };
 
-const OPERATION_NAMES = Object.keys(EVIDENCE_OPERATIONS) as Array<EvidenceReadOperation['op']>;
-const specFor = (op: unknown) =>
-  typeof op === 'string' && Object.hasOwn(EVIDENCE_OPERATIONS, op)
-    ? (EVIDENCE_OPERATIONS[op as EvidenceReadOperation['op']] as unknown as EvidenceOperationSpec<
-        EvidenceReadOperation['op']
-      >)
-    : undefined;
-
 function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected request object');
   return value as Record<string, unknown>;
@@ -158,7 +147,7 @@ export function evidenceInteger(value: unknown, fallback?: number): number {
   return parsed;
 }
 
-function parameter(spec: EvidenceParameter, value: unknown): unknown {
+function parameter(spec: ReadParameter, value: unknown): unknown {
   if (spec.type === 'integer')
     return spec.optional && value === undefined ? undefined : evidenceInteger(value, spec.default);
   if (spec.type === 'boolean') {
@@ -166,103 +155,181 @@ function parameter(spec: EvidenceParameter, value: unknown): unknown {
     if (typeof value !== 'boolean') throw new Error('Expected boolean');
     return value;
   }
+  if (spec.type === 'choice') {
+    if (value === undefined) return spec.default;
+    if (typeof value !== 'string' || !spec.values.includes(value))
+      throw new Error(`Expected ${spec.values.join(', ')}`);
+    return value;
+  }
+  if (spec.optional && value === undefined) return undefined;
   if (typeof value !== 'string' || (spec.nonEmpty && !value)) throw new Error(spec.nonEmpty || 'Expected string');
   return value;
 }
 
-export function validateEvidenceReadOperation(value: unknown): EvidenceReadOperation {
-  const request = object(value);
-  const spec = specFor(request.op);
-  if ((!spec || 'pointer' in spec.params) && typeof request.pointer !== 'string')
-    throw new Error('Expected evidence pointer string');
-  if (!spec) throw new Error(`Expected ${OPERATION_NAMES.slice(0, -1).join(', ')} or ${OPERATION_NAMES.at(-1)}`);
-  const unexpected = Object.keys(request).find((key) => key !== 'op' && !Object.hasOwn(spec.params, key));
-  if (unexpected !== undefined) throw new Error(`Unexpected request field: ${unexpected}`);
-  const operation: Record<string, unknown> = { op: request.op };
-  for (const [key, param] of Object.entries(spec.params) as Array<[string, EvidenceParameter]>) {
-    const parsed = parameter(param, request[key]);
-    if (parsed !== undefined) operation[key] = parsed;
-  }
-  spec.check?.(operation as EvidenceReadOperation);
-  return operation as EvidenceReadOperation;
+const flagName = (key: string): string => key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+
+export interface ReadOperationRegistry<C, O extends { op: string }> {
+  readonly names: ReadonlyArray<O['op']>;
+  validate(value: unknown): O;
+  parseArguments(operation: string | undefined, values: readonly string[]): unknown;
+  docs(): string[];
+  usage(command: string): string[];
+  validateBatch(value: unknown): { operations: Array<O & { id: string }> };
+  dispatch(context: C, value: unknown): unknown;
+  dispatchBatch(context: C, value: unknown): EvidenceReadBatchResult;
 }
 
-export function parseEvidenceReadArguments(operation: string | undefined, values: readonly string[]): unknown {
-  const spec = specFor(operation);
-  if (values.length > (spec ? spec.argv.length : 3))
-    throw new Error('Unexpected trailing arguments; use one operation or explicit batch');
-  const request: Record<string, unknown> = { op: operation };
-  if (!spec || 'pointer' in spec.params) request.pointer = '';
-  spec?.argv.forEach((key, index) => {
-    const value = values[index];
-    const type = (spec.params[key] as EvidenceParameter).type;
-    if (value === undefined) return;
-    request[key] =
+export function readOperationRegistry<C, O extends { op: ReadOperationName }>(
+  specs: ReadOperationSpecs<C, O>,
+  { unknownOperationNeedsPointer }: { unknownOperationNeedsPointer: boolean },
+): ReadOperationRegistry<C, O> {
+  type Spec = ReadOperationSpec<C, O>;
+  const names = Object.keys(specs) as Array<O['op']>;
+  const specFor = (op: unknown): Spec | undefined =>
+    typeof op === 'string' && Object.hasOwn(specs, op) ? (specs[op as O['op']] as unknown as Spec) : undefined;
+  const paramsOf = (spec: Spec) => spec.params as Record<string, ReadParameter>;
+
+  function validate(value: unknown): O {
+    const request = object(value);
+    const spec = specFor(request.op);
+    if (
+      ((!spec && unknownOperationNeedsPointer) || (spec && 'pointer' in spec.params)) &&
+      typeof request.pointer !== 'string'
+    )
+      throw new Error('Expected evidence pointer string');
+    if (!spec) throw new Error(`Expected ${names.slice(0, -1).join(', ')} or ${names.at(-1)}`);
+    const unexpected = Object.keys(request).find((key) => key !== 'op' && !Object.hasOwn(spec.params, key));
+    if (unexpected !== undefined) throw new Error(`Unexpected request field: ${unexpected}`);
+    const operation: Record<string, unknown> = { op: request.op };
+    for (const [key, param] of Object.entries(paramsOf(spec))) {
+      const parsed = parameter(param, request[key]);
+      if (parsed !== undefined) operation[key] = parsed;
+    }
+    spec.check?.(operation as O);
+    return operation as O;
+  }
+
+  function parseArguments(operation: string | undefined, values: readonly string[]): unknown {
+    const spec = specFor(operation);
+    const request: Record<string, unknown> = { op: operation };
+    if ((!spec && unknownOperationNeedsPointer) || (spec && 'pointer' in spec.params)) request.pointer = '';
+    const params = spec ? paramsOf(spec) : {};
+    const typed = (type: ReadParameter['type'], value: string): unknown =>
       type === 'integer'
         ? Number(value)
         : type === 'boolean' && /^(true|false)$/.test(value)
           ? value === 'true'
           : value;
-  });
-  return request;
-}
-
-export function evidenceOperationDocs(): string[] {
-  return OPERATION_NAMES.map((name) => {
-    const spec = EVIDENCE_OPERATIONS[name];
-    return (
-      [name, ...spec.argv.map((key) => String(key).replace(/[A-Z]/g, '_$&').toUpperCase())].join(' ') + `: ${spec.doc}`
-    );
-  });
-}
-
-export function evidenceReaderUsage(command: string): string[] {
-  return [
-    ...evidenceOperationDocs().map((line) => `${command} ${line}`),
-    `batch: one JSON envelope {"operations":[{"id":"...","op":"...",...}]} on stdin with at most ${MAX_EVIDENCE_BATCH_OPERATIONS} operations and unique nonempty IDs:`,
-    stdinCommand(`${command} batch`),
-    STDIN_COMMAND_RULES,
-  ];
-}
-
-export function validateEvidenceReadBatch(value: unknown): EvidenceReadBatch {
-  const request = object(value);
-  const unexpected = Object.keys(request).find((key) => key !== 'operations');
-  if (unexpected !== undefined) throw new Error(`Unexpected request field: ${unexpected}`);
-  if (!Array.isArray(request.operations)) throw new Error('Expected operations array');
-  if (request.operations.length > MAX_EVIDENCE_BATCH_OPERATIONS)
-    throw new Error(`Expected at most ${MAX_EVIDENCE_BATCH_OPERATIONS} batch operations`);
-  const ids = new Set<string>();
-  return {
-    operations: Array.from(request.operations, (value: unknown) => {
-      const { id, ...operation } = object(value);
-      if (typeof id !== 'string' || !id) throw new Error('Expected nonempty request ID');
-      if (ids.has(id)) throw new Error(`Duplicate request ID: ${id}`);
-      ids.add(id);
-      return { id, ...validateEvidenceReadOperation(operation) };
-    }),
-  };
-}
-
-export function dispatchEvidenceReadOperation(reader: IndexedEvidenceReader, value: unknown): unknown {
-  const request = validateEvidenceReadOperation(value);
-  return specFor(request.op)!.run(reader, request);
-}
-
-export function dispatchEvidenceReadBatch(reader: IndexedEvidenceReader, value: unknown): EvidenceReadBatchResult {
-  const batch = validateEvidenceReadBatch(value);
-  return {
-    results: batch.operations.map(({ id, ...operation }): EvidenceReadResponse => {
-      try {
-        return { id, op: operation.op, ok: true, result: dispatchEvidenceReadOperation(reader, operation) };
-      } catch (error) {
-        return {
-          id,
-          op: operation.op,
-          ok: false,
-          error: { code: 'EVIDENCE_READ_FAILED', message: error instanceof Error ? error.message : String(error) },
-        };
+    const positional: string[] = [];
+    for (let index = 0; index < values.length; index++) {
+      const value = values[index]!;
+      if (!spec || !value.startsWith('--')) {
+        positional.push(value);
+        continue;
       }
+      const name = value.slice(2);
+      const choice = Object.entries(params).find(([, param]) => param.type === 'choice' && param.values.includes(name));
+      if (choice) {
+        request[choice[0]] = name;
+        continue;
+      }
+      const key = Object.keys(params).find((candidate) => flagName(candidate) === name);
+      if (key === undefined) throw new Error(`Unknown option: ${value}`);
+      const next = values[++index];
+      if (next === undefined) throw new Error(`Missing value for ${value}`);
+      request[key] = typed(params[key]!.type, next);
+    }
+    if (positional.length > (spec ? spec.argv.length : 3))
+      throw new Error('Unexpected trailing arguments; use one operation or explicit batch');
+    spec?.argv.forEach((key, index) => {
+      const value = positional[index];
+      if (value === undefined) return;
+      request[key as string] = typed(params[key as string]!.type, value);
+    });
+    return request;
+  }
+
+  function docs(): string[] {
+    return names.map((name) => {
+      const spec = specFor(name)!;
+      const options = Object.entries(paramsOf(spec))
+        .filter(([key]) => !spec.argv.includes(key as never))
+        .map(([key, param]) =>
+          param.type === 'choice'
+            ? `[${param.values.map((value) => `--${value}`).join('|')}]`
+            : `[--${flagName(key)} ${key.replace(/[A-Z]/g, '_$&').toUpperCase()}]`,
+        );
+      return (
+        [name, ...spec.argv.map((key) => String(key).replace(/[A-Z]/g, '_$&').toUpperCase()), ...options].join(' ') +
+        `: ${spec.doc}`
+      );
+    });
+  }
+
+  function validateBatch(value: unknown): { operations: Array<O & { id: string }> } {
+    const request = object(value);
+    const unexpected = Object.keys(request).find((key) => key !== 'operations');
+    if (unexpected !== undefined) throw new Error(`Unexpected request field: ${unexpected}`);
+    if (!Array.isArray(request.operations)) throw new Error('Expected operations array');
+    if (request.operations.length > MAX_EVIDENCE_BATCH_OPERATIONS)
+      throw new Error(`Expected at most ${MAX_EVIDENCE_BATCH_OPERATIONS} batch operations`);
+    const ids = new Set<string>();
+    return {
+      operations: Array.from(request.operations, (value: unknown) => {
+        const { id, ...operation } = object(value);
+        if (typeof id !== 'string' || !id) throw new Error('Expected nonempty request ID');
+        if (ids.has(id)) throw new Error(`Duplicate request ID: ${id}`);
+        ids.add(id);
+        return { id, ...validate(operation) };
+      }),
+    };
+  }
+
+  function dispatch(context: C, value: unknown): unknown {
+    const request = validate(value);
+    return specFor(request.op)!.run(context, request);
+  }
+
+  return {
+    names,
+    validate,
+    parseArguments,
+    docs,
+    usage: (command) => [
+      ...docs().map((line) => `${command} ${line}`),
+      `batch: one JSON envelope {"operations":[{"id":"...","op":"...",...}]} on stdin with at most ${MAX_EVIDENCE_BATCH_OPERATIONS} operations and unique nonempty IDs:`,
+      stdinCommand(`${command} batch`),
+      STDIN_COMMAND_RULES,
+    ],
+    validateBatch,
+    dispatch,
+    dispatchBatch: (context, value) => ({
+      results: validateBatch(value).operations.map(({ id, ...operation }): EvidenceReadResponse => {
+        try {
+          return { id, op: operation.op, ok: true, result: dispatch(context, operation) };
+        } catch (error) {
+          return {
+            id,
+            op: operation.op,
+            ok: false,
+            error: { code: 'EVIDENCE_READ_FAILED', message: error instanceof Error ? error.message : String(error) },
+          };
+        }
+      }),
     }),
   };
 }
+
+const EVIDENCE_REGISTRY = readOperationRegistry(EVIDENCE_OPERATIONS, { unknownOperationNeedsPointer: true });
+
+export const validateEvidenceReadOperation = (value: unknown): EvidenceReadOperation =>
+  EVIDENCE_REGISTRY.validate(value);
+export const parseEvidenceReadArguments = (operation: string | undefined, values: readonly string[]): unknown =>
+  EVIDENCE_REGISTRY.parseArguments(operation, values);
+export const evidenceOperationDocs = (): string[] => EVIDENCE_REGISTRY.docs();
+export const evidenceReaderUsage = (command: string): string[] => EVIDENCE_REGISTRY.usage(command);
+export const validateEvidenceReadBatch = (value: unknown): EvidenceReadBatch => EVIDENCE_REGISTRY.validateBatch(value);
+export const dispatchEvidenceReadOperation = (reader: IndexedEvidenceReader, value: unknown): unknown =>
+  EVIDENCE_REGISTRY.dispatch(reader, value);
+export const dispatchEvidenceReadBatch = (reader: IndexedEvidenceReader, value: unknown): EvidenceReadBatchResult =>
+  EVIDENCE_REGISTRY.dispatchBatch(reader, value);

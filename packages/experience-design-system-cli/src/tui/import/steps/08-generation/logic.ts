@@ -30,7 +30,7 @@ export function describeGeneration(input: { acceptedCount: number; agent: string
  */
 function componentsRow(components: GenerationProgress['components'], name: string): RunningLine {
   if (!components) return { text: `Starting up ${name}...`, complete: false };
-  const { done, total, current, failed, needsReview = 0 } = components;
+  const { done, total, current, failed, needsReview = 0, reused = 0 } = components;
 
   if (total > 0 && done >= total) {
     if (failed === 0 && needsReview > 0)
@@ -45,7 +45,10 @@ function componentsRow(components: GenerationProgress['components'], name: strin
           complete: false,
           state: 'failed',
         }
-      : { text: `Generated ${total} ${componentsLabel(total)}`, complete: true };
+      : {
+          text: `Generated ${total} ${componentsLabel(total)}${reused > 0 ? `, ${reused} reused from earlier runs` : ''}`,
+          complete: true,
+        };
   }
   return {
     text: failed > 0 ? `${current} (${failed} failed so far)` : current,

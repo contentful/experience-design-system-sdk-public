@@ -32,6 +32,7 @@ interface UseScopeGateOptions {
   components: ScopeComponent[];
   tokenCount: number;
   tokensWidth: number;
+  projectPath?: string;
   onConfirm: (decisions: ScopeDecisions) => void;
   onQuit: () => void;
 }
@@ -45,7 +46,14 @@ export interface PendingRejectCascade {
   descendants: string[];
 }
 
-export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, onQuit }: UseScopeGateOptions) {
+export function useScopeGate({
+  components,
+  tokenCount,
+  tokensWidth,
+  projectPath,
+  onConfirm,
+  onQuit,
+}: UseScopeGateOptions) {
   const { columns: totalWidth, rows: terminalRows } = useTerminalSize();
   const columnPlan = useMemo(
     () => computeColumnWidths(totalWidth, tokenCount > 0, tokensWidth),
@@ -79,7 +87,7 @@ export function useScopeGate({ components, tokenCount, tokensWidth, onConfirm, o
     setShowHelp,
   } = search;
 
-  const groupedItems = useMemo(() => sidebarItems(components), [components]);
+  const groupedItems = useMemo(() => sidebarItems(components, projectPath), [components, projectPath]);
   const labelById = useMemo(() => new Map(groupedItems.map((item) => [item.key, item.label])), [groupedItems]);
   const labelOf = (id: string): string => labelById.get(id) ?? id;
   const graph = useMemo(() => buildScopeGraph(components), [components]);

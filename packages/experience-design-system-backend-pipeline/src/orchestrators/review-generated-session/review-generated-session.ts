@@ -20,7 +20,7 @@ import {
   loadUnresolvedSlotChildren,
   withUnresolvedSlotChildren,
 } from '../../persistence/src/session/repositories/component-signals.js';
-import { sessionComponentReferences } from '../../persistence/src/session/repositories/component-links.js';
+import { sessionSlotTargetNames } from '../../persistence/src/session/repositories/component-links.js';
 import {
   loadCDFComponents,
   loadRawComponents,
@@ -136,10 +136,10 @@ function revalidateReviewWarnings(
 ): GeneratedReviewEntry[] {
   const raw = new Map(loadRawComponents(db, sessionId).map((item) => [item.component_id, item]));
   const rows = db
-    .prepare('SELECT component_id, name, cdf_schema, status FROM raw_components WHERE session_id = ?')
-    .all(sessionId) as Array<{ component_id: string; name: string; cdf_schema: string | null; status: string }>;
+    .prepare('SELECT component_id, cdf_schema FROM raw_components WHERE session_id = ?')
+    .all(sessionId) as Array<{ component_id: string; cdf_schema: string | null }>;
   const drafts = new Map(rows.map((row) => [row.component_id, readGenerationReviewDraft(row.cdf_schema)]));
-  const knownNames = new Set([...sessionComponentReferences(db, sessionId).keys(), ...components.map((c) => c.key)]);
+  const knownNames = sessionSlotTargetNames(db, sessionId);
   return components.map((component) => {
     const draft = drafts.get(component.componentId);
     const source = raw.get(component.componentId);
@@ -170,10 +170,7 @@ function revalidateReviewWarnings(
       validateGenerationCalls(
         source,
         calls,
-        new Set(
-          draft.allowedComponentNames ??
-            rows.filter((row) => !['rejected', 'generate-rejected'].includes(row.status)).map((row) => row.name),
-        ),
+        draft.allowedComponentNames ? new Set(draft.allowedComponentNames) : knownNames,
         [],
       );
     } catch (error) {

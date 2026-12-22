@@ -198,12 +198,15 @@ export {
   buildUserAgent,
   invokeAgentWithOutput,
   type InvokeAgentWithOutputResult,
+  acceptReply,
+  runAgentCall,
   OutputFormatter,
   formatToolCall,
 } from './agents/index.js';
 export { AGENT_NAMES, type AgentName } from './agents/types/agent-name.js';
 export { DEFAULT_AGENT_NAME, DEFAULT_MODELS } from './agents/constants/models.js';
 export { AGENT_BINARIES } from './agents/constants/binaries.js';
+export { ISOLATED_AGENT_ENV } from './agents/constants/isolated-agent-env.js';
 export { isAgentName } from './agents/helpers/resolution/is-agent-name.js';
 export { agentSupportsBedrock } from './agents/helpers/bedrock/agent-supports-bedrock.js';
 export { checkAgentAuth } from './agents/services/check-agent-auth.js';
@@ -215,14 +218,13 @@ export { createLocalCliAgentInvoker } from './agents/invoker/create-local-cli-ag
 export { parseSelectToolCalls } from './agents/parsers/parse-select-tool-calls.js';
 export { parseTokenToolCalls } from './agents/parsers/parse-token-tool-calls.js';
 export { buildContentfulManagementClient } from './steps/generation/src/controller/client/build-contentful-management-client.js';
-export { fetchAndPersistExistingContentfulEntities } from './steps/generation/src/controller/existing-entities/fetch-and-persist.js';
+export { fetchExistingContentfulEntities } from './steps/generation/src/controller/existing-entities/fetch-existing-entities.js';
 export type {
-  FetchAndPersistExistingEntitiesRequest,
-  FetchAndPersistResult,
-  FetchAndPersistSuccess,
-  FetchAndPersistFailure,
-} from './steps/generation/src/controller/existing-entities/fetch-and-persist.js';
-export { readExistingContentfulEntitiesFromSession } from './steps/generation/src/controller/existing-entities/read-from-session.js';
+  FetchExistingEntitiesRequest,
+  FetchExistingEntitiesResult,
+  FetchExistingEntitiesSuccess,
+  FetchExistingEntitiesFailure,
+} from './steps/generation/src/controller/existing-entities/fetch-existing-entities.js';
 export { fetchExistingContentfulEntitiesFromContentful } from './steps/generation/src/helpers/existing-entities/fetch-from-contentful.js';
 export { summarizeForSelect } from './steps/generation/src/controller/existing-entities/summarize-for-select.js';
 export {
@@ -230,7 +232,12 @@ export {
   summarizeForGenerateAgent,
 } from './steps/generation/src/controller/existing-entities/summarize-for-generate.js';
 export { summarizeForMapTokens } from './steps/generation/src/controller/existing-entities/summarize-for-map-tokens.js';
-export type { ExistingContentfulEntities } from './steps/generation/src/types/existing-entities.js';
+export type {
+  ExistingComponent,
+  ExistingContentfulEntities,
+  ExistingToken,
+  FetchedContentfulEntities,
+} from './steps/generation/src/types/existing-entities.js';
 export type {
   SelectAgentSummary,
   GenerateAgentSummary,
@@ -285,6 +292,8 @@ export type { ExperiencesCredentials } from './persistence/src/index.js';
 export { getOrCreateSession, createStep, updateStep, findLatestSessionForCommand } from './persistence/src/index.js';
 export type { CommandName, MatchHints } from './persistence/src/index.js';
 export {
+  capturedSourceTypeGraphFiles,
+  loadPropSourceGraph,
   storeRawComponents,
   loadRawComponents,
   loadComponentSourceRef,
@@ -293,7 +302,14 @@ export {
 } from './persistence/src/index.js';
 export type { RawComponentWithId } from './persistence/src/index.js';
 export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
-export { replaceRemoteComponents } from './persistence/src/index.js';
+export { readCommand, type ReadCommandOutput } from './source-evidence/indexed-evidence/read-command.js';
+export {
+  replaceRemoteEntities,
+  sessionSlotTargetNames,
+  agentCallRecorder,
+  openAgentReplyStore,
+  type AgentReplyStoreLocation,
+} from './persistence/src/index.js';
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './persistence/src/index.js';
 export {
   loadUnresolvedSlotChildren,
