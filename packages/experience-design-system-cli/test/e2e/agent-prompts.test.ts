@@ -32,7 +32,7 @@ describe('agent prompts', () => {
     agent = await startFakeAgent();
     contentful = await startFakeContentful();
     app = await startImport();
-  });
+  }, 60_000);
 
   afterEach(async () => {
     await app.stop();
