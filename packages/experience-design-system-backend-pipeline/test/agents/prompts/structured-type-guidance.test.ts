@@ -82,6 +82,15 @@ describe('source shapes in the generation prompt', () => {
       const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
       const { sourceCandidates: _candidates, ...withoutCandidates } = component!;
       storeRawComponents(db, sessionId, [withoutCandidates]);
+      const proven = {
+        name: 'onClose',
+        type: '() => void',
+        required: false,
+        omissionProof: { kind: 'runtime-callback' as const, evidence: [{ startOffset: 1, endOffset: 2 }] },
+      };
+      expect(toPromptComponent({ ...component!, props: [proven] }).props).toEqual([
+        { name: 'onClose', type: '() => void', required: false },
+      ]);
       expect(toPromptComponent(loadRawComponents(db, sessionId)[0]!).props).toEqual([
         { name: 'link', type: 'LabeledLink', required: false, sourceShape: shape },
         { name: 'title', type: 'string', required: true },
