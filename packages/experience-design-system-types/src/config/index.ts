@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,6 +18,7 @@ export function configRoot(): string {
 }
 
 export function compileCacheDirectory(): string {
+  if (process.env['EDS_HOME']) return join(process.env['EDS_HOME'], 'node-compile-cache');
   const base =
     process.platform === 'darwin'
       ? join(homedir(), 'Library', 'Caches')
@@ -24,6 +26,16 @@ export function compileCacheDirectory(): string {
         ? process.env['LOCALAPPDATA'] || join(homedir(), 'AppData', 'Local')
         : process.env['XDG_CACHE_HOME'] || join(homedir(), '.cache');
   return join(base, 'contentful-experience-design-system', 'node-compile-cache');
+}
+
+export function prepareCompileCacheDirectory(): string | undefined {
+  try {
+    const directory = compileCacheDirectory();
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    return directory;
+  } catch {
+    return undefined;
+  }
 }
 
 export const configFilePath = (): string => join(configRoot(), 'config.json');
