@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import {
   getOrCreateSession,
   loadCDFComponents,
@@ -374,6 +374,7 @@ describe('stored export names', () => {
 describe('re-import after an export of same-name components', () => {
   type Local = { source: string; props: string[] };
   const db = openPipelineDb(':memory:');
+  afterAll(() => db.close());
 
   const importSession = (locals: Local[], spaceComponents: ExistingComponent[]) => {
     const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
@@ -450,6 +451,48 @@ describe('re-import after an export of same-name components', () => {
       { key: 'FormsButton', remote: 'remote:FormsButton' },
     ]);
     expect(results[1]).toEqual(results[0]);
+  });
+
+  it('leaves a collider that only shares a parent key to the name-only match', () => {
+    const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    const sources = ['src/Card.tsx', 'src/Card.jsx', 'src/CardGrid.tsx'];
+    storeRawComponents(
+      db,
+      sessionId,
+      sources.map((source, index) => ({
+        name: index === 2 ? 'CardGrid' : 'Card',
+        source,
+        framework: 'react' as const,
+        props: [{ name: ['title', 'img', 'items'][index]!, type: 'string', required: false }],
+        slots: [],
+      })),
+    );
+    const components = loadRawComponents(db, sessionId);
+    const id = (source: string) => components.find((component) => component.source === source)!.component_id;
+    for (const child of sources.slice(0, 2))
+      db.prepare(
+        `INSERT INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+         VALUES (?, ?, 'slot', 'children', ?, 'host')`,
+      ).run(sessionId, id('src/CardGrid.tsx'), id(child));
+    replaceRemoteEntities(
+      db,
+      sessionId,
+      space([remote('Card', ['title']), remote('CardGridCard', ['img']), remote('CardGrid', ['items'])]),
+    );
+    const plan = bindRemoteComponents(
+      db,
+      sessionId,
+      loadRawComponents(db, sessionId),
+      loadRemoteEntities(db, sessionId)?.components ?? [],
+    );
+    expect(plan.bindings.map(({ componentId, remoteComponentId }) => [componentId, remoteComponentId]).sort()).toEqual(
+      [
+        [id('src/Card.jsx'), 'remote:CardGridCard'],
+        [id('src/Card.tsx'), 'remote:Card'],
+        [id('src/CardGrid.tsx'), 'remote:CardGrid'],
+      ].sort(),
+    );
+    expect(plan.held).toEqual([]);
   });
 
   it('finds a collider exported under its id hash', () => {

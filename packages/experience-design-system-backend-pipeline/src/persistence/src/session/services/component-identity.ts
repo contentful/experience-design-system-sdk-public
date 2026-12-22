@@ -251,22 +251,17 @@ export function planRemoteBindings(
 ): RemoteBindingPlan {
   const plan: RemoteBindingPlan = { bindings: [], held: [] };
   const localNames = new Set(locals.map((local) => local.name.toLowerCase()));
+  const sides = remotes.map((remote) => ({ key: remote.sys.id.toLowerCase(), side: remoteSide(remote) }));
   const unnamed = new Map<string, Side[]>();
-  for (const remote of remotes) {
-    const key = remote.sys.id.toLowerCase();
-    if (!localNames.has(key)) unnamed.set(key, [...(unnamed.get(key) ?? []), remoteSide(remote)]);
-  }
-  const matched = new Set<string>();
+  for (const { key, side } of sides) if (!localNames.has(key)) unnamed.set(key, [...(unnamed.get(key) ?? []), side]);
   if (unnamed.size > 0)
-    for (const group of previousKeyGroups(locals, unnamed, parentsOf)) {
-      matchGroup(group.locals, group.remotes, plan);
-      for (const side of [...group.locals, ...group.remotes]) matched.add(side.id);
-    }
+    for (const group of previousKeyGroups(locals, unnamed, parentsOf)) matchGroup(group.locals, group.remotes, plan);
+  const matched = new Set(
+    [...plan.bindings, ...plan.held].flatMap(({ componentId, remoteComponentId }) => [componentId, remoteComponentId]),
+  );
   const groups = new Map<string, Group>();
-  for (const remote of remotes) {
-    const side = remoteSide(remote);
+  for (const { key, side } of sides) {
     if (matched.has(side.id)) continue;
-    const key = remote.sys.id.toLowerCase();
     const group = groups.get(key) ?? { locals: [], remotes: [] };
     group.remotes.push(side);
     groups.set(key, group);
