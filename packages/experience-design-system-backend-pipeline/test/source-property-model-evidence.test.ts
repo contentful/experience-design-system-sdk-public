@@ -17,7 +17,10 @@ import {
   openPipelineDb,
 } from '../src/persistence/src/session/repositories/db.js';
 import { publishCapturedExtraction, readSavedSource } from './helpers/captured-extraction.js';
-import { prepareSourcePropertyModels } from '../src/steps/generation/src/services/property/source-property-model.js';
+import {
+  expandRepresentationCandidates,
+  prepareSourcePropertyModels,
+} from '../src/steps/generation/src/services/property/source-property-model.js';
 
 const directories: string[] = [];
 const databases: ReturnType<typeof openPipelineDb>[] = [];
@@ -219,8 +222,13 @@ it('stores representation candidates at extraction equal to on-demand derivation
     .prepare('SELECT name, representation_candidates_json FROM raw_props WHERE session_id = ? AND component_id = ?')
     .all(sessionId, saved.component_id) as Array<{ name: string; representation_candidates_json: string | null }>;
   expect(rows.map(({ name }) => name).sort()).toEqual(['gate', 'input']);
-  for (const { name, representation_candidates_json } of rows)
-    expect(JSON.parse(representation_candidates_json!)).toEqual(
+  for (const { name, representation_candidates_json } of rows) {
+    const stored = JSON.parse(representation_candidates_json!);
+    expect(Object.keys(stored.identity).sort()).toEqual(['nodeId', 'sourceRevision']);
+    expect(stored).not.toHaveProperty('selectedCandidateId');
+    expect(stored.candidates.every((candidate: object) => !('requires' in candidate))).toBe(true);
+    expect(expandRepresentationCandidates(stored, saved.component_id, name)).toEqual(
       prepareAnalysisRepresentationCandidates(models.model(name)!),
     );
+  }
 });

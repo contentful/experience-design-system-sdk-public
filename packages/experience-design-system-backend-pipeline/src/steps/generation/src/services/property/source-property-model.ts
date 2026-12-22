@@ -2,6 +2,7 @@ import {
   cloneJson,
   freezeJson,
   prepareAnalysisRepresentationCandidates,
+  type AnalysisRepresentationCandidates,
   type PropertyModel,
   type JsonValue,
 } from '@contentful/experience-design-system-types';
@@ -149,7 +150,45 @@ export function serializeRepresentationCandidates(
   const serialized = new Map<string, string>();
   for (const { name } of component.props) {
     const model = models.model(name);
-    if (model) serialized.set(name, JSON.stringify(prepareAnalysisRepresentationCandidates(model)));
+    if (model) serialized.set(name, JSON.stringify(storedRepresentationCandidates(model)));
   }
   return serialized;
+}
+
+export type StoredRepresentationCandidates = Omit<
+  AnalysisRepresentationCandidates,
+  'identity' | 'selectedCandidateId' | 'candidates'
+> & {
+  identity: Pick<AnalysisRepresentationCandidates['identity'], 'sourceRevision' | 'nodeId'>;
+  candidates: Array<Omit<AnalysisRepresentationCandidates['candidates'][number], 'requires'>>;
+};
+
+function storedRepresentationCandidates(model: PropertyModel): StoredRepresentationCandidates {
+  const {
+    identity: { sourceRevision, nodeId },
+    selectedCandidateId: _selected,
+    candidates,
+    ...rest
+  } = prepareAnalysisRepresentationCandidates(model);
+  return {
+    ...rest,
+    identity: { sourceRevision, nodeId },
+    candidates: candidates.map(({ requires: _requires, ...candidate }) => candidate),
+  };
+}
+
+export function expandRepresentationCandidates(
+  stored: StoredRepresentationCandidates,
+  componentId: string,
+  key: string,
+): AnalysisRepresentationCandidates {
+  return {
+    ...stored,
+    identity: { componentId, propertyId: JSON.stringify([componentId, key]), key, ...stored.identity },
+    selectedCandidateId: null,
+    candidates: stored.candidates.map((candidate) => ({
+      ...candidate,
+      requires: 'category-and-representation-decision',
+    })),
+  };
 }

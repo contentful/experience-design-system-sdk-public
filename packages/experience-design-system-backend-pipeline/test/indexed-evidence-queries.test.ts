@@ -9,6 +9,7 @@ import { extractReactComponents } from '../src/steps/extraction/src/framework-ad
 import { writeIndexedEvidence } from '../src/source-evidence/indexed-evidence/write.js';
 import { readEvidenceBatch } from '../src/source-evidence/indexed-evidence/read.js';
 import type { RawComponentDefinition } from '../src/steps/extraction/src/types/component.js';
+import { expandRepresentationCandidates } from '../src/steps/generation/src/services/property/source-property-model.js';
 
 let root: string;
 let evidence: string;
@@ -159,7 +160,13 @@ it('candidates returns the representation candidates stored at extraction', () =
   expect(rows.map(({ name }) => name).sort()).toEqual(['label', 'tone']);
   for (const { name, representation_candidates_json } of rows) {
     expect(representation_candidates_json).not.toBeNull();
-    expect(read({ op: 'candidates', pointer: button(), name })).toEqual(JSON.parse(representation_candidates_json!));
+    expect(read({ op: 'candidates', pointer: button(), name })).toEqual(
+      expandRepresentationCandidates(
+        JSON.parse(representation_candidates_json!),
+        deriveComponentId(component.name, component.source),
+        name,
+      ),
+    );
   }
   expect(() => read({ op: 'candidates', pointer: button(), name: 'missing' })).toThrow(
     'Expected one exact source input',

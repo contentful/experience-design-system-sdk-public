@@ -4,6 +4,10 @@ import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path';
 import { shellArgument } from '../../helpers/shell-argument.js';
 import { deriveComponentId } from '../../persistence/src/session/helpers/components/derive-component-id.js';
+import {
+  expandRepresentationCandidates,
+  type StoredRepresentationCandidates,
+} from '../../steps/generation/src/services/property/source-property-model.js';
 import type {
   EvidenceManifest,
   EvidenceReadBatchResult,
@@ -578,11 +582,12 @@ export class IndexedEvidenceReader {
   }
   candidates(pointer: string, name: string): unknown {
     const captured = this.capturedView();
+    const componentId = this.componentIdentity(pointer);
     const row = captured.db
       .prepare(
         'SELECT representation_candidates_json FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?',
       )
-      .get(captured.reference.binding.sessionId, this.componentIdentity(pointer), name) as
+      .get(captured.reference.binding.sessionId, componentId, name) as
       | { representation_candidates_json: string | null }
       | undefined;
     if (!row) throw new Error('Expected one exact source input');
@@ -592,7 +597,11 @@ export class IndexedEvidenceReader {
           ? 'Representation candidates were not stored for this input; re-run extraction'
           : 'Source graph unavailable for this input',
       );
-    return JSON.parse(row.representation_candidates_json) as unknown;
+    return expandRepresentationCandidates(
+      JSON.parse(row.representation_candidates_json) as StoredRepresentationCandidates,
+      componentId,
+      name,
+    );
   }
   private hasSourceGraph(pointer: string, name: string): boolean {
     const all = this.record(this.value(`${pointer}/sourceCandidates`));
