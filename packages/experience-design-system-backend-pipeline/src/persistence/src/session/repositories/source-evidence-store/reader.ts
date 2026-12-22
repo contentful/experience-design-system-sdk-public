@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { SourceEvidenceHandle } from '../db.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { SourceFactLocation } from '../../../../../steps/extraction/src/candidates/types.js';
+import type { SourceCompilerReference } from '../../../../../steps/extraction/src/types/source-references.js';
 import { canonicalSourceFactPath } from '../../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
 import {
@@ -462,10 +463,17 @@ export class CapturedSourceReader {
       CapturedSourceReader.evidenceEntry,
     );
   }
-  componentUsages(componentId: string, offset = 0, limit = 20) {
+  componentUsages(
+    componentId: string,
+    offset = 0,
+    limit = 20,
+    { kinds }: { kinds?: readonly SourceCompilerReference['kind'][] } = {},
+  ) {
     return this.pageRows(
-      "FROM evidence WHERE kind='usage' AND owner=?",
-      [lookupKey(componentId)],
+      kinds
+        ? "FROM evidence WHERE kind='usage' AND owner=? AND reference_kind IN (SELECT value FROM json_each(?))"
+        : "FROM evidence WHERE kind='usage' AND owner=?",
+      kinds ? [lookupKey(componentId), JSON.stringify(kinds)] : [lookupKey(componentId)],
       'ordinal,kind,payload_json',
       offset,
       limit,
