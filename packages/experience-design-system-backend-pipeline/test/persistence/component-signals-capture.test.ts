@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { captureComposeAndPublishExtractionSource } from '../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
+import { SourceStoreUnavailableError } from '../../src/persistence/src/session/repositories/managed-raw-source-read.js';
 import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 
@@ -39,7 +40,11 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-async function publish(root: string, filePaths: string[]) {
+async function publish(
+  root: string,
+  filePaths: string[],
+  run: typeof captureComposeAndPublishExtractionSource = captureComposeAndPublishExtractionSource,
+) {
   const extraction = await extractReactComponents(filePaths, undefined, { projectRoot: root, evidenceFilePaths: [] });
   const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'component-signals-session-')));
   const db = session.openPipelineDb(join(directory, 'pipeline.sqlite'));
@@ -47,8 +52,8 @@ async function publish(root: string, filePaths: string[]) {
   const stepId = session.createStep(db, sessionId, 'analyze extract', {});
   const { components } = extraction;
   session.storeRawComponents(db, sessionId, components, { extractionDiagnostics: extraction.extractionDiagnostics });
-  const options = { storageDirectory: join(directory, 'artifacts') };
-  const result = await captureComposeAndPublishExtractionSource(
+  const options = {};
+  const result = await run(
     db,
     {
       sessionId,
@@ -71,10 +76,23 @@ async function publish(root: string, filePaths: string[]) {
     },
     options,
   );
+  const reopened = openCapturedSource(db, sessionId, result.sourceEvidenceHandle, options);
+  if (reopened.readiness === 'ready') reopened.authority.close();
   const rows = db
     .prepare('SELECT * FROM component_signals WHERE session_id=? ORDER BY category, component_id, signal_id')
     .all(sessionId)
     .map((row) => ({ ...row }) as Record<string, string | null>);
+  if (reopened.readiness !== 'ready') {
+    let loadError: unknown;
+    try {
+      session.loadRawComponents(db, sessionId);
+    } catch (error) {
+      loadError = error;
+    }
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+    return { rows, bodies: new Map<string, Record<string, unknown>>(), readiness: reopened, loadError };
+  }
   const opened = openCapturedSource(db, sessionId, result.sourceEvidenceHandle, options);
   if (opened.readiness !== 'ready') throw new Error(opened.reason);
   const bodies = new Map(
@@ -86,7 +104,7 @@ async function publish(root: string, filePaths: string[]) {
   opened.authority.close();
   db.close();
   rmSync(directory, { recursive: true, force: true });
-  return { rows, bodies };
+  return { rows, bodies, readiness: { readiness: 'ready' as const } };
 }
 
 describe('component signals from a published capture', () => {
@@ -99,17 +117,55 @@ describe('component signals from a published capture', () => {
 
   it('writes every family', () => {
     expect(new Set(published.rows.map((row) => row.category))).toEqual(
-      new Set(['rejected-call', 'caller-unknown', 'composition-conflict']),
+      new Set(['rejected-call', 'caller-unknown', 'composition-conflict', 'observation', 'omission']),
     );
+  });
+
+  it('keeps no status in the stored bodies the signals point at', () => {
+    for (const body of published.bodies.values())
+      for (const key of ['reason', 'compilerReasons', 'outcome', 'reasons', 'coverage', 'omissions'])
+        expect(body).not.toHaveProperty(key);
+  });
+
+  it('moves reference index reasons to observation signals on the indexed component', () => {
+    const rows = published.rows.filter((row) => row.category === 'observation');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.map((row) => row.component_id)).toEqual(expect.arrayContaining([cardId(), itemId()]));
+    const holders = new Map<string, Set<string>>();
+    for (const row of rows) {
+      expect(row.certainty).toBe('unknown');
+      const body = published.bodies.get(row.pointer!)!;
+      const holder = 'inputName' in body ? 'summary' : 'targets' in body ? 'reference' : 'caller-value';
+      holders.set(holder, (holders.get(holder) ?? new Set()).add(row.reason!));
+    }
+    expect(holders.get('summary')).toContain('incoming-caller-coverage-open');
+    expect(holders.get('reference')).toContain('target-unresolved');
+    expect(holders.get('caller-value')).toContain('unknown-spread-keys');
+    expect(new Set(rows.map((row) => row.signal_id)).size).toBe(rows.length);
+  });
+
+  it('moves reference index coverage to omission signals on the stored index of the indexed component', () => {
+    const rows = published.rows.filter((row) => row.category === 'omission');
+    expect(rows.map((row) => row.component_id).sort()).toEqual(
+      [cardId(), itemId(), deriveComponentId('Card', otherCard(root))].sort(),
+    );
+    for (const row of rows) {
+      expect([row.reason, row.certainty]).toEqual(['coverage-partial', 'unknown']);
+      expect(published.bodies.get(row.pointer!)).toMatchObject({ semantics: 'lexical-reference-observations' });
+    }
   });
 
   it('keeps one rejected-call row for two identical call sites, under the calling file only', () => {
     const rows = published.rows.filter((row) => row.category === 'rejected-call');
     expect(rows).toEqual([expect.objectContaining({ component_id: cardId(), subject_id: null, subject_name: 'Tag' })]);
-    expect(published.bodies.get(rows[0]!.pointer!)).toMatchObject({
+    expect(rows[0]!.reason).toBe('unknown-component');
+    expect(published.bodies.get(rows[0]!.pointer!)).toEqual({
       parent: 'Card',
       candidate: 'Tag',
       sourcePath: card(root),
+      startLine: expect.any(Number),
+      endLine: expect.any(Number),
+      excerpt: '<Tag />',
     });
   });
 
@@ -126,7 +182,8 @@ describe('component signals from a published capture', () => {
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
       const body = published.bodies.get(row.pointer!)!;
-      expect(body.outcome).toBe('unknown');
+      expect(body.referenceCount).toBe(0);
+      expect(row.reason).not.toBe('');
       expect(row.component_id).toBe(deriveComponentId(String(body.name), String(body.sourcePath)));
       expect([row.subject_id, row.subject_name]).toEqual([null, null]);
     }
@@ -178,5 +235,37 @@ describe('a composition conflict shared by same-name components', () => {
     const claims = bodies.get(conflicts[0]!.pointer!)!.claims as Array<{ source?: { path?: string } }>;
     expect(new Set(claims.map((claim) => claim.source?.path))).toEqual(new Set([files[0], files[1]]));
     for (const row of conflicts) expect(row.subject_id).toBe(deriveComponentId('Item', files[2]!));
+  });
+});
+
+describe('a store written at an older revision', () => {
+  it('refuses to load the session and asks for extraction again', async () => {
+    vi.resetModules();
+    vi.doMock('../../src/persistence/src/session/repositories/source-evidence-store/types.js', async (original) => ({
+      ...(await original<object>()),
+      CAPTURED_SOURCE_REVISION: 'source-evidence-v3',
+    }));
+    try {
+      const older = await import('../../src/steps/extraction/source-evidence/capture-compose-and-publish.js');
+      const { readiness, loadError } = await publish(
+        root,
+        [card(root), item(root)],
+        older.captureComposeAndPublishExtractionSource,
+      );
+      expect(readiness).toMatchObject({ readiness: 'unavailable', reason: 'Invalid logical source envelope identity' });
+      expect(loadError).toBeInstanceOf(SourceStoreUnavailableError);
+      expect(loadError).toMatchObject({
+        reason: 'Invalid logical source envelope identity',
+        message: expect.stringContaining('Run extraction again.'),
+      });
+    } finally {
+      vi.doUnmock('../../src/persistence/src/session/repositories/source-evidence-store/types.js');
+      vi.resetModules();
+    }
+  });
+
+  it('opens the current revision', async () => {
+    const { readiness } = await publish(root, [card(root), item(root)]);
+    expect(readiness).toEqual({ readiness: 'ready' });
   });
 });

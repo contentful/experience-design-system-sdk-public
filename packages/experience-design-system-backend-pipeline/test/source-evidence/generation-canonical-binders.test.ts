@@ -23,7 +23,6 @@ import {
   createStep,
   updateStep,
 } from '../../src/persistence/src/session/repositories/db.js';
-import type { CompletedSourceEvidence } from '../../src/persistence/src/session/repositories/db.js';
 import { captureSourceEvidence } from '../../src/steps/extraction/source-evidence/capture.js';
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { SourceInputOutputEvidence } from '../../src/steps/extraction/src/types/source-input-output.js';
@@ -135,16 +134,15 @@ it.each([true, false])(
       omissions: [{ reason: 'example', location }],
       used: { nodes: 1, maxDepth: 0, witnesses: 1 },
     };
-    const saved = { readiness: 'ready', envelope: { capture: { files } } } as CompletedSourceEvidence;
-    for (const textHash of [location.textHash, 'b'.repeat(64)]) {
+    const bindLocation = createCapturedLocationBinder(files);
+    for (const [textHash, expected] of [
+      [location.textHash, componentBound ? 'verified' : 'unavailable'],
+      ['b'.repeat(64), componentBound ? 'changed' : 'unavailable'],
+    ] as const) {
       const input = { ...evidence, inputs: [{ ...evidence.inputs[0]!, declaration: { ...location, textHash } }] };
-      expect(
-        validateSavedInputOutput(
-          input,
-          { readiness: 'ready', bindLocation: createCapturedLocationBinder(files) },
-          componentBound,
-        ),
-      ).toEqual(validateSavedInputOutput(input, saved, componentBound));
+      const bound = validateSavedInputOutput(input, bindLocation, componentBound);
+      expect(bound.inputs[0]!.declaration.binding).toBe(expected);
+      expect(bound.coverage).toBe(expected === 'verified' ? evidence.coverage : 'partial');
     }
   },
 );
@@ -188,7 +186,7 @@ it('replays exact paired field claims and rejects fabricated comparisons without
   const writer = beginCapturedSource(db, { sessionId, extractionStepId });
   const descriptor = writer.finalize({
     capture: writer.encode(capture),
-    observations: writer.encode({ accepted: [], rejected: [] }),
+    observations: writer.encode({ rejected: [] }),
     extractionByteBinding: capture.extractionByteBinding,
   });
   writer.publish(descriptor, (handle) =>

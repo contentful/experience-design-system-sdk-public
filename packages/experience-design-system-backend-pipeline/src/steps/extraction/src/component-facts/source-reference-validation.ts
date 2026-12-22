@@ -1,4 +1,8 @@
-import type { SourceReferenceIndex } from '../types/source-references.js';
+import type {
+  SourceCompilerReference,
+  SourceReferenceIndex,
+  StoredSourceReferenceIndex,
+} from '../types/source-references.js';
 import { isPlainSourceContract, isSourceFactLocation } from '../../source-closure/validation.js';
 import {
   exactRecord as record,
@@ -24,9 +28,23 @@ const conditions = (value: unknown) =>
       ['then', 'else', 'truthy', 'falsy', 'body', 'case', 'nullish', 'non-nullish'].includes(item.branch as string) &&
       isSourceFactLocation(item.location),
   );
-function caller(value: unknown): boolean {
+type Shape = 'facts' | 'stored';
+const withReasons = (shape: Shape, keys: string[]) => (shape === 'facts' ? [...keys, 'reasons'] : keys);
+const reasonsOf = (shape: Shape, value: Record<string, unknown>) => shape === 'stored' || strings(value.reasons);
+const coverageOf = (shape: Shape, value: Record<string, unknown>) =>
+  shape === 'stored' ||
+  (['partial', 'unavailable', 'complete-within-declared-bound'].includes(value.coverage as string) &&
+    array(
+      value.omissions,
+      (item) =>
+        record(item, ['reason', 'location', 'count']) &&
+        text(item.reason) &&
+        nullableLocation(item.location) &&
+        count(item.count),
+    ));
+function caller(shape: Shape, value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const keys = [
+  const keys = withReasons(shape, [
     'name',
     'parameterIndex',
     'state',
@@ -36,9 +54,8 @@ function caller(value: unknown): boolean {
     'location',
     'valueLocation',
     'components',
-    'reasons',
     'parts',
-  ];
+  ]);
   if (Object.hasOwn(value, 'value')) keys.push('value');
   return (
     record(value, keys) &&
@@ -52,26 +69,29 @@ function caller(value: unknown): boolean {
     isSourceFactLocation(value.location) &&
     nullableLocation(value.valueLocation) &&
     components(value.components) &&
-    strings(value.reasons) &&
-    array(value.parts, caller)
+    reasonsOf(shape, value) &&
+    array(value.parts, (part) => caller(shape, part))
   );
 }
-function reference(value: unknown): boolean {
+function reference(shape: Shape, value: unknown): boolean {
+  const values = (items: unknown) => array(items, (item) => caller(shape, item));
   return (
-    record(value, [
-      'id',
-      'kind',
-      'location',
-      'expression',
-      'owner',
-      'ancestors',
-      'conditions',
-      'targets',
-      'inputs',
-      'history',
-      'arguments',
-      'reasons',
-    ]) &&
+    record(
+      value,
+      withReasons(shape, [
+        'id',
+        'kind',
+        'location',
+        'expression',
+        'owner',
+        'ancestors',
+        'conditions',
+        'targets',
+        'inputs',
+        'history',
+        'arguments',
+      ]),
+    ) &&
     text(value.id) &&
     ['import', 'reexport', 'type', 'value', 'assignment', 'call', 'jsx'].includes(value.kind as string) &&
     isSourceFactLocation(value.location) &&
@@ -87,15 +107,18 @@ function reference(value: unknown): boolean {
         isSourceFactLocation(item.location) &&
         conditions(item.conditions),
     ) &&
-    array(value.inputs, caller) &&
-    array(value.history, caller) &&
-    array(value.arguments, caller) &&
-    strings(value.reasons)
+    values(value.inputs) &&
+    values(value.history) &&
+    values(value.arguments) &&
+    reasonsOf(shape, value)
   );
 }
-function summary(value: unknown): boolean {
+function summary(shape: Shape, value: unknown): boolean {
   return (
-    record(value, ['inputName', 'inputDeclaration', 'constraint', 'counts', 'samples', 'components', 'reasons']) &&
+    record(
+      value,
+      withReasons(shape, ['inputName', 'inputDeclaration', 'constraint', 'counts', 'samples', 'components']),
+    ) &&
     text(value.inputName) &&
     nullableLocation(value.inputDeclaration) &&
     record(value.constraint, ['kind', 'alternatives', 'typeText']) &&
@@ -121,30 +144,36 @@ function summary(value: unknown): boolean {
         isSourceFactLocation(item.location) &&
         count(item.count),
     ) &&
-    strings(value.reasons)
+    reasonsOf(shape, value)
   );
 }
-export function readSourceReferences(
-  value: unknown,
-): { status: 'available'; evidence: SourceReferenceIndex } | { status: 'corrupt' | 'unsupported' | 'unknown-legacy' } {
+const indexKeys = [
+  'schemaVersion',
+  'semantics',
+  'componentDeclarationId',
+  'declaration',
+  'files',
+  'references',
+  'summaries',
+  'limits',
+  'used',
+];
+type ReferencesRead<T> =
+  | { status: 'available'; evidence: T }
+  | { status: 'corrupt' | 'unsupported' | 'unknown-legacy' };
+export function readSourceReferences(value: unknown): ReferencesRead<SourceReferenceIndex> {
+  return readReferences('facts', value) as ReferencesRead<SourceReferenceIndex>;
+}
+export function readStoredSourceReferences(value: unknown): ReferencesRead<StoredSourceReferenceIndex> {
+  return readReferences('stored', value);
+}
+function readReferences(shape: Shape, value: unknown): ReferencesRead<StoredSourceReferenceIndex> {
   if (value === undefined) return { status: 'unknown-legacy' };
   if (!isPlainSourceContract(value)) return { status: 'corrupt' };
   if (value && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion !== 1)
     return { status: 'unsupported' };
   if (
-    !record(value, [
-      'schemaVersion',
-      'semantics',
-      'componentDeclarationId',
-      'declaration',
-      'files',
-      'references',
-      'summaries',
-      'coverage',
-      'limits',
-      'used',
-      'omissions',
-    ]) ||
+    !record(value, shape === 'facts' ? [...indexKeys, 'coverage', 'omissions'] : indexKeys) ||
     value.schemaVersion !== 1 ||
     value.semantics !== 'lexical-reference-observations' ||
     !text(value.componentDeclarationId) ||
@@ -157,25 +186,17 @@ export function readSourceReferences(
         typeof item.selected === 'boolean' &&
         strings(item.roles),
     ) ||
-    !array(value.references, reference) ||
-    !array(value.summaries, summary) ||
-    !['partial', 'unavailable', 'complete-within-declared-bound'].includes(value.coverage as string) ||
+    !array(value.references, (item) => reference(shape, item)) ||
+    !array(value.summaries, (item) => summary(shape, item)) ||
     !record(value.limits, ['maxNodes', 'maxReferences', 'maxDepth']) ||
     !Object.values(value.limits).every(count) ||
     !record(value.used, ['nodes', 'references', 'files', 'depth']) ||
     !Object.values(value.used).every(count) ||
-    !array(
-      value.omissions,
-      (item) =>
-        record(item, ['reason', 'location', 'count']) &&
-        text(item.reason) &&
-        nullableLocation(item.location) &&
-        count(item.count),
-    )
+    !coverageOf(shape, value)
   )
     return { status: 'corrupt' };
-  const index = value as unknown as SourceReferenceIndex;
-  const identity = (location: SourceReferenceIndex['declaration']) =>
+  const index = value as unknown as StoredSourceReferenceIndex;
+  const identity = (location: StoredSourceReferenceIndex['declaration']) =>
     `${location.canonicalPath}:${location.textHash}:${location.startOffset}:${location.endOffset}`;
   if (
     index.componentDeclarationId !== identity(index.declaration) ||
@@ -201,7 +222,7 @@ export function readSourceReferences(
     if (
       !(
         item.targets.some((target) => target.declarationId === index.componentDeclarationId) ||
-        (!item.targets.length && item.reasons.length)
+        (!item.targets.length && (shape === 'stored' || (item as SourceCompilerReference).reasons.length))
       ) ||
       new Set(item.inputs.map((input) => input.name)).size !== item.inputs.length
     )

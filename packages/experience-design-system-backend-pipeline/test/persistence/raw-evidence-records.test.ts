@@ -1,10 +1,16 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createStep,
   getOrCreateSession,
   loadRawComponents,
   openPipelineDb,
   storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
+import { captureSourceEvidence } from '../../src/steps/extraction/source-evidence/capture.js';
+import { publishCapturedExtraction } from '../helpers/captured-extraction.js';
 import { ImportMemoryCapacityError } from '../../src/memory/evidence-memory-errors.js';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 
@@ -14,9 +20,9 @@ afterEach(() => {
   for (const close of resources.splice(0).reverse()) close();
 });
 const records = { sourceEvidenceMode: 'records' as const, maxWorkingSetBytes: 1024 ** 3 };
-function fixture(rich: boolean) {
+function viewComponent(rich: boolean): RawComponentDefinition {
   const text = rich ? 'x'.repeat(2_200_000) : 'string';
-  const component: RawComponentDefinition = {
+  return {
     name: 'View',
     source: 'View.tsx',
     framework: 'react',
@@ -51,10 +57,29 @@ function fixture(rich: boolean) {
       })),
     },
   };
+}
+function fixture(rich: boolean) {
   const db = openPipelineDb(':memory:');
   resources.push(() => db.close());
   const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
-  storeRawComponents(db, sessionId, [component]);
+  storeRawComponents(db, sessionId, [viewComponent(rich)]);
+  return { db, sessionId };
+}
+async function capturedFixture() {
+  const directory = mkdtempSync(join(tmpdir(), 'raw-evidence-records-'));
+  const path = join(directory, 'View.tsx');
+  writeFileSync(path, 'export const View = () => null;');
+  const db = openPipelineDb(join(directory, 'pipeline.sqlite'));
+  resources.push(() => rmSync(directory, { recursive: true, force: true }));
+  resources.push(() => db.close());
+  const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+  publishCapturedExtraction(db, {
+    sessionId,
+    stepId: createStep(db, sessionId, 'analyze extract', {}),
+    components: [],
+    capture: await captureSourceEvidence({ projectRoot: directory, filePaths: [path] }),
+  });
+  storeRawComponents(db, sessionId, [viewComponent(false)]);
   return { db, sessionId };
 }
 describe('record-sized raw evidence', () => {
@@ -70,8 +95,8 @@ describe('record-sized raw evidence', () => {
     expect(actual[0]?.sourceEvidenceReadStatus).toBe('available');
     expect(db.isTransaction).toBe(false);
   });
-  it('keeps split observation sections with their owner when explicitly loading a bounded selection', () => {
-    const { db, sessionId } = fixture(false);
+  it('keeps split observation sections with their owner when explicitly loading a bounded selection', async () => {
+    const { db, sessionId } = await capturedFixture();
     const original = loadRawComponents(db, sessionId)[0]!;
     storeRawComponents(db, sessionId, [original, { ...original, name: 'Other', source: 'Other.tsx' }]);
     const limits = {
@@ -154,8 +179,8 @@ describe('record-sized raw evidence', () => {
     expect(loadRawComponents(db, sessionId, undefined, undefined, records)).toEqual(loadRawComponents(db, sessionId));
   });
 
-  it('decomposes an oversized source observation object without omitting any section', () => {
-    const { db, sessionId } = fixture(false);
+  it('decomposes an oversized source observation object without omitting any section', async () => {
+    const { db, sessionId } = await capturedFixture();
     const limits = {
       maxNodes: 0,
       maxDepth: 0,

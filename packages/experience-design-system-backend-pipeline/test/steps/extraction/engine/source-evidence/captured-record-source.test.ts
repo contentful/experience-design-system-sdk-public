@@ -68,10 +68,7 @@ function setup(signal?: AbortSignal) {
 function seal(context: ReturnType<typeof setup>, capture: UnpublishedCaptureRecords) {
   const result = context.writer.finalize({
     capture: capture.capture,
-    observations: context.writer.object([
-      { key: 'accepted', value: context.writer.array([]) },
-      { key: 'rejected', value: context.writer.array([]) },
-    ]),
+    observations: context.writer.object([{ key: 'rejected', value: context.writer.array([]) }]),
     extractionByteBinding: capture.extractionByteBinding,
   });
   const codec = new ExactSourceCodec(context.writer.directory);

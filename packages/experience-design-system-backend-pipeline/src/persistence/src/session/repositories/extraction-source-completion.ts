@@ -1,10 +1,14 @@
 import { profileImportSync } from '../../../../profiling/import-profile.js';
 import { currentImportWorkTiming, profileImportWork } from '../../../../profiling/work-timing.js';
 import { createHash } from 'node:crypto';
-import type { completeExtractionWithSourceEvidence } from './db.js';
+import type { SharedSource } from '@contentful/experience-design-system-types';
 import type { RawComponentDefinition } from '../../../../steps/extraction/src/types/component.js';
 import type { SourceCapture } from '../../../../steps/extraction/source-evidence/types.js';
-import type { SourceReferenceIndex } from '../../../../steps/extraction/src/types/source-references.js';
+import type { StoredSourceReferenceIndex } from '../../../../steps/extraction/src/types/source-references.js';
+import type {
+  SourceCallerCoverage,
+  SourceCallSiteRejection,
+} from '../../../../steps/composition/src/helpers/edges/source-call-site-evidence.js';
 import {
   bindCompilerReadsToCapture,
   bindSourceCandidatesToCapture,
@@ -17,11 +21,17 @@ import { readComponentFacts } from './component-facts-validation.js';
 import { bindSavedSourceReferences } from './source-reference-binding.js';
 import type { CapturedLocationBinder } from './captured-file-lookup.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
+import { splitCapturedObservationStatus, type CapturedSignalStatus } from './component-signals.js';
+import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
 
-export type ExtractionSourceCompletionInput = Pick<
-  Parameters<typeof completeExtractionWithSourceEvidence>[1],
-  'components' | 'observations' | 'extractionDiagnostics'
->;
+export interface ExtractionSourceCompletionInput {
+  components: RawComponentDefinition[];
+  observations: Pick<NonNullable<SharedSource['observations']>, 'composition'> & {
+    rejected: SourceCallSiteRejection[];
+    callerCoverage?: SourceCallerCoverage;
+  };
+  extractionDiagnostics?: ExtractionDiagnostics;
+}
 
 export interface ExtractionSourceCompletionBindings {
   candidate: CapturedSourceHashBinding;
@@ -42,9 +52,10 @@ export type ExtractionSourceCompletionSource =
 export interface PreparedExtractionSourceCompletion {
   components: RawComponentDefinition[];
   candidateDigests: Record<string, string>;
-  observations: ExtractionSourceCompletionInput['observations'];
+  observations: NonNullable<SharedSource['observations']>;
   extractionDiagnostics: ExtractionSourceCompletionInput['extractionDiagnostics'];
-  referenceIndexes: SourceReferenceIndex[];
+  referenceIndexes: StoredSourceReferenceIndex[];
+  capturedSignals: CapturedSignalStatus[];
 }
 
 export function candidateEvidenceDigest(
@@ -121,6 +132,19 @@ export function prepareExtractionSourceCompletion(
       ? bindSourceCandidatesToCapture(bindingComponents, source.capture.files)
       : withinCurrent(() => stampSourceCandidatesWithBindings(bindingComponents, source.bindings)),
   );
+  const stored = splitCapturedObservationStatus({
+    rejected: input.observations.rejected,
+    callerCoverage: input.observations.callerCoverage,
+    referenceIndexes,
+    owners: new Map(
+      input.components.flatMap((component) => {
+        const index = component.componentFacts?.sourceObservations?.referenceIndex;
+        return index
+          ? [[index.componentDeclarationId, { name: component.name, source: component.source }] as const]
+          : [];
+      }),
+    ),
+  });
   const candidateDigests = profileImportSync('extraction.bind.candidate-digests', () =>
     Object.fromEntries(
       boundComponents.map((component) => [
@@ -137,7 +161,12 @@ export function prepareExtractionSourceCompletion(
     ),
     candidateDigests,
     observations: withStoryEvidence(
-      { ...input.observations, ...(referenceIndexes.length ? { referenceIndexes } : {}) },
+      {
+        ...input.observations,
+        rejected: stored.rejected,
+        ...(stored.callerCoverage ? { callerCoverage: stored.callerCoverage } : {}),
+        ...(stored.referenceIndexes.length ? { referenceIndexes: stored.referenceIndexes } : {}),
+      },
       input.components,
     ),
     extractionDiagnostics: profileImportSync('extraction.bind.compiler-reads', () =>
@@ -145,6 +174,7 @@ export function prepareExtractionSourceCompletion(
         ? bindCompilerReadsToCapture(input.extractionDiagnostics, source.capture.files)
         : withinCurrent(() => bindCompilerReadsToCapture(input.extractionDiagnostics, [], source.bindings.compiler)),
     ),
-    referenceIndexes,
+    referenceIndexes: stored.referenceIndexes,
+    capturedSignals: stored.statuses,
   };
 }

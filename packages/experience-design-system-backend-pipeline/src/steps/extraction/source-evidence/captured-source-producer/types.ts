@@ -1,9 +1,9 @@
 import type { SourceCapture } from '../types.js';
-import type { SessionSourceEnvelope } from '../../../../persistence/src/session/repositories/db.js';
+import type { SharedSource } from '@contentful/experience-design-system-types';
 
 export interface CapturedSourceProducerInput {
   capture: SourceCapture;
-  observations: SessionSourceEnvelope['observations'];
+  observations: NonNullable<SharedSource['observations']>;
   candidateDigests?: Record<string, string>;
   signal?: AbortSignal;
 }

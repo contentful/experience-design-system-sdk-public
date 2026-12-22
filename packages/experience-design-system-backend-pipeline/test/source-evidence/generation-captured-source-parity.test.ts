@@ -14,11 +14,19 @@ import {
   getOrCreateSession,
   openPipelineDb,
   updateStep,
-  type SessionSourceEnvelope,
 } from '../../src/persistence/src/session/repositories/db.js';
 import { createCapturedLocationBinder } from '../../src/persistence/src/session/repositories/captured-file-lookup.js';
-import { buildSharedSource, findSourceOwnerFile } from '../../src/source-evidence/shared-source.js';
+import {
+  buildSharedSource,
+  findSourceOwnerFile,
+  type SharedSourceEnvelope,
+} from '../../src/source-evidence/shared-source.js';
 import type { CapturedSourceFile, SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
+import {
+  storedReferenceIndex,
+  type SourceReferenceIndex,
+} from '../../src/steps/extraction/src/types/source-references.js';
+import { CAPTURED_SOURCE_REVISION } from '../../src/persistence/src/session/repositories/source-evidence-store/types.js';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const resources: Array<{ db: DatabaseSync; directory: string; source: GenerationCapturedSource }> = [];
@@ -47,7 +55,7 @@ function file(id: string, owner = ''): CapturedSourceFile {
 function publish(
   files: CapturedSourceFile[],
   configure?: (capture: SourceCapture) => void,
-  observations: SessionSourceEnvelope['observations'] = { accepted: [], rejected: [] },
+  observations: SharedSourceEnvelope['observations'] = { rejected: [] },
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'generation-source-parity-'));
   const db = openPipelineDb(join(directory, 'pipeline.db'));
@@ -87,7 +95,7 @@ function publish(
     envelopeId: writer.envelopeId,
     sessionId,
     extractionStepId,
-    revision: 'source-evidence-v1' as const,
+    revision: CAPTURED_SOURCE_REVISION,
     candidateDigests,
     readiness: 'ready' as const,
     extractionByteBinding: capture.extractionByteBinding,
@@ -278,9 +286,8 @@ it('includes complete global reference locations even when their owner was not s
     used: { nodes: 1, references: 1, files: 0, depth: 0 },
   };
   const { source, envelope } = publish([own, other], undefined, {
-    accepted: [],
     rejected: [],
-    referenceIndexes: [index],
+    referenceIndexes: [storedReferenceIndex(index as SourceReferenceIndex).index],
   });
   expect([...source.files('owner')].map((value) => value.fileId).sort()).toEqual(
     buildSharedSource(envelope, ['owner'])

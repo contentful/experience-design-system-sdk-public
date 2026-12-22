@@ -44,7 +44,7 @@ function seal(writer: CapturedSourceWriter) {
   };
   return writer.finalize({
     capture: writer.encode({ ...capture, digest: hash(JSON.stringify(capture)) }),
-    observations: writer.encode({ accepted: [], rejected: [] }),
+    observations: writer.encode({ rejected: [] }),
     extractionByteBinding: 'unverified',
   });
 }
