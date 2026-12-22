@@ -98,6 +98,11 @@ export async function runGenerateComponentsSession(
       request.sessionId,
       (existingEntities?.components ?? []).map((c) => c.sys.id),
     );
+    const boundKeys = new Map(bindings.map((b) => [b.componentId, remoteSysId(b.remoteComponentId)]));
+    results.forEach((result, index) => {
+      const key = boundKeys.get(components[index]!.component_id);
+      if (result.failureKind === 'preflight' && key) result.componentName = key;
+    });
     const allOk = results.every((r) => !r.failed);
     const renamedSlotsCount = results.reduce((sum, r) => sum + r.renamedSlotsCount, 0);
     return {

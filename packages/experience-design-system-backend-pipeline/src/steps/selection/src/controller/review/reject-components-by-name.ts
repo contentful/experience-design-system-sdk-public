@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { openPipelineDb, rejectGeneratedComponents } from '../../../../../persistence/src/session/repositories/db.js';
+import { boundKeySql } from '../../../../../persistence/src/session/repositories/remote-bindings.js';
 import { getRefineArtifactsRoot } from '../../../../../persistence/src/review-session/repositories/review-artifacts-root.js';
 import { getRefineSessionPaths } from '../../../../../persistence/src/review-session/repositories/review-session-paths.js';
 import { saveReviewState } from '../../../../../persistence/src/review-session/repositories/save-review-state.js';
@@ -17,15 +18,18 @@ export async function rejectComponentsByName(
   if (names.length === 0) return;
 
   const db = openPipelineDb();
+  let rejected: Array<{ component_id: string; name: string }>;
   try {
     const placeholders = names.map(() => '?').join(',');
-    const ids = db
-      .prepare(`SELECT component_id FROM raw_components WHERE session_id = ? AND name IN (${placeholders})`)
-      .all(sessionId, ...names) as Array<{ component_id: string }>;
+    rejected = db
+      .prepare(
+        `SELECT c.component_id, c.name FROM raw_components c WHERE c.session_id = ? AND ${boundKeySql('c')} IN (${placeholders})`,
+      )
+      .all(sessionId, ...names) as Array<{ component_id: string; name: string }>;
     rejectGeneratedComponents(
       db,
       sessionId,
-      ids.map((row) => row.component_id),
+      rejected.map((row) => row.component_id),
     );
   } finally {
     db.close();
@@ -33,7 +37,7 @@ export async function rejectComponentsByName(
 
   const artifactsRoot = opts.artifactsRoot ?? getRefineArtifactsRoot();
   const paths = await getRefineSessionPaths(sessionId, artifactsRoot);
-  const nameSet = new Set(names);
+  const nameSet = new Set(rejected.map((row) => row.name));
 
   let snapshot: ReviewSessionSnapshot;
   try {

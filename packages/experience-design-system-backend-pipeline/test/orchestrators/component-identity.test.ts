@@ -25,6 +25,7 @@ import {
   resolveComponentIds,
 } from '../../src/persistence/src/session/services/component-identity.js';
 import { annotatePreview } from '../../src/steps/apply/src/helpers/annotate-preview.js';
+import { loadReviewSessionState } from '../../src/orchestrators/review-generated-session/review-generated-session.js';
 
 vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
   createLocalCliAgentInvoker: () => ({}),
@@ -32,11 +33,28 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
+const preflightFailures = vi.hoisted(() => new Set<string>());
+
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js', () => ({
   runOneGenerateComponent: async (
     { db, sessionId }: { db: DatabaseSync; sessionId: string },
     component: { name: string; component_id: string },
   ) => {
+    if (preflightFailures.has(component.name)) {
+      storeGenerationReviewDraft(db, sessionId, component.component_id, {
+        entry: { $type: 'component', $properties: {} },
+        error: 'Unknown slot',
+        agentOutput: '',
+      });
+      return {
+        componentName: component.name,
+        failed: true,
+        error: 'Unknown slot',
+        failureKind: 'preflight',
+        reviewRequired: true,
+        renamedSlotsCount: 0,
+      };
+    }
     storeCDFComponents(db, sessionId, [
       {
         componentId: component.component_id,
@@ -213,4 +231,34 @@ describe('one persisted component ID', () => {
       ['Badge', 'new'],
     ]);
   });
+});
+
+it('reports a preflight failure under the exported key so review shows one entry for a bound component', async () => {
+  const db = openPipelineDb(':memory:');
+  const open = vi.spyOn(sessionDb, 'openPipelineDb').mockReturnValue(db);
+  const close = vi.spyOn(db, 'close').mockImplementation(() => {});
+  preflightFailures.add('Card');
+  try {
+    const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    storeRawComponents(db, sessionId, [
+      { name: 'Card', source: 'src/Card.tsx', framework: 'react', props: [], slots: [] },
+    ]);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['card']));
+    const { results } = await runGenerateComponentsSession({
+      sessionId,
+      acceptedIds: loadRawComponents(db, sessionId).map((c) => c.component_id),
+      agent: 'codex',
+      promptOverrides: [],
+    });
+    const state = loadReviewSessionState({
+      extractSessionId: sessionId,
+      generationIssues: results.map((r) => ({ componentName: r.componentName, error: r.error ?? '' })),
+    });
+    expect(state.entries.map((e) => e.key)).toEqual(['card']);
+  } finally {
+    preflightFailures.clear();
+    open.mockRestore();
+    close.mockRestore();
+    db.close();
+  }
 });
