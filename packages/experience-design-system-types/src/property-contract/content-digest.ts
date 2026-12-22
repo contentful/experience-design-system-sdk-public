@@ -1,4 +1,5 @@
 import { jsonValueIssue } from './json-value.js';
+import { nodeBuiltin } from './node-builtin.js';
 
 const SHA256_PRIMES: number[] = [];
 for (let candidate = 2; SHA256_PRIMES.length < 64; candidate++)
@@ -8,15 +9,9 @@ const SHA256_INITIAL: readonly number[] = SHA256_PRIMES.slice(0, 8).map(
   (prime) => ((Math.sqrt(prime) % 1) * 0x100000000) >>> 0,
 );
 const SHA256_CONSTANTS: readonly number[] = SHA256_PRIMES.map((prime) => ((Math.cbrt(prime) % 1) * 0x100000000) >>> 0);
-const nodeCrypto = (
-  globalThis as typeof globalThis & {
-    process?: {
-      getBuiltinModule?: (name: string) => {
-        createHash: (algorithm: 'sha256') => { update: (data: Uint8Array) => { digest: (encoding: 'hex') => string } };
-      };
-    };
-  }
-).process?.getBuiltinModule?.('node:crypto');
+const nodeCrypto = nodeBuiltin<{
+  createHash: (algorithm: 'sha256') => { update: (data: Uint8Array) => { digest: (encoding: 'hex') => string } };
+}>('node:crypto');
 
 export function contentDigest(value: unknown): string {
   const issue = jsonValueIssue(value);

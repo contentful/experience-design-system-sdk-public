@@ -1,3 +1,4 @@
+import { nodeBuiltin } from './node-builtin.js';
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export interface PropertyIssue {
   path: string;
@@ -83,11 +84,7 @@ export function freezeJson<T>(value: T): Readonly<T> {
   }
   return value;
 }
-const nodeTypes = (
-  globalThis as typeof globalThis & {
-    process?: { getBuiltinModule?: (name: string) => { types: { isProxy: (value: unknown) => boolean } } };
-  }
-).process?.getBuiltinModule?.('node:util')?.types;
+const nodeTypes = nodeBuiltin<{ types: { isProxy: (value: unknown) => boolean } }>('node:util')?.types;
 
 /** Parse the entire document and reject duplicate decoded own keys. */
 export function parseStrictJson(text: string): unknown {
