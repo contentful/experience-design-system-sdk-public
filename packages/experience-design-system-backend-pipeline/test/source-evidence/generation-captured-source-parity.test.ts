@@ -55,7 +55,7 @@ function file(id: string, owner = ''): CapturedSourceFile {
 function publish(
   files: CapturedSourceFile[],
   configure?: (capture: SourceCapture) => void,
-  observations: SharedSourceEnvelope['observations'] = { rejected: [] },
+  observations: SharedSourceEnvelope['observations'] = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'generation-source-parity-'));
   const db = openPipelineDb(join(directory, 'pipeline.db'));
@@ -286,7 +286,6 @@ it('includes complete global reference locations even when their owner was not s
     used: { nodes: 1, references: 1, files: 0, depth: 0 },
   };
   const { source, envelope } = publish([own, other], undefined, {
-    rejected: [],
     referenceIndexes: [storedReferenceIndex(index as SourceReferenceIndex).index],
   });
   expect([...source.files('owner')].map((value) => value.fileId).sort()).toEqual(

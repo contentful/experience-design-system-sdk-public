@@ -76,7 +76,9 @@ describe('source call-site production wiring', () => {
         expect(step.status).toBe('complete');
         const saved = readSavedSource(db, response.sessionId).observations;
         expect(saved).not.toHaveProperty('accepted');
-        expect(storedSettledRenders(saved)).toEqual(expectedSettledRenders(response.sourceCallSiteEvidence));
+        expect(storedSettledRenders(db, response.sessionId)).toEqual(
+          expectedSettledRenders(response.sourceCallSiteEvidence),
+        );
       } finally {
         db.close();
       }
@@ -111,7 +113,9 @@ describe('source call-site production wiring', () => {
     try {
       const saved = readSavedSource(db, response.sessionId).observations;
       expect(saved).not.toHaveProperty('accepted');
-      expect(storedSettledRenders(saved)).toEqual(expectedSettledRenders(response.sourceCallSiteEvidence));
+      expect(storedSettledRenders(db, response.sessionId)).toEqual(
+        expectedSettledRenders(response.sourceCallSiteEvidence),
+      );
     } finally {
       db.close();
     }
@@ -130,7 +134,7 @@ describe('source call-site production wiring', () => {
     const db = openPipelineDb();
     try {
       const saved = readSavedSource(db, response.sessionId).observations;
-      expect(saved).toMatchObject({ rejected: [] });
+      expect(saved).not.toHaveProperty('rejected');
       expect(saved).not.toHaveProperty('accepted');
     } finally {
       db.close();

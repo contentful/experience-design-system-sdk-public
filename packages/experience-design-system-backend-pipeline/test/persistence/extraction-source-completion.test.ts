@@ -137,7 +137,7 @@ function original(input: Input) {
       bound.map((component) => [deriveComponentId(component.name, component.source), digest(component)]),
     ),
     observations: storedObservations({
-      ...input.observations,
+      ...(input.observations.composition ? { composition: input.observations.composition } : {}),
       ...(referenceIndexes.length ? { referenceIndexes } : {}),
     }),
     extractionDiagnostics: bindCompilerReadsToCapture(input.extractionDiagnostics, input.capture.files),

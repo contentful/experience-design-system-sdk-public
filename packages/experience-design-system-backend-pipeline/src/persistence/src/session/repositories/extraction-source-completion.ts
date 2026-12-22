@@ -162,9 +162,7 @@ export function prepareExtractionSourceCompletion(
     candidateDigests,
     observations: withStoryEvidence(
       {
-        ...input.observations,
-        rejected: stored.rejected,
-        ...(stored.callerCoverage ? { callerCoverage: stored.callerCoverage } : {}),
+        ...(input.observations.composition ? { composition: input.observations.composition } : {}),
         ...(stored.referenceIndexes.length ? { referenceIndexes: stored.referenceIndexes } : {}),
       },
       input.components,

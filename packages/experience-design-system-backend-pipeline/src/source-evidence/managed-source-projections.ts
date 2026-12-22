@@ -731,7 +731,6 @@ export function buildCapturedSelectionEvidenceInline(
     fields = captureFields(operation),
     files = sortedFiles(operation);
   const contexts = operation.field(reader.capture, 'compilerContexts'),
-    caller = operation.field(reader.observations, 'callerCoverage'),
     references = operation.field(reader.observations, 'referenceIndexes');
   const payload = {
     readiness: 'ready',
@@ -746,13 +745,9 @@ export function buildCapturedSelectionEvidenceInline(
     compilerContextsOmitted: 0,
     extractionByteBinding: fields.extractionByteBinding,
     observations: {
-      rejected: new RecordProjection(operation.required(reader.observations, 'rejected')),
-      rejectedOmitted: 0,
-      ...(caller ? { callerCoverage: new RecordProjection(caller) } : {}),
       referenceIndexes: references ? new RecordProjection(references) : [],
     },
     referenceIndexesOmitted: 0,
-    callerCoverageOmitted: 0,
     inventoryOmitted: 0,
     ...inventory(operation),
     resolution: new RecordProjection(operation.required(reader.capture, 'resolution')),

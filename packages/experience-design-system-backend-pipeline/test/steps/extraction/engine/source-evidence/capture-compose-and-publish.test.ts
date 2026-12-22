@@ -175,14 +175,19 @@ describe('captured source composition and atomic publication', () => {
     try {
       for (const row of rows) {
         expect(ids.has(String(row.component_id))).toBe(true);
+        if (row.pointer === null) {
+          expect(row.category).toBe('caller-unknown');
+          continue;
+        }
         const body = opened.authority.readBoundedRecord({ ref: String(row.pointer) }) as Record<string, unknown>;
         expect(body).not.toHaveProperty('reason');
         expect(body).not.toHaveProperty('reasons');
         expect(body).not.toHaveProperty('omissions');
         expect(body).not.toHaveProperty('coverage');
-        if (row.category === 'observation' || row.category === 'omission') continue;
-        const owner = row.category === 'caller-unknown' ? body.name : body.parent;
-        expect(owner).toBe(ids.get(String(row.component_id)));
+        if (row.category === 'rejected-call') expect(body).toMatchObject({ kind: 'jsx' });
+        if (row.category === 'caller-unknown')
+          expect(body).toMatchObject({ semantics: 'lexical-reference-observations' });
+        if (row.category === 'composition-conflict') expect(body.parent).toBe(ids.get(String(row.component_id)));
         if (row.subject_id !== null) expect(row.subject_name).toBeNull();
       }
     } finally {

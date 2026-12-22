@@ -155,18 +155,21 @@ describe('component signals from a published capture', () => {
     }
   });
 
-  it('keeps one rejected-call row for two identical call sites, under the calling file only', () => {
+  it('points each rejected call site at the stored reference it rejects, under the calling file only', () => {
     const rows = published.rows.filter((row) => row.category === 'rejected-call');
-    expect(rows).toEqual([expect.objectContaining({ component_id: cardId(), subject_id: null, subject_name: 'Tag' })]);
-    expect(rows[0]!.reason).toBe('unknown-component');
-    expect(published.bodies.get(rows[0]!.pointer!)).toEqual({
-      parent: 'Card',
-      candidate: 'Tag',
-      sourcePath: card(root),
-      startLine: expect.any(Number),
-      endLine: expect.any(Number),
-      excerpt: '<Tag />',
-    });
+    expect(rows).toEqual([
+      expect.objectContaining({ component_id: cardId(), subject_id: null, subject_name: 'Tag' }),
+      expect.objectContaining({ component_id: cardId(), subject_id: null, subject_name: 'Tag' }),
+    ]);
+    expect(new Set(rows.map((row) => row.pointer)).size).toBe(2);
+    for (const row of rows) {
+      expect(row.reason).toBe('unknown-component');
+      expect(published.bodies.get(row.pointer!)).toMatchObject({
+        kind: 'jsx',
+        expression: '<Tag />',
+        location: expect.objectContaining({ canonicalPath: card(root), binding: 'verified' }),
+      });
+    }
   });
 
   it('indexes a composition conflict by parent and child ids', () => {
@@ -177,14 +180,16 @@ describe('component signals from a published capture', () => {
     expect(published.bodies.get(rows[0]!.pointer!)).toMatchObject({ parent: 'Card', child: 'Item' });
   });
 
-  it('indexes unknown caller coverage under the component it describes', () => {
+  it('points unknown caller coverage at the stored reference index of the component it describes', () => {
     const rows = published.rows.filter((row) => row.category === 'caller-unknown');
     expect(rows.length).toBeGreaterThan(0);
+    const omissions = new Map(
+      published.rows.filter((row) => row.category === 'omission').map((row) => [row.component_id, row.pointer]),
+    );
     for (const row of rows) {
-      const body = published.bodies.get(row.pointer!)!;
-      expect(body.referenceCount).toBe(0);
+      expect(published.bodies.get(row.pointer!)).toMatchObject({ semantics: 'lexical-reference-observations' });
+      expect(row.pointer).toBe(omissions.get(row.component_id));
       expect(row.reason).not.toBe('');
-      expect(row.component_id).toBe(deriveComponentId(String(body.name), String(body.sourcePath)));
       expect([row.subject_id, row.subject_name]).toEqual([null, null]);
     }
   });
@@ -243,7 +248,7 @@ describe('a store written at an older revision', () => {
     vi.resetModules();
     vi.doMock('../../src/persistence/src/session/repositories/source-evidence-store/types.js', async (original) => ({
       ...(await original<object>()),
-      CAPTURED_SOURCE_REVISION: 'source-evidence-v3',
+      CAPTURED_SOURCE_REVISION: 'source-evidence-v4',
     }));
     try {
       const older = await import('../../src/steps/extraction/source-evidence/capture-compose-and-publish.js');

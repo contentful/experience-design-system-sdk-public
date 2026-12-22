@@ -68,7 +68,7 @@ describe('transaction-neutral extraction completion', () => {
       storageDirectory: directory,
     });
     try {
-      const descriptor = encodeCapturedSource(writer, { capture, observations: { rejected: [] } });
+      const descriptor = encodeCapturedSource(writer, { capture, observations: {} });
       const before = snapshot(db);
       if (fail)
         db.exec(

@@ -90,7 +90,7 @@ async function extract(
   const original = { ...unsealed, resolution: [...unsealed.resolution, ...(options.resolution ?? [])] };
   const capture = options.resolution ? { ...original, digest: hashCaptureJson(original) } : captured;
   const writer = beginCapturedSource(db, { sessionId, extractionStepId: stepId, storageDirectory: files.directory });
-  const descriptor = encodeCapturedSource(writer, { capture, observations: { rejected: [] } });
+  const descriptor = encodeCapturedSource(writer, { capture, observations: {} });
   writer.publish(descriptor, (handle, capturedSource) =>
     session.writePreparedExtractionCompletion(db, {
       sessionId,

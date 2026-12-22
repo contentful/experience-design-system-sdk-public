@@ -130,7 +130,16 @@ it('saves typed snippet restrictions and empty Svelte call-site evidence from an
       status: string;
     };
     expect(step.status).toBe('complete');
-    expect(readSavedSource(db, response.sessionId).observations).not.toHaveProperty('accepted');
+    const observations = readSavedSource(db, response.sessionId).observations;
+    for (const key of ['accepted', 'rejected', 'callerCoverage']) expect(observations).not.toHaveProperty(key);
+    expect(
+      db
+        .prepare(
+          "SELECT c.name, s.reason, s.pointer FROM component_signals s JOIN raw_components c ON c.session_id = s.session_id AND c.component_id = s.component_id WHERE s.session_id = ? AND s.category = 'caller-unknown' ORDER BY c.name",
+        )
+        .all(response.sessionId)
+        .map((row) => [row.name, row.pointer]),
+    ).toEqual(['A', 'B', 'Card', 'Heading', 'Page'].map((name) => [name, null]));
   } finally {
     db.close();
   }
