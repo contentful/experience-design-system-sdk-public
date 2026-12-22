@@ -1,0 +1,47 @@
+{
+  "components": [
+    {
+      "sys": { "id": "spaceButton", "type": "Component", "version": 4 },
+      "name": "Button",
+      "description": "The button already in the space.",
+      "viewports": [],
+      "contentProperties": [{ "id": "label", "name": "Label", "type": "String", "required": true }],
+      "designProperties": [
+        {
+          "id": "color",
+          "name": "Color",
+          "type": "DTCG.Color",
+          "allowedResources": [{ "type": "DesignToken", "value": "brandPrimary" }]
+        }
+      ],
+      "slots": []
+    },
+    {
+      "sys": { "id": "spaceCard", "type": "Component", "version": 1 },
+      "name": "Card",
+      "description": "",
+      "viewports": [],
+      "contentProperties": [],
+      "designProperties": [],
+      "slots": [
+        {
+          "id": "actions",
+          "name": "Actions",
+          "required": false,
+          "validations": [],
+          "allowedResources": [
+            {
+              "type": "Contentful:Component",
+              "source": "crn:contentful:::experience:spaces/$self/environments/$self",
+              "allowedTypes": ["spaceButton"]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "tokens": [
+    { "sys": { "id": "brandPrimary", "type": "DesignToken", "version": 1 }, "name": "color.brand.primary", "type": "DTCG.Color" },
+    { "sys": { "id": "spacingMd", "type": "DesignToken", "version": 1 }, "name": "spacing.md", "type": "DTCG.Dimension" }
+  ]
+}

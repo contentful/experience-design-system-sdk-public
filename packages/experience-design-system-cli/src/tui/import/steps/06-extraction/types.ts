@@ -1,4 +1,4 @@
-import type { FetchAndPersistFailure } from '@contentful/experience-design-system-backend-pipeline';
+import type { FetchExistingEntitiesFailure } from '@contentful/experience-design-system-backend-pipeline';
 import type { ExtractionHandoff } from '@contentful/experience-design-system-types/handoff';
 import type { ImportBreakdown } from './import-breakdown.js';
 
@@ -66,7 +66,7 @@ export type ExtractionResult =
       diagnostics?: {
         selection?: SelectionStats;
         imported?: ImportBreakdown;
-        existingEntities?: FetchAndPersistFailure;
+        existingEntities?: FetchExistingEntitiesFailure;
       };
     }
   | { ok: false; step: ExtractionStepName; message: string };

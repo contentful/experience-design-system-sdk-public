@@ -7,6 +7,7 @@ import { candidateEvidenceDigest } from './extraction-source-completion.js';
 import type { ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
+import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -218,6 +219,7 @@ CREATE TABLE IF NOT EXISTS raw_slots (
 );
 
 ${COMPONENT_LINKS_TABLE_SQL}
+${REMOTE_ENTITIES_TABLES_SQL}
 CREATE TABLE IF NOT EXISTS raw_token_groups (
   session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   path         TEXT NOT NULL,

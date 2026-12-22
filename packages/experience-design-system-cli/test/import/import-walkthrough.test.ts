@@ -58,11 +58,10 @@ describe('an import, from extraction to the hand-off to the review', () => {
     checkAgentAuth: vi.fn().mockResolvedValue('authenticated'),
     fetchEntities: vi.fn(async () => ({
       ok: true as const,
-      path: join(dir, '.existing-entities.json'),
       durationMs: 1,
       entities: { components: [], tokens: [] },
     })),
-    storeRemoteComponents: vi.fn(),
+    storeRemoteEntities: vi.fn(),
     runExtractAndComposeSession: vi.fn(async (request) => {
       const db = openPipelineDb();
       try {
@@ -160,7 +159,6 @@ describe('an import, from extraction to the hand-off to the review', () => {
         decisions,
         tokensPath: extraction.extraction.tokensPath,
         tokenSessionId: extraction.extraction.tokenSessionId,
-        existingEntitiesPath: extraction.extraction.existingEntitiesPath,
         agent: 'claude',
         promptOverrides: [],
       },
@@ -251,7 +249,6 @@ describe('an import, from extraction to the hand-off to the review', () => {
         decisions: { accepted: [], rejected: ['Page', 'Card', 'Button', 'Spacer'] },
         tokensPath: extraction.extraction.tokensPath,
         tokenSessionId: null,
-        existingEntitiesPath: null,
         agent: 'claude',
         promptOverrides: [],
       },

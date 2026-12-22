@@ -10,6 +10,7 @@ const entities = {
     {
       sys: { id: 'c-btn' },
       name: 'Button',
+      nameKey: 'button',
       description: 'A clickable thing',
       designProperties: [{ id: 'variant', name: 'variant', type: 'string' }],
       contentProperties: [{ id: 'label', name: 'label', type: 'string' }],
@@ -18,6 +19,7 @@ const entities = {
     {
       sys: { id: 'c-card' },
       name: 'Card',
+      nameKey: 'card',
       description: '',
       designProperties: [],
       contentProperties: [],
@@ -65,6 +67,10 @@ describe('findNearlyMatchingComponent', () => {
   it('matches with up to 2 char edits after name simplification', () => {
     const match = findNearlyMatchingComponent(entities.components, 'card');
     expect(match?.name).toBe('Card');
+  });
+  it('compares against the name key stored with the component, not its display name', () => {
+    const stored = [{ ...entities.components[1]!, name: 'Totally different', nameKey: 'card' }];
+    expect(findNearlyMatchingComponent(stored, 'Cards')?.name).toBe('Totally different');
   });
   it('returns undefined when no component is close enough', () => {
     expect(findNearlyMatchingComponent(entities.components, 'Something very different')).toBeUndefined();

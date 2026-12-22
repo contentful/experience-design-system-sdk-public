@@ -104,7 +104,7 @@ export {
   renameEmptySlots,
 } from './session/repositories/db.js';
 export type { RawComponentWithId } from './session/repositories/db.js';
-export { replaceRemoteComponents } from './session/repositories/components.js';
+export { replaceRemoteEntities } from './session/repositories/remote-entities.js';
 export {
   loadUnresolvedSlotChildren,
   withUnresolvedSlotChildren,

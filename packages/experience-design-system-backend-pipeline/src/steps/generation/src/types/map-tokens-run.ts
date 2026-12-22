@@ -7,7 +7,6 @@ export interface MapTokensRunRequest {
   printPrompt?: boolean;
   skipAgent?: boolean;
   tokenMapInline?: Record<string, string>;
-  existingEntitiesInline?: string;
   skillContentOverride?: string;
   skillPathOverride?: string;
   agentTimeoutMs?: number;

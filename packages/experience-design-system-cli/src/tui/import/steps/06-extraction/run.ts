@@ -1,20 +1,20 @@
-import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   checkAgentAuth,
-  fetchAndPersistExistingContentfulEntities,
+  fetchExistingContentfulEntities,
   loadRawComponents,
   openPipelineDb,
   parsePromptOverrides,
-  replaceRemoteComponents,
+  replaceRemoteEntities,
   resolvePromptOverride,
   runCompactExtractAndComposeSession,
   runGenerateTokensSession,
   type AgentName,
   type RunExtractAndComposeSessionRequest,
   type RunExtractAndComposeSessionResponse,
-  type FetchAndPersistFailure,
-  type FetchAndPersistResult,
+  type FetchExistingEntitiesFailure,
+  type FetchExistingEntitiesResult,
+  type FetchedContentfulEntities,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
 import { readImportBreakdown } from './import-breakdown.js';
@@ -34,17 +34,14 @@ type TokenGenerationResult =
 /** The outside world the stage talks to, so the order of events can be tested without a network, an agent or a CLI. */
 export interface ExtractionDeps {
   checkAgentAuth: typeof checkAgentAuth;
-  fetchEntities: (
-    credentials: NonNullable<ExtractionInput['credentials']>,
-    outDir: string,
-  ) => Promise<FetchAndPersistResult>;
+  fetchEntities: (credentials: NonNullable<ExtractionInput['credentials']>) => Promise<FetchExistingEntitiesResult>;
   runExtractAndComposeSession: (
     request: RunExtractAndComposeSessionRequest,
   ) => Promise<RunExtractAndComposeSessionResponse | Awaited<ReturnType<typeof runCompactExtractAndComposeSession>>>;
   runGenerateTokensSession: typeof runGenerateTokensSession;
   /** Returns what the agent was asked and gave back, for the debug log. */
   runSelection: (options: Parameters<typeof runSelection>[0]) => Promise<SelectionStats | void>;
-  storeRemoteComponents: (sessionId: string, sysIds: string[]) => void;
+  storeRemoteEntities: (sessionId: string, entities: FetchedContentfulEntities) => void;
 }
 
 const realDeps: ExtractionDeps = {
@@ -53,7 +50,7 @@ const realDeps: ExtractionDeps = {
   runExtractAndComposeSession: runCompactExtractAndComposeSession,
   runGenerateTokensSession,
   runSelection,
-  storeRemoteComponents,
+  storeRemoteEntities,
 };
 
 const fail = (step: Failure['step'], message: string): Failure => ({ ok: false, step, message });
@@ -131,15 +128,12 @@ export async function runExtraction(
       : Promise.resolve(null);
 
   // The entities fetch starts before extraction, and selection waits for it.
-  let existingEntitiesPath: string | null = null;
-  let existingEntitiesFailure: FetchAndPersistFailure | undefined;
-  let remoteComponentIds: string[] | undefined;
+  let existingEntitiesFailure: FetchExistingEntitiesFailure | undefined;
+  let fetchedEntities: FetchedContentfulEntities | undefined;
   const entities: Promise<boolean> | null = input.credentials
-    ? deps.fetchEntities(input.credentials, outDir).then((fetched) => {
-        if (fetched.ok) {
-          existingEntitiesPath = fetched.path;
-          remoteComponentIds = fetched.entities.components.map((component) => component.sys.id);
-        } else existingEntitiesFailure = fetched;
+    ? deps.fetchEntities(input.credentials).then((fetched) => {
+        if (fetched.ok) fetchedEntities = fetched.entities;
+        else existingEntitiesFailure = fetched;
         update({ existingEntities: fetched.ok ? 'complete' : 'failed' });
         return fetched.ok;
       })
@@ -188,11 +182,13 @@ export async function runExtraction(
 
   if (componentCount === 0) return fail('analyze extract', noComponentsMessage(input.projectPath));
   if (selectionError) return fail('selection agent', errorMessage(selectionError));
-  if (remoteComponentIds) {
+  if (fetchedEntities) {
     try {
-      deps.storeRemoteComponents(extracted.sessionId, remoteComponentIds);
+      deps.storeRemoteEntities(extracted.sessionId, fetchedEntities);
     } catch (error) {
-      return fail('fetch existing entities', errorMessage(error));
+      existingEntitiesFailure = { ok: false, durationMs: 0, stage: 'store', error: errorMessage(error) };
+      fetchedEntities = undefined;
+      update({ existingEntities: 'failed' });
     }
   }
 
@@ -206,7 +202,6 @@ export async function runExtraction(
     tokensPath: tokens?.ok ? tokens.tokensPath : '',
     tokenSessionId: tokens?.ok ? tokens.tokenSessionId : null,
     tokenCount: tokens?.ok ? tokens.tokenCount : 0,
-    existingEntitiesPath,
     existingEntitiesStatus:
       progress.existingEntities === 'complete' || progress.existingEntities === 'failed'
         ? progress.existingEntities
@@ -219,7 +214,7 @@ export async function runExtraction(
   } catch (error) {
     return fail('analyze extract', errorMessage(error));
   }
-  const imported = await readImportBreakdown({ filePaths: input.filePaths, components, existingEntitiesPath });
+  const imported = await readImportBreakdown({ filePaths: input.filePaths, components, space: fetchedEntities });
   return {
     ok: true,
     extraction,
@@ -240,10 +235,10 @@ function savedComponents(sessionId: string) {
   }
 }
 
-function storeRemoteComponents(sessionId: string, sysIds: string[]): void {
+function storeRemoteEntities(sessionId: string, entities: FetchedContentfulEntities): void {
   const db = openPipelineDb();
   try {
-    replaceRemoteComponents(db, sessionId, sysIds);
+    replaceRemoteEntities(db, sessionId, entities);
   } finally {
     db.close();
   }
@@ -251,26 +246,12 @@ function storeRemoteComponents(sessionId: string, sysIds: string[]): void {
 
 async function fetchEntities(
   credentials: NonNullable<ExtractionInput['credentials']>,
-  outDir: string,
-): Promise<FetchAndPersistResult> {
-  try {
-    await mkdir(outDir, { recursive: true });
-  } catch (error) {
-    const code = (error as { code?: unknown }).code;
-    return {
-      ok: false,
-      durationMs: 0,
-      stage: 'write',
-      error: errorMessage(error),
-      ...(typeof code === 'string' ? { code } : {}),
-    };
-  }
-  return fetchAndPersistExistingContentfulEntities({
+): Promise<FetchExistingEntitiesResult> {
+  return fetchExistingContentfulEntities({
     spaceId: credentials.spaceId,
     environmentId: credentials.environmentId,
     cmaToken: credentials.cmaToken,
     ...(credentials.host ? { host: credentials.host } : {}),
-    outDir,
   });
 }
 

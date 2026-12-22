@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
-import { replaceRemoteComponents } from '../../src/persistence/src/session/repositories/components.js';
+import { replaceRemoteEntities } from '../../src/persistence/src/session/repositories/remote-entities.js';
+import { spaceWithComponents } from '../helpers/space-entities.js';
 import { replaceComponentSignals } from '../../src/persistence/src/session/repositories/component-signals.js';
 
 const component = (name: string): RawComponentDefinition => ({
@@ -42,7 +43,7 @@ describe('components', () => {
         entry: { $description: 'new', $properties: {}, $slots: {} } as never,
       },
     ]);
-    replaceRemoteComponents(db, sessionId, ['space-card']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['space-card']));
 
     const [card] = session.loadRawComponents(db, sessionId);
     const badge = db.prepare("SELECT component_id FROM raw_components WHERE name='Badge'").get() as {
@@ -61,9 +62,9 @@ describe('components', () => {
     const db = session.openPipelineDb(':memory:');
     const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'analyze extract' });
     session.storeRawComponents(db, sessionId, [component('Card'), component('Header')]);
-    replaceRemoteComponents(db, sessionId, ['a', 'b']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['a', 'b']));
     session.storeRawComponents(db, sessionId, [component('Card')]);
-    replaceRemoteComponents(db, sessionId, ['b']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['b']));
 
     expect(identities(db, sessionId).map((row) => row.id)).toEqual([
       session.loadRawComponents(db, sessionId)[0]!.component_id,
