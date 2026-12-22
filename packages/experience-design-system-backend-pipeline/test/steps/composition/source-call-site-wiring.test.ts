@@ -152,7 +152,9 @@ describe('source call-site production wiring', () => {
       expect(outputs.sessionId).toBe(response.sessionId);
       const saved = readSavedSource(db, response.sessionId).observations;
       expect(saved).not.toHaveProperty('accepted');
-      expect(storedSettledRenders(saved)).toEqual(expectedSettledRenders(response.sourceCallSiteEvidence));
+      expect(storedSettledRenders(db, response.sessionId)).toEqual(
+        expectedSettledRenders(response.sourceCallSiteEvidence),
+      );
       expect(outputs).not.toHaveProperty('compositionEvidence');
       expect(outputs).not.toHaveProperty('compositionRejections');
       expect(outputs).not.toHaveProperty('compositionCallerCoverage');

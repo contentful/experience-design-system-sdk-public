@@ -11,9 +11,8 @@ import {
   bindSourceCandidatesToCapture,
   bindSourceCandidatesWithBindings,
   bindSourceClosureToCapture,
-  bindCompilerReadsToCapture,
 } from '../../src/steps/extraction/src/candidates/bind-source-candidates.js';
-import type { SourceFactLocation, ExtractionDiagnostics } from '../../src/steps/extraction/src/candidates/types.js';
+import type { SourceFactLocation } from '../../src/steps/extraction/src/candidates/types.js';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 import type { SourceClosureEvidence } from '../../src/steps/extraction/source-closure/source-evidence.js';
 
@@ -124,7 +123,6 @@ it('preserves canonical-last keys and distinct first/last normalized fallback wi
   expect(disk.closure.captured.get(target)).toBe('last');
   expect(disk.candidate.captured.get(alias)).toBe('last');
   expect(disk.closure.captured.get(alias)).toBe('first');
-  expect(disk.compiler.captured.get(alias)).toBeUndefined();
   const nullable = open(
     authority([
       { canonicalPath: alias, textHash: 'first' },
@@ -133,11 +131,10 @@ it('preserves canonical-last keys and distinct first/last normalized fallback wi
   );
   expect(nullable.candidate.captured.get(target)).toBeNull();
   expect(nullable.closure.captured.get(target)).toBeNull();
-  expect(nullable.compiler.captured.get(target)).toBeNull();
 });
 
 it.each(['exact', 'changed', null])(
-  'retains complete original candidate/closure/compiler outputs for location hash %s',
+  'retains complete original candidate and closure outputs for location hash %s',
   (hash) => {
     const files = [
       { canonicalPath: '/example/component.ts', textHash: 'exact' },
@@ -151,21 +148,6 @@ it.each(['exact', 'changed', null])(
     expect(bindSourceCandidatesWithBindings(inputs, disk)).toEqual(bindSourceCandidatesToCapture(inputs, files));
     expect(bindSourceClosureToCapture(closure(loc), [], null, disk.closure)).toEqual(
       bindSourceClosureToCapture(closure(loc), files),
-    );
-    const diagnostics: ExtractionDiagnostics = {
-      schemaVersion: 1,
-      projects: [],
-      modules: [],
-      references: [],
-      used: {},
-      coverage: 'partial',
-      limits: {},
-      reads: [
-        { path: loc.canonicalPath!, kind: 'compiler', outcome: 'read', textHash: hash, byteLength: 4, reason: null },
-      ],
-    };
-    expect(bindCompilerReadsToCapture(diagnostics, [], disk.compiler)).toEqual(
-      bindCompilerReadsToCapture(diagnostics, files),
     );
     expect(inputs[0]!.componentFacts!.members![0]!.location?.binding).toBe('unverified');
   },
@@ -220,7 +202,7 @@ it('preserves complete Unicode metadata keys and refuses stale authoritative sou
     throw new Error('Stale captured source authority');
   });
   expect(() => disk.closure.captured.get(path)).toThrow(/stale/i);
-  expect(() => disk.compiler.canonicalPath(path)).toThrow(/stale/i);
+  expect(() => disk.candidate.canonicalPath(path)).toThrow(/stale/i);
 });
 
 it('refreshes symlink resolutions between operations while preserving each existing operation cache', () => {

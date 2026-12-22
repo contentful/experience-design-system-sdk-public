@@ -159,7 +159,6 @@ export interface CompilerReadReceipt {
   byteLength: number;
   outcome: 'read' | 'unavailable';
   reason: string | null;
-  binding?: SourceFactBinding;
 }
 
 export interface ExtractionDiagnostics {

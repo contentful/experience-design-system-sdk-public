@@ -91,8 +91,6 @@ function setup() {
       stepId,
       components: prepared.components,
       cycles: [],
-      scannedFiles: ['Surface.tsx'],
-      extractionDiagnostics: prepared.extractionDiagnostics,
       outputs: {
         sourceEnvelopeId: handle.envelopeId,
         sourceEnvelopeDigest: handle.digest,

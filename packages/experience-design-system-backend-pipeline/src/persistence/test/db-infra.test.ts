@@ -71,6 +71,61 @@ describe('openPipelineDb + schema', () => {
     }
   });
 
+  it('drops the unread tables and redundant indexes an older version created', () => {
+    const path = join(dbDir, 'pipeline.db');
+    openPipelineDb(path).close();
+    const old = new DatabaseSync(path);
+    old.exec(`
+      CREATE TABLE IF NOT EXISTS extraction_source_diagnostics (session_id TEXT NOT NULL PRIMARY KEY, payload_json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS scanned_files (session_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (session_id, path));
+      CREATE INDEX IF NOT EXISTS idx_scanned_files_session ON scanned_files(session_id);
+      CREATE INDEX IF NOT EXISTS idx_steps_session ON steps(session_id);
+      CREATE INDEX IF NOT EXISTS idx_raw_props_session ON raw_props(session_id, component_id);
+      CREATE INDEX IF NOT EXISTS idx_raw_slots_session ON raw_slots(session_id, component_id);
+      CREATE INDEX IF NOT EXISTS idx_raw_tokens_session ON raw_tokens(session_id);
+      CREATE INDEX IF NOT EXISTS idx_raw_token_groups_session ON raw_token_groups(session_id);
+    `);
+    old.close();
+
+    const db = openPipelineDb(path);
+    try {
+      const names = (
+        db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')").all() as Array<{ name: string }>
+      ).map((row) => row.name);
+      expect(names).toContain('steps');
+      expect(names).toContain('idx_steps_command');
+      expect(names).toContain('idx_raw_components_session');
+      for (const retired of [
+        'extraction_source_diagnostics',
+        'scanned_files',
+        'idx_scanned_files_session',
+        'idx_steps_session',
+        'idx_raw_props_session',
+        'idx_raw_slots_session',
+        'idx_raw_tokens_session',
+        'idx_raw_token_groups_session',
+      ])
+        expect(names).not.toContain(retired);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps the insertion-order index that ordered component reads use', () => {
+    const db = openPipelineDb(join(dbDir, 'pipeline.db'));
+    try {
+      const plan = (
+        db
+          .prepare('EXPLAIN QUERY PLAN SELECT name FROM raw_components WHERE session_id = ? ORDER BY rowid')
+          .all('s') as Array<{ detail: string }>
+      ).map((row) => row.detail);
+      expect(plan.join(' ')).toContain('idx_raw_components_session');
+      expect(plan.join(' ')).not.toContain('TEMP B-TREE');
+    } finally {
+      db.close();
+    }
+  });
+
   it('enables WAL journaling', () => {
     const db = openPipelineDb(join(dbDir, 'pipeline.db'));
     try {

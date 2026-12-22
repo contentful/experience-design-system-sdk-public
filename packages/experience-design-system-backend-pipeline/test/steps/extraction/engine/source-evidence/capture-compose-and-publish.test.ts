@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as publication from '../../../../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
@@ -96,7 +96,7 @@ function setup(components: RawComponentDefinition[] = structuredClone(extraction
   const db = session.openPipelineDb(join(directory, 'fixture.sqlite'));
   const { sessionId } = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
   const stepId = session.createStep(db, sessionId, 'analyze extract', {});
-  session.storeRawComponents(db, sessionId, components, { extractionDiagnostics: extraction.extractionDiagnostics });
+  session.storeRawComponents(db, sessionId, components);
   db.prepare(
     "UPDATE raw_components SET status='rejected',reject_reason='editor choice',description='saved description' WHERE session_id=?",
   ).run(sessionId);
@@ -124,7 +124,6 @@ function setup(components: RawComponentDefinition[] = structuredClone(extraction
           sourcePath: component.sourcePath,
         })),
       },
-      scannedFiles: filePaths.map((path) => relative(fixtureRoot, path)),
       extractionDiagnostics: extraction.extractionDiagnostics,
     },
     options: { storageDirectory: join(directory, 'artifacts') },
@@ -139,9 +138,7 @@ const preservedTables = [
   'raw_component_source_evidence',
   'raw_props',
   'raw_prop_token_paths',
-  'extraction_source_diagnostics',
   'slot_cycles',
-  'scanned_files',
 ];
 function snapshot(db: DatabaseSync, tables = preservedTables) {
   return Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
@@ -175,14 +172,19 @@ describe('captured source composition and atomic publication', () => {
     try {
       for (const row of rows) {
         expect(ids.has(String(row.component_id))).toBe(true);
+        if (row.pointer === null) {
+          expect(row.category).toBe('caller-unknown');
+          continue;
+        }
         const body = opened.authority.readBoundedRecord({ ref: String(row.pointer) }) as Record<string, unknown>;
         expect(body).not.toHaveProperty('reason');
         expect(body).not.toHaveProperty('reasons');
         expect(body).not.toHaveProperty('omissions');
         expect(body).not.toHaveProperty('coverage');
-        if (row.category === 'observation' || row.category === 'omission') continue;
-        const owner = row.category === 'caller-unknown' ? body.name : body.parent;
-        expect(owner).toBe(ids.get(String(row.component_id)));
+        if (row.category === 'rejected-call') expect(body).toMatchObject({ kind: 'jsx' });
+        if (row.category === 'caller-unknown')
+          expect(body).toMatchObject({ semantics: 'lexical-reference-observations' });
+        if (row.category === 'composition-conflict') expect(body.parent).toBe(ids.get(String(row.component_id)));
         if (row.subject_id !== null) expect(row.subject_name).toBeNull();
       }
     } finally {

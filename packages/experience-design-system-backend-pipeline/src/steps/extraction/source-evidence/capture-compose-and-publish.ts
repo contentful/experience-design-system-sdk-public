@@ -34,7 +34,6 @@ export interface CaptureComposeAndPublishExtractionInput {
   stepId: number;
   captureRequest: CaptureSourceEvidenceRequest;
   components: RawComponentDefinition[];
-  scannedFiles: string[];
   extractionDiagnostics?: ExtractionDiagnostics;
 }
 export interface CaptureComposeAndPublishExtractionOptions {
@@ -93,21 +92,17 @@ export async function captureComposeAndPublishExtractionSource(
         maximumFileBytes: options.maximumCompilerFileBytes,
       }),
     );
-    const { descriptor, components, extractionDiagnostics, capturedSignals } = prepareAndFinalizeCapture(
-      writer,
-      recorded,
-      {
-        composition,
-        extractionDiagnostics: input.extractionDiagnostics,
-        bindings,
-        signal,
-        onProgress: options.onProgress,
-        releaseBindings: () => {
-          bindings?.close();
-          bindings = undefined;
-        },
+    const { descriptor, components, capturedSignals } = prepareAndFinalizeCapture(writer, recorded, {
+      composition,
+      extractionDiagnostics: input.extractionDiagnostics,
+      bindings,
+      signal,
+      onProgress: options.onProgress,
+      releaseBindings: () => {
+        bindings?.close();
+        bindings = undefined;
       },
-    );
+    });
     throwIfAborted(signal);
     const sourceEvidenceHandle = await profileImportAsync('extraction.publish', () =>
       retryDatabaseWrite(
@@ -119,8 +114,6 @@ export async function captureComposeAndPublishExtractionSource(
                 stepId: input.stepId,
                 components,
                 cycles,
-                scannedFiles: input.scannedFiles,
-                extractionDiagnostics,
                 capturedSource,
                 capturedSignals,
                 outputs: {
@@ -219,7 +212,6 @@ function prepareAndFinalizeCapture(
   return {
     descriptor,
     components: prepared.components,
-    extractionDiagnostics: prepared.extractionDiagnostics,
     capturedSignals: prepared.capturedSignals,
   };
 }

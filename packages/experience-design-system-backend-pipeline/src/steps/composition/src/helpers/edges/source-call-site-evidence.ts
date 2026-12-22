@@ -10,7 +10,6 @@ import {
 } from 'ts-morph';
 import type { RawComponentDefinition } from '../../../../extraction/src/types/component.js';
 import { createHash } from 'node:crypto';
-import type { SharedSourceCallerCoverage } from '@contentful/experience-design-system-types';
 import { callerLocation, readCallerInputs, type SourceCallerInput } from './read-caller-inputs.js';
 import { canonicalSourceFactPath } from '../../../../extraction/src/candidates/bind-source-candidates.js';
 import { readSourceReferences } from '../../../../extraction/src/component-facts/source-reference-validation.js';
@@ -52,19 +51,24 @@ export type SourceCallSiteRejection = {
   excerpt: string;
   reason: 'unknown-component' | 'unbound-component' | 'ambiguous-component' | SourceCallSiteRejectionCategory;
   compilerReasons?: string[];
+  referenceId: string | null;
 };
 
-export type SourceCallerCoverage = Omit<SharedSourceCallerCoverage, 'components'> & {
+export type SourceCallerCoverage = {
+  scope: 'admitted-source';
+  analysis: 'lexical-jsx-in-known-component-bodies' | 'configured-lexical-references';
   coverage: 'partial';
   files: Array<{ path: string; status: 'analyzed' | 'unsupported' | 'parse-error' }>;
   unresolvedReferences: number;
   unownedReferences: number;
-  components: Array<
-    SharedSourceCallerCoverage['components'][number] & {
-      outcome: 'observed' | 'not-observed' | 'unknown';
-      reason: string;
-    }
-  >;
+  components: Array<{
+    name: string;
+    sourcePath: string;
+    referenceCount: number;
+    componentDeclarationId: string | null;
+    outcome: 'observed' | 'not-observed' | 'unknown';
+    reason: string;
+  }>;
 };
 
 const rejectionCategories = ['external-module', 'injected-or-dynamic', 'factory-no-body', 'polymorphic-local'] as const;
@@ -202,6 +206,7 @@ export function collectStandaloneSourceCallSiteEvidence(
                 : componentNames.has(candidate)
                   ? 'unbound-component'
                   : 'unknown-component',
+            referenceId: null,
           });
           continue;
         }
@@ -264,6 +269,7 @@ export function collectStandaloneSourceCallSiteEvidence(
           name: component.name,
           sourcePath: component.sourcePath ?? component.source,
           referenceCount,
+          componentDeclarationId: null,
           outcome,
           reason:
             outcome === 'observed'
@@ -360,6 +366,7 @@ export function collectSourceCallSiteEvidenceFromHashes(
           excerpt: reference.expression,
           reason: sourceMatches ? rejectionCategory(reference.reasons) : 'unbound-component',
           compilerReasons: reference.reasons,
+          referenceId: reference.id,
         });
         continue;
       }
@@ -431,6 +438,7 @@ export function collectSourceCallSiteEvidenceFromHashes(
           name: component.name,
           sourcePath: component.sourcePath ?? component.source,
           referenceCount,
+          componentDeclarationId: match?.index.componentDeclarationId ?? null,
           outcome: referenceCount ? 'observed' : covered ? 'not-observed' : 'unknown',
           reason: !match
             ? 'Shared compiler reference index unavailable; caller coverage remains unknown.'
