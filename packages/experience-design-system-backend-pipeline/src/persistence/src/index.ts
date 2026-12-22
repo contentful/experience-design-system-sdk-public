@@ -105,6 +105,7 @@ export {
 } from './session/repositories/db.js';
 export type { RawComponentWithId } from './session/repositories/db.js';
 export { replaceRemoteComponents } from './session/repositories/components.js';
+export { sessionSlotTargetNames } from './session/repositories/component-links.js';
 export {
   loadUnresolvedSlotChildren,
   withUnresolvedSlotChildren,
