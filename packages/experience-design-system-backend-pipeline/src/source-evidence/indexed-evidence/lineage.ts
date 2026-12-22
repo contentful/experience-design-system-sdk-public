@@ -14,6 +14,14 @@ export interface LineageEdge {
   cycle?: true;
 }
 
+export interface ComponentTree {
+  root: string;
+  nodes: Record<string, { name?: string; openSignals: number }>;
+  down?: LineageEdge[];
+  up?: LineageEdge[];
+  truncated?: true;
+}
+
 function strongComponents(start: string, next: ReadonlyMap<string, readonly string[]>): Map<string, number> {
   const index = new Map<string, number>();
   const low = new Map<string, number>();
