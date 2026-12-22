@@ -1,10 +1,7 @@
-import { profileImportSync, startImportProfileSpan } from '../../../../profiling/import-profile.js';
-import { loadRawEvidenceRecords, readRawEvidenceFacts, type RawEvidenceRow } from './raw-evidence-records.js';
-import { openManagedRawSourceRead, SourceStoreUnavailableError } from './managed-raw-source-read.js';
+import { profileImportSync } from '../../../../profiling/import-profile.js';
+import { assertCapturedSourceReadable } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
-import { candidateEvidenceDigest } from './extraction-source-completion.js';
-import type { ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { withTransaction } from './shared/with-transaction.js';
@@ -58,14 +55,6 @@ import {
 } from './component-links.js';
 import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
 import { capturedModuleOutcomes } from './captured-modules.js';
-import { jsonValueIssue } from '@contentful/experience-design-system-types';
-import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
-import { bindSourceCandidatesToCapture } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
-import {
-  SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS,
-  type SourceCandidate,
-  type SourceCandidateSource,
-} from '../../../../steps/extraction/src/candidates/types.js';
 
 // Tokens — repositories/tokens/{read,write}.ts and services/tokens/*
 export {
@@ -148,17 +137,6 @@ CREATE TABLE IF NOT EXISTS steps (
 ${COMPONENTS_TABLE_SQL}
 ${rawComponentsTableSql('raw_components')}
 ${componentSignalsTableSql('component_signals')}
-CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
-  session_id          TEXT NOT NULL,
-  component_id        TEXT NOT NULL,
-  fact_schema_version INTEGER,
-  candidates_json     TEXT,
-  alternate_sources_json TEXT,
-  component_facts_json TEXT,
-  PRIMARY KEY (session_id, component_id),
-  FOREIGN KEY (session_id, component_id) REFERENCES raw_components(session_id, component_id) ON DELETE CASCADE
-);
-
 CREATE TABLE IF NOT EXISTS file_signals (
   session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   path        TEXT NOT NULL,
@@ -499,6 +477,7 @@ function applyDbMigrations(db: DatabaseSync): void {
     DROP TABLE IF EXISTS generation_cache;
     DROP TABLE IF EXISTS composition_cache;
     DROP TABLE IF EXISTS selection_cache;
+    DROP TABLE IF EXISTS raw_component_source_evidence;
     DROP TABLE IF EXISTS extraction_source_diagnostics;
     DROP TABLE IF EXISTS scanned_files;
     DROP INDEX IF EXISTS idx_steps_session;
@@ -914,11 +893,6 @@ export function storeRawComponents(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertIdentity = prepareComponentInsert(db);
-  const insertSourceEvidence = db.prepare(
-    `INSERT INTO raw_component_source_evidence
-       (session_id, component_id, fact_schema_version, candidates_json, alternate_sources_json, component_facts_json)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
        (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape)
@@ -1016,33 +990,6 @@ export function storeRawComponents(
         JSON.stringify(comp.reviewReasons ?? []),
         comp.needsReview ? 1 : 0,
       );
-
-      if (
-        comp.factSchemaVersion !== undefined ||
-        comp.sourceCandidates !== undefined ||
-        comp.sourceCandidateSources !== undefined ||
-        comp.componentFacts !== undefined
-      ) {
-        const sourcePayload = profileImportSync(
-          'raw-components.store.serialize-source',
-          () => [
-            comp.factSchemaVersion ?? null,
-            comp.sourceCandidates === undefined ? null : JSON.stringify(comp.sourceCandidates),
-            comp.sourceCandidateSources === undefined ? null : JSON.stringify(comp.sourceCandidateSources),
-            comp.componentFacts === undefined
-              ? null
-              : jsonValueIssue(comp.componentFacts)
-                ? 'null'
-                : JSON.stringify(comp.componentFacts),
-          ],
-          { component: comp.name },
-        );
-        profileImportSync(
-          'raw-components.store.source-write',
-          () => insertSourceEvidence.run(sessionId, componentId, ...sourcePayload),
-          { component: comp.name },
-        );
-      }
 
       for (let i = 0; i < comp.props.length; i++) {
         const prop = comp.props[i]!;
@@ -1271,127 +1218,10 @@ function loadRawComponentsCore(
       `SELECT component_id, slot_name, child_name
      FROM (${SLOT_CHILD_NAMES_SQL}) WHERE ${admission.where} ORDER BY component_id, slot_name, child_name`,
     );
-    const sourceEvidenceRows =
-      options.sourceEvidenceMode === 'records'
-        ? loadRawEvidenceRecords(db, admission)
-        : rows<RawEvidenceRow>(
-            `SELECT component_id, fact_schema_version, candidates_json, alternate_sources_json, component_facts_json
-         FROM raw_component_source_evidence WHERE ${admission.where}`,
-          );
     admission.check();
-    const componentFactsByComponent = new Map<string, ComponentFactsRead>(
-      sourceEvidenceRows.map((row) => {
-        admission.check();
-        return [row.component_id, profileImportSync('raw-components.facts.validate', () => readRawEvidenceFacts(row))];
-      }),
+    profileImportSync('raw-components.source-open', () =>
+      assertCapturedSourceReadable(db, sessionId, { signal: options.signal }),
     );
-    admission.check();
-    const managedSource = profileImportSync('raw-components.source-open', () =>
-      openManagedRawSourceRead(db, sessionId, undefined, { signal: options.signal }),
-    );
-    if (
-      managedSource.kind === 'absent' &&
-      [...componentFactsByComponent.values()].some(
-        (read) => read.facts?.sourceClosure || read.facts?.sourceObservations,
-      )
-    )
-      throw new SourceStoreUnavailableError(sessionId, managedSource.reason);
-    const sourceEvidenceByComponent = new Map<
-      string,
-      {
-        status: NonNullable<RawComponentDefinition['sourceEvidenceReadStatus']>;
-        factSchemaVersion?: number;
-        candidates?: SourceCandidate[];
-        alternates?: SourceCandidateSource[];
-      }
-    >();
-    try {
-      if (managedSource.kind === 'managed') {
-        for (const [id, read] of componentFactsByComponent) {
-          admission.check();
-          if (read.facts && (read.facts.sourceClosure || read.facts.sourceObservations)) {
-            componentFactsByComponent.set(id, {
-              ...read,
-              facts: profileImportSync('raw-components.facts.bind', () => managedSource.source.bindFacts(read.facts!)),
-            });
-          }
-        }
-      }
-      profileImportSync('raw-components.candidates.validate', () => {
-        for (const row of sourceEvidenceRows) {
-          admission.check();
-          if (row.fact_schema_version === null && row.candidates_json === null && row.alternate_sources_json === null) {
-            sourceEvidenceByComponent.set(row.component_id, { status: 'unknown-legacy' });
-            continue;
-          }
-          if (
-            row.fact_schema_version === null ||
-            !SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS.includes(row.fact_schema_version as 3 | 4)
-          ) {
-            sourceEvidenceByComponent.set(row.component_id, { status: 'unsupported' });
-            continue;
-          }
-          let parsedManagedCandidate: RawComponentDefinition | undefined;
-          const managedExpectedDigest =
-            managedSource.kind === 'managed' ? managedSource.source.candidateDigest(row.component_id) : undefined;
-          try {
-            if (row.candidates_json === null) throw new Error('candidate-payload-missing');
-            const candidates = row.records ? row.records.candidates : (JSON.parse(row.candidates_json) as unknown);
-            const alternates = row.records
-              ? row.records.alternates
-              : row.alternate_sources_json === null
-                ? []
-                : (JSON.parse(row.alternate_sources_json) as unknown);
-            const schemaSpan = startImportProfileSpan('raw-components.candidates.schema');
-            const validCandidates = isSourceCandidatePayload(candidates);
-            const validAlternates = isAlternateSourcePayload(alternates);
-            schemaSpan.end(validCandidates && validAlternates ? 'success' : 'error');
-            if (!validCandidates || !validAlternates) throw new Error('candidate-payload-invalid');
-            const candidateComponent: RawComponentDefinition = {
-              name: '',
-              source: '',
-              framework: 'react',
-              props: [],
-              slots: [],
-              factSchemaVersion: row.fact_schema_version,
-              sourceCandidates: candidates,
-              sourceCandidateSources: alternates,
-            };
-            if (
-              managedExpectedDigest &&
-              managedExpectedDigest !==
-                profileImportSync('raw-components.candidates.digest', () => candidateEvidenceDigest(candidateComponent))
-            )
-              throw new Error('candidate-source-digest-mismatch');
-            const rebound =
-              managedSource.kind === 'managed'
-                ? candidateComponent
-                : bindSourceCandidatesToCapture([candidateComponent], [])[0]!;
-            if (managedSource.kind === 'managed') parsedManagedCandidate = candidateComponent;
-            sourceEvidenceByComponent.set(row.component_id, {
-              status: 'available',
-              factSchemaVersion: row.fact_schema_version,
-              candidates: rebound.sourceCandidates,
-              alternates: rebound.sourceCandidateSources,
-            });
-          } catch {
-            sourceEvidenceByComponent.set(row.component_id, { status: 'corrupt' });
-          }
-          if (managedSource.kind === 'managed' && parsedManagedCandidate) {
-            const rebound = managedSource.source.bindCandidates(parsedManagedCandidate);
-            sourceEvidenceByComponent.set(row.component_id, {
-              status: 'available',
-              factSchemaVersion: row.fact_schema_version!,
-              candidates: rebound.sourceCandidates,
-              alternates: rebound.sourceCandidateSources,
-            });
-          }
-        }
-      });
-      if (managedSource.kind === 'managed') managedSource.source.assertCurrent();
-    } finally {
-      if (managedSource.kind === 'managed') managedSource.source.close();
-    }
 
     const propsByComponent = indexRowsByKey(props, (p) => p.component_id);
     const allowedValuesByProp = indexRowsByKey(allowedValues, (av) => `${av.component_id}::${av.prop_name}`);
@@ -1409,20 +1239,8 @@ function loadRawComponentsCore(
           extractionConfidence: c.extraction_confidence ?? null,
           reviewReasons: parseReviewReasons(c.review_reasons),
           needsReview: Boolean(c.needs_review),
-          componentEvidenceReadStatus: componentFactsByComponent.get(c.component_id)?.status ?? 'unknown-legacy',
-          ...(componentFactsByComponent.get(c.component_id)?.status === 'available'
-            ? { componentFacts: componentFactsByComponent.get(c.component_id)!.facts! }
-            : {}),
-          sourceEvidenceReadStatus: sourceEvidenceByComponent.get(c.component_id)?.status ?? 'unknown-legacy',
-          ...(sourceEvidenceByComponent.get(c.component_id)?.factSchemaVersion !== undefined
-            ? { factSchemaVersion: sourceEvidenceByComponent.get(c.component_id)!.factSchemaVersion! }
-            : {}),
-          ...(sourceEvidenceByComponent.get(c.component_id)?.status === 'available'
-            ? {
-                sourceCandidates: sourceEvidenceByComponent.get(c.component_id)!.candidates!,
-                sourceCandidateSources: sourceEvidenceByComponent.get(c.component_id)!.alternates!,
-              }
-            : {}),
+          componentEvidenceReadStatus: 'unknown-legacy',
+          sourceEvidenceReadStatus: 'unknown-legacy',
           props: (propsByComponent.get(c.component_id) ?? []).map((p): RawPropDefinition => {
             admission.check();
             const av = allowedValuesByProp.get(`${c.component_id}::${p.name}`);

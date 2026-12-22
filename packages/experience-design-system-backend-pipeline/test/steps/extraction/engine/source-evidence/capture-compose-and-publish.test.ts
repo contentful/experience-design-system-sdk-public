@@ -131,15 +131,7 @@ function setup(components: RawComponentDefinition[] = structuredClone(extraction
   cleanups.push(() => context.db.close());
   return context;
 }
-const preservedTables = [
-  'sessions',
-  'steps',
-  'raw_components',
-  'raw_component_source_evidence',
-  'raw_props',
-  'raw_prop_token_paths',
-  'slot_cycles',
-];
+const preservedTables = ['sessions', 'steps', 'raw_components', 'raw_props', 'raw_prop_token_paths', 'slot_cycles'];
 function snapshot(db: DatabaseSync, tables = preservedTables) {
   return Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
 }

@@ -416,20 +416,6 @@ describe('detached extraction source completion', () => {
       const saved = readSavedSource(db, sessionId, handle, { storageDirectory: root });
       expect(JSON.stringify(prepared.candidateDigests)).toBe(JSON.stringify(saved.candidateDigests));
       expect(JSON.stringify(prepared.observations)).toBe(JSON.stringify(saved.observations));
-      const finalRows = prepared.components;
-      const stored = db
-        .prepare(
-          'SELECT component_id,candidates_json,alternate_sources_json,component_facts_json FROM raw_component_source_evidence WHERE session_id=? ORDER BY rowid',
-        )
-        .all(sessionId);
-      expect(stored).toHaveLength(finalRows.length);
-      for (const component of finalRows) {
-        const row = stored.find((item) => item.component_id === deriveComponentId(component.name, component.source))!;
-        expect(row.candidates_json).toBe(JSON.stringify(component.sourceCandidates));
-        expect(row.alternate_sources_json).toBe(
-          component.sourceCandidateSources === undefined ? null : JSON.stringify(component.sourceCandidateSources),
-        );
-      }
       expect(input.extractionDiagnostics!.modules.length).toBeGreaterThan(0);
       expect(saved.observations.modules).toEqual(input.extractionDiagnostics!.modules);
     } finally {

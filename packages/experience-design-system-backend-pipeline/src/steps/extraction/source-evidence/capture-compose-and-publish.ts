@@ -17,7 +17,6 @@ import {
   type ResolveCompositionResult,
 } from '../../../orchestrators/run-extract-and-compose-session/helpers/resolve-composition.js';
 import { calculateSlotCycles } from '../../../orchestrators/run-extract-and-compose-session/helpers/persist-slot-cycles.js';
-import { withoutComponentFacts } from '../../../orchestrators/run-extract-and-compose-session/helpers/without-component-facts.js';
 import { retryDatabaseWrite } from '../../../orchestrators/run-extract-and-compose-session/helpers/retry-database-write.js';
 import type { ExtractAndComposeProgress } from '../../../orchestrators/run-extract-and-compose-session/types.js';
 import type { RawComponentDefinition } from '../src/types/component.js';
@@ -191,7 +190,6 @@ function prepareAndFinalizeCapture(
       { kind: 'producer', bindings: input.bindings },
     ),
   );
-  prepared.components = withoutComponentFacts(prepared.components);
   input.releaseBindings();
   throwIfAborted(signal);
   input.onProgress?.({ kind: 'source', phase: 'publishing', activity: 'Publishing captured source evidence…' });
