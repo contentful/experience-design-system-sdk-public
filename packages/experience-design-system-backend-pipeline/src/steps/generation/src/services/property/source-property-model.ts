@@ -56,7 +56,9 @@ function prepareUseEvidence(component: RawComponentDefinition): ReadonlyMap<stri
       positiveReferences.add(witness.id);
   }
   const byProperty = new Map<string, SourceUseEvidence>();
-  for (const witness of component.componentFacts?.sourceObservations?.inputOutput?.witnesses ?? []) {
+  const witnesses: unknown = component.componentFacts?.sourceObservations?.inputOutput?.witnesses;
+  for (const witness of Array.isArray(witnesses) ? witnesses : []) {
+    if (!witness || typeof witness.id !== 'string' || typeof witness.inputName !== 'string') continue;
     let evidence = byProperty.get(witness.inputName);
     if (!evidence) byProperty.set(witness.inputName, (evidence = []));
     evidence.push({

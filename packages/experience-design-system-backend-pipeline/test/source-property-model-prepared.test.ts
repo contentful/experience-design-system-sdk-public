@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RawComponentDefinition } from '../src/steps/extraction/src/types/component.js';
 import * as factsValidation from '../src/persistence/src/session/repositories/component-facts-validation.js';
-import { prepareSourcePropertyModels } from '../src/steps/generation/src/services/property/source-property-model.js';
+import {
+  prepareSourcePropertyModels,
+  serializeRepresentationCandidates,
+} from '../src/steps/generation/src/services/property/source-property-model.js';
 
 function owner(count = 8): RawComponentDefinition & { component_id: string } {
   const location = {
@@ -184,3 +187,23 @@ it.each(['corrupt', 'unsupported', 'saved-status'] as const)(
     ]);
   },
 );
+
+it('gives unavailable component evidence with a non-array witness list no use evidence instead of throwing', () => {
+  const component = owner();
+  Object.assign(component.componentFacts!, { schemaVersion: 99 });
+  Object.assign(component.componentFacts!.sourceObservations!.inputOutput!, { witnesses: { length: 1 } });
+  expect(prepareSourcePropertyModels(component, component.component_id).model('value0')!.source.useEvidence).toEqual(
+    [],
+  );
+  expect(serializeRepresentationCandidates(component, component.component_id).size).toBe(8);
+});
+
+it('skips malformed witnesses of unavailable component evidence instead of throwing', () => {
+  const component = owner();
+  Object.assign(component.componentFacts!, { schemaVersion: 99 });
+  (component.componentFacts!.sourceObservations!.inputOutput!.witnesses as unknown[]).unshift(null, { id: () => 0 });
+  expect(prepareSourcePropertyModels(component, component.component_id).model('value0')!.source.useEvidence).toEqual([
+    { reference: 'witness-value0', status: 'unresolved' },
+  ]);
+  expect(serializeRepresentationCandidates(component, component.component_id).size).toBe(8);
+});
