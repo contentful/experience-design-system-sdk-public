@@ -5,7 +5,6 @@ import { computeDirectNeighborhood } from './graph/search-neighborhood.js';
 import { fuzzyMatches } from './graph/fuzzy-search.js';
 import { buildScopeGraph, rejectCascade, sidebarItems } from './graph/index.js';
 import { resolveKey, type GateAction, type GateContext, type GateMode } from './keymap.js';
-import { LINEAGE_PANEL_HEIGHT } from './panels/lineage-panel.js';
 import { isAiFlagged } from './sidebar/ai-flag.js';
 import { buildVisibleRows } from './sidebar/components/GroupedSidebar.js';
 import { resolveGroupRoot } from './sidebar/group-collapse.js';
@@ -13,7 +12,12 @@ import { useSidebarSearchState } from './sidebar/hooks/sidebar-search-state.js';
 import { useImmediateInput } from './sidebar/hooks/useImmediateInput.js';
 import { useOverlayPanel } from './sidebar/hooks/useOverlayPanel.js';
 import { useTerminalSize } from './sidebar/hooks/use-terminal-size.js';
-import { computeSidebarBudget, FALLBACK_ROWS } from './sidebar/lineage-layout.js';
+import {
+  computeLineagePaneLines,
+  computeSidebarBudget,
+  FALLBACK_ROWS,
+  lineagePaneHeight,
+} from './sidebar/lineage-layout.js';
 import { collectExpandedGroupRoots, computeSidebarViewToggle } from './sidebar/sidebar-navigation.js';
 import { handleSidebarSearchInput } from './sidebar/sidebar-input.js';
 import {
@@ -41,6 +45,9 @@ interface UseScopeGateOptions {
 }
 
 type FocusedColumn = 'main' | 'tokens';
+
+const fitScroll = (scroll: number, cursor: number, count: number): number =>
+  Math.max(Math.min(scroll, cursor), cursor - count + 1, 0);
 
 export interface PendingRejectCascade {
   target: string;
@@ -210,8 +217,10 @@ export function useScopeGate({
     [columnOneView, searchQuery, filterVisibleKeys],
   );
 
+  const rows = terminalRows || FALLBACK_ROWS;
+  const lineageLines = computeLineagePaneLines(rows);
   const { sidebarVisibleCount: visibleCount, panelMaxRows } = computeSidebarBudget({
-    rows: (terminalRows || FALLBACK_ROWS) - (lineageOpen ? LINEAGE_PANEL_HEIGHT : 0),
+    rows: rows - (lineageOpen ? lineagePaneHeight(lineageLines) : 0),
     panelOpen: false,
     entryCount: 0,
   });
@@ -221,11 +230,11 @@ export function useScopeGate({
     setNav((prev) => {
       const maxIdx = Math.max(0, visibleRows.length - 1);
       const nextCursor = Math.min(prev.cursor, maxIdx);
-      const nextScroll = Math.min(prev.scrollOffset, maxIdx);
+      const nextScroll = fitScroll(Math.min(prev.scrollOffset, maxIdx), nextCursor, visibleCount);
       if (nextCursor === prev.cursor && nextScroll === prev.scrollOffset) return prev;
       return { cursor: nextCursor, scrollOffset: nextScroll };
     });
-  }, [visibleRows]);
+  }, [visibleRows, visibleCount]);
 
   const searchMatches = useMemo(() => {
     if (!searchQuery) return [];
@@ -263,7 +272,7 @@ export function useScopeGate({
     }
   };
   const lineageKey = focusedRowKey();
-  const lineage = useComponentLineage(sessionId, lineageKey, lineageOpen);
+  const lineage = useComponentLineage(sessionId, lineageKey, lineageOpen && lineageLines > 0);
 
   const jumpCursorTo = (id: string): void => {
     let idx = -1;
@@ -552,7 +561,7 @@ export function useScopeGate({
     visibleRows,
     emptyMessage,
     safeCursor,
-    scrollOffset: nav.scrollOffset,
+    scrollOffset: fitScroll(nav.scrollOffset, safeCursor, visibleCount),
     selectionStateByKey,
     aiFlaggedByKey,
     dimPredicate,
@@ -570,6 +579,7 @@ export function useScopeGate({
     aiExcludedCount: aiExcluded.length,
     pendingRejectCascade,
     lineageOpen,
+    lineageLines,
     lineage,
     lineageTitle: lineageKey === undefined ? '' : labelOf(lineageKey),
     scopeLabel: (id: string) => labelById.get(id),

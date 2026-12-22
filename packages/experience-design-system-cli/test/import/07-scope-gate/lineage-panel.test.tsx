@@ -1,6 +1,7 @@
 import { temporaryEnvironment } from '../../../../../tools/test/temporary-environment.js';
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as pipeline from '@contentful/experience-design-system-backend-pipeline';
 import {
   getOrCreateSession,
   openPipelineDb,
@@ -9,6 +10,27 @@ import {
 } from '@contentful/experience-design-system-backend-pipeline';
 import { loadScopeGate } from '../../../src/tui/import/steps/07-scope-gate/load.js';
 import { ScopeGateScreen } from '../../../src/tui/import/steps/07-scope-gate/screen.js';
+import { resolveKey, type GateContext } from '../../../src/tui/import/steps/07-scope-gate/keymap.js';
+
+const readers = vi.hoisted(() => ({ opened: 0, closed: 0 }));
+
+vi.mock('@contentful/experience-design-system-backend-pipeline', async (importOriginal) => {
+  const actual = await importOriginal<typeof pipeline>();
+  return {
+    ...actual,
+    openComponentTreeReader: (...args: Parameters<typeof actual.openComponentTreeReader>) => {
+      const reader = actual.openComponentTreeReader(...args);
+      readers.opened++;
+      return {
+        ...reader,
+        close: () => {
+          readers.closed++;
+          reader.close();
+        },
+      };
+    },
+  };
+});
 
 type Slot = { name: string; allowedComponents?: string[] };
 
@@ -26,6 +48,9 @@ const space = {
   ],
   tokens: [],
 } as unknown as Parameters<typeof replaceRemoteEntities>[2];
+
+const titleOf = (frame: string) => /│ (.+?)\s*│\n\s*│ Used in\s/.exec(frame)?.[1];
+const paneOpen = (frame: string) => frame.includes('│ [l/Esc] close');
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, '');
@@ -58,25 +83,27 @@ describe('scope gate lineage pane', () => {
     }
   };
 
-  const open = async (sessionId: string) => {
+  const open = async (sessionId: string, rows = 40) => {
     const loaded = loadScopeGate(sessionId);
     if (!loaded.ok) throw new Error(loaded.message);
     const onQuit = vi.fn();
     const view = render(
       <ScopeGateScreen sessionId={sessionId} components={loaded.components} onConfirm={vi.fn()} onQuit={onQuit} />,
     );
+    Object.assign(view.stdout, { rows });
+    view.stdout.emit('resize');
     const frame = () => stripAnsi(view.lastFrame() ?? '');
+    const paneTitle = () => titleOf(frame());
     const press = async (key: string) => {
       view.stdin.write(key);
       await settle();
     };
     const focus = async (title: string) => {
-      for (let i = 0; i < loaded.components.length * 2 && !frame().includes(`Lineage · ${title} `); i++)
-        await press('\x1b[B');
-      expect(frame()).toContain(`Lineage · ${title} `);
+      for (let i = 0; i < loaded.components.length * 2 && paneTitle() !== title; i++) await press('\x1b[B');
+      expect(paneTitle()).toBe(title);
     };
     await settle();
-    return { frame, press, focus, onQuit };
+    return { frame, press, focus, onQuit, view };
   };
 
   it('opens on l, shows parents and children of the focused row, marks cycles and space components', async () => {
@@ -89,11 +116,11 @@ describe('scope gate lineage pane', () => {
       'Card',
     );
     const { frame, press, focus, onQuit } = await open(sessionId);
-    expect(frame()).not.toContain('Lineage ·');
+    expect(paneOpen(frame())).toBe(false);
 
     await press('l');
     await focus('Card');
-    const pane = frame().slice(frame().indexOf('Lineage · Card'));
+    const pane = frame().slice(frame().indexOf('│ Card '));
     const rows = pane
       .split('\n')
       .map((line) => line.replace(/^\s*│?\s?|\s*│\s*$/g, ''))
@@ -110,17 +137,61 @@ describe('scope gate lineage pane', () => {
     ]);
 
     await focus('Page');
-    const pagePane = frame().slice(frame().indexOf('Lineage · Page'));
+    const pagePane = frame().slice(frame().indexOf('│ Page '));
     expect(pagePane).toContain('Nothing uses it');
     expect(pagePane).toMatch(/children › Card\s*│\s*│\s+body › Hero \(space component\)/);
 
     await press('\x1b');
-    expect(frame()).not.toContain('Lineage ·');
+    expect(paneOpen(frame())).toBe(false);
     expect(onQuit).not.toHaveBeenCalled();
     await press('l');
-    expect(frame()).toContain('Lineage · Page ');
+    expect(titleOf(frame())).toBe('Page');
     await press('l');
-    expect(frame()).not.toContain('Lineage ·');
+    expect(paneOpen(frame())).toBe(false);
+  });
+
+  it('closes the reader when the pane closes and when the screen unmounts', async () => {
+    const sessionId = seed([component('Card')]);
+    const { press, view } = await open(sessionId);
+    readers.opened = 0;
+    readers.closed = 0;
+    await press('l');
+    expect(readers).toEqual({ opened: 1, closed: 0 });
+    await press('l');
+    expect(readers).toEqual({ opened: 1, closed: 1 });
+    await press('l');
+    view.unmount();
+    await settle();
+    expect(readers).toEqual({ opened: 2, closed: 2 });
+  });
+
+  it('keeps the focused row in the list when the pane opens on a low row', async () => {
+    const names = Array.from({ length: 30 }, (_, i) => `Part${String(i).padStart(2, '0')}`);
+    const { frame, press } = await open(seed(names.map((name) => component(name))));
+    for (let i = 0; i < 20; i++) await press('\x1b[B');
+    expect(frame()).toContain('❯  [ ]     Part20');
+    await press('l');
+    expect(frame()).toContain('❯  [ ]     Part20');
+    expect(titleOf(frame())).toBe('Part20');
+    await press('l');
+    expect(frame()).toContain('❯  [ ]     Part20');
+  });
+
+  it('sizes the pane to the terminal and shows a hint when there is no room', async () => {
+    const sessionId = seed([component('Page', [{ name: 'children', allowedComponents: ['Card'] }]), component('Card')]);
+    const tall = await open(sessionId, 34);
+    await tall.press('l');
+    expect(titleOf(tall.frame())).toBe('Page');
+    expect(tall.frame().split('\n').length).toBeLessThanOrEqual(34);
+    cleanup();
+
+    const short = await open(sessionId, 30);
+    readers.opened = 0;
+    await short.press('l');
+    expect(short.frame()).toContain("Terminal too short to show where it's used");
+    expect(paneOpen(short.frame())).toBe(false);
+    expect(short.frame().split('\n').length).toBeLessThanOrEqual(30);
+    expect(readers.opened).toBe(0);
   });
 
   it('tells same-name rows apart by their path', async () => {
@@ -145,6 +216,33 @@ describe('scope gate lineage pane', () => {
     await settle();
     view.stdin.write('l');
     await settle();
-    expect(stripAnsi(view.lastFrame() ?? '')).toContain('Lineage unavailable: Unknown session: gone');
+    expect(stripAnsi(view.lastFrame() ?? '')).toContain('Unavailable: Unknown session: gone');
+  });
+});
+
+describe('scope gate Esc with the lineage pane open', () => {
+  const ctx: GateContext = {
+    focusedColumn: 'main',
+    singleColumn: true,
+    hasCycles: false,
+    hasFlagReasons: false,
+    jumpFilterActive: true,
+    searchActive: true,
+    focusedListEmpty: false,
+    lineageOpen: true,
+  };
+
+  it('closes the pane before it clears a jump filter or search', () => {
+    expect(resolveKey('main', { input: '', escape: true }, ctx)).toEqual({ type: 'toggle-lineage' });
+    expect(resolveKey('main', { input: '', escape: true }, { ...ctx, lineageOpen: false })).toEqual({
+      type: 'clear-jump-filter',
+    });
+    expect(
+      resolveKey('main', { input: '', escape: true }, { ...ctx, lineageOpen: false, jumpFilterActive: false }),
+    ).toEqual({ type: 'clear-search' });
+  });
+
+  it('leaves l to the search text while searching', () => {
+    expect(resolveKey('search', { input: 'l' }, ctx)).toEqual({ type: 'search-input' });
   });
 });

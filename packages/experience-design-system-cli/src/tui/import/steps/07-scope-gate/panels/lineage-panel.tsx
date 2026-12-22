@@ -7,10 +7,8 @@ import {
   type LineageEdge,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { PALETTE } from '@tui/theme.js';
+import { lineagePaneHeight } from '../sidebar/lineage-layout.js';
 import type { LineageRead } from '../use-component-lineage.js';
-
-const LINEAGE_ROWS = 8;
-export const LINEAGE_PANEL_HEIGHT = LINEAGE_ROWS + 4;
 
 interface LineageLine {
   text: string;
@@ -25,6 +23,7 @@ interface LineagePanelProps {
   title: string;
   labelOf: (id: string) => string | undefined;
   width: number;
+  maxLines: number;
 }
 
 function nodeLabel(tree: ComponentTree, id: string, labelOf: (id: string) => string | undefined): string {
@@ -86,13 +85,15 @@ function LineageRow({ line }: { line: LineageLine }): React.ReactElement {
   );
 }
 
-export function LineagePanel({ read, title, labelOf, width }: LineagePanelProps): React.ReactElement {
+export function LineagePanel({ read, title, labelOf, width, maxLines }: LineagePanelProps): React.ReactElement {
+  if (maxLines === 0)
+    return <Text color={PALETTE.muted}>{"Terminal too short to show where it's used · [l/Esc] close"}</Text>;
   const lines: LineageLine[] = !read
     ? [{ text: 'No component on this row', depth: 0, muted: true }]
     : read.ok
       ? lineageLines(read.tree, labelOf)
-      : [{ text: `Lineage unavailable: ${read.message}`, depth: 0, muted: true }];
-  const shown = lines.length > LINEAGE_ROWS ? lines.slice(0, LINEAGE_ROWS - 1) : lines;
+      : [{ text: `Unavailable: ${read.message}`, depth: 0, muted: true }];
+  const shown = lines.length > maxLines ? lines.slice(0, maxLines - 1) : lines;
   const hidden = lines.length - shown.length;
   return (
     <Box
@@ -101,9 +102,11 @@ export function LineagePanel({ read, title, labelOf, width }: LineagePanelProps)
       borderColor={PALETTE.border}
       paddingX={1}
       width={width}
-      height={LINEAGE_PANEL_HEIGHT}
+      height={lineagePaneHeight(maxLines)}
     >
-      <Text bold color={PALETTE.accent} wrap="truncate-end">{`Lineage · ${title}`}</Text>
+      <Text bold color={PALETTE.accent} wrap="truncate-end">
+        {title}
+      </Text>
       {shown.map((line, i) => (
         <LineageRow key={i} line={line} />
       ))}
