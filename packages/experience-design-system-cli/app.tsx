@@ -439,6 +439,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
           if (scopeFlow.status === 'deciding') {
             return (
               <ScopeGateScreen
+                sessionId={scopeRun.extraction.sessionId}
                 components={scopeFlow.load.components}
                 projectPath={scopeRun.input.projectPath}
                 {...(scopeRun.extraction.tokensPath ? { tokensPath: scopeRun.extraction.tokensPath } : {})}

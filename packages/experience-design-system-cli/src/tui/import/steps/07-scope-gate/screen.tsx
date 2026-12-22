@@ -7,6 +7,7 @@ import { TokensColumn } from './panels/tokens-column.js';
 import { loadTokenRows } from '../05-token-review/load.js';
 import { longestEntries } from '../05-token-review/logic.js';
 import { CyclesPanel } from './panels/cycles-panel.js';
+import { LineagePanel } from './panels/lineage-panel.js';
 import { RejectPrompt } from './panels/reject-prompt.js';
 import { CompactControlBar } from './sidebar/components/CompactControlBar.js';
 import { CounterStrip } from './sidebar/components/CounterStrip.js';
@@ -20,6 +21,7 @@ import type { ScopeComponent, ScopeDecisions } from './types.js';
 import { useScopeGate } from './use-scope-gate.js';
 
 interface ScopeGateScreenProps {
+  sessionId: string;
   components: ScopeComponent[];
   tokensPath?: string;
   projectPath?: string;
@@ -50,7 +52,8 @@ const HELP_SECTIONS: HelpSection[] = [
     title: 'Panels',
     entries: [
       { keys: 'c', label: 'Cycle list' },
-      { keys: 'd', label: 'Show slot dependenciess' },
+      { keys: 'd', label: 'Show slot dependencies' },
+      { keys: 'l', label: 'Lineage of the focused component' },
       { keys: 'x', label: 'Review flags' },
     ],
   },
@@ -68,6 +71,7 @@ const HELP_SECTIONS: HelpSection[] = [
 // Layout and panels only. State and keys are in use-scope-gate.ts, the decisions in state.ts, the graph in graph/, the
 // column sizes in columns.ts and what a key means in keymap.ts.
 export function ScopeGateScreen({
+  sessionId,
   components,
   tokensPath,
   projectPath,
@@ -85,6 +89,7 @@ export function ScopeGateScreen({
   }, []);
 
   const gate = useScopeGate({
+    sessionId,
     components,
     tokenCount: tokens.length,
     tokensWidth: longest.path + longest.value + 10,
@@ -185,6 +190,14 @@ export function ScopeGateScreen({
           )}
         </Box>
 
+        {gate.lineageOpen && (
+          <LineagePanel
+            read={gate.lineage}
+            title={gate.lineageTitle}
+            labelOf={gate.scopeLabel}
+            width={columnPlan.main}
+          />
+        )}
         {gate.cyclesPanelOpen && (
           <CyclesPanel cycles={gate.slotCycles} cursor={gate.cyclesCursor} labelOf={gate.labelOf} />
         )}
@@ -201,6 +214,7 @@ export function ScopeGateScreen({
 
         <CompactControlBar
           hasGroupRoots={gate.hasGroupRoots}
+          lineageOpen={gate.lineageOpen}
           searchActive={search.searchOpen || search.searchQuery.length > 0}
         />
       </Box>

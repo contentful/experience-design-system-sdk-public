@@ -5,6 +5,7 @@ import { computeDirectNeighborhood } from './graph/search-neighborhood.js';
 import { fuzzyMatches } from './graph/fuzzy-search.js';
 import { buildScopeGraph, rejectCascade, sidebarItems } from './graph/index.js';
 import { resolveKey, type GateAction, type GateContext, type GateMode } from './keymap.js';
+import { LINEAGE_PANEL_HEIGHT } from './panels/lineage-panel.js';
 import { isAiFlagged } from './sidebar/ai-flag.js';
 import { buildVisibleRows } from './sidebar/components/GroupedSidebar.js';
 import { resolveGroupRoot } from './sidebar/group-collapse.js';
@@ -23,12 +24,14 @@ import {
 } from './sidebar/step-filters.js';
 import { partitionDecisions, rejectNeedsConfirmation, reduceDecisions, type DecisionState } from './state.js';
 import type { ScopeComponent, ScopeDecisions } from './types.js';
+import { useComponentLineage } from './use-component-lineage.js';
 
 // The state and the key handling of the gate. Everything legacy kept in one 1,064-line component, except what is drawn:
 // the reducer (state.ts) decides what a decision changes, the keymap (keymap.ts) what a key means, and this hook puts
 // the two together with the cursor, the panels and the search.
 
 interface UseScopeGateOptions {
+  sessionId: string;
   components: ScopeComponent[];
   tokenCount: number;
   tokensWidth: number;
@@ -47,6 +50,7 @@ export interface PendingRejectCascade {
 }
 
 export function useScopeGate({
+  sessionId,
   components,
   tokenCount,
   tokensWidth,
@@ -65,6 +69,7 @@ export function useScopeGate({
   const [focusedColumn, setFocusedColumn] = useState<FocusedColumn>('main');
   const [tokensCursor, setTokensCursor] = useState(0);
   const [showDependencies, setShowDependencies] = useState(false);
+  const [lineageOpen, setLineageOpen] = useState(false);
   const [cyclesPanelOpen, setCyclesPanelOpen] = useState(false);
   const [cyclesCursor, setCyclesCursor] = useState(0);
   const aiRationalePanel = useOverlayPanel({ toggleKey: 'x' });
@@ -206,7 +211,7 @@ export function useScopeGate({
   );
 
   const { sidebarVisibleCount: visibleCount, panelMaxRows } = computeSidebarBudget({
-    rows: terminalRows || FALLBACK_ROWS,
+    rows: (terminalRows || FALLBACK_ROWS) - (lineageOpen ? LINEAGE_PANEL_HEIGHT : 0),
     panelOpen: false,
     entryCount: 0,
   });
@@ -257,6 +262,8 @@ export function useScopeGate({
         return undefined;
     }
   };
+  const lineageKey = focusedRowKey();
+  const lineage = useComponentLineage(sessionId, lineageKey, lineageOpen);
 
   const jumpCursorTo = (id: string): void => {
     let idx = -1;
@@ -318,6 +325,7 @@ export function useScopeGate({
     jumpFilterActive: jumpFilterTarget !== null,
     searchActive: searchQuery.length > 0,
     focusedListEmpty: focusedColumn === 'tokens' ? tokenCount === 0 : total === 0,
+    lineageOpen,
   };
 
   const submitSearch = (): void => {
@@ -481,6 +489,9 @@ export function useScopeGate({
           return next;
         });
         return;
+      case 'toggle-lineage':
+        setLineageOpen((current) => !current);
+        return;
       case 'toggle-jump-filter': {
         const target = focusedRowKey();
         if (target) setJumpFilterTarget((prev) => (prev === target ? null : target));
@@ -558,6 +569,10 @@ export function useScopeGate({
     aiRows,
     aiExcludedCount: aiExcluded.length,
     pendingRejectCascade,
+    lineageOpen,
+    lineage,
+    lineageTitle: lineageKey === undefined ? '' : labelOf(lineageKey),
+    scopeLabel: (id: string) => labelById.get(id),
     // token column
     safeTokensCursor,
     counters,
