@@ -1,6 +1,5 @@
 import { withGenerationMemoryObservation } from '../memory/generation-memory-mode.js';
 import { collectPreparationProgress } from '../profiling/preparation-progress.js';
-import { executeExtractionOperation, runLocalExtractionOperation } from './extraction-operations.js';
 import { createAbortError, throwIfAborted } from '../helpers/abort.js';
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import type { SourceAnalysisTask } from './types.js';
@@ -48,6 +47,7 @@ async function analyze(task: SourceAnalysisTask, port: MessagePort): Promise<unk
       const { compactExtractionResult } =
         await import('../orchestrators/run-extract-and-compose-session/compact-types.js');
       const { readDiscoveryPaths } = await import('../import-discovery/store.js');
+      const { runLocalExtractionOperation } = await import('./extraction-operations.js');
       const { captureComposeAndPublishExtractionSource } =
         await import('../steps/extraction/source-evidence/capture-compose-and-publish.js');
       const result = await runExtractAndComposeSessionCore(
@@ -99,11 +99,13 @@ async function analyze(task: SourceAnalysisTask, port: MessagePort): Promise<unk
     case 'extract':
     case 'capture':
     case 'composition':
-    case 'storeExtraction':
+    case 'storeExtraction': {
+      const { executeExtractionOperation } = await import('./extraction-operations.js');
       return executeExtractionOperation(task, {
         onProgress: (progress) => port.postMessage({ kind: 'progress', progress }),
         onActivity: (activity) => port.postMessage({ kind: 'activity', activity }),
       });
+    }
   }
 }
 

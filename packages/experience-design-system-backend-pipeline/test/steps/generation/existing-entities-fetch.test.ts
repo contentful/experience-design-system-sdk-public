@@ -10,11 +10,6 @@ vi.mock('../../../src/steps/generation/src/controller/client/build-contentful-ma
   buildContentfulManagementClient: () => client,
 }));
 
-vi.mock('contentful-management', () => ({
-  fetchAll: async (getMany: (params: unknown) => Promise<{ items: unknown[] }>, params: unknown) =>
-    (await getMany(params)).items,
-}));
-
 function contentfulApiError(name: string, data: Record<string, unknown>): Error {
   const error = new Error(JSON.stringify(data, null, '  '));
   error.name = name;

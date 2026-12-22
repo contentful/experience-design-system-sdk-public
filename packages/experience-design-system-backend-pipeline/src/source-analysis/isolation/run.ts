@@ -26,6 +26,7 @@ import {
   type IsolationReply,
   type IsolationStart,
 } from './protocol.js';
+import { prepareCompileCacheDirectory } from '../../persistence/src/session/helpers/config-root.js';
 import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -97,6 +98,7 @@ export async function runIsolatedSourceAnalysis<K extends keyof SourceAnalysisTa
           './source-analysis/isolation/child.js',
           import.meta.resolve('@contentful/experience-design-system-backend-pipeline'),
         );
+    const compileCache = process.env.NODE_COMPILE_CACHE ?? prepareCompileCacheDirectory();
     const result = await new Promise<import('./transport.js').TransportHandle>((resolve, reject) => {
       let outcome: IsolationReply | undefined;
       let failure: unknown;
@@ -111,6 +113,7 @@ export async function runIsolatedSourceAnalysis<K extends keyof SourceAnalysisTa
             : [`--max-old-space-size=${heapMb}`],
           stdio: ['ignore', 'ignore', memoryObservation ? 'inherit' : 'ignore', 'ipc'],
           serialization: 'json',
+          env: { ...process.env, ...(compileCache === undefined ? {} : { NODE_COMPILE_CACHE: compileCache }) },
         });
       } catch {
         reject(new SourceIsolationError({ reason: 'child-start', operation: kind, scope: 'process' }));
