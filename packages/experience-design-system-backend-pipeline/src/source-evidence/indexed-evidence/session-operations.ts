@@ -160,6 +160,13 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     doc: 'page the files that import the definition file of one component, with the @ pointer to each import record.',
     run: (session, request) => session.importers(request.componentId, request.offset!, request.limit!),
   },
+  omissions: {
+    params: { componentId, ...page },
+    argv: ['componentId', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'page the props of one component that extraction proved are not editor fields: the proof kind and each call with its file and code-unit offsets. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.',
+    run: (session, request) => session.omissions(request.componentId, request.offset!, request.limit!),
+  },
 };
 
 export const SESSION_READ_REGISTRY = readOperationRegistry(SESSION_OPERATIONS, { unknownOperationNeedsPointer: false });

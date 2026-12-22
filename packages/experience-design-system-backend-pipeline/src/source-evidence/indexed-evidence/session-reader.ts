@@ -8,6 +8,7 @@ import type {
   CapturedPage,
 } from '../../persistence/src/session/repositories/source-evidence-store/types.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
+import { readOmissionProof } from '../../steps/extraction/src/types/omission-proof.js';
 import { readEvidenceLocation, readPropCandidates, readStoryPropEvidence } from './captured-reads.js';
 import { IndexedEvidenceReader } from './read.js';
 import { RemoteReader } from './remote-reader.js';
@@ -376,6 +377,36 @@ export class SessionEvidenceReader {
   importers(id: string, offset: number, limit: number): unknown {
     const { store, file } = this.definitionFile(id);
     return this.edges(id, store, file, store.importers(file.fileId, offset, limit), (edge) => edge.fromFileId);
+  }
+
+  omissions(id: string, offset: number, limit: number): unknown {
+    this.assertComponent(id);
+    const where = 'FROM raw_props WHERE session_id = ? AND component_id = ? AND omission_proof_json IS NOT NULL';
+    const total = Number((this.db.prepare(`SELECT count(*) AS n ${where}`).get(this.sessionId, id) as Row).n);
+    const rows = this.db
+      .prepare(`SELECT name, omission_proof_json ${where} ORDER BY position LIMIT ? OFFSET ?`)
+      .all(this.sessionId, id, limit, offset) as Array<{ name: string; omission_proof_json: string }>;
+    const proofs = rows.map((row) => ({ name: row.name, proof: readOmissionProof(row.omission_proof_json) }));
+    const fileIds = proofs.flatMap(({ proof }) => proof?.calls.map((call) => call.fileId) ?? []);
+    const files = fileIds.length ? this.requiredStore().filesById(fileIds) : new Map<string, CapturedFileHandle>();
+    return {
+      id,
+      total,
+      offset,
+      nextOffset: offset + rows.length < total ? offset + rows.length : null,
+      entries: proofs.map(({ name, proof }) =>
+        proof
+          ? {
+              name,
+              kind: proof.kind,
+              calls: proof.calls.map(({ fileId, start, end }) => {
+                const file = files.get(fileId);
+                return { start, end, file: file ? fileEntry(file) : { fileId, status: 'not-captured' } };
+              }),
+            }
+          : { name, status: 'invalid' },
+      ),
+    };
   }
 
   private edges<E extends { recordId: string; outcome: string }>(
