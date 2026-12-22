@@ -342,6 +342,7 @@ export class CapturedSourceReader {
   }
   importOutcomes(settled: readonly string[]): Array<{ path: string; outcome: string; pointer: string }> {
     if (this.closed) throw new Error('Captured source reader is closed');
+    this.signal?.throwIfAborted();
     return this.lookup.importOutcomes(settled);
   }
   private edgePage<T extends Record<string, unknown>>(
