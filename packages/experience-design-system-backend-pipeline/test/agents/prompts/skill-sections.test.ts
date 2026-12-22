@@ -75,7 +75,7 @@ describe('generation skill sections', () => {
     for (const prompt of [fromSpace, fromRun, fromProp]) expect(prompt).toContain(HEADINGS.tokens);
   });
 
-  it('shows a stored omission proof and states the proof-only exclusion rule', async () => {
+  it('passes a prop omission proof through to the generation prompt', async () => {
     const prompt = await build({
       rawComponentsInline: component([
         { name: 'label', type: 'string', required: true },
