@@ -1,8 +1,6 @@
-import { runEvidenceReader } from './read.js';
+import { readCommand } from './read-command.js';
 
-try {
-  process.stdout.write(JSON.stringify(runEvidenceReader(process.argv.slice(2))) + '\n');
-} catch (error) {
-  process.stderr.write(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }) + '\n');
-  process.exitCode = 1;
-}
+const { stdout, stderr, exitCode } = readCommand(process.argv.slice(2));
+process.stdout.write(stdout);
+process.stderr.write(stderr);
+process.exitCode = exitCode;

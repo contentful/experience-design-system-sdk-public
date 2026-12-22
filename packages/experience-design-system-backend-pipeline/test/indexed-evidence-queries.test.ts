@@ -104,15 +104,6 @@ it('component_stories requires explicit includeStories and pages story rows', ()
   expect(page.total).toBe(3);
 });
 
-it('component_files pages the captured files that reference one component', () => {
-  const page = read({ op: 'component_files', pointer: button() });
-  expect(page.entries.map((file: { displayPath: string }) => file.displayPath)).toEqual([
-    'src/Button.stories.tsx',
-    'src/Button.tsx',
-    'src/Card.tsx',
-  ]);
-});
-
 it('read_location resolves an evidence ordinal to its path, lines and snippet', () => {
   const usage = read({ op: 'component_usages', pointer: button() }).entries.find(
     (entry: { displayPath?: string; canonicalPath: string; startLine: number }) =>

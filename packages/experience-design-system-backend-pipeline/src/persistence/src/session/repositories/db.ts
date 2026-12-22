@@ -9,6 +9,7 @@ import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
+import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
 import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -155,6 +156,7 @@ CREATE TABLE IF NOT EXISTS steps (
 
 ${COMPONENTS_TABLE_SQL}
 ${AGENT_CALLS_TABLE_SQL}
+${AGENT_READS_TABLE_SQL}
 ${rawComponentsTableSql('raw_components')}
 ${componentSignalsTableSql('component_signals')}
 CREATE TABLE IF NOT EXISTS raw_component_source_evidence (
