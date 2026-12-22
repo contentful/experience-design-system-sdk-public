@@ -65,6 +65,17 @@ describe('recommendSpaceCandidates', () => {
     expect(result.components.map((component) => component.name)).toEqual(['Button', 'IconButton', 'PrimaryButton']);
   });
 
+  it('recommends a name within two edits ahead of one sharing more words', () => {
+    const result = recommendSpaceCandidates({
+      entities: entities([], ['Primary Button Group', 'PrimaryButtons']),
+      componentName: 'PrimaryButton',
+      props: [],
+      sources: [],
+    });
+
+    expect(result.components.map((component) => component.name)).toEqual(['PrimaryButtons', 'Primary Button Group']);
+  });
+
   it('recommends nothing when no space entity shares a word with the component or its design props', () => {
     const result = recommendSpaceCandidates({
       entities: entities([['elevation.high', 'shadow']], ['Hero']),

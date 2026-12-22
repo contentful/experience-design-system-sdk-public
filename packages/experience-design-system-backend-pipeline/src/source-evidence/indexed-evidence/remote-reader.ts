@@ -59,6 +59,25 @@ function typedLike(value: string, current: readonly unknown[] | undefined): unkn
   return current?.find((candidate) => typeof candidate !== 'string' && String(candidate) === value) ?? value;
 }
 
+function unrestrictedAgainstListed(
+  proposed: ComparedComponent,
+  current: ComparedComponent,
+): [ComparedComponent, ComparedComponent] {
+  const listed = (props: readonly ComparedProp[]) =>
+    new Set(props.filter((prop) => prop.allowedValues).map((prop) => prop.key));
+  const proposedLists = listed(proposed.props);
+  const currentLists = listed(current.props);
+  const unrestricted = (prop: ComparedProp, other: Set<string>) =>
+    !prop.allowedValues && other.has(prop.key) ? { ...prop, allowedValues: [] } : prop;
+  return [
+    { ...proposed, props: proposed.props.map((prop) => unrestricted(prop, currentLists)) },
+    {
+      ...current,
+      props: current.props.map((prop) => (prop.category === 'content' ? unrestricted(prop, proposedLists) : prop)),
+    },
+  ];
+}
+
 export class RemoteReader {
   constructor(
     private readonly db: DatabaseSync,
@@ -122,7 +141,9 @@ export class RemoteReader {
     const space = loadRemoteComponent(this.db, this.sessionId, remoteId);
     if (!space) throw this.unknownRemote(remoteId);
     const current = this.current(remoteId, space);
-    const differences = compareComponents(this.proposed(componentId, row.status === 'generated', current), current);
+    const differences = compareComponents(
+      ...unrestrictedAgainstListed(this.proposed(componentId, row.status === 'generated', current), current),
+    );
     return {
       componentId,
       remoteId,
@@ -180,7 +201,9 @@ export class RemoteReader {
         type: property.type,
         category,
         ...(property.required === undefined ? {} : { required: property.required }),
-        ...(category === 'content' ? { allowedValues: property.values ?? [] } : { tokens: tokenIds(property) ?? [] }),
+        ...(category === 'content'
+          ? property.values && { allowedValues: property.values }
+          : { tokens: tokenIds(property) ?? [] }),
       })),
       slots: space.slots.map((slot) => ({
         key: slot.id,
@@ -219,7 +242,9 @@ export class RemoteReader {
           type: prop.type,
           ...(prop.category ? { category: prop.category } : {}),
           required: prop.required === 1,
-          allowedValues: (allowed.get(prop.name) ?? []).map((value) => typedLike(value, currentValues.get(prop.name))),
+          ...(allowed.has(prop.name) && {
+            allowedValues: allowed.get(prop.name)!.map((value) => typedLike(value, currentValues.get(prop.name))),
+          }),
           ...(tokens.has(prop.name) ? { tokens: tokens.get(prop.name)! } : {}),
         }),
       ),

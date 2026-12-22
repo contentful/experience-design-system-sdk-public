@@ -53,6 +53,7 @@ const space = {
         { id: 'size', name: 'Size', type: 'Symbol', required: false, values: ['sm', 'md'] },
         { id: 'count', name: 'Count', type: 'Integer', required: false, values: [1, 3] },
         { id: 'href', name: 'Href', type: 'Symbol', required: false },
+        { id: 'variant', name: 'Variant', type: 'Symbol', required: false },
       ],
       designProperties: [
         { id: 'tone', name: 'Tone', type: 'Symbol', allowedResources: [{ type: 'DesignToken', value: 'tok' }] },
@@ -94,6 +95,7 @@ beforeAll(() => {
         { name: 'count', type: '1 | 2', required: false, category: 'content', allowedValues: ['1', '2'] },
         { name: 'tone', type: 'string', required: false, category: 'content' },
         { name: 'icon', type: 'ReactNode', required: false, category: 'content' },
+        { name: 'variant', type: "'a'", required: false, category: 'content', allowedValues: ['a'] },
       ],
       slots: [{ name: 'children', isDefault: true, allowedComponents: ['Badge', 'link'] }],
     },
@@ -177,6 +179,7 @@ describe('remote reads', () => {
         { category: 'content', id: 'size', name: 'Size', type: 'Symbol', required: false, allowedValues: ['sm', 'md'] },
         { category: 'content', id: 'count', name: 'Count', type: 'Integer', required: false, allowedValues: [1, 3] },
         { category: 'content', id: 'href', name: 'Href', type: 'Symbol', required: false },
+        { category: 'content', id: 'variant', name: 'Variant', type: 'Symbol', required: false },
         {
           category: 'design',
           id: 'tone',
@@ -214,8 +217,8 @@ describe('remote reads', () => {
       componentId: ids.Button,
       remoteId: 'remote:btn',
       props: {
-        added: [{ key: 'icon', type: 'ReactNode', category: 'content', required: false, allowedValues: [] }],
-        removed: [{ key: 'href', type: 'Symbol', category: 'content', required: false, allowedValues: [] }],
+        added: [{ key: 'icon', type: 'ReactNode', category: 'content', required: false }],
+        removed: [{ key: 'href', type: 'Symbol', category: 'content', required: false }],
         matched: [
           {
             key: 'label',
@@ -237,6 +240,11 @@ describe('remote reads', () => {
             type: { proposed: 'string', current: 'Symbol' },
             category: { proposed: 'content', current: 'design' },
             tokens: { added: [{ id: 'remote:tok2', name: 'space.sm' }], removed: [] },
+          },
+          {
+            key: 'variant',
+            type: { proposed: "'a'", current: 'Symbol' },
+            allowedValues: { added: ['a'], removed: [] },
           },
         ],
       },
