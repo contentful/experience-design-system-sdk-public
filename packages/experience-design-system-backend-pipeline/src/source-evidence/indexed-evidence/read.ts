@@ -44,9 +44,9 @@ export class IndexedEvidenceReader {
   ) {
     signal?.throwIfAborted();
     this.manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')) as EvidenceManifest;
-    if (this.manifest.version !== 1 && this.manifest.version !== 2) throw new Error('Unsupported evidence index');
+    if (![1, 2, 3].includes(this.manifest.version)) throw new Error('Unsupported evidence index');
     try {
-      if (this.manifest.version === 2) this.recordIndex = new EvidenceRecordIndex(directory, 'read');
+      if (this.manifest.version !== 1) this.recordIndex = new EvidenceRecordIndex(directory, 'read');
       if (this.manifest.version === 2 && this.manifest.capturedSource)
         this.captured = new CapturedEvidenceView(this.manifest.capturedSource, directory, signal);
       this.fd = openSync(join(directory, 'records.jsonl'), 'r');
@@ -627,9 +627,6 @@ export class IndexedEvidenceReader {
     return this.capturedSource().ownerEvidence(this.componentIdentity(pointer), offset, limit, {
       includeStories: true,
     });
-  }
-  componentFiles(pointer: string, offset = 0, limit = 20): unknown {
-    return this.capturedSource().readOwner(this.componentIdentity(pointer), offset, limit);
   }
   propEvidence(pointer: string, name: string, offset = 0, limit = 20): unknown {
     const page = this.capturedSource().storyPropEvidence(this.componentIdentity(pointer), name, offset, limit);

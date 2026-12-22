@@ -302,6 +302,7 @@ export {
 } from './persistence/src/index.js';
 export type { RawComponentWithId } from './persistence/src/index.js';
 export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
+export { readCommand, type ReadCommandOutput } from './source-evidence/indexed-evidence/read-command.js';
 export {
   replaceRemoteEntities,
   agentCallRecorder,

@@ -432,13 +432,14 @@ export class CapturedSourceReader {
     offset: number,
     limit: number,
     map: (row: Record<string, unknown>) => T,
+    order = 'ordinal',
   ): CapturedPage<T> {
     this.assertCurrent();
     limits(offset, limit);
     const total = Number(this.lookupStatement(`SELECT count(*) AS n ${from}`).get(...bindings)!.n);
     const entries: T[] = [];
     let bytes = 0;
-    for (const row of this.lookupStatement(`SELECT ${select} ${from} ORDER BY ordinal LIMIT ? OFFSET ?`).iterate(
+    for (const row of this.lookupStatement(`SELECT ${select} ${from} ORDER BY ${order} LIMIT ? OFFSET ?`).iterate(
       ...bindings,
       limit,
       offset,
@@ -517,6 +518,28 @@ export class CapturedSourceReader {
       offset,
       limit,
       (row) => ({ componentId: lookupString(row.owner), role: lookupString(row.role), file: this.lookup.file(row) }),
+      'f.ordinal, r.ref_ordinal, o.role',
+    );
+  }
+  ownerFiles(
+    componentId: string,
+    { roles, offset = 0, limit = 20 }: { roles?: readonly string[]; offset?: number; limit?: number } = {},
+  ) {
+    const owner = lookupKey(componentId);
+    const member =
+      roles === undefined
+        ? 'SELECT file_ordinal FROM owner_refs WHERE owner=?'
+        : `SELECT r.file_ordinal FROM owner_refs r JOIN owner_roles o USING(file_ordinal,ref_ordinal)
+          WHERE r.owner=? AND o.role IN (${roles.map(() => '?').join(',')})`;
+    return this.pageRows(
+      `FROM (SELECT f.*, (SELECT json_group_array(DISTINCT json(o.role)) FROM owner_refs r
+          JOIN owner_roles o USING(file_ordinal,ref_ordinal) WHERE r.owner=? AND r.file_ordinal=f.ordinal) AS roles
+        FROM files f WHERE f.ordinal IN (${member}))`,
+      [owner, owner, ...(roles ?? []).map(lookupKey)],
+      '*',
+      offset,
+      limit,
+      (row) => ({ file: this.lookup.file(row), roles: (JSON.parse(String(row.roles)) as string[]).sort() }),
     );
   }
   pathOwners(path: string, { role, offset = 0, limit = 20 }: { role?: string; offset?: number; limit?: number } = {}) {
