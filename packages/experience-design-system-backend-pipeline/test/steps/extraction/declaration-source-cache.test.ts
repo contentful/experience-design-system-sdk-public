@@ -4,8 +4,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Project } from 'ts-morph';
 import ts from 'typescript';
-import { clearOperationCaches } from '../../../src/helpers/operation-caches.js';
-import { reuseDeclarationSources } from '../../../src/steps/extraction/src/compiler/declaration-source-cache.js';
+import {
+  clearDeclarationSources,
+  reuseDeclarationSources,
+} from '../../../src/steps/extraction/src/compiler/declaration-source-cache.js';
+
+const cacheModule = '../../../src/steps/extraction/src/compiler/declaration-source-cache.js';
 
 const libFolderPath = dirname(ts.sys.getExecutingFilePath());
 let root: string;
@@ -19,7 +23,7 @@ beforeAll(async () => {
     'export interface BadgeProps { tone: Tone; label: string; }\nexport function Badge({ label }: BadgeProps) { return <span>{label}</span>; }\n',
   );
 });
-afterEach(() => clearOperationCaches());
+afterEach(() => clearDeclarationSources());
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
@@ -29,9 +33,10 @@ async function write(path: string, content: string) {
   await writeFile(join(root, path), content);
 }
 
-function program(hooked = true) {
+function program(hooked = true, options: ts.CompilerOptions = {}) {
   const project = new Project({
     compilerOptions: {
+      ...options,
       jsx: ts.JsxEmit.ReactJSX,
       strict: true,
       types: ['tone'],
@@ -57,25 +62,41 @@ it('reuses parsed lib and node_modules declarations across programs but parses s
   const first = program();
   const second = program();
   expect(first.reused).toBe(true);
-  expect(second.lib).toBe(first.lib);
-  expect(second.types).toBe(first.types);
-  expect(second.source).not.toBe(first.source);
+  expect(second.lib === first.lib).toBe(true);
+  expect(second.types === first.types).toBe(true);
+  expect(second.source === first.source).toBe(false);
   expect(ts.getPreEmitDiagnostics(second.compiler).map((diagnostic) => diagnostic.messageText)).toEqual(
     ts.getPreEmitDiagnostics(first.compiler).map((diagnostic) => diagnostic.messageText),
   );
 });
 
-it('parses again after the operation caches are cleared or the declaration changes', async () => {
+it('parses again after the cache is cleared or the declaration changes', async () => {
   const first = program();
-  clearOperationCaches();
+  clearDeclarationSources();
   const cleared = program();
-  expect(cleared.lib).not.toBe(first.lib);
+  expect(cleared.lib === first.lib).toBe(false);
   await write('node_modules/@types/tone/index.d.ts', 'declare type Tone = "neutral" | "accent" | "muted";\n');
   const changed = program();
-  expect(changed.lib).toBe(cleared.lib);
-  expect(changed.types).not.toBe(cleared.types);
+  expect(changed.lib === cleared.lib).toBe(true);
+  expect(changed.types === cleared.types).toBe(false);
   expect(changed.types.text).toContain('muted');
 });
+
+it('parses again when a parse-affecting option differs', () => {
+  const first = program(true, { target: ts.ScriptTarget.ES5 });
+  expect(program(true, { target: ts.ScriptTarget.ES5 }).lib === first.lib).toBe(true);
+  expect(program(true, { target: ts.ScriptTarget.ESNext }).lib === first.lib).toBe(false);
+  expect(
+    program(true, { target: ts.ScriptTarget.ES5, moduleResolution: ts.ModuleResolutionKind.Bundler }).lib === first.lib,
+  ).toBe(false);
+});
+
+it('clears the cache when the exported extractComponents finishes', async () => {
+  const { extractComponents } = await import('../../../src/index.js');
+  const before = program();
+  await extractComponents({ filePaths: [join(root, 'src/Badge.tsx')], projectRoot: root });
+  expect(program().lib === before.lib).toBe(false);
+}, 60000);
 
 it('falls back to normal parsing when the registry hook is missing', () => {
   const project = new Project({ skipAddingFilesFromTsConfig: true, libFolderPath });
@@ -101,10 +122,11 @@ it('extracts the same components with and without the hook', async () => {
     await import('../../../src/steps/extraction/src/controller/extract-components-endpoint.js');
   const hooked = serialize(await extractComponents(input));
   vi.resetModules();
-  vi.doMock('../../../src/steps/extraction/src/compiler/declaration-source-cache.js', () => ({
+  vi.doMock(cacheModule, () => ({
     reuseDeclarationSources: () => false,
+    clearDeclarationSources: () => undefined,
   }));
   const stubbed = await import('../../../src/steps/extraction/src/controller/extract-components-endpoint.js');
   expect(serialize(await stubbed.extractComponents(input))).toBe(hooked);
-  vi.doUnmock('../../../src/steps/extraction/src/compiler/declaration-source-cache.js');
+  vi.doUnmock(cacheModule);
 }, 60000);

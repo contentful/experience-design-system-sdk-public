@@ -1,7 +1,6 @@
 import { sep } from 'node:path';
 import type { Project } from 'ts-morph';
 import ts from 'typescript';
-import { registerOperationCache } from '../../../../helpers/operation-caches.js';
 
 type CreateSourceFile = (
   fileName: string,
@@ -11,7 +10,10 @@ type CreateSourceFile = (
 ) => ts.SourceFile;
 
 const parsed = new Map<string, ts.SourceFile>();
-registerOperationCache(() => parsed.clear());
+
+export function clearDeclarationSources(): void {
+  parsed.clear();
+}
 
 const affectingOptions = (ts as unknown as { sourceFileAffectingCompilerOptions?: readonly { name: string }[] })
   .sourceFileAffectingCompilerOptions;
