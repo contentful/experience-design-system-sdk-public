@@ -17,7 +17,7 @@ import {
 } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readSourceInventory } from '../../../../steps/extraction/source-evidence/discovery-validation.js';
 import { readSourceReferences } from '../../../../steps/extraction/src/component-facts/source-reference-validation.js';
-import { readComponentFacts } from './component-facts-validation.js';
+import { readComponentFacts, type ComponentFactsRead } from './component-facts-validation.js';
 import { bindSavedSourceReferences } from './source-reference-binding.js';
 import { createCapturedLocationBinder, type CapturedLocationBinder } from './captured-file-lookup.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
@@ -98,9 +98,11 @@ export function prepareExtractionSourceCompletion(
   source: ExtractionSourceCompletionSource,
 ): PreparedExtractionSourceCompletion {
   const unavailableComponentFacts = new Map<number, RawComponentDefinition['componentFacts']>();
+  const factsReads: ComponentFactsRead[] = [];
   const bindingComponents: RawComponentDefinition[] = profileImportSync('extraction.bind.validate-facts', () =>
     input.components.map((component, index) => {
       const read = readComponentFacts(component.componentFacts);
+      factsReads.push(read);
       if (read.status === 'available') return { ...component, componentFacts: read.facts! };
       if (component.componentFacts === undefined) return component;
       unavailableComponentFacts.set(index, component.componentFacts);
@@ -166,9 +168,12 @@ export function prepareExtractionSourceCompletion(
     'extraction.representation-candidates',
     () =>
       new Map(
-        components.map((component) => {
+        components.map((component, index) => {
           const componentId = deriveComponentId(component.name, component.source);
-          return [componentId, serializeRepresentationCandidates(component, componentId)] as const;
+          const read = factsReads[index]!;
+          const boundRead =
+            read.status === 'available' ? { status: read.status, facts: component.componentFacts } : read;
+          return [componentId, serializeRepresentationCandidates(component, componentId, boundRead)] as const;
         }),
       ),
   );

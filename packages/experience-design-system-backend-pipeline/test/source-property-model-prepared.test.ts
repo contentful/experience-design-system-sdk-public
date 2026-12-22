@@ -207,3 +207,26 @@ it('skips malformed witnesses of unavailable component evidence instead of throw
   ]);
   expect(serializeRepresentationCandidates(component, component.component_id).size).toBe(8);
 });
+
+it('uses a facts read passed by the caller instead of validating the facts again', () => {
+  const component = owner();
+  const read = vi.spyOn(factsValidation, 'readComponentFacts');
+  const models = prepareSourcePropertyModels(component, component.component_id, {
+    status: 'available',
+    facts: component.componentFacts!,
+  });
+  expect(read).not.toHaveBeenCalled();
+  expect(models.model('value0')!.source.useEvidence).toEqual([
+    { reference: 'witness-value0', status: 'output-flow-found' },
+  ]);
+  expect(serializeRepresentationCandidates(component, component.component_id, { status: 'corrupt' })).toBeDefined();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('withholds output-flow evidence when the caller reports unavailable facts', () => {
+  const component = owner();
+  for (const status of ['corrupt', 'unsupported', 'unknown-legacy'] as const)
+    expect(
+      prepareSourcePropertyModels(component, component.component_id, { status }).model('value0')!.source.useEvidence,
+    ).toEqual([{ reference: 'witness-value0', status: 'unresolved' }]);
+});

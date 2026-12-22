@@ -7,7 +7,10 @@ import {
 } from '@contentful/experience-design-system-types';
 import type { RawComponentDefinition } from '../../../../extraction/src/types/component.js';
 import type { SourceCandidate, SourceFactLocation } from '../../../../extraction/src/candidates/types.js';
-import { readComponentFacts } from '../../../../../persistence/src/session/repositories/component-facts-validation.js';
+import {
+  readComponentFacts,
+  type ComponentFactsRead,
+} from '../../../../../persistence/src/session/repositories/component-facts-validation.js';
 
 type SourceUseEvidence = NonNullable<PropertyModel['source']['useEvidence']>;
 
@@ -16,8 +19,10 @@ export interface PreparedSourcePropertyModels {
   model(propertyName: string): PropertyModel | undefined;
 }
 
-function prepareUseEvidence(component: RawComponentDefinition): ReadonlyMap<string, SourceUseEvidence> {
-  const read = readComponentFacts(component.componentFacts);
+function prepareUseEvidence(
+  component: RawComponentDefinition,
+  read: ComponentFactsRead,
+): ReadonlyMap<string, SourceUseEvidence> {
   const savedStatus = component.componentEvidenceReadStatus;
   const admitted =
     read.status === 'available' && (savedStatus === undefined || savedStatus === 'available')
@@ -113,6 +118,7 @@ function buildSourcePropertyModel(
 export function prepareSourcePropertyModels(
   component: RawComponentDefinition,
   componentId = component.name,
+  factsRead?: ComponentFactsRead,
 ): PreparedSourcePropertyModels {
   const candidates = new Map<string, SourceCandidate>();
   for (const candidate of component.sourceCandidates ?? [])
@@ -122,7 +128,7 @@ export function prepareSourcePropertyModels(
   );
   const models = new Map<string, PropertyModel>();
   if (propertyNames.length) {
-    const evidence = prepareUseEvidence(component);
+    const evidence = prepareUseEvidence(component, factsRead ?? readComponentFacts(component.componentFacts));
     for (const [name, candidate] of candidates) {
       const model = buildSourcePropertyModel(candidate, componentId, evidence.get(name) ?? []);
       if (model) models.set(name, freezeJson(model));
@@ -137,8 +143,9 @@ export function prepareSourcePropertyModels(
 export function serializeRepresentationCandidates(
   component: RawComponentDefinition,
   componentId: string,
+  factsRead?: ComponentFactsRead,
 ): ReadonlyMap<string, string> {
-  const models = prepareSourcePropertyModels(component, componentId);
+  const models = prepareSourcePropertyModels(component, componentId, factsRead);
   const serialized = new Map<string, string>();
   for (const { name } of component.props) {
     const model = models.model(name);
