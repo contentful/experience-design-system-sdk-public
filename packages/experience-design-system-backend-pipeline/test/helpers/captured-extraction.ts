@@ -11,6 +11,11 @@ import { encodeCapturedSource } from '../../src/steps/extraction/source-evidence
 import type { SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import type { ExtractionDiagnostics } from '../../src/steps/extraction/src/candidates/types.js';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
+import {
+  expandStoredReferenceIndex,
+  type StoredSourceReferenceIndex,
+} from '../../src/steps/extraction/src/types/source-references.js';
+import type { SourceCallSiteEvidence } from '../../src/steps/composition/src/helpers/edges/source-call-site-evidence.js';
 
 type Observations = Parameters<typeof prepareExtractionSourceCompletion>[0]['observations'];
 
@@ -32,7 +37,7 @@ export function publishCapturedExtraction(
   const prepared = prepareExtractionSourceCompletion(
     {
       components: input.components,
-      observations: input.observations ?? { accepted: [], rejected: [] },
+      observations: input.observations ?? { rejected: [] },
       extractionDiagnostics: input.extractionDiagnostics,
     },
     { kind: 'capture', capture: input.capture },
@@ -87,4 +92,74 @@ export function readSavedSource(
   } finally {
     opened.authority.close();
   }
+}
+
+export function storedSettledRenders(observations: SavedSource['observations']) {
+  const rejected = new Set(
+    (observations.rejected as Array<{ sourcePath: string; startLine: number; endLine: number; excerpt: string }>).map(
+      (body) => JSON.stringify([body.sourcePath, body.startLine, body.endLine, body.excerpt]),
+    ),
+  );
+  return (observations.referenceIndexes ?? [])
+    .map((index) => expandStoredReferenceIndex(index as StoredSourceReferenceIndex))
+    .flatMap((index) =>
+      index.references
+        .filter(
+          (reference) =>
+            reference.kind === 'jsx' &&
+            reference.location.binding === 'verified' &&
+            reference.targets.some((target) => target.declarationId === index.componentDeclarationId) &&
+            !rejected.has(
+              JSON.stringify([
+                reference.location.canonicalPath,
+                reference.location.startLine,
+                reference.location.endLine,
+                reference.expression,
+              ]),
+            ),
+        )
+        .map((reference) => ({
+          childDeclarationId: index.componentDeclarationId,
+          childSourcePath: index.declaration.canonicalPath,
+          sourcePath: reference.location.canonicalPath,
+          startOffset: reference.location.startOffset,
+          endOffset: reference.location.endOffset,
+          startLine: reference.location.startLine,
+          endLine: reference.location.endLine,
+          sourceTextHash: reference.location.textHash,
+          excerpt: reference.expression,
+          parentDeclarationId: reference.owner
+            ? `${reference.owner.canonicalPath}:${reference.owner.textHash}:${reference.owner.startOffset}:${reference.owner.endOffset}`
+            : null,
+        })),
+    )
+    .sort(renderOrder);
+}
+
+export function expectedSettledRenders(renders: readonly SourceCallSiteEvidence[]) {
+  return renders
+    .map((render) => ({
+      childDeclarationId: render.childDeclarationId,
+      childSourcePath: render.childSourcePath,
+      sourcePath: render.sourcePath,
+      startOffset: render.startOffset,
+      endOffset: render.endOffset,
+      startLine: render.startLine,
+      endLine: render.endLine,
+      sourceTextHash: render.sourceTextHash,
+      excerpt: render.excerpt,
+      parentDeclarationId: render.parentDeclarationId,
+    }))
+    .sort(renderOrder);
+}
+
+function renderOrder(
+  a: { sourcePath: string | null; startOffset?: number | null; childDeclarationId?: string },
+  b: { sourcePath: string | null; startOffset?: number | null; childDeclarationId?: string },
+): number {
+  return (
+    (a.sourcePath ?? '').localeCompare(b.sourcePath ?? '') ||
+    (a.startOffset ?? 0) - (b.startOffset ?? 0) ||
+    (a.childDeclarationId ?? '').localeCompare(b.childDeclarationId ?? '')
+  );
 }

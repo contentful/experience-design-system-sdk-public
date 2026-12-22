@@ -190,7 +190,6 @@ function prepareAndFinalizeCapture(
         components: composition.components,
         observations: {
           composition: composition.sourceComposition,
-          accepted: composition.sourceCallSiteEvidence,
           rejected: composition.sourceCallSiteRejections,
           ...(composition.sourceCallSiteCoverage ? { callerCoverage: composition.sourceCallSiteCoverage } : {}),
         },

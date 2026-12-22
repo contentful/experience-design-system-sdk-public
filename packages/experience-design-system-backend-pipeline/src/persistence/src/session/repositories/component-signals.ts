@@ -20,6 +20,7 @@ export const CAPTURED_SIGNAL_CATEGORIES = [
   'caller-unknown',
   'composition-conflict',
   'observation',
+  'omission',
 ] as const;
 export const COMPONENT_SIGNAL_CATEGORIES = [...CAPTURED_SIGNAL_CATEGORIES, 'reference'] as const;
 export type ComponentSignalCategory = (typeof COMPONENT_SIGNAL_CATEGORIES)[number];
@@ -81,8 +82,9 @@ export function splitCapturedObservationStatus(input: {
     });
     return body;
   });
-  const callerCoverage = input.callerCoverage && {
-    ...input.callerCoverage,
+  const callerCoverage: SharedSourceCallerCoverage | undefined = input.callerCoverage && {
+    scope: input.callerCoverage.scope,
+    analysis: input.callerCoverage.analysis,
     components: input.callerCoverage.components.map(({ outcome, reason, ...body }, position) => {
       if (outcome === 'unknown')
         statuses.push({
@@ -99,6 +101,14 @@ export function splitCapturedObservationStatus(input: {
     const stored = storedReferenceIndex(index);
     const owner = input.owners.get(index.componentDeclarationId);
     if (!owner) throw new Error('Reference index has no owning component');
+    for (const reason of stored.omissions)
+      statuses.push({
+        category: 'omission',
+        path: ['referenceIndexes', position],
+        owner: { name: owner.name, sourcePaths: [owner.source] },
+        reason,
+        certainty: 'unknown',
+      });
     for (const item of stored.reasons)
       for (const reason of item.reasons)
         statuses.push({

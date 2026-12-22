@@ -71,7 +71,7 @@ function fixture(signal?: AbortSignal) {
   const writer = beginCapturedSource(db, { sessionId, extractionStepId });
   const descriptor = writer.finalize({
     capture: writer.encode(capture),
-    observations: writer.encode({ accepted: [], rejected: [] }),
+    observations: writer.encode({ rejected: [] }),
     extractionByteBinding: capture.extractionByteBinding,
   });
   writer.publish(descriptor, (handle) =>

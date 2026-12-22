@@ -26,7 +26,7 @@ import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/can
 
 export interface ExtractionSourceCompletionInput {
   components: RawComponentDefinition[];
-  observations: Pick<NonNullable<SharedSource['observations']>, 'accepted' | 'composition'> & {
+  observations: Pick<NonNullable<SharedSource['observations']>, 'composition'> & {
     rejected: SourceCallSiteRejection[];
     callerCoverage?: SourceCallerCoverage;
   };
