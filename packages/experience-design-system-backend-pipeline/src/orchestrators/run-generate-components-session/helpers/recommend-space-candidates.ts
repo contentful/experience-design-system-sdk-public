@@ -24,7 +24,7 @@ export interface SpaceCandidates {
   referencedInSource: TokenCandidate[];
 }
 
-function words(value: string): Set<string> {
+export function words(value: string): Set<string> {
   return new Set(
     value
       .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -34,7 +34,7 @@ function words(value: string): Set<string> {
   );
 }
 
-const overlap = (a: Set<string>, b: Set<string>): number => [...a].filter((word) => b.has(word)).length;
+export const overlap = (a: Set<string>, b: Set<string>): number => [...a].filter((word) => b.has(word)).length;
 
 const mayBindToken = (prop: CandidateProp): boolean =>
   prop.category === 'design' || (!prop.category && !/=>|ReactNode|boolean/.test(prop.type));

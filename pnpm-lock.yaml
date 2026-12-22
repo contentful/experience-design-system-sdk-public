@@ -49,6 +49,9 @@ importers:
       '@contentful/experience-design-system-client':
         specifier: workspace:*
         version: link:../experience-design-system-client
+      '@contentful/experience-design-system-component-comparison':
+        specifier: workspace:*
+        version: link:../experience-design-system-component-comparison
       '@contentful/experience-design-system-types':
         specifier: workspace:*
         version: link:../experience-design-system-types
