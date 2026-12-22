@@ -308,7 +308,6 @@ function sourcePropertyKey(symbol: MorphSymbol): string {
 function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPath: string[]): NativeSourceCapture {
   const graph: SourceTypeGraph = {
     schemaVersion: 1,
-    used: { propertyEnumerations: 0, enumeratedProperties: 0, wrappedProperties: 0 },
     limitations: [...SOURCE_GRAPH_LIMITATIONS],
     rootId: '',
     nodes: [],
@@ -353,6 +352,7 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
     node.coverage = 'partial';
     graph.coverage = 'partial';
     graph.omittedCount += omitted;
+    if (omitted) node.omitted = (node.omitted ?? 0) + omitted;
   };
   const visit = function* (request: Request): Generator<Request, string | undefined, string | undefined> {
     const { type: t, at, required: req, keys, path, syntax } = request;
@@ -528,11 +528,8 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
     if (['record', 'intersection', 'function'].includes(node.kind) && !exhausted) {
       node.fields = [];
       const rawProperties = t.compilerType.getProperties();
-      graph.used!.propertyEnumerations++;
-      graph.used!.enumeratedProperties += rawProperties.length;
       const remaining = Math.min(graph.limits.maxFields - fieldCount, graph.limits.maxNodes - nodes.size);
       const properties = t.getProperties().slice(0, remaining);
-      graph.used!.wrappedProperties += rawProperties.length;
       for (const [index, symbol] of properties.entries()) {
         if (fieldCount >= graph.limits.maxFields) {
           incomplete(node, 'source-field-budget', rawProperties.length - index);

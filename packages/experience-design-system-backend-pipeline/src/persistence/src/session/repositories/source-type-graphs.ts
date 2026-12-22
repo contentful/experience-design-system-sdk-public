@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { RawComponentDefinition } from '../../../../steps/extraction/src/types/component.js';
 import type {
@@ -15,9 +18,17 @@ import {
   type SourceTypeEdgeKind,
   type SourceTypePathStep,
 } from '../../../../steps/extraction/src/candidates/source-type-identity.js';
+import type { CapturedLocationBinder } from './captured-file-lookup.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
 
 export const SOURCE_TYPE_GRAPH_TABLES_SQL = `
+CREATE TABLE IF NOT EXISTS type_files (
+  session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  file_key        TEXT NOT NULL,
+  canonical_path  TEXT,
+  text_hash       TEXT,
+  PRIMARY KEY (session_id, file_key)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS type_nodes (
   session_id    TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   node_id       TEXT NOT NULL,
@@ -41,22 +52,20 @@ CREATE TABLE IF NOT EXISTS type_edges (
 CREATE INDEX IF NOT EXISTS idx_type_edges_child ON type_edges(session_id, child_id);
 `;
 
-interface StoredSourceGraphEnvelope {
-  required: boolean;
-  declaration: SourceFactLocation;
-  used?: SourceTypeGraph['used'];
-  coverage: SourceTypeGraph['coverage'];
-  omittedCount: number;
-  reuses?: Array<[parent: number, ordinal: number, node: number]>;
-}
+type StoredLocation = Pick<SourceFactLocation, 'startLine' | 'endLine' | 'startOffset' | 'endOffset'> &
+  ({ fileId: string } | { fileKey: string });
+
+type Reuse = [parentId: string, ordinal: number, childId: string];
 
 interface TypeNodeRow {
+  nodeId: string;
   kind: string;
   typeText: string;
   contentJson: string;
 }
 
 interface TypeEdgeRow {
+  parentId: string;
   ordinal: number;
   kind: SourceTypeEdgeKind;
   key: string;
@@ -64,11 +73,38 @@ interface TypeEdgeRow {
   occurrenceJson: string | null;
 }
 
-export interface PreparedSourceTypeGraphs {
-  nodes: ReadonlyMap<string, TypeNodeRow>;
-  edges: ReadonlyMap<string, readonly TypeEdgeRow[]>;
-  props: ReadonlyMap<string, ReadonlyMap<string, { rootId: string; graphJson: string }>>;
+export interface StoredPropSourceGraph {
+  rootId: string;
+  required: boolean;
+  fileId: string;
+  startOffset: number | null;
+  endOffset: number | null;
+  reusesJson: string | null;
 }
+
+export interface PreparedSourceTypeGraphs {
+  files: ReadonlyArray<{ fileKey: string; canonicalPath: string | null; textHash: string | null }>;
+  nodes: readonly TypeNodeRow[];
+  edges: readonly TypeEdgeRow[];
+  props: ReadonlyMap<string, ReadonlyMap<string, StoredPropSourceGraph>>;
+}
+
+export interface SourceTypeGraphFiles {
+  fileById(fileId: string): { canonicalPath: string; textHash: string | null } | undefined;
+  bindLocation: CapturedLocationBinder;
+}
+
+const TYPESCRIPT_LIB = '<typescript-lib>/';
+let typescriptLibDirectory: string | null | undefined;
+const typescriptLib = (): string | null => {
+  if (typescriptLibDirectory === undefined)
+    try {
+      typescriptLibDirectory = `${dirname(createRequire(import.meta.url).resolve('typescript/lib/lib.d.ts'))}/`;
+    } catch {
+      typescriptLibDirectory = null;
+    }
+  return typescriptLibDirectory;
+};
 
 const contentIdOf = (node: SourceTypeNode): string => {
   const id = node.compilerIdentity?.typeId;
@@ -80,58 +116,132 @@ const samePath = (left: readonly SourceTypePathStep[] | undefined, right: readon
   left?.length === right.length &&
   left.every((step, index) => step.kind === right[index]!.kind && step.key === right[index]!.key);
 
-export function prepareSourceTypeGraphs(components: readonly RawComponentDefinition[]): PreparedSourceTypeGraphs {
+const byKey =
+  <T>(key: (row: T) => string) =>
+  (left: T, right: T) =>
+    key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0;
+
+const UNSTORED_NODE_KEYS = [
+  'kind',
+  'typeText',
+  'nullable',
+  'undefinable',
+  'nullabilityProvenance',
+  'discriminatorKeys',
+];
+
+export function prepareSourceTypeGraphs(
+  components: readonly RawComponentDefinition[],
+  bindLocation: CapturedLocationBinder,
+): PreparedSourceTypeGraphs {
+  const files = new Map<string, PreparedSourceTypeGraphs['files'][number]>();
   const nodes = new Map<string, TypeNodeRow>();
-  const edges = new Map<string, TypeEdgeRow[]>();
-  const props = new Map<string, Map<string, { rootId: string; graphJson: string }>>();
+  const edges: TypeEdgeRow[] = [];
+  const props = new Map<string, Map<string, StoredPropSourceGraph>>();
+  const lib = typescriptLib();
+  const storedLocation = (location: SourceFactLocation): StoredLocation => {
+    const bound = bindLocation(location);
+    const range = {
+      startLine: location.startLine,
+      endLine: location.endLine,
+      startOffset: location.startOffset ?? null,
+      endOffset: location.endOffset ?? null,
+    };
+    if (bound.binding === 'verified' && bound.fileId) return { fileId: bound.fileId, ...range };
+    const canonicalPath =
+      lib && location.canonicalPath?.startsWith(lib)
+        ? TYPESCRIPT_LIB + location.canonicalPath.slice(lib.length)
+        : location.canonicalPath;
+    const fileKey = createHash('sha256')
+      .update(JSON.stringify([canonicalPath, location.textHash]))
+      .digest('hex')
+      .slice(0, 16);
+    files.set(fileKey, { fileKey, canonicalPath, textHash: location.textHash });
+    return { fileKey, ...range };
+  };
+  const storedLocations = (locations: readonly SourceFactLocation[] | undefined) => locations?.map(storedLocation);
   for (const component of components) {
     const graphs = new Map<string, SourceTypeGraph>();
     for (const candidate of component.sourceCandidates ?? [])
       if (!graphs.has(candidate.name) && candidate.facts?.sourceGraph)
         graphs.set(candidate.name, candidate.facts.sourceGraph);
-    const stored = new Map<string, { rootId: string; graphJson: string }>();
-    for (const { name } of component.props) {
-      const graph = graphs.get(name);
-      if (!graph || stored.has(name)) continue;
+    const stored = new Map<string, StoredPropSourceGraph>();
+    for (const prop of component.props) {
+      const graph = graphs.get(prop.name);
+      if (!graph || stored.has(prop.name)) continue;
       const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-      const positions = new Map(graph.nodes.map((node, index) => [node.id, index]));
-      const reuses: NonNullable<StoredSourceGraphEnvelope['reuses']> = [];
-      for (const [index, node] of graph.nodes.entries()) {
+      const root = byId.get(graph.rootId)!;
+      const at = root.declarations[0]!;
+      const boundAt = bindLocation(at);
+      if (
+        boundAt.binding !== 'verified' ||
+        !boundAt.fileId ||
+        at.startLine !== (prop.sourceStartLine ?? null) ||
+        at.endLine !== (prop.sourceEndLine ?? null)
+      )
+        continue;
+      const reuses: Reuse[] = [];
+      for (const node of graph.nodes) {
         const contentId = contentIdOf(node);
         const parts = sourceTypeNodeParts(node, byId);
         parts.edges.forEach((edge, ordinal) => {
           const child = byId.get(edge.childId)!;
           if (!samePath(child.path, [...node.path!, sourceTypePathStep(edge.kind, edge.key)]))
-            reuses.push([index, ordinal, positions.get(edge.childId)!]);
+            reuses.push([node.id, ordinal, child.id]);
         });
         if (nodes.has(contentId)) continue;
-        const { kind: _kind, typeText: _typeText, ...content } = parts.content;
-        nodes.set(contentId, { kind: node.kind, typeText: node.typeText, contentJson: JSON.stringify(content) });
-        edges.set(
-          contentId,
-          parts.edges.map((edge, ordinal) => ({
+        const content = Object.fromEntries(
+          Object.entries(parts.content).filter(([key]) => !UNSTORED_NODE_KEYS.includes(key)),
+        );
+        content.declarations = storedLocations(node.declarations.slice(1));
+        if (node.renderContract)
+          content.renderContract = {
+            ...node.renderContract,
+            declaration: storedLocation(node.renderContract.declaration),
+          };
+        nodes.set(contentId, {
+          nodeId: contentId,
+          kind: node.kind,
+          typeText: node.typeText,
+          contentJson: JSON.stringify(content),
+        });
+        parts.edges.forEach((edge, ordinal) => {
+          const occurrence =
+            edge.kind === 'field' && edge.occurrence?.declarations
+              ? {
+                  ...edge.occurrence,
+                  declarations: storedLocations(edge.occurrence.declarations as SourceFactLocation[]),
+                }
+              : edge.occurrence;
+          edges.push({
+            parentId: contentId,
             ordinal,
             kind: edge.kind,
             key: edge.key,
             childId: contentIdOf(byId.get(edge.childId)!),
-            occurrenceJson: edge.occurrence === null ? null : JSON.stringify(edge.occurrence),
-          })),
-        );
+            occurrenceJson: occurrence === null ? null : JSON.stringify(occurrence),
+          });
+        });
       }
-      const root = byId.get(graph.rootId)!;
-      const envelope: StoredSourceGraphEnvelope = {
+      stored.set(prop.name, {
+        rootId: contentIdOf(root),
         required: root.required,
-        declaration: root.declarations[0]!,
-        ...(graph.used ? { used: graph.used } : {}),
-        coverage: graph.coverage,
-        omittedCount: graph.omittedCount,
-        ...(reuses.length ? { reuses } : {}),
-      };
-      stored.set(name, { rootId: contentIdOf(root), graphJson: JSON.stringify(envelope) });
+        fileId: boundAt.fileId,
+        startOffset: at.startOffset ?? null,
+        endOffset: at.endOffset ?? null,
+        reusesJson: reuses.length ? JSON.stringify(reuses) : null,
+      });
     }
     if (stored.size) props.set(deriveComponentId(component.name, component.source), stored);
   }
-  return { nodes, edges, props };
+  return {
+    files: [...files.values()].sort(byKey((row) => row.fileKey)),
+    nodes: [...nodes.values()].sort(byKey((row) => row.nodeId)),
+    edges: edges.sort(
+      (left, right) => byKey<TypeEdgeRow>((row) => row.parentId)(left, right) || left.ordinal - right.ordinal,
+    ),
+    props,
+  };
 }
 
 export function replaceSourceTypeGraphs(
@@ -141,7 +251,11 @@ export function replaceSourceTypeGraphs(
 ): void {
   db.prepare('DELETE FROM type_edges WHERE session_id = ?').run(sessionId);
   db.prepare('DELETE FROM type_nodes WHERE session_id = ?').run(sessionId);
+  db.prepare('DELETE FROM type_files WHERE session_id = ?').run(sessionId);
   if (!graphs) return;
+  const insertFile = db.prepare(
+    'INSERT INTO type_files (session_id, file_key, canonical_path, text_hash) VALUES (?, ?, ?, ?)',
+  );
   const insertNode = db.prepare(
     'INSERT INTO type_nodes (session_id, node_id, kind, type_text, content_json) VALUES (?, ?, ?, ?, ?)',
   );
@@ -149,10 +263,10 @@ export function replaceSourceTypeGraphs(
     `INSERT INTO type_edges (session_id, parent_id, ordinal, edge_kind, key, child_id, occurrence_json)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  for (const [nodeId, row] of graphs.nodes) insertNode.run(sessionId, nodeId, row.kind, row.typeText, row.contentJson);
-  for (const [parentId, rows] of graphs.edges)
-    for (const row of rows)
-      insertEdge.run(sessionId, parentId, row.ordinal, row.kind, row.key, row.childId, row.occurrenceJson);
+  for (const row of graphs.files) insertFile.run(sessionId, row.fileKey, row.canonicalPath, row.textHash);
+  for (const row of graphs.nodes) insertNode.run(sessionId, row.nodeId, row.kind, row.typeText, row.contentJson);
+  for (const row of graphs.edges)
+    insertEdge.run(sessionId, row.parentId, row.ordinal, row.kind, row.key, row.childId, row.occurrenceJson);
 }
 
 const REACHABLE_SQL = `
@@ -162,12 +276,18 @@ WITH RECURSIVE reach(node_id) AS (
   SELECT e.child_id FROM type_edges e JOIN reach r ON e.parent_id = r.node_id WHERE e.session_id = ?
 )`;
 
+type LoadStatements = ReturnType<typeof prepareLoad>;
+const loadStatements = new WeakMap<DatabaseSync, LoadStatements>();
+
 function prepareLoad(db: DatabaseSync) {
   try {
     return {
       prop: db.prepare(
-        'SELECT source_root_id, source_graph_json FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?',
+        `SELECT source_root_id, source_required, source_file_id, source_start_offset, source_end_offset,
+          source_reuses_json, source_start_line, source_end_line
+         FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?`,
       ),
+      files: db.prepare('SELECT file_key, canonical_path, text_hash FROM type_files WHERE session_id = ?'),
       nodes: db.prepare(
         `${REACHABLE_SQL} SELECT n.node_id, n.kind, n.type_text, n.content_json FROM type_nodes n JOIN reach r ON n.node_id = r.node_id WHERE n.session_id = ?`,
       ),
@@ -180,13 +300,46 @@ function prepareLoad(db: DatabaseSync) {
   }
 }
 
+function cachedLoad(db: DatabaseSync): LoadStatements {
+  let statements = loadStatements.get(db);
+  if (!statements) {
+    statements = prepareLoad(db);
+    loadStatements.set(db, statements);
+  }
+  return statements;
+}
+
 type StoredNodeContent = Omit<
   SourceTypeNode,
-  'id' | 'keyPath' | 'path' | 'compilerIdentity' | 'kind' | 'typeText' | 'required'
-> & { cycleDepth?: number };
+  | 'id'
+  | 'keyPath'
+  | 'path'
+  | 'compilerIdentity'
+  | 'kind'
+  | 'typeText'
+  | 'required'
+  | 'declarations'
+  | 'renderContract'
+  | 'nullable'
+  | 'undefinable'
+  | 'nullabilityProvenance'
+  | 'discriminatorKeys'
+> & {
+  cycleDepth?: number;
+  declarations: StoredLocation[];
+  renderContract?: Omit<NonNullable<SourceTypeNode['renderContract']>, 'declaration'> & { declaration: StoredLocation };
+};
+
+type FieldOccurrence = Omit<NonNullable<SourceTypeNode['fields']>[number], 'key' | 'nodeId' | 'path'>;
 
 type StoredEdge = { key: string; childId: string } & (
-  | { kind: 'field'; occurrence: Omit<NonNullable<SourceTypeNode['fields']>[number], 'key' | 'nodeId' | 'path'> }
+  | { kind: 'field'; occurrence: Omit<FieldOccurrence, 'declarations'> & { declarations?: StoredLocation[] } }
+  | { kind: 'tuple'; occurrence: Omit<NonNullable<SourceTypeNode['tupleElements']>[number], 'nodeId'> }
+  | { kind: 'union' | 'intersection' | 'item' | 'index'; occurrence: null }
+);
+
+type LoadedEdge = { key: string; childId: string } & (
+  | { kind: 'field'; occurrence: FieldOccurrence }
   | { kind: 'tuple'; occurrence: Omit<NonNullable<SourceTypeNode['tupleElements']>[number], 'nodeId'> }
   | { kind: 'union' | 'intersection' | 'item' | 'index'; occurrence: null }
 );
@@ -198,7 +351,7 @@ interface Occurrence {
   at: SourceFactLocation;
 }
 
-function childOccurrence(parent: Occurrence, edge: StoredEdge): Occurrence {
+function childOccurrence(parent: Occurrence, edge: LoadedEdge): Occurrence {
   const step = sourceTypePathStep(edge.kind, edge.key);
   const required =
     edge.kind === 'field'
@@ -216,7 +369,7 @@ function childOccurrence(parent: Occurrence, edge: StoredEdge): Occurrence {
   };
 }
 
-function attachChild(node: SourceTypeNode, edge: StoredEdge, childId: string): void {
+function attachChild(node: SourceTypeNode, edge: LoadedEdge, childId: string): void {
   if (edge.kind === 'field')
     node.fields!.push({
       key: edge.key,
@@ -232,18 +385,85 @@ function attachChild(node: SourceTypeNode, edge: StoredEdge, childId: string): v
   }
 }
 
+function derivedNodeFacts(
+  content: Pick<SourceTypeNode, 'nullability' | 'discriminator'>,
+): Pick<SourceTypeNode, 'nullable' | 'undefinable' | 'nullabilityProvenance' | 'discriminatorKeys'> {
+  const nullability = content.nullability;
+  return {
+    ...(nullability && nullability.null.state !== 'unknown' ? { nullable: nullability.null.state === 'present' } : {}),
+    ...(nullability && nullability.undefined.state !== 'unknown'
+      ? { undefinable: nullability.undefined.state === 'present' }
+      : {}),
+    ...(nullability
+      ? {
+          nullabilityProvenance:
+            nullability.null.source === nullability.undefined.source ? nullability.null.source : 'unknown',
+        }
+      : {}),
+    ...(content.discriminator ? { discriminatorKeys: content.discriminator.keys } : {}),
+  };
+}
+
+const INCOMPLETE = 'Stored source type graph is incomplete; re-run extraction';
+
 export function loadPropSourceGraph(
   db: DatabaseSync,
   sessionId: string,
   componentId: string,
   name: string,
+  files: SourceTypeGraphFiles,
 ): SourceTypeGraph | undefined {
-  const statements = prepareLoad(db);
+  const statements = cachedLoad(db);
   const prop = statements.prop.get(sessionId, componentId, name) as
-    | { source_root_id: string | null; source_graph_json: string | null }
+    | {
+        source_root_id: string | null;
+        source_required: number | null;
+        source_file_id: string | null;
+        source_start_offset: number | null;
+        source_end_offset: number | null;
+        source_reuses_json: string | null;
+        source_start_line: number | null;
+        source_end_line: number | null;
+      }
     | undefined;
-  if (!prop?.source_root_id || !prop.source_graph_json) return undefined;
-  const envelope = JSON.parse(prop.source_graph_json) as StoredSourceGraphEnvelope;
+  if (!prop?.source_root_id || prop.source_file_id === null) return undefined;
+  const typeFiles = new Map(
+    (
+      statements.files.all(sessionId) as Array<{
+        file_key: string;
+        canonical_path: string | null;
+        text_hash: string | null;
+      }>
+    ).map((row) => [row.file_key, row]),
+  );
+  const lib = typescriptLib();
+  const location = ({ startLine, endLine, startOffset, endOffset, ...file }: StoredLocation): SourceFactLocation => {
+    let canonicalPath: string | null;
+    let textHash: string | null;
+    if ('fileId' in file) {
+      const captured = files.fileById(file.fileId);
+      if (!captured) throw new Error(INCOMPLETE);
+      ({ canonicalPath, textHash } = captured);
+    } else {
+      const row = typeFiles.get(file.fileKey);
+      if (!row) throw new Error(INCOMPLETE);
+      canonicalPath =
+        lib && row.canonical_path?.startsWith(TYPESCRIPT_LIB)
+          ? lib + row.canonical_path.slice(TYPESCRIPT_LIB.length)
+          : row.canonical_path;
+      textHash = row.text_hash;
+    }
+    return files.bindLocation({
+      fileId: null,
+      canonicalPath,
+      textHash,
+      startLine,
+      endLine,
+      startOffset,
+      endOffset,
+      binding: 'unverified',
+    });
+  };
   const rows = new Map(
     (
       statements.nodes.all(prop.source_root_id, sessionId, sessionId) as Array<{
@@ -254,7 +474,7 @@ export function loadPropSourceGraph(
       }>
     ).map((row) => [row.node_id, row]),
   );
-  const edges = new Map<string, StoredEdge[]>();
+  const edges = new Map<string, LoadedEdge[]>();
   for (const row of statements.edges.all(prop.source_root_id, sessionId, sessionId) as Array<{
     parent_id: string;
     edge_kind: SourceTypeEdgeKind;
@@ -262,24 +482,37 @@ export function loadPropSourceGraph(
     child_id: string;
     occurrence_json: string | null;
   }>) {
-    const edge = {
+    const stored = {
       kind: row.edge_kind,
       key: row.key,
       childId: row.child_id,
       occurrence: row.occurrence_json === null ? null : JSON.parse(row.occurrence_json),
     } as StoredEdge;
+    const edge = (
+      stored.kind === 'field' && stored.occurrence.declarations
+        ? {
+            ...stored,
+            occurrence: { ...stored.occurrence, declarations: stored.occurrence.declarations.map(location) },
+          }
+        : stored
+    ) as LoadedEdge;
     const list = edges.get(row.parent_id);
     if (list) list.push(edge);
     else edges.set(row.parent_id, [edge]);
   }
-  const reuses = new Map(envelope.reuses?.map(([parent, ordinal, node]) => [`${parent}:${ordinal}`, node]));
+  const reuses = new Map(
+    (prop.source_reuses_json ? (JSON.parse(prop.source_reuses_json) as Reuse[]) : []).map(
+      ([parent, ordinal, child]) => [`${parent}:${ordinal}`, child],
+    ),
+  );
   const nodes: SourceTypeNode[] = [];
   const ancestors: SourceTypeNode[] = [];
   let edgeCount = 0;
+  let omittedCount = 0;
   const visit = (contentId: string, occurrence: Occurrence): SourceTypeNode => {
     const row = rows.get(contentId);
-    if (!row) throw new Error('Stored source type graph is incomplete; re-run extraction');
-    const { cycleDepth, declarations, ...content } = JSON.parse(row.content_json) as StoredNodeContent;
+    if (!row) throw new Error(INCOMPLETE);
+    const { cycleDepth, declarations, renderContract, ...content } = JSON.parse(row.content_json) as StoredNodeContent;
     const node: SourceTypeNode = {
       id: sourceTypeOccurrenceId(contentId, occurrence.path),
       keyPath: occurrence.keyPath,
@@ -289,18 +522,22 @@ export function loadPropSourceGraph(
       typeText: row.type_text,
       required: occurrence.required,
       ...content,
-      declarations: [occurrence.at, ...declarations],
+      ...derivedNodeFacts(content),
+      ...(renderContract
+        ? { renderContract: { ...renderContract, declaration: location(renderContract.declaration) } }
+        : {}),
+      declarations: [occurrence.at, ...declarations.map(location)],
     };
-    const index = nodes.push(node) - 1;
+    nodes.push(node);
+    omittedCount += node.omitted ?? 0;
     if (cycleDepth !== undefined) {
       node.alternatives = [ancestors[ancestors.length - cycleDepth]!.id];
       edgeCount++;
     }
     ancestors.push(node);
     (edges.get(contentId) ?? []).forEach((edge, ordinal) => {
-      const reused = reuses.get(`${index}:${ordinal}`);
-      const child = reused === undefined ? visit(edge.childId, childOccurrence(occurrence, edge)) : nodes[reused]!;
-      attachChild(node, edge, child.id);
+      const childId = reuses.get(`${node.id}:${ordinal}`) ?? visit(edge.childId, childOccurrence(occurrence, edge)).id;
+      attachChild(node, edge, childId);
       edgeCount++;
     });
     ancestors.pop();
@@ -309,18 +546,25 @@ export function loadPropSourceGraph(
   const root = visit(prop.source_root_id, {
     path: [{ kind: 'field', key: name }],
     keyPath: [name],
-    required: envelope.required,
-    at: envelope.declaration,
+    required: prop.source_required === 1,
+    at: location({
+      fileId: prop.source_file_id,
+      startLine: prop.source_start_line,
+      endLine: prop.source_end_line,
+      startOffset: prop.source_start_offset,
+      endOffset: prop.source_end_offset,
+    }),
   });
+  const ids = new Set(nodes.map((node) => node.id));
+  for (const child of reuses.values()) if (!ids.has(child)) throw new Error(INCOMPLETE);
   return {
     schemaVersion: 1,
-    ...(envelope.used ? { used: envelope.used } : {}),
     limitations: [...SOURCE_GRAPH_LIMITATIONS],
     rootId: root.id,
     nodes,
-    coverage: envelope.coverage,
+    coverage: nodes.some((node) => node.coverage === 'partial') ? 'partial' : 'complete-within-declared-bound',
     limits: { ...SOURCE_GRAPH_LIMITS },
-    omittedCount: envelope.omittedCount,
+    omittedCount,
     resources: { nodes: nodes.length, edges: edgeCount },
   };
 }

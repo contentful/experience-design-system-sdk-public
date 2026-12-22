@@ -96,7 +96,7 @@ export { getOrCreateSession, createStep, updateStep, findLatestSessionForCommand
 export type { CommandName, MatchHints } from './session/repositories/db.js';
 
 // --- Raw component storage ---
-export { loadPropSourceGraph } from './session/repositories/source-type-graphs.js';
+export { loadPropSourceGraph, type SourceTypeGraphFiles } from './session/repositories/source-type-graphs.js';
 export {
   storeRawComponents,
   loadRawComponents,

@@ -426,12 +426,15 @@ function applyDbMigrations(db: DatabaseSync): void {
   if (!rebuiltPropCols.some((c) => c.name === 'source_shape')) {
     db.exec('ALTER TABLE raw_props ADD COLUMN source_shape TEXT');
   }
-  if (!rebuiltPropCols.some((c) => c.name === 'source_root_id')) {
-    db.exec('ALTER TABLE raw_props ADD COLUMN source_root_id TEXT');
-  }
-  if (!rebuiltPropCols.some((c) => c.name === 'source_graph_json')) {
-    db.exec('ALTER TABLE raw_props ADD COLUMN source_graph_json TEXT');
-  }
+  for (const [column, type] of [
+    ['source_root_id', 'TEXT'],
+    ['source_required', 'INTEGER'],
+    ['source_file_id', 'TEXT'],
+    ['source_start_offset', 'INTEGER'],
+    ['source_end_offset', 'INTEGER'],
+    ['source_reuses_json', 'TEXT'],
+  ])
+    if (!rebuiltPropCols.some((c) => c.name === column)) db.exec(`ALTER TABLE raw_props ADD COLUMN ${column} ${type}`);
 
   const tokenPathCols = db.prepare('PRAGMA table_info(raw_prop_token_paths)').all() as Array<{ name: string }>;
   if (tokenPathCols.length > 0 && !tokenPathCols.some((c) => c.name === 'source')) {
@@ -948,8 +951,8 @@ export function storeRawComponents(
   );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_graph_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_reuses_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1093,7 +1096,11 @@ export function storeRawComponents(
           prop.sourceEndLine ?? null,
           prop.sourceShape ? JSON.stringify(prop.sourceShape) : null,
           sourceGraph?.rootId ?? null,
-          sourceGraph?.graphJson ?? null,
+          sourceGraph ? (sourceGraph.required ? 1 : 0) : null,
+          sourceGraph?.fileId ?? null,
+          sourceGraph?.startOffset ?? null,
+          sourceGraph?.endOffset ?? null,
+          sourceGraph?.reusesJson ?? null,
         );
         if (prop.allowedValues) {
           prop.allowedValues.forEach((v, j) => insertAllowedValue.run(sessionId, componentId, prop.name, j, v));
