@@ -7,8 +7,21 @@ import { runExtractorBatches } from './helpers/run-extractor-batches.js';
 import { collectSvelteKitRouteExclusions } from './helpers/collect-sveltekit-route-exclusions.js';
 import { mergeExtractionDiagnostics } from '../../compiler/diagnostics.js';
 import { aggregateExtractionSourceInventory } from '../../../source-evidence/extraction-inventory.js';
+import { clearDeclarationSources } from '../../compiler/declaration-source-cache.js';
 
 export async function extractComponents(
+  filePaths: string[],
+  onProgress?: (progress: ExtractorProgress) => void,
+  opts?: ExtractorOptions,
+): Promise<ComponentExtractionResult> {
+  try {
+    return await extractRoutedComponents(filePaths, onProgress, opts);
+  } finally {
+    clearDeclarationSources();
+  }
+}
+
+async function extractRoutedComponents(
   filePaths: string[],
   onProgress?: (progress: ExtractorProgress) => void,
   opts?: ExtractorOptions,

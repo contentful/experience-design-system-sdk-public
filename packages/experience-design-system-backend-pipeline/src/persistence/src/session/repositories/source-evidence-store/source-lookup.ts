@@ -465,7 +465,6 @@ function writeMetadata(
     array(codec, requiredField(codec, composition, 'claims'));
     array(codec, requiredField(codec, composition, 'conflicts'));
   }
-  array(codec, requiredField(codec, observations, 'accepted'));
   array(codec, requiredField(codec, observations, 'rejected'));
 }
 

@@ -117,13 +117,14 @@ describe('component signals from a published capture', () => {
 
   it('writes every family', () => {
     expect(new Set(published.rows.map((row) => row.category))).toEqual(
-      new Set(['rejected-call', 'caller-unknown', 'composition-conflict', 'observation']),
+      new Set(['rejected-call', 'caller-unknown', 'composition-conflict', 'observation', 'omission']),
     );
   });
 
   it('keeps no status in the stored bodies the signals point at', () => {
     for (const body of published.bodies.values())
-      for (const key of ['reason', 'compilerReasons', 'outcome', 'reasons']) expect(body).not.toHaveProperty(key);
+      for (const key of ['reason', 'compilerReasons', 'outcome', 'reasons', 'coverage', 'omissions'])
+        expect(body).not.toHaveProperty(key);
   });
 
   it('moves reference index reasons to observation signals on the indexed component', () => {
@@ -141,6 +142,17 @@ describe('component signals from a published capture', () => {
     expect(holders.get('reference')).toContain('target-unresolved');
     expect(holders.get('caller-value')).toContain('unknown-spread-keys');
     expect(new Set(rows.map((row) => row.signal_id)).size).toBe(rows.length);
+  });
+
+  it('moves reference index coverage to omission signals on the stored index of the indexed component', () => {
+    const rows = published.rows.filter((row) => row.category === 'omission');
+    expect(rows.map((row) => row.component_id).sort()).toEqual(
+      [cardId(), itemId(), deriveComponentId('Card', otherCard(root))].sort(),
+    );
+    for (const row of rows) {
+      expect([row.reason, row.certainty]).toEqual(['coverage-partial', 'unknown']);
+      expect(published.bodies.get(row.pointer!)).toMatchObject({ semantics: 'lexical-reference-observations' });
+    }
   });
 
   it('keeps one rejected-call row for two identical call sites, under the calling file only', () => {
@@ -231,7 +243,7 @@ describe('a store written at an older revision', () => {
     vi.resetModules();
     vi.doMock('../../src/persistence/src/session/repositories/source-evidence-store/types.js', async (original) => ({
       ...(await original<object>()),
-      CAPTURED_SOURCE_REVISION: 'source-evidence-v1',
+      CAPTURED_SOURCE_REVISION: 'source-evidence-v3',
     }));
     try {
       const older = await import('../../src/steps/extraction/source-evidence/capture-compose-and-publish.js');

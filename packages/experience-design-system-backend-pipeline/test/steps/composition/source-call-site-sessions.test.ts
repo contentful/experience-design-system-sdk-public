@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runExtractAndComposeInProcess as runExtractAndComposeSession } from '../../helpers/run-extraction-in-process.js';
 import { runAgent } from '../../../src/agents/services/run-agent.js';
 import { openPipelineDb } from '../../../src/persistence/src/session/repositories/db.js';
-import { readSavedSource } from '../../helpers/captured-extraction.js';
+import { expectedSettledRenders, readSavedSource, storedSettledRenders } from '../../helpers/captured-extraction.js';
 
 vi.mock('../../../src/agents/services/run-agent.js', () => ({ runAgent: vi.fn() }));
 
@@ -74,14 +74,50 @@ describe('source call-site production wiring', () => {
           status: string;
         };
         expect(step.status).toBe('complete');
-        expect(readSavedSource(db, response.sessionId).observations.accepted).toEqual(response.sourceCallSiteEvidence);
+        const saved = readSavedSource(db, response.sessionId).observations;
+        expect(saved).not.toHaveProperty('accepted');
+        expect(storedSettledRenders(saved)).toEqual(expectedSettledRenders(response.sourceCallSiteEvidence));
       } finally {
         db.close();
       }
     },
   );
 
-  it('saves an explicit empty accepted array on a fresh extraction without any JSX references', async () => {
+  it('keeps every settled render derivable from the stored reference index', async () => {
+    const main = join(projectPath, 'main.tsx');
+    await writeFile(
+      main,
+      [
+        "import { Button } from './Button';",
+        "import { Card } from './Card';",
+        'export const root = <Card title="Root" />;',
+        'function page(value: string) {',
+        '  return <Button label={value} />;',
+        '}',
+        'export const rendered = page;',
+      ].join('\n'),
+    );
+    const response = await runExtractAndComposeSession({
+      projectPath,
+      outDir: join(projectPath, 'output'),
+      filePaths: [...files.map(({ path }) => path), main],
+      agent: 'claude',
+      promptOverrides: [],
+    });
+    expect(new Set(response.sourceCallSiteEvidence.map(({ parent }) => parent.split(':')[0]))).toEqual(
+      new Set(['Card', 'lexical', 'unowned']),
+    );
+    const db = openPipelineDb();
+    try {
+      const saved = readSavedSource(db, response.sessionId).observations;
+      expect(saved).not.toHaveProperty('accepted');
+      expect(storedSettledRenders(saved)).toEqual(expectedSettledRenders(response.sourceCallSiteEvidence));
+    } finally {
+      db.close();
+    }
+  });
+
+  it('saves no render copy on a fresh extraction without any JSX references', async () => {
     await writeFile(files[1].path, 'export function Card({ title }: { title: string }) { return <div>{title}</div>; }');
     const response = await runExtractAndComposeSession({
       projectPath,
@@ -93,7 +129,9 @@ describe('source call-site production wiring', () => {
     expect(response).toMatchObject({ sourceCallSiteEvidence: [], sourceCallSiteRejections: [] });
     const db = openPipelineDb();
     try {
-      expect(readSavedSource(db, response.sessionId).observations).toMatchObject({ accepted: [], rejected: [] });
+      const saved = readSavedSource(db, response.sessionId).observations;
+      expect(saved).toMatchObject({ rejected: [] });
+      expect(saved).not.toHaveProperty('accepted');
     } finally {
       db.close();
     }

@@ -746,9 +746,7 @@ export function buildCapturedSelectionEvidenceInline(
     compilerContextsOmitted: 0,
     extractionByteBinding: fields.extractionByteBinding,
     observations: {
-      accepted: new RecordProjection(operation.required(reader.observations, 'accepted')),
       rejected: new RecordProjection(operation.required(reader.observations, 'rejected')),
-      acceptedOmitted: 0,
       rejectedOmitted: 0,
       ...(caller ? { callerCoverage: new RecordProjection(caller) } : {}),
       referenceIndexes: references ? new RecordProjection(references) : [],

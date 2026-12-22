@@ -4,6 +4,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { Project } from 'ts-morph';
 import ts from 'typescript';
 import { profileImportSync } from '../../../../profiling/import-profile.js';
+import { reuseDeclarationSources } from './declaration-source-cache.js';
 import { countImportWork, measureImportWork, profileImportWork } from '../../../../profiling/work-timing.js';
 import type {
   CompilerModuleDiagnostic,
@@ -566,12 +567,14 @@ function buildCompilerContexts(
           allowJs: true,
           noEmit: true,
         };
+    const libFolderPath = dirname(ts.sys.getExecutingFilePath());
     const project = new Project({
       compilerOptions,
       skipAddingFilesFromTsConfig: true,
       fileSystem: observed.host,
-      libFolderPath: dirname(ts.sys.getExecutingFilePath()),
+      libFolderPath,
     });
+    reuseDeclarationSources(project, libFolderPath);
     const assignedFiles = group.files.slice(0, limits.maxProjectFiles);
     if (recordMetrics) reader.used.projectFiles += assignedFiles.length;
     if (recordMetrics && group.files.length > assignedFiles.length)
