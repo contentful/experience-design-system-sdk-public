@@ -79,7 +79,6 @@ function makeDeps(overrides: Partial<ExtractionDeps> = {}, log: string[] = []): 
       log.push('entities:done');
       return {
         ok: true as const,
-        path: '/proj/.contentful/.existing-entities.json',
         durationMs: 5,
         entities: { components: [], tokens: [] },
       };
@@ -97,23 +96,23 @@ function makeDeps(overrides: Partial<ExtractionDeps> = {}, log: string[] = []): 
     runSelection: vi.fn(async () => {
       log.push('selection');
     }),
-    storeRemoteComponents: vi.fn(),
+    storeRemoteEntities: vi.fn(),
     ...overrides,
   };
 }
 
 describe('runExtraction — the happy path', () => {
-  it('stores the fetched space component ids in the extracted session', async () => {
+  it('stores the fetched space in the extracted session', async () => {
+    const entities = { components: [{ sys: { id: 'card' } }, { sys: { id: 'hero' } }], tokens: [] };
     const deps = makeDeps({
       fetchEntities: vi.fn(async () => ({
         ok: true as const,
-        path: '/proj/.contentful/.existing-entities.json',
         durationMs: 5,
-        entities: { components: [{ sys: { id: 'card' } }, { sys: { id: 'hero' } }], tokens: [] },
+        entities,
       })) as unknown as ExtractionDeps['fetchEntities'],
     });
     await runExtraction(input(), () => {}, deps);
-    expect(deps.storeRemoteComponents).toHaveBeenCalledWith('sess-1', ['card', 'hero']);
+    expect(deps.storeRemoteEntities).toHaveBeenCalledWith('sess-1', entities);
   });
 
   it('hands the wizard everything it needs to start at the scope gate', async () => {
@@ -127,7 +126,6 @@ describe('runExtraction — the happy path', () => {
         tokensPath: '/proj/.contentful/tokens.json',
         tokenSessionId: 'tok-1',
         tokenCount: 12,
-        existingEntitiesPath: '/proj/.contentful/.existing-entities.json',
         existingEntitiesStatus: 'complete',
         compositionPhase: 'done',
       },
@@ -199,21 +197,20 @@ describe('runExtraction — failures', () => {
     const deps = makeDeps({ fetchEntities: vi.fn().mockResolvedValue(failure) });
     const result = await runExtraction(input(), () => {}, deps);
     expect(result.ok && result.extraction.existingEntitiesStatus).toBe('failed');
-    expect(result.ok && result.extraction.existingEntitiesPath).toBeNull();
     expect(result.ok && result.diagnostics?.existingEntities).toEqual(failure);
   });
 
-  it('stores no space ids when the entities fetch fails', async () => {
+  it('stores no space when the entities fetch fails', async () => {
     const deps = makeDeps({
       fetchEntities: vi.fn().mockResolvedValue({ ok: false, durationMs: 1, stage: 'client', error: 'offline' }),
     });
     await runExtraction(input(), () => {}, deps);
-    expect(deps.storeRemoteComponents).not.toHaveBeenCalled();
+    expect(deps.storeRemoteEntities).not.toHaveBeenCalled();
   });
 
-  it('fails at the entities step when the space ids cannot be stored', async () => {
+  it('fails at the entities step when the space cannot be stored', async () => {
     const deps = makeDeps({
-      storeRemoteComponents: vi.fn(() => {
+      storeRemoteEntities: vi.fn(() => {
         throw new Error('database is locked');
       }),
     });

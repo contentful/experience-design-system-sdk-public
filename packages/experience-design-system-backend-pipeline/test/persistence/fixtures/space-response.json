@@ -1,0 +1,161 @@
+{
+  "components": [
+    {
+      "sys": {
+        "id": "btnPrimary",
+        "type": "Component",
+        "version": 7,
+        "space": { "sys": { "type": "Link", "linkType": "Space", "id": "space1" } },
+        "environment": { "sys": { "type": "Link", "linkType": "Environment", "id": "master" } },
+        "createdAt": "2026-11-02T10:00:00.000Z",
+        "createdBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } },
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "updatedBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } }
+      },
+      "name": "Btn-Primary",
+      "description": "The main call to action.",
+      "viewports": [{ "id": "desktop", "query": "*", "displayName": "Desktop", "previewSize": "100%" }],
+      "contentProperties": [
+        { "id": "label", "name": "Label", "type": "String", "required": true, "defaultValue": "Go" },
+        {
+          "id": "size",
+          "name": "Size",
+          "type": "String",
+          "required": false,
+          "description": "How big the button is.",
+          "values": ["sm", "md", "lg"],
+          "defaultValue": "md"
+        },
+        {
+          "id": "links",
+          "name": "Links",
+          "type": "Array",
+          "required": false,
+          "items": { "type": "Record", "fields": { "href": { "type": "String" }, "text": { "type": "String" } } }
+        }
+      ],
+      "designProperties": [
+        {
+          "id": "background",
+          "name": "Background",
+          "type": "DTCG.Color",
+          "description": "Fill color.",
+          "fallbackValue": { "type": "DesignToken", "value": "tok-brand" },
+          "allowedResources": [
+            { "type": "DesignToken", "value": "tok-brand" },
+            { "type": "DesignToken", "value": "tok-accent" }
+          ]
+        },
+        { "id": "rounded", "name": "Rounded", "type": "Boolean", "fallbackValue": { "type": "ManualDesignValue", "value": true } },
+        {
+          "id": "testId",
+          "name": "Test id",
+          "type": "String",
+          "validations": [{ "regexp": { "pattern": "^[a-z-]+$" } }]
+        }
+      ],
+      "componentTree": [],
+      "slots": [],
+      "metadata": { "tags": [], "concepts": [] }
+    },
+    {
+      "sys": {
+        "id": "card",
+        "type": "Component",
+        "version": 3,
+        "space": { "sys": { "type": "Link", "linkType": "Space", "id": "space1" } },
+        "environment": { "sys": { "type": "Link", "linkType": "Environment", "id": "master" } },
+        "createdAt": "2026-11-02T10:00:00.000Z",
+        "createdBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } },
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "updatedBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } }
+      },
+      "name": "Cards",
+      "description": "",
+      "viewports": [],
+      "contentProperties": [{ "id": "title", "name": "Title", "type": "String", "required": true }],
+      "designProperties": [],
+      "slots": [
+        {
+          "id": "actions",
+          "name": "Actions",
+          "required": false,
+          "validations": [{ "size": { "max": 2 } }],
+          "allowedResources": [
+            {
+              "type": "Contentful:Component",
+              "source": "crn:contentful:::experience:spaces/$self/environments/$self",
+              "allowedTypes": ["badge", "btnPrimary"]
+            }
+          ]
+        },
+        { "id": "body", "name": "Body", "required": true, "validations": [] }
+      ]
+    },
+    {
+      "sys": {
+        "id": "badge",
+        "type": "Component",
+        "version": 1,
+        "space": { "sys": { "type": "Link", "linkType": "Space", "id": "space1" } },
+        "environment": { "sys": { "type": "Link", "linkType": "Environment", "id": "master" } },
+        "createdAt": "2026-11-02T10:00:00.000Z",
+        "createdBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } },
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "updatedBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } }
+      },
+      "name": "Badge",
+      "description": "A small status label.",
+      "viewports": [],
+      "contentProperties": [],
+      "designProperties": []
+    }
+  ],
+  "tokens": [
+    {
+      "sys": {
+        "id": "tok-brand",
+        "type": "DesignToken",
+        "version": 2,
+        "space": { "sys": { "type": "Link", "linkType": "Space", "id": "space1" } },
+        "environment": { "sys": { "type": "Link", "linkType": "Environment", "id": "master" } },
+        "createdAt": "2026-11-02T10:00:00.000Z",
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "createdBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } },
+        "updatedBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } }
+      },
+      "name": "color.brand",
+      "type": "DTCG.Color"
+    },
+    {
+      "sys": {
+        "id": "tok-accent",
+        "type": "DesignToken",
+        "version": 1,
+        "space": { "sys": { "type": "Link", "linkType": "Space", "id": "space1" } },
+        "environment": { "sys": { "type": "Link", "linkType": "Environment", "id": "master" } },
+        "createdAt": "2026-11-02T10:00:00.000Z",
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "createdBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } },
+        "updatedBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } }
+      },
+      "name": "color.accent",
+      "type": "DTCG.Color"
+    },
+    {
+      "sys": {
+        "id": "tok-space-md",
+        "type": "DesignToken",
+        "version": 1,
+        "space": { "sys": { "type": "Link", "linkType": "Space", "id": "space1" } },
+        "environment": { "sys": { "type": "Link", "linkType": "Environment", "id": "master" } },
+        "createdAt": "2026-11-02T10:00:00.000Z",
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "createdBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } },
+        "updatedBy": { "sys": { "type": "Link", "linkType": "User", "id": "user-1" } }
+      },
+      "name": "spacing/md",
+      "type": "DTCG.Dimension"
+    }
+  ]
+}

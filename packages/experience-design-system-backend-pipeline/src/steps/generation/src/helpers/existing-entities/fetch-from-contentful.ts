@@ -1,5 +1,5 @@
 import { fetchAll, type PlainClientAPI } from 'contentful-management';
-import type { ExistingContentfulEntities } from '../../types/existing-entities.js';
+import type { FetchedContentfulEntities } from '../../types/existing-entities.js';
 
 export interface FetchExistingEntitiesParams {
   spaceId: string;
@@ -30,7 +30,7 @@ async function fetchEach<T>(request: ExistingEntitiesRequest, fetch: () => Promi
 export async function fetchExistingContentfulEntitiesFromContentful(
   client: PlainClientAPI,
   params: FetchExistingEntitiesParams,
-): Promise<ExistingContentfulEntities> {
+): Promise<FetchedContentfulEntities> {
   const componentScope = {
     spaceId: params.spaceId,
     environmentId: params.environmentId,

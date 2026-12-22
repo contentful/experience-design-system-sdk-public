@@ -258,7 +258,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
       decisions: scopeFlow.decisions,
       tokensPath: produced.tokensPath,
       tokenSessionId: produced.tokenSessionId,
-      existingEntitiesPath: produced.existingEntitiesPath,
+      spaceInventoryRoot: produced.outDir,
       agent: input.agent,
       ...(input.agentModel ? { agentModel: input.agentModel } : {}),
       promptOverrides: input.promptOverrides,

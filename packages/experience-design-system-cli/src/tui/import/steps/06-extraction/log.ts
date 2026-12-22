@@ -1,4 +1,4 @@
-import type { AgentName, FetchAndPersistFailure } from '@contentful/experience-design-system-backend-pipeline';
+import type { AgentName, FetchExistingEntitiesFailure } from '@contentful/experience-design-system-backend-pipeline';
 import { AGENT_LABELS } from '@tui/settings/configuration/agents/agent-store.js';
 import { scrubError } from '@tui/shared/debug-trail.js';
 import { agentModelLabel, resolvedAgentModel } from '../../shared/agent-model-label.js';
@@ -29,14 +29,13 @@ function selectionLines(stats: SelectionStats): string[] {
   ];
 }
 
-const ENTITIES_STAGE_LABELS: Record<FetchAndPersistFailure['stage'], string> = {
+const ENTITIES_STAGE_LABELS: Record<FetchExistingEntitiesFailure['stage'], string> = {
   client: 'Creating the API client',
   components: 'Fetching components',
   'design tokens': 'Fetching design tokens',
-  write: 'Writing .existing-entities.json',
 };
 
-function entitiesFailureLines(failure: FetchAndPersistFailure, scrub: (text: string) => string): string[] {
+function entitiesFailureLines(failure: FetchExistingEntitiesFailure, scrub: (text: string) => string): string[] {
   const answer =
     failure.status !== undefined
       ? `${`${failure.status} ${failure.statusText ?? ''}`.trim()}${failure.errorName ? ` (${failure.errorName})` : ''}${failure.apiMessage ? `: ${scrub(failure.apiMessage)}` : ''}`
@@ -52,7 +51,7 @@ function entitiesFailureLines(failure: FetchAndPersistFailure, scrub: (text: str
 }
 
 function entitiesFailureData(
-  failure: FetchAndPersistFailure,
+  failure: FetchExistingEntitiesFailure,
   scrub: (text: string) => string,
 ): Record<string, unknown> {
   return {

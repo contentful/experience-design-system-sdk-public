@@ -1,12 +1,11 @@
-import type { ComponentProps } from 'contentful-management';
 import { findNearlyMatchingComponent } from '../../helpers/existing-entities/find-nearly-matching-component.js';
 import { summarizeTokens } from '../../helpers/summarizers/summarize-tokens.js';
-import type { ExistingContentfulEntities } from '../../types/existing-entities.js';
+import type { ExistingComponent, ExistingContentfulEntities } from '../../types/existing-entities.js';
 import type { GenerateAgentSummary } from '../../types/summaries.js';
 
-type DesignProperty = ComponentProps['designProperties'][number];
-type ContentProperty = ComponentProps['contentProperties'][number];
-type Slot = NonNullable<ComponentProps['slots']>[number];
+type DesignProperty = ExistingComponent['designProperties'][number];
+type ContentProperty = ExistingComponent['contentProperties'][number];
+type Slot = ExistingComponent['slots'][number];
 
 export interface SummarizeForGenerateRequest {
   entities: ExistingContentfulEntities;
@@ -50,7 +49,7 @@ export function summarizeForGenerateAgent(
             name: p.name,
             type: p.type,
           })),
-          slots: (match.slots ?? []).map((s: Slot) => ({ id: s.id, name: s.name })),
+          slots: match.slots.map((s: Slot) => ({ id: s.id, name: s.name })),
         }
       : undefined,
     otherComponents,

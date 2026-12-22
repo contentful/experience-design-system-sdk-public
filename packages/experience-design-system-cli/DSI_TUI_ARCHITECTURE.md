@@ -12,7 +12,7 @@ How humans and coding agents design, implement, test and review changes to the `
 ```
 <root>/.contentful/MM-DD-YYYY-session-N/
 ├── debug/           per-screen debug logs (markdown run snapshots), written only while Debug Mode is on
-└── dsi-import-N/    one import run's output: tokens.json, .existing-entities.json, components.json
+└── dsi-import-N/    one import run's output: tokens.json, components.json
                      (each import in the session gets the next number, so a second never overwrites the first)
 ```
 

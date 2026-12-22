@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { replaceRemoteEntities } from '../../src/persistence/src/session/repositories/remote-entities.js';
+import { spaceWithComponents } from '../helpers/space-entities.js';
 import type { DatabaseSync } from 'node:sqlite';
 import * as sessionDb from '../../src/persistence/src/session/repositories/db.js';
 import { runGenerateComponentsSession } from '../../src/orchestrators/run-generate-components-session/run-generate-components-session.js';
@@ -130,11 +132,8 @@ describe('one persisted component ID', () => {
           acceptedIds,
           agent: 'codex',
           promptOverrides: [],
-          existingContentfulEntities: {
-            components: ['card', 'panel'].map((id) => ({ sys: { id }, name: id })),
-            tokens: [],
-          } as never,
         });
+      replaceRemoteEntities(db, sessionId, spaceWithComponents(['card', 'panel']));
       const document = () => buildCDF(loadCDFComponents(db, sessionId), []);
       expect((await generate()).results.map((r) => r.componentName)).toEqual(['Card', 'Panel', 'Badge']);
       expect(Object.keys(document()!).filter((key) => key !== '$schema')).toEqual(['card', 'panel', 'Badge']);
