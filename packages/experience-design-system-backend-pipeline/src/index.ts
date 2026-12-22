@@ -298,6 +298,7 @@ export type { RawComponentWithId } from './persistence/src/index.js';
 export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
 export {
   replaceRemoteComponents,
+  sessionSlotTargetNames,
   agentCallRecorder,
   openAgentReplyStore,
   type AgentReplyStoreLocation,

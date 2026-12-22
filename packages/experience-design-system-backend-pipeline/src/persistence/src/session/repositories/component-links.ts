@@ -58,6 +58,16 @@ export function sessionComponentReferences(db: DatabaseSync, sessionId: string):
   );
 }
 
+export function sessionSlotTargetNames(db: DatabaseSync, sessionId: string): Set<string> {
+  const rows = db
+    .prepare(
+      `SELECT name FROM raw_components WHERE session_id = ? AND status IN ('extracted', 'accepted', 'generated')
+       UNION SELECT substr(component_id, 8) FROM components WHERE session_id = ? AND origin = 'remote'`,
+    )
+    .all(sessionId, sessionId) as Array<{ name: string }>;
+  return new Set(rows.map((row) => row.name));
+}
+
 export function prepareSlotLinkWrite(
   db: DatabaseSync,
 ): (sessionId: string, parentId: string, slotName: string, childId: string, decidedBy: LinkDecider) => void {
