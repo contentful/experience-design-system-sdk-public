@@ -349,7 +349,7 @@ export class SessionEvidenceReader {
   }
 
   componentStories(id: string, offset: number, limit: number): unknown {
-    return this.componentStore(id).ownerEvidence(id, offset, limit, { includeStories: true });
+    return this.componentStore(id).componentStories(id, offset, limit);
   }
 
   propEvidence(id: string, name: string, offset: number, limit: number): unknown {
