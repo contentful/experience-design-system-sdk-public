@@ -66,19 +66,19 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     params: { name: { type: 'string', nonEmpty: 'Expected component name' }, limit: { type: 'integer', default: 5 } },
     argv: ['name', 'limit'],
     check: positivePage,
-    doc: 'rank space components by name: character edits on the comparison key, then shared words; default top 5.',
+    doc: 'rank space components by name: likely matches (at most 2 character edits on the comparison key) first, then shared words, then edits; default top 5.',
     run: (session, request) => session.remote().similar(request.name, request.limit!),
   },
   remote: {
     params: { remote: { type: 'string', nonEmpty: 'Expected remote: id or space component name' } },
     argv: ['remote'],
-    doc: 'read one space component by remote: id or name: props with allowed values, slots and slot children.',
+    doc: 'read one space component by remote: id or name: props with content allowed values or design tokens, slots and slot children.',
     run: (session, request) => session.remote().component(request.remote),
   },
   remote_diff: {
     params: { componentId, remoteId: { type: 'string', nonEmpty: 'Expected remote: id' } },
     argv: ['componentId', 'remoteId'],
-    doc: 'list the differences between one discovered component and one space component: props only here (added) or only in the space (removed), category, required, allowed values, slots and slot children by name. Types are shown side by side, not judged. This is evidence, not the publish verdict.',
+    doc: 'list the differences between one discovered component (proposed) and one space component (current): props only here (added) or only in the space (removed), category, required, content allowed values, design tokens, slots, and slot children by bound id. Types are shown side by side, not judged. Slot required is stated only after generation. Not compared: description, display names, defaults and fallbacks, design-prop validations, slot size bounds, viewports and componentTree. This is evidence, not the publish verdict.',
     run: (session, request) => session.remote().diff(request.componentId, request.remoteId),
   },
   tokens: {

@@ -5,44 +5,20 @@ import {
 } from '../../persistence/src/session/repositories/source-evidence-store/reader.js';
 import type { CapturedFileHandle } from '../../persistence/src/session/repositories/source-evidence-store/types.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
-import { countCharacterEdits } from '../../steps/generation/src/helpers/existing-entities/count-character-edits.js';
 import { IndexedEvidenceReader } from './read.js';
 import { RemoteReader } from './remote-reader.js';
+import { allowedValuesByProp, closest, compact, componentLinks, type Row } from './session-rows.js';
 import { walkLineage, type LineageLink } from './lineage.js';
 import type { TreeDirection } from './types.js';
 
-type Row = Record<string, unknown>;
-
 const TREE_EDGE_CAP = 1000;
 const STORE_PAGE = 100;
-const SUGGESTIONS = 5;
 const OWN_FILE_ROLES = ['definition', 'supplied-source'];
 const COMPONENT_COLUMNS =
   'name, source, framework, status, description, extraction_confidence, needs_review, reject_reason';
 
 const readablePointer = (pointer: unknown): unknown =>
   typeof pointer === 'string' && /^[a-f0-9]{64}$/.test(pointer) ? `@${pointer}` : pointer;
-
-const camel = (key: string): string => key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
-
-function compact(row: Row, omit: readonly string[] = ['session_id', 'component_id', 'position']): Row {
-  const result: Row = {};
-  for (const [key, value] of Object.entries(row)) {
-    if (value === null || omit.includes(key)) continue;
-    if (key.endsWith('_json') && typeof value === 'string') result[camel(key.slice(0, -5))] = JSON.parse(value);
-    else result[camel(key)] = value;
-  }
-  return result;
-}
-
-function closest(target: string, candidates: ReadonlyArray<{ key: string; label: string }>): string {
-  return candidates
-    .map((candidate) => ({ ...candidate, edits: countCharacterEdits(target, candidate.key) }))
-    .sort((a, b) => a.edits - b.edits || a.key.localeCompare(b.key))
-    .slice(0, SUGGESTIONS)
-    .map((candidate) => candidate.label)
-    .join(', ');
-}
 
 const fileEntry = (file: CapturedFileHandle) => ({
   path: file.canonicalPath,
@@ -184,17 +160,9 @@ export class SessionEvidenceReader {
     const row = this.db
       .prepare(`SELECT ${COMPONENT_COLUMNS} FROM raw_components WHERE session_id = ? AND component_id = ?`)
       .get(sessionId, id);
-    const links = (
-      this.db
-        .prepare(
-          `SELECT l.kind, l.slot_name, l.child_id, l.decided_by, COALESCE(c.name, r.name) AS child_name
-          FROM component_links l
-          LEFT JOIN raw_components c ON c.session_id = l.session_id AND c.component_id = l.child_id
-          LEFT JOIN remote_components r ON r.session_id = l.session_id AND r.component_id = l.child_id
-          WHERE l.session_id = ? AND l.parent_id = ? ORDER BY l.kind, l.slot_name, l.child_id`,
-        )
-        .all(sessionId, id) as Row[]
-    ).map((link) => compact({ ...link, slot_name: link.slot_name || null }));
+    const links = componentLinks(this.db, sessionId, id).map((link) =>
+      compact({ ...link, slot_name: link.slot_name || null } as Row),
+    );
     if (!row) {
       const remote = this.db
         .prepare('SELECT name, description FROM remote_components WHERE session_id = ? AND component_id = ?')
@@ -202,13 +170,7 @@ export class SessionEvidenceReader {
       if (!remote) throw this.unknownComponent(id);
       return { id, origin: 'remote', ...compact(remote), links };
     }
-    const allowed = new Map<string, unknown[]>();
-    for (const value of this.db
-      .prepare(
-        'SELECT prop_name, value FROM raw_prop_allowed_values WHERE session_id = ? AND component_id = ? ORDER BY prop_name, position',
-      )
-      .all(sessionId, id) as Array<{ prop_name: string; value: string }>)
-      allowed.set(value.prop_name, [...(allowed.get(value.prop_name) ?? []), value.value]);
+    const allowed = allowedValuesByProp(this.db, sessionId, id);
     const props = (
       this.db
         .prepare('SELECT * FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position')
