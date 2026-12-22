@@ -419,6 +419,64 @@ describe('detached extraction source completion', () => {
     }
   });
 
+  it('keeps the usages of each component that shares one declaration under its own id', async () => {
+    const directory = join(root, 'aliases');
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, 'Button.tsx');
+    const caller = join(directory, 'Page.tsx');
+    writeFileSync(
+      path,
+      'export function Button(props: { label: string }) { return <button>{props.label}</button>; }\nexport { Button as PrimaryButton };\n',
+    );
+    writeFileSync(caller, `import {Button} from './Button'; export const Page = () => <Button label="go"/>;`);
+    writeFileSync(join(directory, 'tsconfig.json'), JSON.stringify({ compilerOptions: { jsx: 'preserve' } }));
+    const result = await extractReactComponents([path], undefined, {
+      projectRoot: directory,
+      evidenceFilePaths: [caller],
+    });
+    const ids = result.components.map((component) => deriveComponentId(component.name, component.source));
+    expect(result.components.map((component) => component.name).sort()).toEqual(['Button', 'PrimaryButton']);
+    expect(
+      new Set(
+        result.components.map((component) => component.componentFacts?.sourceObservations?.componentDeclarationId),
+      ).size,
+    ).toBe(1);
+    const capture = await captureSourceEvidence({
+      projectRoot: directory,
+      filePaths: [path],
+      evidenceFilePaths: [caller],
+      inventory: result.sourceInventory,
+      compilerSources: result.compilerSources,
+    });
+    const db = openPipelineDb(join(directory, 'pipeline.db'));
+    try {
+      const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+      const stepId = createStep(db, sessionId, 'analyze extract', {});
+      const input = {
+        sessionId,
+        stepId,
+        components: result.components,
+        capture,
+        observations: { rejected: [] },
+        extractionDiagnostics: result.extractionDiagnostics,
+      };
+      const prepared = completion.prepareExtractionSourceCompletion(input, { kind: 'capture', capture });
+      expect(prepared.referenceIndexes.map((index) => index.componentId)).toEqual(ids);
+      const handle = publishCapturedExtraction(db, input, { storageDirectory: directory });
+      const opened = openCapturedSource(db, sessionId, handle, { storageDirectory: directory });
+      if (opened.readiness !== 'ready') throw new Error(opened.reason);
+      try {
+        const totals = ids.map((id) => opened.authority.componentUsages(id).total);
+        expect(totals[0]).toBeGreaterThan(0);
+        expect(totals).toEqual(prepared.referenceIndexes.map((index) => index.references.length));
+      } finally {
+        opened.authority.close();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it('gives exploration only the captured diagnostics, with module outcomes left in the source store', () => {
     const directory = join(root, 'projection');
     mkdirSync(directory, { recursive: true });

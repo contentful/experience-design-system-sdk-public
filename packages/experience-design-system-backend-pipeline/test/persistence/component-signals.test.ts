@@ -286,7 +286,7 @@ function referenceIndex(declaration: string, reasons: string[]): SourceReference
 
 describe('splitCapturedObservationStatus', () => {
   const split = (input: Partial<Parameters<typeof splitCapturedObservationStatus>[0]>) =>
-    splitCapturedObservationStatus({ rejected: [], referenceIndexes: [], owners: new Map(), ...input });
+    splitCapturedObservationStatus({ rejected: [], referenceIndexes: [], ...input });
 
   it('points a rejected call at the stored reference it rejects and stores no copy of it', () => {
     const card = referenceIndex('/src/Card.tsx', []);
@@ -305,11 +305,10 @@ describe('splitCapturedObservationStatus', () => {
           referenceId: header.references[0]!.id,
         },
       ],
-      referenceIndexes: [card, header],
-      owners: new Map([
-        [card.componentDeclarationId, { componentId: 'card', name: 'Card', source: '/src/Card.tsx' }],
-        [header.componentDeclarationId, { componentId: 'header', name: 'Header', source: '/src/Header.tsx' }],
-      ]),
+      referenceIndexes: [
+        { index: card, owner: { componentId: 'card', name: 'Card', source: '/src/Card.tsx' } },
+        { index: header, owner: { componentId: 'header', name: 'Header', source: '/src/Header.tsx' } },
+      ],
     });
     expect(result).not.toHaveProperty('rejected');
     expect(result.referenceIndexes.map((index) => index.componentId)).toEqual(['card', 'header']);
@@ -360,8 +359,7 @@ describe('splitCapturedObservationStatus', () => {
           coverage('unknown', 'D', null),
         ],
       },
-      referenceIndexes: [card],
-      owners: new Map([[card.componentDeclarationId, { componentId: 'c', name: 'C', source: '/src/C.tsx' }]]),
+      referenceIndexes: [{ index: card, owner: { componentId: 'c', name: 'C', source: '/src/C.tsx' } }],
     });
     expect(result).not.toHaveProperty('callerCoverage');
     expect(result.statuses.filter(({ category }) => category === 'caller-unknown')).toEqual([
@@ -401,8 +399,7 @@ describe('splitCapturedObservationStatus', () => {
   it('files reference index reasons under the indexed component', () => {
     const known = referenceIndex('/src/Card.tsx', ['target-unresolved']);
     const result = split({
-      referenceIndexes: [known],
-      owners: new Map([[known.componentDeclarationId, { componentId: 'card', name: 'Card', source: '/src/Card.tsx' }]]),
+      referenceIndexes: [{ index: known, owner: { componentId: 'card', name: 'Card', source: '/src/Card.tsx' } }],
     });
     expect(JSON.stringify(result.referenceIndexes)).not.toContain('reasons');
     expect(result.statuses).toEqual([
@@ -434,8 +431,7 @@ describe('splitCapturedObservationStatus', () => {
       ],
     } as SourceReferenceIndex;
     const result = split({
-      referenceIndexes: [known],
-      owners: new Map([[known.componentDeclarationId, { componentId: 'card', name: 'Card', source: '/src/Card.tsx' }]]),
+      referenceIndexes: [{ index: known, owner: { componentId: 'card', name: 'Card', source: '/src/Card.tsx' } }],
     });
     expect(result.referenceIndexes[0]).not.toHaveProperty('coverage');
     expect(result.referenceIndexes[0]).not.toHaveProperty('omissions');
@@ -445,10 +441,15 @@ describe('splitCapturedObservationStatus', () => {
     ]);
   });
 
-  it('refuses a reference index without an owning component instead of dropping its reasons', () => {
-    expect(() => split({ referenceIndexes: [referenceIndex('/src/Other.tsx', ['target-unresolved'])] })).toThrow(
-      'Reference index has no owning component',
-    );
+  it('stores each index under its own owner when two components share one declaration', () => {
+    const shared = referenceIndex('/src/Button.tsx', []);
+    const result = split({
+      referenceIndexes: [
+        { index: shared, owner: { componentId: 'button', name: 'Button', source: '/src/Button.tsx' } },
+        { index: shared, owner: { componentId: 'primary', name: 'PrimaryButton', source: '/src/Button.tsx' } },
+      ],
+    });
+    expect(result.referenceIndexes.map((index) => index.componentId)).toEqual(['button', 'primary']);
   });
 });
 

@@ -66,13 +66,15 @@ export interface CapturedObservationStatus {
 export function splitCapturedObservationStatus(input: {
   rejected: readonly SourceCallSiteRejection[];
   callerCoverage?: SourceCallerCoverage;
-  referenceIndexes: readonly SourceReferenceIndex[];
-  owners: ReadonlyMap<string, { componentId: string; name: string; source: string }>;
+  referenceIndexes: ReadonlyArray<{
+    index: SourceReferenceIndex;
+    owner: { componentId: string; name: string; source: string };
+  }>;
 }): CapturedObservationStatus {
   const statuses: CapturedSignalStatus[] = [];
   const indexPositions = new Map<string, number>();
   const referencePaths = new Map<string, ReadonlyArray<string | number>>();
-  input.referenceIndexes.forEach((index, position) => {
+  input.referenceIndexes.forEach(({ index }, position) => {
     indexPositions.set(index.componentDeclarationId, position);
     index.references.forEach((reference, ordinal) =>
       referencePaths.set(reference.id, ['referenceIndexes', position, 'references', ordinal]),
@@ -103,9 +105,7 @@ export function splitCapturedObservationStatus(input: {
       certainty: 'unknown',
     });
   }
-  const referenceIndexes = input.referenceIndexes.map((index, position) => {
-    const owner = input.owners.get(index.componentDeclarationId);
-    if (!owner) throw new Error('Reference index has no owning component');
+  const referenceIndexes = input.referenceIndexes.map(({ index, owner }, position) => {
     const stored = storedReferenceIndex(index, owner.componentId);
     for (const reason of stored.omissions)
       statuses.push({

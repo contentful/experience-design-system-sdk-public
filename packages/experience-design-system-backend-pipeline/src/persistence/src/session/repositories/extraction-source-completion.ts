@@ -126,7 +126,16 @@ export function prepareExtractionSourceCompletion(
           throw new Error('Invalid completed source reference index');
         }
         currentImportWorkTiming()?.count('recordCount');
-        return [bindSavedSourceReferences(index, capturedLocations)];
+        return [
+          {
+            index: bindSavedSourceReferences(index, capturedLocations),
+            owner: {
+              componentId: deriveComponentId(component.name, component.source),
+              name: component.name,
+              source: component.source,
+            },
+          },
+        ];
       }),
     ),
   );
@@ -157,23 +166,6 @@ export function prepareExtractionSourceCompletion(
     rejected: input.observations.rejected,
     callerCoverage: input.observations.callerCoverage,
     referenceIndexes,
-    owners: new Map(
-      input.components.flatMap((component) => {
-        const index = component.componentFacts?.sourceObservations?.referenceIndex;
-        return index
-          ? [
-              [
-                index.componentDeclarationId,
-                {
-                  componentId: deriveComponentId(component.name, component.source),
-                  name: component.name,
-                  source: component.source,
-                },
-              ] as const,
-            ]
-          : [];
-      }),
-    ),
   });
   const candidateDigests = profileImportSync('extraction.bind.candidate-digests', () =>
     Object.fromEntries(
