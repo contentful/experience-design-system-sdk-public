@@ -6,7 +6,7 @@ import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import type { StoredPropCandidates } from './representation-candidates.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
-import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, boundKeySql } from './remote-bindings.js';
+import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -105,13 +105,14 @@ CREATE TABLE IF NOT EXISTS ${table} (
   component_description_rationale  TEXT,
   props_rationale                  TEXT,
   slots_rationale                  TEXT,
+  name_qualifier                   TEXT,
   PRIMARY KEY (session_id, component_id),
   FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
 );
 `;
 
 const RAW_COMPONENTS_COLUMNS =
-  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, review_reasons, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale';
+  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, review_reasons, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale, name_qualifier';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -423,6 +424,9 @@ function applyDbMigrations(db: DatabaseSync): void {
   }
   if (!rawCompColNames.has('slots_rationale')) {
     db.exec('ALTER TABLE raw_components ADD COLUMN slots_rationale TEXT');
+  }
+  if (!rawCompColNames.has('name_qualifier')) {
+    db.exec('ALTER TABLE raw_components ADD COLUMN name_qualifier TEXT');
   }
   const rawComponentsDdl = db
     .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'raw_components'`)
@@ -1567,7 +1571,7 @@ export async function loadComponentSourceRef(
 export async function loadComponentSourceRefs(db: DatabaseSync, sessionId: string): Promise<ComponentSourceRef[]> {
   const rows = db
     .prepare(
-      `SELECT c.component_id, ${boundKeySql('c')} AS name, c.source FROM raw_components c WHERE c.session_id = ? AND c.status = 'generated' ORDER BY c.rowid`,
+      `SELECT c.component_id, ${exportKeySql('c')} AS name, c.source FROM raw_components c WHERE c.session_id = ? AND c.status = 'generated' ORDER BY c.rowid`,
     )
     .all(sessionId) as Array<{
     component_id: string;
@@ -1868,7 +1872,7 @@ export function loadCDFComponents(
   const ids = componentIds ?? [];
   const components = db
     .prepare(
-      `SELECT c.component_id, ${boundKeySql('c')} AS key, c.description, c.cdf_schema FROM raw_components c
+      `SELECT c.component_id, ${exportKeySql('c')} AS key, c.description, c.cdf_schema FROM raw_components c
        WHERE c.session_id = ? AND c.status = 'generated' ${only} ORDER BY c.rowid`,
     )
     .all(sessionId, ...ids) as Array<{

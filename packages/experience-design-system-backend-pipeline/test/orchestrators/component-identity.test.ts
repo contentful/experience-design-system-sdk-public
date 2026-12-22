@@ -164,7 +164,7 @@ describe('one persisted component ID', () => {
         });
       replaceRemoteEntities(db, sessionId, spaceWithComponents(['card', 'panel']));
       const document = () => buildCDF(loadCDFComponents(db, sessionId), []);
-      expect((await generate()).results.map((r) => r.componentName)).toEqual(['Card', 'Panel', 'Badge']);
+      expect((await generate()).results.map((r) => r.componentName)).toEqual(['card', 'panel', 'Badge']);
       expect(Object.keys(document()!).filter((key) => key !== '$schema')).toEqual(['card', 'panel', 'Badge']);
       expect(document()).toHaveProperty('panel.$slots.children.$allowedComponents', ['card']);
       expect(loadRawComponents(db, sessionId).map((c) => c.component_id)).toEqual(joinIds);
@@ -191,7 +191,7 @@ describe('one persisted component ID', () => {
         },
       ]);
       expect(document()).toHaveProperty('panel.$slots.children.$allowedComponents', ['card']);
-      expect((await generate()).results.map((r) => r.componentName)).toEqual(['Card', 'Panel', 'Badge']);
+      expect((await generate()).results.map((r) => r.componentName)).toEqual(['card', 'panel', 'Badge']);
       expect(loadRawComponents(db, sessionId).map((c) => c.name)).toEqual(['Card', 'Panel', 'Badge', 'Rejected']);
       expect(document()).toHaveProperty('panel.$slots.children.$allowedComponents', ['card']);
     } finally {
@@ -257,6 +257,47 @@ it('reports a preflight failure under the exported key so review shows one entry
     expect(state.entries.map((e) => e.key)).toEqual(['card']);
   } finally {
     preflightFailures.clear();
+    open.mockRestore();
+    close.mockRestore();
+    db.close();
+  }
+});
+
+it('generates same-name components into distinct exported keys and reports each under its key', async () => {
+  const db = openPipelineDb(':memory:');
+  const open = vi.spyOn(sessionDb, 'openPipelineDb').mockReturnValue(db);
+  const close = vi.spyOn(db, 'close').mockImplementation(() => {});
+  try {
+    const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    storeRawComponents(
+      db,
+      sessionId,
+      ['src/Button.tsx', 'src/forms/Button.tsx'].map((source) => ({
+        name: 'Button',
+        source,
+        framework: 'react' as const,
+        props: [],
+        slots: [],
+      })),
+    );
+    const request = {
+      sessionId,
+      acceptedIds: loadRawComponents(db, sessionId).map((c) => c.component_id),
+      agent: 'codex',
+      promptOverrides: [],
+    };
+    const first = await runGenerateComponentsSession(request);
+    expect(first.results.map((r) => r.componentName)).toEqual(['Button', 'FormsButton']);
+    expect(Object.keys(buildCDF(loadCDFComponents(db, sessionId), [])!).filter((key) => key !== '$schema')).toEqual([
+      'Button',
+      'FormsButton',
+    ]);
+    expect((await runGenerateComponentsSession(request)).results.map((r) => r.componentName)).toEqual([
+      'Button',
+      'FormsButton',
+    ]);
+    expect(loadRawComponents(db, sessionId).map((c) => c.name)).toEqual(['Button', 'Button']);
+  } finally {
     open.mockRestore();
     close.mockRestore();
     db.close();

@@ -7,6 +7,7 @@ import { getRefineSessionPaths } from '../../../../../persistence/src/review-ses
 import { saveReviewState } from '../../../../../persistence/src/review-session/repositories/save-review-state.js';
 import type { ReviewSessionSnapshot } from '../../../../../persistence/src/review-session/types/review-session.js';
 import { loadAndValidateForReview } from './load-and-validate-for-review.js';
+import { localNamesByExportKey } from './reject-components-by-name.js';
 
 /**
  * Synthesize SERVER_VALIDATION_FAILED issues onto the review state file's
@@ -29,15 +30,21 @@ export async function mergePreviewValidationErrorsIntoReviewSession(
     snapshot = await ensureRefineSession(sessionId, artifactsRoot, snapshot);
   }
 
+  const localNames = localNamesByExportKey(sessionId, [...new Set(errors.map((err) => err.componentName))]);
   const errorsByName = new Map<string, PreviewValidationError[]>();
+  const missingNames = new Set<string>();
+  const knownNames = new Set(snapshot.components.map((c) => c.name));
   for (const err of errors) {
-    const list = errorsByName.get(err.componentName) ?? [];
-    list.push(err);
-    errorsByName.set(err.componentName, list);
+    const names = localNames.get(err.componentName)?.filter((name) => knownNames.has(name)) ?? [];
+    if (names.length === 0) missingNames.add(err.componentName);
+    for (const name of names) {
+      const list = errorsByName.get(name) ?? [];
+      list.push(err);
+      errorsByName.set(name, list);
+    }
   }
 
   const patchedNames: string[] = [];
-  const knownNames = new Set(snapshot.components.map((c) => c.name));
   const components = snapshot.components.map((c) => {
     const matched = errorsByName.get(c.name);
     if (!matched || matched.length === 0) return c;
@@ -57,7 +64,6 @@ export async function mergePreviewValidationErrorsIntoReviewSession(
     };
   });
 
-  const missingNames = [...errorsByName.keys()].filter((n) => !knownNames.has(n));
   await saveReviewState(paths.statePath, { ...snapshot, components });
-  return { patchedNames, missingNames };
+  return { patchedNames, missingNames: [...missingNames] };
 }
