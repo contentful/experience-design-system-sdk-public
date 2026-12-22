@@ -64,6 +64,13 @@
         "command": "rm -rf dist",
         "cwd": "packages/experience-design-system-component-comparison"
       }
+    },
+    "nx-release-publish": {
+      "executor": "@nx/js:release-publish",
+      "options": {
+        "packageRoot": "packages/experience-design-system-component-comparison"
+      },
+      "dependsOn": ["build"]
     }
   }
 }

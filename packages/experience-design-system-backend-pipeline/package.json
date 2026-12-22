@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@contentful/experience-design-system-client": "workspace:*",
+    "@contentful/experience-design-system-component-comparison": "workspace:*",
     "@contentful/experience-design-system-types": "workspace:*",
     "@segment/analytics-node": "^3.0.0",
     "@vue/compiler-sfc": "^3.5.31",
@@ -49,7 +50,6 @@
     "typescript": "^5.9.3"
   },
   "devDependencies": {
-    "@contentful/experience-design-system-component-comparison": "workspace:*",
     "@tsconfig/node24": "^24.0.4",
     "@types/node": "^24.0.3",
     "eslint": "^9.39.5",

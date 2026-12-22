@@ -49,6 +49,9 @@ importers:
       '@contentful/experience-design-system-client':
         specifier: workspace:*
         version: link:../experience-design-system-client
+      '@contentful/experience-design-system-component-comparison':
+        specifier: workspace:*
+        version: link:../experience-design-system-component-comparison
       '@contentful/experience-design-system-types':
         specifier: workspace:*
         version: link:../experience-design-system-types
@@ -80,9 +83,6 @@ importers:
         specifier: ^4.3.6
         version: 4.6.5
     devDependencies:
-      '@contentful/experience-design-system-component-comparison':
-        specifier: workspace:*
-        version: link:../experience-design-system-component-comparison
       '@tsconfig/node24':
         specifier: ^24.0.4
         version: 24.0.4

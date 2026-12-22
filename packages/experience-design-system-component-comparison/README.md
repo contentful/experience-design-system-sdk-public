@@ -10,4 +10,4 @@ Compares two component definitions given as plain data: a proposed one and a cur
 
 A field is compared only when both sides state it. Types are shown, never judged, because the two sides may use different type vocabularies.
 
-This package is internal to the SDK workspace and is bundled into its consumers.
+The SDK backend pipeline uses it to compare discovered components with components in a Contentful space. The CLI bundles it.

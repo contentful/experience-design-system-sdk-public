@@ -48,7 +48,7 @@
     }
   ],
   "release": {
-    "projects": ["packages/*", "!experience-design-system-component-comparison"],
+    "projects": ["packages/*"],
     "changelog": {
       "workspaceChangelog": false,
       "projectChangelog": false,
