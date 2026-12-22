@@ -765,7 +765,7 @@ export class CapturedSourceReader {
   }
 }
 
-export type SealedCapturedSource = Pick<CapturedSourceReader, 'codec' | 'observations' | 'capture'>;
+export type SealedCapturedSource = Pick<CapturedSourceReader, 'codec' | 'observations' | 'capture' | 'importOutcomes'>;
 
 export function openCapturedSource(
   db: DatabaseSync,

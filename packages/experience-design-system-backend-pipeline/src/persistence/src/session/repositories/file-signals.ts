@@ -6,8 +6,6 @@ import {
   vueFilePath,
 } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
-import { recordId } from './source-evidence-store/exact-codec.js';
-import { requiredField } from './source-evidence-store/source-lookup.js';
 import { signalId } from './shared/signal-id.js';
 
 type ModuleDiagnostic = ExtractionDiagnostics['modules'][number];
@@ -72,29 +70,12 @@ export function fileSignalRows(
   return rows;
 }
 
+const SETTLED_IMPORTS = Object.keys(IMPORT_CATEGORIES).filter(
+  (outcome) => !IMPORT_CATEGORIES[outcome as SourceResolutionOutcome],
+);
+
 export function capturedImportOutcomes(reader: SealedCapturedSource): ImportOutcome[] {
-  const { codec, capture } = reader;
-  const text = (value: Parameters<typeof codec.field>[0], key: string): string =>
-    String(codec.materialize(requiredField(codec, value, key)));
-  const unsettled = new Map<string, Array<{ outcome: SourceResolutionOutcome; pointer: string }>>();
-  for (const entry of codec.entries(requiredField(codec, capture, 'resolution'))) {
-    const outcome = text(entry.value, 'outcome') as SourceResolutionOutcome;
-    if (!categoryOf(IMPORT_CATEGORIES, outcome)) continue;
-    const from = text(entry.value, 'fromFileId');
-    unsettled.set(from, [...(unsettled.get(from) ?? []), { outcome, pointer: recordId(entry.value) }]);
-  }
-  if (unsettled.size === 0) return [];
-  const outcomes: ImportOutcome[] = [];
-  for (const entry of codec.entries(requiredField(codec, capture, 'files'))) {
-    const fileId = text(entry.value, 'fileId');
-    const edges = unsettled.get(fileId);
-    if (!edges) continue;
-    unsettled.delete(fileId);
-    const path = text(entry.value, 'canonicalPath');
-    for (const edge of edges) outcomes.push({ path, ...edge });
-  }
-  if (unsettled.size > 0) throw new Error('Captured resolution names a file outside the capture');
-  return outcomes;
+  return reader.importOutcomes(SETTLED_IMPORTS) as ImportOutcome[];
 }
 
 export function storeFileSignals(db: DatabaseSync, sessionId: string, rows: readonly FileSignalRow[]): void {
