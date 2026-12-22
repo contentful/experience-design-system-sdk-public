@@ -3,8 +3,12 @@ import {
   openCapturedSource,
   type CapturedSourceReader,
 } from '../../persistence/src/session/repositories/source-evidence-store/reader.js';
-import type { CapturedFileHandle } from '../../persistence/src/session/repositories/source-evidence-store/types.js';
+import type {
+  CapturedFileHandle,
+  CapturedPage,
+} from '../../persistence/src/session/repositories/source-evidence-store/types.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
+import { readEvidenceLocation, readPropCandidates, readStoryPropEvidence } from './captured-reads.js';
 import { IndexedEvidenceReader } from './read.js';
 import { RemoteReader } from './remote-reader.js';
 import { allowedValuesByProp, closest, compact, componentLinks, type Row } from './session-rows.js';
@@ -13,6 +17,7 @@ import type { TreeDirection } from './types.js';
 
 const TREE_EDGE_CAP = 1000;
 const STORE_PAGE = 100;
+const SOURCE_CODE_UNITS = 32768;
 const OWN_FILE_ROLES = ['definition', 'supplied-source'];
 const COMPONENT_COLUMNS =
   'name, source, framework, status, description, extraction_confidence, needs_review, reject_reason';
@@ -307,5 +312,89 @@ export class SessionEvidenceReader {
       offset = page.nextOffset;
     }
     return new Error(`Unknown file path: ${path}. Closest: ${closest(path, paths)}`);
+  }
+
+  private definitionFile(id: string): { store: CapturedSourceReader; file: CapturedFileHandle } {
+    this.assertComponent(id);
+    const store = this.requiredStore();
+    const row = this.db
+      .prepare('SELECT source FROM raw_components WHERE session_id = ? AND component_id = ?')
+      .get(this.sessionId, id) as { source: string } | undefined;
+    const file = row && store.ownerFile(id, row.source);
+    if (!file) throw new Error(`No captured definition file for component: ${id}`);
+    return { store, file };
+  }
+
+  private componentStore(id: string): CapturedSourceReader {
+    this.assertComponent(id);
+    return this.requiredStore();
+  }
+
+  source(id: string, start = 1, end = Number.MAX_SAFE_INTEGER): unknown {
+    const { store, file } = this.definitionFile(id);
+    const lines = store.readLines(file, start, end, SOURCE_CODE_UNITS);
+    return {
+      id,
+      file: fileEntry(file),
+      ranges: lines.ranges,
+      nextStart: lines.nextLine,
+      ...(lines.truncated ? { truncated: true } : {}),
+    };
+  }
+
+  candidates(id: string, name: string): unknown {
+    return readPropCandidates(this.db, this.sessionId, this.componentStore(id), id, name);
+  }
+
+  componentStories(id: string, offset: number, limit: number): unknown {
+    return this.componentStore(id).ownerEvidence(id, offset, limit, { includeStories: true });
+  }
+
+  propEvidence(id: string, name: string, offset: number, limit: number): unknown {
+    return readStoryPropEvidence(this.componentStore(id), id, name, offset, limit);
+  }
+
+  readLocation(ordinal: number): unknown {
+    return readEvidenceLocation(this.requiredStore(), ordinal);
+  }
+
+  findSymbol(name: string, offset: number, limit: number): unknown {
+    const page = this.requiredStore().findSymbol(name, offset, limit);
+    return {
+      ...page,
+      entries: page.entries.map(({ componentId, role, file }) => ({ componentId, role, file: fileEntry(file) })),
+    };
+  }
+
+  imports(id: string, offset: number, limit: number): unknown {
+    const { store, file } = this.definitionFile(id);
+    return this.edges(id, store, file, store.outgoing(file.fileId, offset, limit), (edge) => edge.targetFileId);
+  }
+
+  importers(id: string, offset: number, limit: number): unknown {
+    const { store, file } = this.definitionFile(id);
+    return this.edges(id, store, file, store.importers(file.fileId, offset, limit), (edge) => edge.fromFileId);
+  }
+
+  private edges<E extends { recordId: string; outcome: string }>(
+    id: string,
+    store: CapturedSourceReader,
+    file: CapturedFileHandle,
+    page: CapturedPage<E>,
+    other: (edge: E) => string | null,
+  ): unknown {
+    const files = store.filesById(page.entries.flatMap((edge) => other(edge) ?? []));
+    return {
+      id,
+      file: fileEntry(file),
+      total: page.total,
+      offset: page.offset,
+      nextOffset: page.nextOffset,
+      entries: page.entries.map((edge) => {
+        const target = other(edge);
+        const found = target === null ? undefined : files.get(target);
+        return { pointer: `@${edge.recordId}`, outcome: edge.outcome, file: found ? fileEntry(found) : null };
+      }),
+    };
   }
 }
