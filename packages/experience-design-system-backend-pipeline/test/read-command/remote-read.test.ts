@@ -1,5 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   getOrCreateSession,
   loadRawComponents,
@@ -7,12 +9,20 @@ import {
   storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
 import { replaceRemoteEntities } from '../../src/persistence/src/session/repositories/remote-entities.js';
-import { RemoteReader } from '../../src/source-evidence/indexed-evidence/remote-reader.js';
+import { readCommand } from '../../src/source-evidence/indexed-evidence/read-command.js';
 import type { FetchedContentfulEntities } from '../../src/steps/generation/src/types/existing-entities.js';
 
-let db: DatabaseSync;
-let reader: RemoteReader;
+let root: string;
+let dbPath: string;
+let sessionId: string;
 let buttonId: string;
+
+function read(args: string[]): unknown {
+  vi.stubEnv('EDS_PIPELINE_DB_PATH', dbPath);
+  vi.stubEnv('EDS_SESSION_ID', sessionId);
+  const output = readCommand(args);
+  return output.stdout ? JSON.parse(output.stdout) : JSON.parse(output.stderr.split('\n')[0]!).error;
+}
 
 const space = {
   components: [
@@ -55,8 +65,10 @@ const space = {
 } as unknown as FetchedContentfulEntities;
 
 beforeAll(() => {
-  db = openPipelineDb(':memory:');
-  const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+  root = mkdtempSync(join(tmpdir(), 'remote-read-'));
+  dbPath = join(root, 'pipeline.db');
+  const db = openPipelineDb(dbPath);
+  sessionId = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
   storeRawComponents(db, sessionId, [
     {
       name: 'Button',
@@ -81,13 +93,14 @@ beforeAll(() => {
   );
   replaceRemoteEntities(db, sessionId, space);
   buttonId = loadRawComponents(db, sessionId).find((component) => component.name === 'Button')!.component_id;
-  reader = new RemoteReader(db, sessionId, (id) => new Error(`Unknown component id: ${id}`));
+  db.close();
 });
-afterAll(() => db.close());
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => vi.unstubAllEnvs());
 
 describe('remote reads', () => {
   it('pages space component names in fetch order', () => {
-    expect(reader.names(1, 2)).toEqual({
+    expect(read(['remote_names', '1', '2'])).toEqual({
       total: 4,
       offset: 1,
       nextOffset: 3,
@@ -99,7 +112,7 @@ describe('remote reads', () => {
   });
 
   it('ranks similar names by edits, then shared words', () => {
-    expect(reader.similar('button', 3)).toEqual({
+    expect(read(['remote_similar', 'button', '3'])).toEqual({
       name: 'button',
       nameKey: 'button',
       entries: [
@@ -111,8 +124,8 @@ describe('remote reads', () => {
   });
 
   it('reads one space component by id or by name', () => {
-    const byName = reader.component('Button');
-    expect(reader.component('remote:btn')).toEqual(byName);
+    const byName = read(['remote', 'Button']);
+    expect(read(['remote', 'remote:btn'])).toEqual(byName);
     expect(byName).toEqual({
       id: 'remote:btn',
       name: 'Button',
@@ -129,15 +142,18 @@ describe('remote reads', () => {
   });
 
   it('answers unknown and ambiguous keys with the candidates', () => {
-    expect(() => reader.component('remote:btx')).toThrow(
+    expect(read(['remote', 'remote:btx'])).toContain(
       'Unknown space component: remote:btx. Closest: remote:btn (Button)',
     );
-    expect(() => reader.component('Lnk')).toThrow('Unknown space component: Lnk. Closest: remote:lnk (Link)');
-    expect(() => reader.diff('nope', 'remote:btn')).toThrow('Unknown component id: nope');
+    expect(read(['remote', 'Lnk'])).toContain('Unknown space component: Lnk. Closest: remote:lnk (Link)');
+    expect(read(['remote', 'BUTTON'])).toContain(
+      'Ambiguous space component name: BUTTON. Matches: remote:btn (Button), remote:btns (Buttons)',
+    );
+    expect(read(['remote_diff', 'nope', 'remote:btn'])).toContain('Unknown component id: nope');
   });
 
   it('diffs a discovered component against a space component', () => {
-    expect(reader.diff(buttonId, 'remote:btn')).toEqual({
+    expect(read(['remote_diff', buttonId, 'remote:btn'])).toEqual({
       componentId: buttonId,
       remoteId: 'remote:btn',
       props: {
@@ -177,7 +193,7 @@ describe('remote reads', () => {
   });
 
   it('pages tokens deduped by name across both sides', () => {
-    expect(reader.tokens(0, 10)).toEqual({
+    expect(read(['tokens'])).toEqual({
       total: 3,
       offset: 0,
       nextOffset: null,

@@ -7,6 +7,7 @@ import type { CapturedFileHandle } from '../../persistence/src/session/repositor
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { countCharacterEdits } from '../../steps/generation/src/helpers/existing-entities/count-character-edits.js';
 import { IndexedEvidenceReader } from './read.js';
+import { RemoteReader } from './remote-reader.js';
 import { walkLineage, type LineageLink } from './lineage.js';
 import type { TreeDirection } from './types.js';
 
@@ -93,6 +94,7 @@ export class SessionEvidenceReader {
   private store?: CapturedSourceReader;
   private storeUnavailable?: string;
   private records?: IndexedEvidenceReader;
+  private spaceReader?: RemoteReader;
   private constructor(
     private readonly db: DatabaseSync,
     readonly sessionId: string,
@@ -136,6 +138,11 @@ export class SessionEvidenceReader {
   evidence(): IndexedEvidenceReader {
     this.records ??= new IndexedEvidenceReader(this.requiredStore().codec.directory);
     return this.records;
+  }
+
+  remote(): RemoteReader {
+    this.spaceReader ??= new RemoteReader(this.db, this.sessionId, (id) => this.unknownComponent(id));
+    return this.spaceReader;
   }
 
   private unknownComponent(id: string): Error {
