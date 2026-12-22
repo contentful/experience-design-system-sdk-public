@@ -356,13 +356,17 @@ export class SessionEvidenceReader {
       total: page.total,
       offset: page.offset,
       nextOffset: page.nextOffset,
-      entries: page.entries.map(({ evidenceOrdinal, canonicalPath, startLine, endLine, binding }) => ({
-        evidenceOrdinal,
-        path: canonicalPath,
-        startLine,
-        endLine,
-        ...(binding === 'verified' ? {} : { binding }),
-      })),
+      entries: page.entries.map(
+        ({ evidenceOrdinal, canonicalPath, startOffset, endOffset, startLine, endLine, binding }) => ({
+          evidenceOrdinal,
+          path: canonicalPath,
+          startOffset,
+          endOffset,
+          startLine,
+          endLine,
+          ...(binding === 'verified' ? {} : { binding }),
+        }),
+      ),
     };
   }
 

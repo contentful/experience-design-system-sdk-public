@@ -321,11 +321,18 @@ describe('usages by component id', () => {
   it('pages the usage locations of one component, each resolvable with read_location', () => {
     const all = read(['component_usages', id('Button')]).json;
     expect(all).toMatchObject({ id: id('Button'), offset: 0, nextOffset: null });
-    expect(all.total).toBeGreaterThan(1);
+    expect(all.total).toBe(9);
     const card = all.entries.find(
       (entry: { path: string; startLine: number }) => entry.path === file('Card.tsx') && entry.startLine === 4,
     );
-    expect(card).toEqual({ evidenceOrdinal: expect.any(Number), path: file('Card.tsx'), startLine: 4, endLine: 4 });
+    expect(card).toEqual({
+      evidenceOrdinal: expect.any(Number),
+      path: file('Card.tsx'),
+      startOffset: expect.any(Number),
+      endOffset: expect.any(Number),
+      startLine: 4,
+      endLine: 4,
+    });
     const location = read(['read_location', String(card.evidenceOrdinal)]).json;
     expect(location).toMatchObject({ evidenceKind: 'usage', startLine: 4 });
     expect(location.snippet.text).toContain('<Button label="Open"');

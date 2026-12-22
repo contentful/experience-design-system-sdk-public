@@ -164,7 +164,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     params: { componentId, ...page },
     argv: ['componentId', 'offset', 'limit'],
     check: positivePage,
-    doc: 'page the lexical references to one component in the captured source (its declaration, imports and JSX tags): path and lines of each, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.',
+    doc: 'page the lexical references to one component in the captured source, story files included: its declaration, imports, value references such as component: Button, and two rows per JSX render (the element and its tag name). Each has its path, code-unit offsets and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.',
     run: (session, request) => session.componentUsages(request.componentId, request.offset!, request.limit!),
   },
   omissions: {
