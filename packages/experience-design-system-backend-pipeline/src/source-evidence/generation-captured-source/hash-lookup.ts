@@ -1,5 +1,4 @@
 import { resolve } from 'node:path';
-import type { CapturedSourceReader } from '../../persistence/src/session/repositories/source-evidence-store/reader.js';
 import {
   assertRecordedCaptureActive,
   type RecordedCaptureResult,
@@ -9,7 +8,6 @@ import {
   type CapturedSourceHashBinding,
 } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
 
-type SourceAuthority = Pick<CapturedSourceReader, 'handle' | 'assertCurrent' | 'pageFiles'>;
 export interface GenerationHashBindings {
   candidate: CapturedSourceHashBinding;
   closure: CapturedSourceHashBinding;
@@ -26,64 +24,6 @@ interface ProducerHashBindings extends GenerationHashBindings {
 
 type HashFile = { canonicalPath: string; textHash: string | null };
 type BindingOptions = { signal?: AbortSignal };
-
-export function createGenerationHashBindings(
-  authority: SourceAuthority,
-  options: BindingOptions = {},
-): GenerationHashBindings {
-  options.signal?.throwIfAborted();
-  authority.assertCurrent();
-  const identity = JSON.stringify(authority.handle);
-  const assertCurrent = () => {
-    authority.assertCurrent();
-    options.signal?.throwIfAborted();
-    if (JSON.stringify(authority.handle) !== identity) throw new Error('Changed captured hash source identity');
-  };
-  const bindings = createHashBindings(
-    {
-      assertCurrent,
-      *files() {
-        let offset: number | null = 0,
-          fileCount = 0,
-          total: number | undefined;
-        while (offset !== null) {
-          assertCurrent();
-          options.signal?.throwIfAborted();
-          const page = authority.pageFiles(offset, 20);
-          total ??= page.total;
-          if (
-            !Number.isSafeInteger(total) ||
-            total < 0 ||
-            page.total !== total ||
-            page.offset !== offset ||
-            page.entries.length > 20 ||
-            Buffer.byteLength(JSON.stringify(page)) > 65536
-          )
-            throw new Error('Invalid captured hash metadata page');
-          for (const file of page.entries) {
-            assertCurrent();
-            options.signal?.throwIfAborted();
-            if (file.ordinal !== fileCount++) throw new Error('Incomplete captured hash metadata ordinals');
-            yield file;
-          }
-          if (page.nextOffset !== null && (page.nextOffset !== fileCount || page.nextOffset <= offset))
-            throw new Error('Captured hash metadata cursor did not advance');
-          offset = page.nextOffset;
-        }
-        if (fileCount !== total) throw new Error('Incomplete captured hash metadata inventory');
-      },
-    },
-    options,
-  );
-  return {
-    candidate: bindings.candidate,
-    closure: bindings.closure,
-    compiler: bindings.compiler,
-    fileCount: bindings.fileCount,
-    withinCurrent: bindings.withinCurrent,
-    close: bindings.close,
-  };
-}
 
 export function createUnpublishedCaptureHashBindings(
   recorded: RecordedCaptureResult,

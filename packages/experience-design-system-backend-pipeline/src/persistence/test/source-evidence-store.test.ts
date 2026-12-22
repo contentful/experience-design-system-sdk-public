@@ -25,11 +25,10 @@ import { SOURCE_VALIDATION_REVISION } from '../src/session/repositories/source-e
 import { StagedTextDigest } from '../src/session/repositories/source-evidence-store/staged-text.js';
 import { warmSourceValidation } from '../../source-analysis/warm-source-validation.js';
 import { createCapturedLocationBinder } from '../src/session/repositories/captured-file-lookup.js';
-import { buildSharedSource, type SharedSourceEnvelope } from '../../source-evidence/shared-source.js';
+import type { SharedSourceEnvelope } from '../../source-evidence/shared-source.js';
 import { createStep, getOrCreateSession, openPipelineDb, updateStep } from '../src/session/repositories/db.js';
 import type { CapturedSourceFile, SourceCapture } from '../../steps/extraction/source-evidence/types.js';
 import { storedReferenceIndex, type SourceReferenceIndex } from '../../steps/extraction/src/types/source-references.js';
-import { CAPTURED_SOURCE_REVISION } from '../src/session/repositories/source-evidence-store/types.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const root = tmpdir();
@@ -98,18 +97,6 @@ function publish(
 ) {
   const context = setup(),
     writer = beginCapturedSource(context.db, { ...context, envelopeId: 'source-example' });
-  const logical = {
-    schemaVersion: 1 as const,
-    envelopeId: writer.envelopeId,
-    sessionId: context.sessionId,
-    extractionStepId: context.extractionStepId,
-    revision: CAPTURED_SOURCE_REVISION,
-    ...(candidates !== null ? { candidateDigests: candidates } : {}),
-    readiness: 'ready' as const,
-    extractionByteBinding: source.extractionByteBinding,
-    capture: source,
-    observations,
-  };
   const descriptor = finalizeCapturedSource(writer, {
     capture: writer.encode(source),
     observations: writer.encode(observations),
@@ -132,7 +119,7 @@ function publish(
   );
   const opened = openCapturedSource(context.db, context.sessionId, descriptor.handle);
   if (opened.readiness !== 'ready') throw new Error(opened.reason);
-  return { ...context, writer, descriptor, authority: opened.authority, logical };
+  return { ...context, writer, descriptor, authority: opened.authority };
 }
 
 describe('captured source record authority', () => {
@@ -144,7 +131,6 @@ describe('captured source record authority', () => {
         authority.inputInventoryProof(),
         files,
         files.map((entry) => authority.fullFileBounds(entry)),
-        authority.selectedFiles(['owner-b']).entries,
         authority.ownerFile('owner-a'),
         authority.describeRecord(fixture.descriptor.handle.rootRecordId),
       ]);
@@ -234,22 +220,6 @@ describe('captured source record authority', () => {
     const check = new DatabaseSync(index, { readOnly: true });
     expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(1);
     check.close();
-  });
-  it('shares the sealed lookup through read-only databases while isolating reader selections', () => {
-    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
-    const readonly = new DatabaseSync(join(fixture.directory, 'pipeline.sqlite'), { readOnly: true });
-    const other = openCapturedSource(readonly, fixture.sessionId, fixture.descriptor.handle);
-    try {
-      expect(other.readiness).toBe('ready');
-      if (other.readiness !== 'ready') return;
-      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
-      expect(other.authority.selectedFiles(['owner-b']).entries.map((entry) => entry.fileId)).toEqual(['two']);
-      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one']);
-    } finally {
-      if (other.readiness === 'ready') other.authority.close();
-      readonly.close();
-      fixture.authority.close();
-    }
   });
   it('rejects lookup mutation, rebuilds it on reopen and makes persisted validation receipts immutable', () => {
     const fixture = publish(capture([file('one')]));
@@ -562,13 +532,6 @@ describe('captured source record authority', () => {
       codec.close();
       writer.abort();
     }
-    const fixture = publish(capture([file('one')]), { rejected: [] }, null);
-    try {
-      expect(fixture.authority.candidateDigest('owner-a')).toBeUndefined();
-      expect(fixture.authority.candidateDigest('__proto__')).toBeUndefined();
-    } finally {
-      fixture.authority.close();
-    }
   });
   it('terminates bounded file/text pages without dropping ordinals and rejects invalid page budgets', () => {
     const files = Array.from({ length: 120 }, (_, ordinal) => ({
@@ -663,7 +626,6 @@ describe('captured source record authority', () => {
     try {
       for (let iteration = 0; iteration < 100; iteration++) {
         expect(fixture.authority.readOwner('owner-a').entries).toHaveLength(1);
-        expect(fixture.authority.selectedFiles(['owner-a']).entries).toHaveLength(1);
       }
       expect(digest).not.toHaveBeenCalled();
       expect(prepare.mock.calls.length).toBeLessThanOrEqual(1);
@@ -774,7 +736,6 @@ describe('captured source record authority', () => {
     });
     try {
       expect(fixture.authority.readOwner('owner-a').entries.map((entry) => entry.fileId)).toEqual(['one']);
-      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).toEqual(['one', 'two']);
       expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(1);
     } finally {
       fixture.authority.close();
@@ -1037,14 +998,6 @@ describe('captured source record authority', () => {
     source.digest = hash(JSON.stringify(payload));
     const fixture = publish(source);
     try {
-      const expected = buildSharedSource({ ...fixture.logical, digest: fixture.descriptor.handle.digest }, ['owner-a']);
-      expect(
-        fixture.authority
-          .selectedFiles(['owner-a'])
-          .entries.map((entry) => entry.fileId)
-          .sort(),
-      ).toEqual(expected.files.map((entry) => entry.fileId).sort());
-      expect(fixture.authority.selectedFiles(['owner-a']).entries.map((entry) => entry.fileId)).not.toContain('two');
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('missing')!).entries).toEqual([]);
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('excerpt')!).entries[0]?.startLine).toBe(2);
     } finally {
@@ -1163,7 +1116,6 @@ describe('captured source record authority', () => {
       openCapturedSource(fixture.db, fixture.sessionId, { ...fixture.descriptor.handle, digest: hash('stale') })
         .readiness,
     ).toBe('unavailable');
-    expect(fixture.authority.candidateDigest('owner-b')).toBe(hash('bundle-b'));
     const records = join(fixture.writer.directory, 'records.jsonl');
     fixture.authority.close();
     chmodSync(records, 0o600);
