@@ -29,7 +29,7 @@ function lib(target: ts.ScriptTarget) {
 }
 
 it('keys on all settings when TypeScript does not list the parse-affecting options', () => {
-  expect(ts.sourceFileAffectingCompilerOptions).toBeUndefined();
+  expect(Reflect.get(ts, 'sourceFileAffectingCompilerOptions')).toBeUndefined();
   const first = lib(ts.ScriptTarget.ES5);
   expect(lib(ts.ScriptTarget.ES5) === first).toBe(true);
   expect(lib(ts.ScriptTarget.ESNext) === first).toBe(false);
