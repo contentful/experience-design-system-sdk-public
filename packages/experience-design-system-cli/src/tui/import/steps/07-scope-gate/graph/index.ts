@@ -1,3 +1,4 @@
+import { isAbsolute, relative } from 'node:path';
 import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
 import { isAiFlagged } from '../sidebar/ai-flag.js';
 import type { ScopeComponent } from '../types.js';
@@ -37,13 +38,34 @@ export interface SidebarItem {
 }
 
 /** What the sidebar draws a row from: an entry standing in for the component (its slots are what matter), and its status. */
-export function sidebarItems(components: ScopeComponent[]): SidebarItem[] {
+export function sidebarItems(components: ScopeComponent[], projectPath?: string): SidebarItem[] {
+  const labels = componentLabels(components, projectPath);
   return components.map((c) => ({
     key: c.componentId,
-    label: c.name,
+    label: labels.get(c.componentId)!,
     entry: toSidebarEntry(c),
     status: isAiFlagged(c) ? 'warning' : 'ok',
   }));
+}
+
+export function componentLabels(components: ScopeComponent[], projectPath?: string): Map<string, string> {
+  const byName = Map.groupBy(components, (component) => component.name);
+  return new Map(
+    components.map((component) => {
+      const sameName = byName.get(component.name)!;
+      if (sameName.length === 1) return [component.componentId, component.name];
+      const sameSource = sameName.filter((other) => other.source === component.source);
+      const detail =
+        component.source && sameSource.length === 1
+          ? shortSource(component.source, projectPath)
+          : component.componentId;
+      return [component.componentId, `${component.name} (${detail})`];
+    }),
+  );
+}
+
+function shortSource(source: string, projectPath: string | undefined): string {
+  return projectPath && isAbsolute(source) ? relative(projectPath, source) : source;
 }
 
 function toSidebarEntry(c: ScopeComponent): CDFComponentEntry {

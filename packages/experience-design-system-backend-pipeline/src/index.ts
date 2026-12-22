@@ -299,7 +299,7 @@ export {
 } from './persistence/src/index.js';
 export type { RawComponentWithId } from './persistence/src/index.js';
 export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
-export { replaceRemoteEntities } from './persistence/src/index.js';
+export { replaceRemoteEntities, sessionSlotTargetNames } from './persistence/src/index.js';
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './persistence/src/index.js';
 export {
   loadUnresolvedSlotChildren,

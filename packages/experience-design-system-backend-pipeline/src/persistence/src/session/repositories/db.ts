@@ -486,7 +486,7 @@ function applyDbMigrations(db: DatabaseSync): void {
   }
 
   if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_slot_allowed_components'").get()) {
-    withTransaction(db, () =>
+    withTransaction(db, () => {
       db.exec(`
         INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
           SELECT a.session_id, a.component_id, 'slot', a.slot_name, c.component_id, 'host'
@@ -497,9 +497,21 @@ function applyDbMigrations(db: DatabaseSync): void {
           FROM raw_slot_allowed_components a
           JOIN components r ON r.session_id = a.session_id AND r.component_id = 'remote:' || a.allowed_component
           WHERE NOT EXISTS (SELECT 1 FROM raw_components c WHERE c.session_id = a.session_id AND c.name = a.allowed_component);
-        DROP TABLE raw_slot_allowed_components;
-      `),
-    );
+      `);
+      const writeReferenceSignal = prepareReferenceSignalWrite(db);
+      const unmatched = db
+        .prepare(
+          `SELECT a.session_id, a.component_id, a.slot_name, a.allowed_component
+           FROM raw_slot_allowed_components a
+           WHERE NOT EXISTS (SELECT 1 FROM raw_components c WHERE c.session_id = a.session_id AND c.name = a.allowed_component)
+             AND NOT EXISTS (
+               SELECT 1 FROM components r WHERE r.session_id = a.session_id AND r.component_id = 'remote:' || a.allowed_component)`,
+        )
+        .all() as Array<{ session_id: string; component_id: string; slot_name: string; allowed_component: string }>;
+      for (const row of unmatched)
+        writeReferenceSignal(row.session_id, row.component_id, row.slot_name, row.allowed_component);
+      db.exec('DROP TABLE raw_slot_allowed_components');
+    });
   }
 
   db.exec(`

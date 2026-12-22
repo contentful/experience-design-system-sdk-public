@@ -9,7 +9,9 @@ import {
   storeDTCGTokens,
   storeRawComponents,
   loadCDFComponents,
+  replaceRemoteEntities,
 } from '../../src/index.js';
+import { spaceWithComponents } from '../helpers/space-entities.js';
 import * as reviewApi from '../../src/orchestrators/review-generated-session/review-generated-session.js';
 import {
   finalizeReviewSession,
@@ -317,6 +319,31 @@ describe('the review session and the pipeline database', () => {
       expect(reloaded?.generationError).toContain('Buton');
       const fixed = { ...entry, $slots: { children: { $allowedComponents: ['Button'] } } };
       expect(warning(fixed)).toBeUndefined();
+    });
+
+    it('flags a slot child naming a scope-rejected component and accepts one naming a space component', () => {
+      const sessionId = newSession();
+      seed(sessionId, ['Card', 'Dropped']);
+      const db = openPipelineDb();
+      try {
+        db.prepare("UPDATE raw_components SET status = 'rejected' WHERE session_id = ? AND name = ?").run(
+          sessionId,
+          'Dropped',
+        );
+        replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id']));
+      } finally {
+        db.close();
+      }
+      const warning = (child: string) =>
+        reviewApi.refreshGeneratedReviewWarnings(sessionId, [
+          {
+            ...ref('Card'),
+            entry: { ...entry, $slots: { children: { $allowedComponents: [child] } } },
+            status: 'accepted',
+          },
+        ])[0]?.generationError;
+      expect(warning('Dropped')).toContain('Unresolved $allowedComponents reference(s): Dropped');
+      expect(warning('hero-id')).toBeUndefined();
     });
 
     it('parses and persists a draft through the backend, preserving other components', () => {
