@@ -3,7 +3,12 @@ import { SourceValueBindings } from '../component-facts/source-value-bindings.js
 import { nodeLineRange, sourceFileTextHash, sourceLocation } from './source-location.js';
 import { projectNativeSourceShape } from './native-source-shape.js';
 import { renderableSourceContract } from './renderable-source-contract.js';
-import { assignSourceTypeIdentity, childSourceKeyPath } from './source-type-identity.js';
+import {
+  SOURCE_GRAPH_LIMITATIONS,
+  SOURCE_GRAPH_LIMITS,
+  assignSourceTypeIdentity,
+  childSourceKeyPath,
+} from './source-type-identity.js';
 import { dirname } from 'node:path';
 import { Node, type Symbol as MorphSymbol, type Type } from 'ts-morph';
 import type {
@@ -14,17 +19,6 @@ import type {
   SourceTypeGraph,
   SourceTypeNode,
 } from './types.js';
-
-export const SOURCE_GRAPH_LIMITATIONS: readonly string[] = Object.freeze([
-  'compiler-internal-type-resolution-is-not-preemptible',
-  'ts-morph-property-wrapper-allocation-is-not-bounded-by-source-node-budget',
-]);
-export const SOURCE_GRAPH_LIMITS: Readonly<SourceTypeGraph['limits']> = Object.freeze({
-  maxDepth: 16,
-  maxNodes: 512,
-  maxFields: 4096,
-  maxEdges: 4096,
-});
 
 export function decodeSourceDefault(
   expression: string,

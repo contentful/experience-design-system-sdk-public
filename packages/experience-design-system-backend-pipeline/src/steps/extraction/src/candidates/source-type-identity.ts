@@ -17,6 +17,17 @@ export interface SourceTypeNodeParts {
   edges: SourceTypeEdge[];
 }
 
+export const SOURCE_GRAPH_LIMITATIONS: readonly string[] = Object.freeze([
+  'compiler-internal-type-resolution-is-not-preemptible',
+  'ts-morph-property-wrapper-allocation-is-not-bounded-by-source-node-budget',
+]);
+export const SOURCE_GRAPH_LIMITS: Readonly<SourceTypeGraph['limits']> = Object.freeze({
+  maxDepth: 16,
+  maxNodes: 512,
+  maxFields: 4096,
+  maxEdges: 4096,
+});
+
 const NUMERIC_EDGE_KINDS: ReadonlySet<SourceTypeEdgeKind> = new Set(['union', 'intersection', 'tuple', 'item']);
 
 export function sourceTypePathStep(kind: SourceTypeEdgeKind, key: string): SourceTypePathStep {
