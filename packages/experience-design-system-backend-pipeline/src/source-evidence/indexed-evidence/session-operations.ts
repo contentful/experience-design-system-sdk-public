@@ -8,7 +8,7 @@ import {
   storyPage,
   type ReadOperationSpecs,
 } from './operations.js';
-import type { SessionEvidenceReader } from './session-reader.js';
+import { SOURCE_PAGE_CODE_UNITS, type SessionEvidenceReader } from './session-reader.js';
 import type { SessionReadOperation } from './types.js';
 
 const componentId = { type: 'string', nonEmpty: 'Expected component id' } as const;
@@ -104,14 +104,19 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     run: (session, request) => EVIDENCE_OPERATIONS.list.run(session.evidence(), request),
   },
   source: {
-    params: { componentId, start: { type: 'integer', optional: true }, end: { type: 'integer', optional: true } },
+    params: {
+      componentId,
+      start: { type: 'integer', optional: true },
+      end: { type: 'integer', optional: true },
+      column: { type: 'integer', optional: true },
+    },
     argv: ['componentId', 'start', 'end'],
     check: ({ start, end }) => {
       if (start === 0 || (end !== undefined && end < (start ?? 1)))
         throw new Error('Expected an inclusive positive source line range');
     },
-    doc: 'read inclusive source lines of the definition file of one component; default the whole file. Continue from nextStart until null.',
-    run: (session, request) => session.source(request.componentId, request.start, request.end),
+    doc: `read inclusive source lines of the definition file of one component, with the file's line count; START and END default to the whole file. Output is paged at ${SOURCE_PAGE_CODE_UNITS} code units: continue with START=nextStart, the same END and --column nextColumn when present, until nextStart is null.`,
+    run: (session, request) => session.source(request.componentId, request.start, request.end, request.column),
   },
   candidates: {
     params: { componentId, name: sourceInputName },

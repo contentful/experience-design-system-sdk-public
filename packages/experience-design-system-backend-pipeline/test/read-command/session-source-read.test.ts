@@ -14,6 +14,7 @@ let sessionId: string;
 const file = (name: string) => join(root, 'src', name);
 const id = (name: string) => deriveComponentId(name, file(`${name}.tsx`));
 const LONG_LINES = 1200;
+const WIDE_TEXT = `export const wide = '${'y'.repeat(70000)}';\nexport function Wide() {\n  return <p>{wide}</p>;\n}\n`;
 
 beforeAll(async () => {
   root = realpathSync.native(mkdtempSync(join(tmpdir(), 'session-source-read-')));
@@ -39,8 +40,15 @@ beforeAll(async () => {
   );
   writeFileSync(
     file('Card.tsx'),
-    'import { Button } from \'./Button\';\nexport function Card() {\n  return <Button label="Open" tone="loud" />;\n}',
+    [
+      "import { Button } from './Button';",
+      "import { Long } from './Long';",
+      'export function Card() {',
+      '  return <div><Button label="Open" tone="loud" /><Long /></div>;',
+      '}',
+    ].join('\n'),
   );
+  writeFileSync(file('Wide.tsx'), WIDE_TEXT);
   writeFileSync(
     file('Long.tsx'),
     [
@@ -59,7 +67,7 @@ beforeAll(async () => {
       'export const Inline = { render: () => <Button label="Inline" /> };',
     ].join('\n'),
   );
-  const filePaths = ['Button.tsx', 'Card.tsx', 'Long.tsx'].map(file);
+  const filePaths = ['Button.tsx', 'Card.tsx', 'Long.tsx', 'Wide.tsx'].map(file);
   const extraction = await extractReactComponents(filePaths, undefined, { projectRoot: root });
   mkdirSync(join(root, 'home'));
   dbPath = join(root, 'home', 'pipeline.db');
@@ -109,8 +117,10 @@ describe('source by component id', () => {
     expect(json).toMatchObject({
       id: id('Button'),
       file: { path: file('Button.tsx'), pointer: expect.stringMatching(/^@[a-f0-9]{64}$/), coverage: 'full' },
+      lines: 7,
       nextStart: null,
     });
+    expect(json).not.toHaveProperty('nextColumn');
     expect(json.ranges).toEqual([
       { startLine: 1, endLine: 7, text: expect.stringContaining('export function Button(props: ButtonProps)') },
     ]);
@@ -137,6 +147,31 @@ describe('source by component id', () => {
     expect(
       lines.flatMap((page) => page.ranges).reduce((sum, range) => sum + range.endLine - range.startLine + 1, 0),
     ).toBe(LONG_LINES + 3);
+  });
+
+  it('continues inside a line longer than one page and counts the trailing newline as a line', () => {
+    const pages = [read(['source', id('Wide')]).json];
+    expect(pages[0]).toMatchObject({ lines: 5, nextStart: 1, nextColumn: 32768 });
+    while (pages.at(-1).nextStart !== null) {
+      const { nextStart, nextColumn } = pages.at(-1);
+      pages.push(
+        read(['source', id('Wide'), String(nextStart), ...(nextColumn ? ['--column', String(nextColumn)] : [])]).json,
+      );
+    }
+    expect(pages).toHaveLength(3);
+    let text = '';
+    let line = 1;
+    for (const range of pages.flatMap((page) => page.ranges)) {
+      text += (range.startLine > line ? '\n' : '') + range.text;
+      line = range.endLine;
+    }
+    expect(text).toBe(WIDE_TEXT);
+    expect(read(['source', id('Wide'), '2', '3']).json).toMatchObject({ lines: 5, nextStart: null });
+  });
+
+  it('returns an empty page with the line count for a range past the end of the file', () => {
+    expect(read(['source', id('Button'), '9999']).json).toMatchObject({ lines: 7, ranges: [], nextStart: null });
+    expect(read(['source', id('Button'), '7', '20']).json.ranges).toEqual([{ startLine: 7, endLine: 7, text: '}' }]);
   });
 
   it('rejects an empty range and an unknown id', () => {
@@ -192,11 +227,18 @@ describe('symbols, imports and importers', () => {
       file: expect.objectContaining({ path: file('Button.tsx'), pointer: expect.stringMatching(/^@[a-f0-9]{64}$/) }),
     });
     expect(read(['find_symbol', 'Nothing']).json).toMatchObject({ total: 0, entries: [] });
+    const first = read(['find_symbol', 'Button', '0', '1']).json;
+    expect(first.total).toBeGreaterThan(1);
+    expect(first).toMatchObject({ offset: 0, nextOffset: 1 });
+    expect(first.entries).toHaveLength(1);
+    const second = read(['find_symbol', 'Button', '1', '1']).json;
+    expect(second).toMatchObject({ offset: 1, entries: [expect.anything()] });
+    expect(second.entries[0]).not.toEqual(first.entries[0]);
   });
 
   it('pages the imports of the definition file and the files that import it', () => {
-    const imports = read(['imports', id('Card')]).json;
-    expect(imports).toMatchObject({ id: id('Card'), file: { path: file('Card.tsx') }, total: 1 });
+    const imports = read(['imports', id('Card'), '0', '1']).json;
+    expect(imports).toMatchObject({ id: id('Card'), file: { path: file('Card.tsx') }, total: 2, nextOffset: 1 });
     expect(imports.entries).toEqual([
       {
         pointer: expect.stringMatching(/^@[a-f0-9]{64}$/),
@@ -204,6 +246,11 @@ describe('symbols, imports and importers', () => {
         file: expect.objectContaining({ path: file('Button.tsx') }),
       },
     ]);
+    expect(read(['imports', id('Card'), '1', '1']).json).toMatchObject({
+      offset: 1,
+      nextOffset: null,
+      entries: [{ outcome: 'resolved', file: { path: file('Long.tsx') } }],
+    });
     expect(read(['exact', imports.entries[0].pointer]).json).toMatchObject({ specifier: './Button' });
     const importers = read(['importers', id('Button')]).json;
     expect(importers.entries.map((entry: { file: { path: string } }) => entry.file.path)).toContain(file('Card.tsx'));

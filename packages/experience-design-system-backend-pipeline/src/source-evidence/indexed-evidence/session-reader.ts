@@ -17,7 +17,7 @@ import type { TreeDirection } from './types.js';
 
 const TREE_EDGE_CAP = 1000;
 const STORE_PAGE = 100;
-const SOURCE_CODE_UNITS = 32768;
+export const SOURCE_PAGE_CODE_UNITS = 32768;
 const OWN_FILE_ROLES = ['definition', 'supplied-source'];
 const COMPONENT_COLUMNS =
   'name, source, framework, status, description, extraction_confidence, needs_review, reject_reason';
@@ -330,15 +330,17 @@ export class SessionEvidenceReader {
     return this.requiredStore();
   }
 
-  source(id: string, start = 1, end = Number.MAX_SAFE_INTEGER): unknown {
+  source(id: string, start = 1, end = Number.MAX_SAFE_INTEGER, column = 0): unknown {
     const { store, file } = this.definitionFile(id);
-    const lines = store.readLines(file, start, end, SOURCE_CODE_UNITS);
+    const lines = store.readLines(file, start, end, SOURCE_PAGE_CODE_UNITS, column);
+    const bounds = store.fullFileBounds(file);
     return {
       id,
       file: fileEntry(file),
+      ...(bounds.full ? { lines: bounds.lines } : {}),
       ranges: lines.ranges,
       nextStart: lines.nextLine,
-      ...(lines.truncated ? { truncated: true } : {}),
+      ...(lines.nextColumn === null ? {} : { nextColumn: lines.nextColumn }),
     };
   }
 

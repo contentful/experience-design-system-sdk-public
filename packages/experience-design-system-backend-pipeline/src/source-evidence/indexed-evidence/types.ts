@@ -86,7 +86,7 @@ export type EvidenceReadOperation =
 
 export type TreeDirection = 'down' | 'up' | 'both';
 export type SessionReadOperation =
-  | { op: 'source'; componentId: string; start?: number; end?: number }
+  | { op: 'source'; componentId: string; start?: number; end?: number; column?: number }
   | { op: 'candidates'; componentId: string; name: string }
   | { op: 'component_stories'; componentId: string; includeStories?: boolean; offset?: number; limit?: number }
   | {

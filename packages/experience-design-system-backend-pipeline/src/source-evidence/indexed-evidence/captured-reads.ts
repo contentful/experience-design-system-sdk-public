@@ -104,7 +104,7 @@ export function readEvidenceLocation(reader: CapturedSourceReader, ordinal: numb
       startLine: start,
       endLine: last,
       text: lines.ranges.map((range) => range.text).join('\n'),
-      truncated: lines.truncated || lines.nextLine !== null,
+      truncated: lines.nextLine !== null,
     },
   };
 }

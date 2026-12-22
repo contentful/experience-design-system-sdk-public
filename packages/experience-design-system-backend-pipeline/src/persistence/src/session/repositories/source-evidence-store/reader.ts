@@ -68,7 +68,7 @@ export type CapturedSourceTextPage = CapturedPage<{
 export interface CapturedLinePage {
   ranges: Array<{ startLine: number; endLine: number; text: string }>;
   nextLine: number | null;
-  truncated: boolean;
+  nextColumn: number | null;
 }
 
 export class CapturedSourceReader {
@@ -696,14 +696,16 @@ export class CapturedSourceReader {
       nextOffset: offset + entries.length < total ? offset + entries.length : null,
     });
   }
-  readLines(file: CapturedFileHandle, start: number, end: number, maxCodeUnits: number): CapturedLinePage {
+  readLines(file: CapturedFileHandle, start: number, end: number, maxCodeUnits: number, column = 0): CapturedLinePage {
     this.assertCurrent();
     if (!Number.isSafeInteger(start) || start < 1 || !(end >= start) || !(maxCodeUnits > 0))
       throw new Error('Invalid captured line range');
+    if (!Number.isSafeInteger(column) || column < 0) throw new Error('Invalid captured line column');
     const ranges: CapturedLinePage['ranges'] = [];
     let remaining = maxCodeUnits,
       nextLine: number | null = null,
-      truncated = false,
+      nextColumn: number | null = null,
+      skip = column,
       scannedUnits = 0;
     const emit = (line: number, text: string): boolean => {
       const last = ranges.at(-1);
@@ -712,9 +714,10 @@ export class CapturedSourceReader {
       if (cost > remaining) {
         if (ranges.length) nextLine = line;
         else {
-          ranges.push({ startLine: line, endLine: line, text: text.slice(0, remaining) });
-          truncated = true;
-          nextLine = line < end ? line + 1 : null;
+          const cut = remaining > 1 && /[\ud800-\udbff]/.test(text[remaining - 1]!) ? remaining - 1 : remaining;
+          ranges.push({ startLine: line, endLine: line, text: text.slice(0, cut) });
+          nextLine = line;
+          nextColumn = (line === start ? column : 0) + cut;
         }
         return false;
       }
@@ -735,8 +738,11 @@ export class CapturedSourceReader {
         let cursor = 0;
         for (let index = chunk.indexOf('\n'); ; index = chunk.indexOf('\n', cursor)) {
           const stop = index === -1 ? chunk.length : index;
-          if (line >= start && current.length <= remaining)
-            current += chunk.slice(cursor, Math.min(stop, cursor + remaining + 1 - current.length));
+          if (line >= start && current.length <= remaining) {
+            const from = line === start ? cursor + Math.min(skip, stop - cursor) : cursor;
+            skip -= from - cursor;
+            current += chunk.slice(from, Math.min(stop, from + remaining + 1 - current.length));
+          }
           if (index === -1) break;
           if (line >= start && !emit(line, current)) break ranges;
           current = '';
@@ -747,7 +753,7 @@ export class CapturedSourceReader {
       if (line >= start && !emit(line, current)) break;
     }
     this.codec.access?.fileScan(file.fileId, file.displayPath, scannedUnits);
-    return this.currentResult({ ranges, nextLine, truncated });
+    return this.currentResult({ ranges, nextLine, nextColumn });
   }
   fullFileBounds(file: CapturedFileHandle): { full: boolean; lines: number; codeUnits: number } {
     this.assertCurrent();
