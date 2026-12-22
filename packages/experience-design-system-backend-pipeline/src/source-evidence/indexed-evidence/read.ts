@@ -4,16 +4,7 @@ import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path';
 import { shellArgument } from '../../helpers/shell-argument.js';
 import { deriveComponentId } from '../../persistence/src/session/helpers/components/derive-component-id.js';
-import {
-  loadSourceGraphFromRow,
-  PROP_SOURCE_GRAPH_COLUMNS,
-  type PropSourceGraphRow,
-} from '../../persistence/src/session/repositories/source-type-graphs.js';
-import {
-  expandRepresentationCandidates,
-  type StoredRepresentationCandidates,
-  type StoredSourceDefaults,
-} from '../../persistence/src/session/repositories/representation-candidates.js';
+import { readEvidenceLocation, readPropCandidates, readStoryPropEvidence } from './captured-reads.js';
 import type {
   EvidenceManifest,
   EvidenceReadBatchResult,
@@ -588,35 +579,12 @@ export class IndexedEvidenceReader {
   }
   candidates(pointer: string, name: string): unknown {
     const captured = this.capturedView();
-    const componentId = this.componentIdentity(pointer);
-    const sessionId = captured.reference.binding.sessionId;
-    const row = captured.db
-      .prepare(
-        `SELECT representation_candidates_json, source_defaults_json, ${PROP_SOURCE_GRAPH_COLUMNS} FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?`,
-      )
-      .get(sessionId, componentId, name) as
-      | (PropSourceGraphRow & { representation_candidates_json: string | null; source_defaults_json: string | null })
-      | undefined;
-    if (!row) throw new Error('Expected one exact source input');
-    if (row.representation_candidates_json === null && row.source_root_id === null)
-      throw new Error(
-        'Source graph unavailable for this input; re-run extraction if this session predates stored source graphs',
-      );
-    const reader = captured.reader;
-    const graph =
-      row.representation_candidates_json === null
-        ? undefined
-        : loadSourceGraphFromRow(captured.db, sessionId, row, {
-            fileById: (fileId) => reader.fileById(fileId),
-            bindLocation: (location) => reader.bindLocation(location),
-          });
-    if (!graph) throw new Error('Representation candidates were not stored for this input; re-run extraction');
-    return expandRepresentationCandidates(
-      JSON.parse(row.representation_candidates_json!) as StoredRepresentationCandidates,
-      row.source_defaults_json === null ? null : (JSON.parse(row.source_defaults_json) as StoredSourceDefaults),
-      componentId,
+    return readPropCandidates(
+      captured.db,
+      captured.reference.binding.sessionId,
+      captured.reader,
+      this.componentIdentity(pointer),
       name,
-      graph,
     );
   }
   private capturedView() {
@@ -649,71 +617,13 @@ export class IndexedEvidenceReader {
     });
   }
   propEvidence(pointer: string, name: string, offset = 0, limit = 20): unknown {
-    const page = this.capturedSource().storyPropEvidence(this.componentIdentity(pointer), name, offset, limit);
-    return {
-      ...page,
-      entries: page.entries.map((entry) => {
-        const values = entry.entry === 'story' ? entry.args : entry.props;
-        return {
-          evidenceOrdinal: entry.evidenceOrdinal,
-          entry: entry.entry,
-          path: entry.path,
-          title: entry.title,
-          story: entry.entry === 'story' ? entry.exportName : entry.story,
-          line: entry.line,
-          value: (values as Record<string, unknown> | undefined)?.[name],
-        };
-      }),
-    };
+    return readStoryPropEvidence(this.capturedSource(), this.componentIdentity(pointer), name, offset, limit);
   }
   findSymbol(name: string, offset = 0, limit = 20): unknown {
     return this.capturedSource().findSymbol(name, offset, limit);
   }
   readLocation(ordinal: number): unknown {
-    const reader = this.capturedSource();
-    const row = reader.evidenceAt(ordinal);
-    const location = (
-      row.locationRef
-        ? reader.readBoundedRecord(row.locationRef, 65536)
-        : row.kind === 'usage'
-          ? row.payload
-          : { fileId: null, canonicalPath: row.payload.path, startLine: row.payload.line, endLine: row.payload.line }
-    ) as { fileId?: string | null; canonicalPath?: string | null; startLine?: number | null; endLine?: number | null };
-    const file = (location.fileId ? reader.fileById(location.fileId) : undefined) ?? row.file;
-    const start = location.startLine ?? undefined;
-    const result = {
-      evidenceOrdinal: ordinal,
-      evidenceKind: row.kind,
-      path: file?.displayPath ?? location.canonicalPath ?? null,
-      startLine: start ?? null,
-      endLine: location.endLine ?? start ?? null,
-      location,
-    };
-    if (!file || start === undefined || file.kind === 'unavailable')
-      return { ...result, snippet: { status: 'unavailable' } };
-    const last = Math.min(Math.max(location.endLine ?? start, start), start + 39);
-    let text = '',
-      truncated = false;
-    for (let offset: number | null = 0; offset !== null && !truncated; ) {
-      const page = reader.readFileChunks(file, offset, 20);
-      for (const chunk of page.entries) {
-        if (chunk.startLine > last) {
-          offset = null;
-          break;
-        }
-        chunk.text.split('\n').forEach((segment, index, parts) => {
-          const line = chunk.startLine + index;
-          if (line < start || line > last || truncated) return;
-          text += segment + (index < parts.length - 1 && line < last ? '\n' : '');
-          if (text.length > 16384) {
-            text = text.slice(0, 16384);
-            truncated = true;
-          }
-        });
-      }
-      if (offset !== null) offset = page.nextOffset;
-    }
-    return { ...result, snippet: { startLine: start, endLine: last, text, truncated } };
+    return readEvidenceLocation(this.capturedSource(), ordinal);
   }
 }
 

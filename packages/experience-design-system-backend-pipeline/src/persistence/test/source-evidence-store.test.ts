@@ -877,7 +877,14 @@ describe('captured source record authority', () => {
           importers: ['button', 'card', 'page', 'missing'].map((id) =>
             source.resolution.flatMap((edge, ordinal) =>
               edge.targetFileId === id
-                ? [{ ordinal, recordId: expect.stringMatching(/^[a-f0-9]{64}$/), fromFileId: edge.fromFileId }]
+                ? [
+                    {
+                      ordinal,
+                      recordId: expect.stringMatching(/^[a-f0-9]{64}$/),
+                      outcome: edge.outcome,
+                      fromFileId: edge.fromFileId,
+                    },
+                  ]
                 : [],
             ),
           ),
@@ -1184,6 +1191,53 @@ describe('captured source record authority', () => {
     try {
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('missing')!).entries).toEqual([]);
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('excerpt')!).entries[0]?.startLine).toBe(2);
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('reads inclusive line ranges in one pass with a code-unit budget', () => {
+    const fixture = publish(
+      capture([file('one'), file('excerpt', '', 'excerpts'), file('missing', '', 'unavailable')]),
+    );
+    try {
+      const one = fixture.authority.fileById('one')!;
+      expect(fixture.authority.readLines(one, 1, 99, 1000)).toEqual({
+        ranges: [{ startLine: 1, endLine: 3, text: 'first\nsecond 😀\nlast\ud800' }],
+        nextLine: null,
+        truncated: false,
+      });
+      expect(fixture.authority.readLines(one, 2, 2, 1000).ranges).toEqual([
+        { startLine: 2, endLine: 2, text: 'second 😀' },
+      ]);
+      expect(fixture.authority.readLines(one, 1, 3, 12)).toEqual({
+        ranges: [{ startLine: 1, endLine: 1, text: 'first' }],
+        nextLine: 2,
+        truncated: false,
+      });
+      expect(fixture.authority.readLines(one, 2, 3, 3)).toEqual({
+        ranges: [{ startLine: 2, endLine: 2, text: 'sec' }],
+        nextLine: 3,
+        truncated: true,
+      });
+      const excerpt = fixture.authority.fileById('excerpt')!;
+      expect(fixture.authority.readLines(excerpt, 1, 3, 1000).ranges).toEqual([
+        { startLine: 2, endLine: 2, text: 'second 😀' },
+      ]);
+      expect(fixture.authority.readLines(excerpt, 3, 3, 1000).ranges).toEqual([]);
+      expect(fixture.authority.readLines(fixture.authority.fileById('missing')!, 1, 3, 1000).ranges).toEqual([]);
+      expect(() => fixture.authority.readLines(one, 0, 3, 1000)).toThrow('Invalid captured line range');
+      expect(() => fixture.authority.readLines(one, 3, 2, 1000)).toThrow('Invalid captured line range');
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('returns the first file row of each file id in one read', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    try {
+      const files = fixture.authority.filesById(['two', 'one', 'absent', 'two']);
+      expect([...files.keys()].sort()).toEqual(['one', 'two']);
+      expect(files.get('one')).toEqual(fixture.authority.fileById('one'));
+      expect(fixture.authority.filesById([]).size).toBe(0);
     } finally {
       fixture.authority.close();
     }

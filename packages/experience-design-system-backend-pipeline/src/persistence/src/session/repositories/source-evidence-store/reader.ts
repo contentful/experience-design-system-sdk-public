@@ -65,6 +65,12 @@ export type CapturedSourceTextPage = CapturedPage<{
   text: string;
 }>;
 
+export interface CapturedLinePage {
+  ranges: Array<{ startLine: number; endLine: number; text: string }>;
+  nextLine: number | null;
+  truncated: boolean;
+}
+
 export class CapturedSourceReader {
   readonly handle: Readonly<CapturedSourceHandle>;
   readonly codec: ExactSourceCodec;
@@ -318,13 +324,28 @@ export class CapturedSourceReader {
     ).get(lookupKey(sourcePath), lookupKey(sourcePath));
     return this.currentResult(row ? this.lookup.file(row) : undefined);
   }
+  filesById(fileIds: readonly string[]): Map<string, CapturedFileHandle> {
+    this.assertCurrent();
+    const files = new Map<string, CapturedFileHandle>();
+    for (const row of this.lookupStatement(
+      'SELECT * FROM files WHERE file_id IN (SELECT value FROM json_each(?)) ORDER BY ordinal',
+    ).iterate(JSON.stringify(fileIds.map(lookupKey)))) {
+      const file = this.lookup.file(row);
+      if (!files.has(file.fileId)) files.set(file.fileId, file);
+    }
+    return this.currentResult(files);
+  }
   outgoing(fileId: string, offset = 0, limit = 20) {
     return this.edgePage('from_id', fileId, offset, limit, (row) => ({
+      outcome: String(row.outcome),
       targetFileId: row.target_id === null ? null : lookupString(row.target_id),
     }));
   }
   importers(fileId: string, offset = 0, limit = 20) {
-    return this.edgePage('target_id', fileId, offset, limit, (row) => ({ fromFileId: lookupString(row.from_id) }));
+    return this.edgePage('target_id', fileId, offset, limit, (row) => ({
+      outcome: String(row.outcome),
+      fromFileId: lookupString(row.from_id),
+    }));
   }
   importOutcomes(settled: readonly string[]): Array<{ path: string; outcome: string; pointer: string }> {
     if (this.closed) throw new Error('Captured source reader is closed');
@@ -674,6 +695,59 @@ export class CapturedSourceReader {
       total,
       nextOffset: offset + entries.length < total ? offset + entries.length : null,
     });
+  }
+  readLines(file: CapturedFileHandle, start: number, end: number, maxCodeUnits: number): CapturedLinePage {
+    this.assertCurrent();
+    if (!Number.isSafeInteger(start) || start < 1 || !(end >= start) || !(maxCodeUnits > 0))
+      throw new Error('Invalid captured line range');
+    const ranges: CapturedLinePage['ranges'] = [];
+    let remaining = maxCodeUnits,
+      nextLine: number | null = null,
+      truncated = false,
+      scannedUnits = 0;
+    const emit = (line: number, text: string): boolean => {
+      const last = ranges.at(-1);
+      const joined = last?.endLine === line - 1;
+      const cost = text.length + (joined ? 1 : 0);
+      if (cost > remaining) {
+        if (ranges.length) nextLine = line;
+        else {
+          ranges.push({ startLine: line, endLine: line, text: text.slice(0, remaining) });
+          truncated = true;
+          nextLine = line < end ? line + 1 : null;
+        }
+        return false;
+      }
+      remaining -= cost;
+      if (joined && last) {
+        last.endLine = line;
+        last.text += '\n' + text;
+      } else ranges.push({ startLine: line, endLine: line, text });
+      return true;
+    };
+    ranges: for (const range of this.ranges(file)) {
+      if (range.startLine > end) break;
+      if (range.endLine !== null && range.endLine < start) continue;
+      let line = range.startLine,
+        current = '';
+      for (const chunk of this.textChunks(range.text)) {
+        scannedUnits += chunk.length;
+        let cursor = 0;
+        for (let index = chunk.indexOf('\n'); ; index = chunk.indexOf('\n', cursor)) {
+          const stop = index === -1 ? chunk.length : index;
+          if (line >= start && current.length <= remaining)
+            current += chunk.slice(cursor, Math.min(stop, cursor + remaining + 1 - current.length));
+          if (index === -1) break;
+          if (line >= start && !emit(line, current)) break ranges;
+          current = '';
+          cursor = index + 1;
+          if (++line > end) break ranges;
+        }
+      }
+      if (line >= start && !emit(line, current)) break;
+    }
+    this.codec.access?.fileScan(file.fileId, file.displayPath, scannedUnits);
+    return this.currentResult({ ranges, nextLine, truncated });
   }
   fullFileBounds(file: CapturedFileHandle): { full: boolean; lines: number; codeUnits: number } {
     this.assertCurrent();
