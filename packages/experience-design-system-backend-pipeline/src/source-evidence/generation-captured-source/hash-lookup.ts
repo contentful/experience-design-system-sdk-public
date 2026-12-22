@@ -11,7 +11,6 @@ import {
 export interface GenerationHashBindings {
   candidate: CapturedSourceHashBinding;
   closure: CapturedSourceHashBinding;
-  compiler: CapturedSourceHashBinding;
   fileCount: number;
   withinCurrent<T>(work: () => T): T;
   close(): void;
@@ -124,7 +123,6 @@ function createHashBindings(
   return {
     candidate: binding(normalizedLast),
     closure: binding(normalizedFirst),
-    compiler: binding(),
     fileCount,
     withinCurrent,
     close,

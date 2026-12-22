@@ -105,7 +105,7 @@ CDF and DTCG types, Zod schemas and validators (`src/cdf/`, `src/dtcg/`), the so
 
 | Step | Name        | Code (under `backend-pipeline/src/`)                                       | Reads                                 | Writes                                                                                |
 | ---- | ----------- | -------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------- |
-| 1    | Extraction  | `steps/extraction`, run by `run-extract-and-compose-session`               | Customer source files                 | `raw_components`, `raw_props`, `raw_slots`, `scanned_files`          |
+| 1    | Extraction  | `steps/extraction`, run by `run-extract-and-compose-session`               | Customer source files                 | `raw_components`, `raw_props`, `raw_slots`                           |
 | 2    | Composition | `steps/composition`, run by `run-extract-and-compose-session`              | Extracted components, source files    | Composition claims and caller observations in the extraction step outputs, `slot_cycles` |
 | 3    | Selection   | `steps/selection`, called from the CLI's `06-extraction/selection.ts`      | Extracted components                  | Accept/reject decisions with rationale, review state under `reviews/`                 |
 | 4    | Generation  | `steps/generation`, run by `run-generate-components-session`               | Accepted components, tokens           | CDF fields on `raw_props` / `raw_components`; files on save                           |
@@ -133,8 +133,8 @@ Main tables in `pipeline.db`:
 - `raw_components`, `raw_props`, `raw_prop_allowed_values`, `raw_slots`, `raw_slot_allowed_components`: the extraction output, later enriched with generated CDF fields (`cdf_type`, `cdf_category`, `cdf_token_kind`, `description`).
 - `raw_token_groups`, `raw_tokens`: the session's DTCG input tokens.
 - `raw_prop_token_paths`, `raw_token_name_paths`: token-mapping sidecars. The first holds the ordered paths behind `$token.allowed` (source `agent` or `review`; review wins). The second maps an extracted source reference to a canonical DTCG path.
-- `scanned_files`, `slot_cycles`: files seen by extraction, and detected slot cycles with a suggested break edge.
-- `file_signals`: imports and module lookups extraction couldn't settle, keyed by the file's canonical path. Each row points at its resolution record in the captured source, or at `[fromPath, specifier]` in the extraction diagnostics. Which components a file belongs to stays in the captured source's lookup (`pathOwners`).
+- `slot_cycles`: detected slot cycles with a suggested break edge.
+- `file_signals`: imports and module lookups extraction couldn't settle, keyed by the file's canonical path. Each row points at a record id in the captured source: the import's resolution record, or the module outcome under `observations.modules`. Which components a file belongs to stays in the captured source's lookup (`pathOwners`).
 
 ## Data Formats
 

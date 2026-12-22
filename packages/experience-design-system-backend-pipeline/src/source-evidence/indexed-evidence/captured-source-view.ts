@@ -30,7 +30,6 @@ function field(reader: CapturedSourceReader, value: EvidenceValue, key: string):
 export function createCapturedEvidenceEncoding(
   binding: CapturedExplorationViewBinding,
   reader: CapturedSourceReader,
-  compilerDiagnostics: unknown,
   candidateFree: boolean | undefined,
   index: EvidenceRecordIndex,
   sourcePointer: string,
@@ -154,20 +153,8 @@ export function createCapturedEvidenceEncoding(
               let value: EvidenceValue;
               if (key === 'files') value = encodeFiles(writer);
               else if (key === 'observations' && !candidateFree) value = external(reader.observations);
-              else if (key === 'diagnostics') {
-                const captured = [...reader.codec.entries(field(reader, reader.capture, 'diagnostics'))];
-                value = writer.encodeEntries(
-                  'array',
-                  (function* () {
-                    for (const entry of captured) yield { key: entry.key, value: external(entry.value) };
-                    if (compilerDiagnostics)
-                      yield {
-                        key: String(captured.length),
-                        value: writer.encode({ kind: 'compiler-run', diagnostics: compilerDiagnostics }),
-                      };
-                  })(),
-                );
-              } else if (key === 'inventory') value = inventory(writer, field(reader, reader.capture, 'inventory'));
+              else if (key === 'diagnostics') value = external(field(reader, reader.capture, 'diagnostics'));
+              else if (key === 'inventory') value = inventory(writer, field(reader, reader.capture, 'inventory'));
               else if (key === 'compilerContexts') {
                 const ids = new Set<string | undefined>();
                 let offset: number | null = 0;

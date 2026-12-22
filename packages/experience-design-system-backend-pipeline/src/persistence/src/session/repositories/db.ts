@@ -54,7 +54,7 @@ import {
   type LinkDecider,
 } from './component-links.js';
 import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
-import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
+import { capturedModuleOutcomes } from './captured-modules.js';
 
 // Tokens — repositories/tokens/{read,write}.ts and services/tokens/*
 export {
@@ -137,11 +137,6 @@ CREATE TABLE IF NOT EXISTS steps (
 ${COMPONENTS_TABLE_SQL}
 ${rawComponentsTableSql('raw_components')}
 ${componentSignalsTableSql('component_signals')}
-CREATE TABLE IF NOT EXISTS extraction_source_diagnostics (
-  session_id  TEXT NOT NULL PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
-  payload_json TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS file_signals (
   session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   path        TEXT NOT NULL,
@@ -213,12 +208,6 @@ CREATE TABLE IF NOT EXISTS raw_tokens (
   FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS scanned_files (
-  session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  path        TEXT NOT NULL,
-  PRIMARY KEY (session_id, path)
-);
-
 CREATE TABLE IF NOT EXISTS slot_cycles (
   session_id             TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   cycle_index            INTEGER NOT NULL,
@@ -267,14 +256,8 @@ CREATE TABLE IF NOT EXISTS raw_token_name_paths (
   PRIMARY KEY (session_id, raw_name)
 );
 
-CREATE INDEX IF NOT EXISTS idx_steps_session            ON steps(session_id);
-CREATE INDEX IF NOT EXISTS idx_steps_command            ON steps(session_id, command);
-CREATE INDEX IF NOT EXISTS idx_raw_components_session   ON raw_components(session_id);
-CREATE INDEX IF NOT EXISTS idx_raw_props_session        ON raw_props(session_id, component_id);
-CREATE INDEX IF NOT EXISTS idx_raw_slots_session        ON raw_slots(session_id, component_id);
-CREATE INDEX IF NOT EXISTS idx_raw_tokens_session       ON raw_tokens(session_id);
-CREATE INDEX IF NOT EXISTS idx_raw_token_groups_session ON raw_token_groups(session_id);
-CREATE INDEX IF NOT EXISTS idx_scanned_files_session    ON scanned_files(session_id);
+CREATE INDEX IF NOT EXISTS idx_steps_command          ON steps(session_id, command);
+CREATE INDEX IF NOT EXISTS idx_raw_components_session ON raw_components(session_id);
 `;
 
 export function openPipelineDb(dbPath?: string): DatabaseSync {
@@ -372,7 +355,6 @@ function applyDbMigrations(db: DatabaseSync): void {
 
         DROP TABLE raw_props;
         ALTER TABLE raw_props__new RENAME TO raw_props;
-        CREATE INDEX IF NOT EXISTS idx_raw_props_session ON raw_props(session_id, component_id);
 
         UPDATE raw_props
         SET cdf_category = 'unattached',
@@ -496,6 +478,13 @@ function applyDbMigrations(db: DatabaseSync): void {
     DROP TABLE IF EXISTS composition_cache;
     DROP TABLE IF EXISTS selection_cache;
     DROP TABLE IF EXISTS raw_component_source_evidence;
+    DROP TABLE IF EXISTS extraction_source_diagnostics;
+    DROP TABLE IF EXISTS scanned_files;
+    DROP INDEX IF EXISTS idx_steps_session;
+    DROP INDEX IF EXISTS idx_raw_props_session;
+    DROP INDEX IF EXISTS idx_raw_slots_session;
+    DROP INDEX IF EXISTS idx_raw_tokens_session;
+    DROP INDEX IF EXISTS idx_raw_token_groups_session;
   `);
 }
 
@@ -895,7 +884,6 @@ export function storeRawComponents(
     preserveCDF?: boolean;
     preserveStatus?: boolean;
     withinTransaction?: boolean;
-    extractionDiagnostics?: ExtractionDiagnostics;
   },
 ): void {
   const now = new Date().toISOString();
@@ -1128,12 +1116,6 @@ export function storeRawComponents(
 
     if (options?.status) {
       db.prepare('UPDATE raw_components SET status = ? WHERE session_id = ?').run(options.status, sessionId);
-    }
-    if (options?.extractionDiagnostics !== undefined) {
-      db.prepare(
-        `INSERT INTO extraction_source_diagnostics (session_id, payload_json) VALUES (?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET payload_json = excluded.payload_json`,
-      ).run(sessionId, JSON.stringify(options.extractionDiagnostics));
     }
     db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
     if (ownsTransaction) db.exec('COMMIT');
@@ -2296,34 +2278,6 @@ export function backfillUnclassifiedProps(db: DatabaseSync, sessionId: string): 
   return Number(withCategory.changes) + Number(withoutCategory.changes);
 }
 
-export function storeScannedFiles(
-  db: DatabaseSync,
-  sessionId: string,
-  filePaths: string[],
-  options?: { withinTransaction?: boolean },
-): void {
-  const ownsTransaction = !options?.withinTransaction;
-  if (ownsTransaction) db.exec('BEGIN');
-  try {
-    db.prepare('DELETE FROM scanned_files WHERE session_id = ?').run(sessionId);
-    const insert = db.prepare('INSERT INTO scanned_files (session_id, path) VALUES (?, ?)');
-    for (const path of filePaths) {
-      insert.run(sessionId, path);
-    }
-    if (ownsTransaction) db.exec('COMMIT');
-  } catch (e) {
-    if (ownsTransaction) db.exec('ROLLBACK');
-    throw e;
-  }
-}
-
-export function loadScannedFiles(db: DatabaseSync, sessionId: string): string[] {
-  const rows = db.prepare('SELECT path FROM scanned_files WHERE session_id = ? ORDER BY path').all(sessionId) as Array<{
-    path: string;
-  }>;
-  return rows.map((r) => r.path);
-}
-
 export function storeSlotCycles(
   db: DatabaseSync,
   sessionId: string,
@@ -2377,8 +2331,6 @@ export interface ExtractionCompletionWrite {
   stepId: number;
   components: RawComponentDefinition[];
   cycles: Array<SlotCycle & { suggestedBreak?: SlotEdge | null }>;
-  scannedFiles: string[];
-  extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
   capturedSource?: SealedCapturedSource;
   capturedSignals?: readonly CapturedSignalStatus[];
@@ -2396,7 +2348,6 @@ export function writePreparedExtractionCompletion(
       preserveStatus: true,
       preserveCDF: true,
       withinTransaction: true,
-      extractionDiagnostics: input.extractionDiagnostics,
     }),
   );
   const source = input.capturedSource;
@@ -2408,9 +2359,6 @@ export function writePreparedExtractionCompletion(
   profileImportSync('extraction.persist.cycles', () =>
     storeSlotCycles(db, input.sessionId, input.cycles, { withinTransaction: true }),
   );
-  profileImportSync('extraction.persist.scanned-files', () =>
-    storeScannedFiles(db, input.sessionId, input.scannedFiles, { withinTransaction: true }),
-  );
   profileImportSync('extraction.persist.file-signals', () => storeExtractionFileSignals(db, input));
   publishSource?.();
   profileImportSync('extraction.persist.complete-step', () =>
@@ -2420,7 +2368,7 @@ export function writePreparedExtractionCompletion(
 
 function storeExtractionFileSignals(db: DatabaseSync, input: ExtractionCompletionWrite): void {
   const rows = input.capturedSource
-    ? fileSignalRows(capturedImportOutcomes(input.capturedSource), input.extractionDiagnostics?.modules ?? [])
+    ? fileSignalRows(capturedImportOutcomes(input.capturedSource), capturedModuleOutcomes(input.capturedSource))
     : [];
   storeFileSignals(db, input.sessionId, rows);
 }
