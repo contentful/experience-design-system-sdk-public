@@ -14,7 +14,10 @@ import {
   storeCDFComponents,
   storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
-import { componentReferences } from '../../src/persistence/src/session/repositories/component-links.js';
+import {
+  componentReferences,
+  sessionSlotTargetNames,
+} from '../../src/persistence/src/session/repositories/component-links.js';
 import { replaceRemoteComponents } from '../../src/persistence/src/session/repositories/components.js';
 import {
   loadUnresolvedSlotChildren,
@@ -55,6 +58,24 @@ describe('component links', () => {
     sessionId = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
   });
   afterEach(() => db.close());
+
+  it('gives extracted, accepted and generated locals and space sys ids as slot targets, never rejected ones', () => {
+    const statuses = ['extracted', 'accepted', 'generated', 'rejected', 'generate-rejected', 'interrupted'];
+    storeRawComponents(
+      db,
+      sessionId,
+      statuses.map((status) => component(status)),
+    );
+    const setStatus = db.prepare('UPDATE raw_components SET status = ? WHERE session_id = ? AND name = ?');
+    for (const status of statuses) setStatus.run(status, sessionId, status);
+    replaceRemoteComponents(db, sessionId, ['hero-id']);
+    expect([...sessionSlotTargetNames(db, sessionId)].sort()).toEqual([
+      'accepted',
+      'extracted',
+      'generated',
+      'hero-id',
+    ]);
+  });
 
   it('links extracted slot children by id and keeps an unknown name as a reference signal', () => {
     storeRawComponents(db, sessionId, [
