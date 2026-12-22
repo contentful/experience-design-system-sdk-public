@@ -65,7 +65,7 @@ import {
   replaceSourceTypeGraphs,
   type PreparedSourceTypeGraphs,
 } from './source-type-graphs.js';
-import { storedOmissionProof } from '../../../../steps/extraction/src/types/omission-proof.js';
+import { loadOmissionProof, storedOmissionProof } from '../../../../steps/extraction/src/types/omission-proof.js';
 import { capturedModuleOutcomes } from './captured-modules.js';
 
 // Tokens — repositories/tokens/{read,write}.ts and services/tokens/*
@@ -1255,9 +1255,10 @@ function loadRawComponentsCore(
       source_start_line: number | null;
       source_end_line: number | null;
       source_shape: string | null;
+      omission_proof_json: string | null;
     }>(
       `SELECT component_id, name, type, required, category, default_value, description, token_reference, position,
-            rationale, source_start_line, source_end_line, source_shape
+            rationale, source_start_line, source_end_line, source_shape, omission_proof_json
      FROM raw_props WHERE ${admission.where} ORDER BY component_id, position`,
     );
     const allowedValues = rows<{
@@ -1327,6 +1328,8 @@ function loadRawComponentsCore(
             if (p.source_end_line !== null) prop.sourceEndLine = p.source_end_line;
             if (p.source_shape !== null)
               prop.sourceShape = JSON.parse(p.source_shape) as RawPropDefinition['sourceShape'];
+            const omissionProof = loadOmissionProof(p.omission_proof_json);
+            if (omissionProof) prop.omissionProof = omissionProof;
             return prop;
           }),
           slots: (slotsByComponent.get(c.component_id) ?? []).map((s): RawSlotDefinition => {
