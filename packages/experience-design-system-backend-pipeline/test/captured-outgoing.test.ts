@@ -24,9 +24,12 @@ it('matches ordered fixed-point closure across backward edges, duplicate targets
     }
     const outgoing = vi.fn((file: string, offset = 0) => {
       const matches = edges.filter((edge) => edge.from === file);
-      const entries = matches
-        .slice(offset, offset + 2)
-        .map(({ ordinal, targetFileId }) => ({ ordinal, targetFileId, recordId: String(ordinal) }));
+      const entries = matches.slice(offset, offset + 2).map(({ ordinal, targetFileId }) => ({
+        ordinal,
+        targetFileId,
+        recordId: String(ordinal),
+        outcome: 'resolved',
+      }));
       return {
         offset,
         total: matches.length,
@@ -45,7 +48,7 @@ it('stops traversing when cancelled between yielded targets', () => {
     offset,
     total: 1,
     nextOffset: null,
-    entries: [{ ordinal: Number(file), recordId: file, targetFileId: String(Number(file) + 1) }],
+    entries: [{ ordinal: Number(file), recordId: file, outcome: 'resolved', targetFileId: String(Number(file) + 1) }],
   }));
   const closure = capturedOutgoingClosure({ outgoing }, new Set(['0']), controller.signal);
   expect(closure.next().value).toBe('1');

@@ -86,6 +86,20 @@ export type EvidenceReadOperation =
 
 export type TreeDirection = 'down' | 'up' | 'both';
 export type SessionReadOperation =
+  | { op: 'source'; componentId: string; start?: number; end?: number; column?: number }
+  | { op: 'candidates'; componentId: string; name: string }
+  | { op: 'component_stories'; componentId: string; includeStories?: boolean; offset?: number; limit?: number }
+  | {
+      op: 'prop_evidence';
+      componentId: string;
+      name: string;
+      includeStories?: boolean;
+      offset?: number;
+      limit?: number;
+    }
+  | { op: 'imports'; componentId: string; offset?: number; limit?: number }
+  | { op: 'importers'; componentId: string; offset?: number; limit?: number }
+  | Extract<EvidenceReadOperation, { op: 'read_location' | 'find_symbol' }>
   | { op: 'component'; componentId: string }
   | { op: 'signals'; componentId: string; category?: string; offset?: number; limit?: number }
   | { op: 'tree'; componentId: string; direction?: TreeDirection; depth?: number }

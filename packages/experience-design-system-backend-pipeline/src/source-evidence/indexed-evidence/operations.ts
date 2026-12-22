@@ -32,9 +32,9 @@ export const positivePage = (request: { limit?: number }): void => {
   if (!request.limit) throw new Error('Page size must be positive');
 };
 
-const sourceInputName = { type: 'string', nonEmpty: 'Expected exact source input name' } as const;
-const includeStories = { type: 'boolean', default: false } as const;
-const storyPage = (request: { includeStories?: boolean; limit?: number }): void => {
+export const sourceInputName = { type: 'string', nonEmpty: 'Expected exact source input name' } as const;
+export const includeStories = { type: 'boolean', default: false } as const;
+export const storyPage = (request: { includeStories?: boolean; limit?: number }): void => {
   if (request.includeStories !== true) throw new Error('Story evidence requires includeStories true');
   positivePage(request);
 };
