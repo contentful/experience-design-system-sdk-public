@@ -400,3 +400,18 @@ export class SessionEvidenceReader {
     };
   }
 }
+
+export interface ComponentTreeReader {
+  readonly sessionId: string;
+  tree(componentId: string): ComponentTree;
+  close(): void;
+}
+
+export function openComponentTreeReader(dbPath: string, sessionId: string): ComponentTreeReader {
+  const reader = SessionEvidenceReader.open(dbPath, sessionId);
+  return {
+    sessionId,
+    tree: (componentId) => reader.tree(componentId, 'both', undefined),
+    close: () => reader.close(),
+  };
+}

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   getPipelineDbPath,
-  SessionEvidenceReader,
+  openComponentTreeReader,
   type ComponentTree,
+  type ComponentTreeReader,
 } from '@contentful/experience-design-system-backend-pipeline';
 
 export type LineageRead = { ok: true; tree: ComponentTree } | { ok: false; message: string };
 
-type Reader = { ok: true; reader: SessionEvidenceReader } | { ok: false; message: string };
+type Reader = { sessionId: string } & ({ ok: true; reader: ComponentTreeReader } | { ok: false; message: string });
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -20,12 +21,12 @@ export function useComponentLineage(
 
   useEffect(() => {
     if (!open) return;
-    let opened: SessionEvidenceReader | undefined;
+    let opened: ComponentTreeReader | undefined;
     try {
-      opened = SessionEvidenceReader.open(getPipelineDbPath(), sessionId);
-      setReader({ ok: true, reader: opened });
+      opened = openComponentTreeReader(getPipelineDbPath(), sessionId);
+      setReader({ sessionId, ok: true, reader: opened });
     } catch (error) {
-      setReader({ ok: false, message: message(error) });
+      setReader({ sessionId, ok: false, message: message(error) });
     }
     return () => {
       opened?.close();
@@ -34,12 +35,12 @@ export function useComponentLineage(
   }, [open, sessionId]);
 
   return useMemo(() => {
-    if (!open || !reader || componentId === undefined) return undefined;
-    if (!reader.ok) return reader;
+    if (!open || !reader || reader.sessionId !== sessionId || componentId === undefined) return undefined;
+    if (!reader.ok) return { ok: false, message: reader.message };
     try {
-      return { ok: true, tree: reader.reader.tree(componentId, 'both', undefined) };
+      return { ok: true, tree: reader.reader.tree(componentId) };
     } catch (error) {
       return { ok: false, message: message(error) };
     }
-  }, [open, reader, componentId]);
+  }, [open, reader, sessionId, componentId]);
 }
