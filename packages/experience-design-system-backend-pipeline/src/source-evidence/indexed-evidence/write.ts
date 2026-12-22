@@ -242,7 +242,6 @@ export function writePreparedEvidence(
     ? createCapturedEvidenceEncoding(
         native.binding,
         native.reader,
-        native.compilerDiagnostics,
         request.candidateFree,
         recordIndex,
         pointer(...path),

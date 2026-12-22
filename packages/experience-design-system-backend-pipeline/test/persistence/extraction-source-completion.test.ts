@@ -20,12 +20,9 @@ import { readComponentFacts } from '../../src/persistence/src/session/repositori
 import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
 import { createStep, getOrCreateSession, openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
 import { publishCapturedExtraction, readSavedSource, type CapturedExtraction } from '../helpers/captured-extraction.js';
-import { loadExtractionSourceDiagnostics } from '../../src/persistence/src/session/repositories/extraction-diagnostics-read.js';
-import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
 import { withCapturedProjectionReference } from '../../src/source-evidence/with-captured-projection-reference.js';
 import { writeIndexedEvidence } from '../../src/source-evidence/indexed-evidence/write.js';
 import {
-  bindCompilerReadsToCapture,
   bindSourceCandidatesToCapture,
   canonicalSourceFactPath,
 } from '../../src/steps/extraction/src/candidates/bind-source-candidates.js';
@@ -46,7 +43,7 @@ import { RawComponentDefinition } from '../../src/steps/extraction/src/types/com
 import { SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import { SourceClosureCaptureBinding } from '../../src/steps/extraction/source-closure/source-evidence.js';
 
-type Input = CapturedExtraction & completion.ExtractionSourceCompletionInput & { scannedFiles: string[] };
+type Input = CapturedExtraction & completion.ExtractionSourceCompletionInput;
 const identity: SourceClosureCaptureBinding = {
   captureId: 'capture-example',
   captureDigest: 'capture-digest-example',
@@ -88,7 +85,6 @@ export function Surface(props: { label: string; mode?: 'a' | 'b'; children?: unk
     capture,
     observations: { rejected: [] },
     extractionDiagnostics: result.extractionDiagnostics,
-    scannedFiles: ['Surface.tsx', 'Caller.tsx'],
   };
   expect(readComponentFacts(native.components[0]!.componentFacts).status).toBe('available');
   expect(readSourceReferences(native.components[0]!.componentFacts!.sourceObservations!.referenceIndex).status).toBe(
@@ -96,7 +92,6 @@ export function Surface(props: { label: string; mode?: 'a' | 'b'; children?: unk
   );
   expect(native.components[0]!.componentFacts!.sourceClosure!.nodes.length).toBeGreaterThan(0);
   expect(native.components[0]!.sourceCandidates!.length).toBeGreaterThan(0);
-  expect(native.extractionDiagnostics!.reads!.length).toBeGreaterThan(0);
   expect(readSourceInventory(capture.inventory).status).toBe('available');
 });
 afterAll(() => {
@@ -153,7 +148,6 @@ function original(input: Input) {
       ...(referenceIndexes.length ? { referenceIndexes } : {}),
       ...(input.extractionDiagnostics?.modules.length ? { modules: input.extractionDiagnostics.modules } : {}),
     }),
-    extractionDiagnostics: bindCompilerReadsToCapture(input.extractionDiagnostics, input.capture.files),
   };
 }
 
@@ -186,7 +180,6 @@ function producer(files: SourceCapture['files']) {
       bindings: {
         candidate: binding,
         closure: binding,
-        compiler: binding,
         bindLocation: (value: Parameters<typeof location>[0]) => {
           if (!active) throw new Error('Producer is sealed');
           calls++;
@@ -227,11 +220,11 @@ describe('detached extraction source completion', () => {
     expect(completion.prepareExtractionSourceCompletion).toBeTypeOf('function');
   });
 
-  it('matches native first mapping, ordered candidate hashes, observations and compiler diagnostics', () => {
+  it('matches native first mapping, ordered candidate hashes and observations', () => {
     const before = JSON.stringify(native);
     const prepared = completion.prepareExtractionSourceCompletion(native, { kind: 'capture', capture: native.capture });
     const expected = original(native);
-    for (const key of ['components', 'candidateDigests', 'observations', 'extractionDiagnostics'] as const) {
+    for (const key of ['components', 'candidateDigests', 'observations'] as const) {
       expect(JSON.stringify(prepared[key])).toBe(JSON.stringify(expected[key]));
     }
     expect(JSON.stringify(native)).toBe(before);
@@ -345,7 +338,6 @@ describe('detached extraction source completion', () => {
       expect(JSON.stringify(prepared.components)).toBe(JSON.stringify(expected.components));
       expect(JSON.stringify(prepared.candidateDigests)).toBe(JSON.stringify(expected.candidateDigests));
       expect(JSON.stringify(prepared.observations)).toBe(JSON.stringify(expected.observations));
-      expect(JSON.stringify(prepared.extractionDiagnostics)).toBe(JSON.stringify(expected.extractionDiagnostics));
       if (kind === 'duplicate') {
         expect(prepared.components[0]!.sourceCandidates![0]!.facts!.declarations[0]!.binding).toBe('changed');
       }
@@ -369,20 +361,18 @@ describe('detached extraction source completion', () => {
     },
   );
 
-  it('uses producer candidate, closure and compiler policies independently', () => {
+  it('uses producer candidate and closure policies independently', () => {
     const captured = new Map(native.capture.files.map((file) => [file.canonicalPath, file.textHash]));
     const candidate = { canonicalPath: canonicalSourceFactPath, captured };
     const closure = {
       canonicalPath: canonicalSourceFactPath,
       captured: new Map([...captured].map(([path]) => [path, null])),
     };
-    const compiler = { canonicalPath: canonicalSourceFactPath, captured: new Map<string, string | null>() };
     const source = {
       kind: 'producer' as const,
       bindings: {
         candidate,
         closure,
-        compiler,
         bindLocation: createCapturedLocationBinder(native.capture.files),
         withinCurrent: <T>(work: () => T) => work(),
       },
@@ -395,7 +385,6 @@ describe('detached extraction source completion', () => {
     const expected = bindSourceCandidatesWithBindings(normalized, source.bindings);
     expect(JSON.stringify(prepared.components)).toBe(JSON.stringify(expected));
     expect(prepared.components[0]!.componentFacts!.sourceClosure!.binding).toBe('unverified');
-    expect(prepared.extractionDiagnostics!.reads!.every((read) => read.binding === 'unavailable')).toBe(true);
   });
 
   it('retains prebound proof after alias mutation while legacy second mapping still observes live aliases', () => {
@@ -415,7 +404,7 @@ describe('detached extraction source completion', () => {
     expect(JSON.stringify(original(input).components)).not.toBe(JSON.stringify(stableRows));
   });
 
-  it('matches the published source store, SQL sidecars and persisted diagnostics', () => {
+  it('matches the published source store and SQL sidecars', () => {
     const db = openPipelineDb(join(root, 'parity.db'));
     try {
       const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
@@ -440,28 +429,14 @@ describe('detached extraction source completion', () => {
           component.sourceCandidateSources === undefined ? null : JSON.stringify(component.sourceCandidateSources),
         );
       }
-      expect(prepared.extractionDiagnostics!.modules.length).toBeGreaterThan(0);
-      expect(saved.observations.modules).toEqual(prepared.extractionDiagnostics!.modules);
-      const blob = db
-        .prepare('SELECT payload_json FROM extraction_source_diagnostics WHERE session_id = ?')
-        .get(sessionId);
-      expect(JSON.parse(String(blob!.payload_json))).not.toHaveProperty('modules');
-      const opened = openCapturedSource(db, sessionId, handle, { storageDirectory: root });
-      if (opened.readiness !== 'ready') throw new Error(opened.reason);
-      try {
-        const diagnostics = loadExtractionSourceDiagnostics(db, sessionId, opened.authority);
-        expect(diagnostics.status).toBe('available');
-        if (diagnostics.status !== 'available') throw new Error('Persisted diagnostics are unavailable');
-        expect(diagnostics.diagnostics).toEqual(prepared.extractionDiagnostics);
-      } finally {
-        opened.authority.close();
-      }
+      expect(input.extractionDiagnostics!.modules.length).toBeGreaterThan(0);
+      expect(saved.observations.modules).toEqual(input.extractionDiagnostics!.modules);
     } finally {
       db.close();
     }
   });
 
-  it('gives exploration the compiler run with module outcomes read from the source store', () => {
+  it('gives exploration only the captured diagnostics, with module outcomes left in the source store', () => {
     const directory = join(root, 'projection');
     mkdirSync(directory, { recursive: true });
     const dbPath = join(directory, 'pipeline.db');
@@ -470,68 +445,22 @@ describe('detached extraction source completion', () => {
       const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
       const stepId = createStep(db, sessionId, 'analyze extract', {});
       const input = { ...native, sessionId, stepId };
-      const prepared = completion.prepareExtractionSourceCompletion(input, { kind: 'capture', capture: input.capture });
       const handle = publishCapturedExtraction(db, input);
-      const compilerRun = withCapturedProjectionReference({ dbPath, sessionId, handle }, (source) =>
-        structuredClone(source.diagnostics.at(-1)),
+      const binding = { dbPath, sessionId, handle };
+      const kinds = withCapturedProjectionReference(binding, (source) =>
+        source.diagnostics.map((diagnostic) => (diagnostic as { kind?: string }).kind),
       );
-      expect(compilerRun).toEqual({
-        kind: 'compiler-run',
-        diagnostics: { status: 'available', diagnostics: prepared.extractionDiagnostics },
-      });
+      expect(kinds).not.toContain('compiler-run');
       const evidence = join(directory, 'evidence');
       mkdirSync(evidence);
-      const binding = { dbPath, sessionId, handle };
       withCapturedProjectionReference(binding, (source) =>
         writeIndexedEvidence({ directory: evidence, input: { sourceInput: source }, savedSource: binding }),
       );
-      const lines = readFileSync(join(evidence, 'records.jsonl'), 'utf8').trim().split('\n');
-      const byId = new Map(
-        lines.map((line) => [
-          createHash('sha256').update(line).digest('hex'),
-          JSON.parse(line) as { kind: string; entries: Record<string, unknown> },
-        ]),
-      );
-      const field = (record: { entries: Record<string, unknown> } | undefined, key: string) =>
-        byId.get((record!.entries[key] as { ref: string }).ref);
-      const run = [...byId.values()].find((record) => record.entries.kind === 'compiler-run');
-      const viewModules = field(field(run, 'diagnostics'), 'diagnostics')!.entries.modules as { ref: string };
-      const opened = openCapturedSource(db, sessionId, handle);
-      if (opened.readiness !== 'ready') throw new Error(opened.reason);
-      try {
-        expect(viewModules).toEqual(opened.authority.codec.field(opened.authority.observations, 'modules'));
-        expect(byId.has(viewModules.ref)).toBe(false);
-      } finally {
-        opened.authority.close();
-      }
-    } finally {
-      db.close();
-    }
-  });
-
-  it('rejects a corrupt or unsupported diagnostics row before reading the source store', () => {
-    const db = openPipelineDb(':memory:');
-    try {
-      const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
-      const untouched = {
-        get codec(): never {
-          throw new Error('source store read');
-        },
-        observations: null,
-        capture: null,
-      } as unknown as Parameters<typeof loadExtractionSourceDiagnostics>[2];
-      const row = db.prepare(
-        `INSERT INTO extraction_source_diagnostics (session_id, payload_json) VALUES (?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET payload_json = excluded.payload_json`,
-      );
-      for (const [payload, status] of [
-        ['{', 'corrupt'],
-        ['[]', 'corrupt'],
-        ['{"schemaVersion":2}', 'unsupported'],
-      ] as const) {
-        row.run(sessionId, payload);
-        expect(loadExtractionSourceDiagnostics(db, sessionId, untouched)).toEqual({ status });
-      }
+      const records = readFileSync(join(evidence, 'records.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { entries: Record<string, unknown> });
+      expect(records.some((record) => record.entries.kind === 'compiler-run')).toBe(false);
     } finally {
       db.close();
     }

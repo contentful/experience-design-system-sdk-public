@@ -27,7 +27,6 @@ export interface CapturedExtraction {
   capture: SourceCapture;
   observations?: Observations;
   extractionDiagnostics?: ExtractionDiagnostics;
-  scannedFiles?: string[];
 }
 
 export function publishCapturedExtraction(
@@ -59,8 +58,6 @@ export function publishCapturedExtraction(
       stepId: input.stepId,
       components: prepared.components,
       cycles: [],
-      scannedFiles: input.scannedFiles ?? [],
-      extractionDiagnostics: prepared.extractionDiagnostics,
       capturedSource,
       capturedSignals: prepared.capturedSignals,
       outputs: {

@@ -42,7 +42,6 @@ async function fixture(code: string) {
     sessionId,
     stepId: createStep(db, sessionId, 'analyze extract', {}),
     components: extraction.components,
-    scannedFiles: [path],
     capture: await captureSourceEvidence({
       projectRoot: root,
       filePaths: [path],
