@@ -113,6 +113,17 @@ describe('planRemoteBindings', () => {
     ]);
   });
 
+  it('holds a collider between two case-variant space components named after its qualified key', () => {
+    const forms = { ...local('a', 'Button'), source: 'src/forms/Button.tsx' };
+    expect(planRemoteBindings([forms], [remote('FormsButton'), remote('formsbutton')])).toEqual({
+      bindings: [],
+      held: [
+        { componentId: 'a', remoteComponentId: 'remote:FormsButton' },
+        { componentId: 'a', remoteComponentId: 'remote:formsbutton' },
+      ],
+    });
+  });
+
   it('leaves a space component to the local component that has its name', () => {
     const forms = { ...local('a', 'Button'), source: 'src/forms/Button.tsx' };
     expect(planRemoteBindings([forms, local('b', 'FormsButton')], [remote('FormsButton')]).bindings).toEqual([

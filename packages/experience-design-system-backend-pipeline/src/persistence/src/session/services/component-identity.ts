@@ -220,7 +220,7 @@ interface Group {
 
 function previousKeyGroups(
   locals: readonly BindableComponent[],
-  remotes: ReadonlyMap<string, Side>,
+  remotes: ReadonlyMap<string, Side[]>,
   parentsOf: (componentId: string) => readonly string[],
 ): Group[] {
   const groupOf = new Map<Side, Group>();
@@ -251,10 +251,10 @@ export function planRemoteBindings(
 ): RemoteBindingPlan {
   const plan: RemoteBindingPlan = { bindings: [], held: [] };
   const localNames = new Set(locals.map((local) => local.name.toLowerCase()));
-  const unnamed = new Map<string, Side>();
+  const unnamed = new Map<string, Side[]>();
   for (const remote of remotes) {
     const key = remote.sys.id.toLowerCase();
-    if (!localNames.has(key)) unnamed.set(key, remoteSide(remote));
+    if (!localNames.has(key)) unnamed.set(key, [...(unnamed.get(key) ?? []), remoteSide(remote)]);
   }
   const matched = new Set<string>();
   if (unnamed.size > 0)
