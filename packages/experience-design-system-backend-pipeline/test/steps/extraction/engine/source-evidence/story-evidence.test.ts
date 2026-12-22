@@ -117,20 +117,17 @@ describe('story evidence', () => {
       const opened = openCapturedSource(db, sessionId, result.sourceEvidenceHandle, options);
       if (opened.readiness !== 'ready') throw new Error(opened.reason);
       try {
-        expect(opened.authority.ownerEvidence(componentId)).toEqual({
-          entries: [],
-          offset: 0,
-          total: 0,
-          nextOffset: null,
-        });
-        const included = opened.authority.ownerEvidence(componentId, 0, 2, { includeStories: true });
+        expect(
+          opened.authority.componentUsages(componentId, 0, 100).entries.map((entry) => entry.evidenceKind),
+        ).not.toContain('story');
+        const included = opened.authority.componentStories(componentId, 0, 2);
         expect(included.total).toBe(3);
         expect(included.nextOffset).toBe(2);
         expect(included.entries.map((entry) => [entry.evidenceKind, entry.entry, entry.title])).toEqual([
           ['story', 'story', 'Atoms/Button'],
           ['story', 'story', 'Atoms/Button'],
         ]);
-        expect(opened.authority.ownerEvidence(componentId, 2, 2, { includeStories: true }).entries).toEqual([
+        expect(opened.authority.componentStories(componentId, 2, 2).entries).toEqual([
           expect.objectContaining({
             evidenceKind: 'story',
             entry: 'usage',

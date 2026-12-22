@@ -174,7 +174,7 @@ function readReferences(shape: Shape, value: unknown): ReferencesRead<StoredSour
     return { status: 'unsupported' };
   if (
     !record(value, shape === 'facts' ? [...indexKeys, 'coverage', 'omissions'] : ['componentId', ...indexKeys]) ||
-    (shape === 'stored' && (!text(value.componentId) || !value.componentId)) ||
+    (shape === 'stored' && !text(value.componentId)) ||
     value.schemaVersion !== 1 ||
     value.semantics !== 'lexical-reference-observations' ||
     !text(value.componentDeclarationId) ||

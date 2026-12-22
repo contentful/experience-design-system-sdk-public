@@ -812,15 +812,18 @@ describe('captured source record authority', () => {
         total: 0,
         nextOffset: null,
       });
+      expect(fixture.authority.componentStories('button')).toMatchObject({ entries: [], total: 0 });
       expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(2);
       queries = [
-        ...new Set(prepared.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes("kind='usage' AND owner=?"))),
+        ...new Set(
+          prepared.mock.calls.map(([sql]) => sql).filter((sql) => /kind='(usage|story)' AND owner=\?/.test(sql)),
+        ),
       ];
     } finally {
       prepared.mockRestore();
       fixture.authority.close();
     }
-    expect(queries).toHaveLength(2);
+    expect(queries).toHaveLength(4);
     const lookup = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
     try {
       expect(lookup.prepare('PRAGMA user_version').get()!.user_version).toBe(8);

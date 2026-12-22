@@ -644,9 +644,7 @@ export class IndexedEvidenceReader {
     };
   }
   componentStories(pointer: string, offset = 0, limit = 20): unknown {
-    return this.capturedSource().ownerEvidence(this.componentIdentity(pointer), offset, limit, {
-      includeStories: true,
-    });
+    return this.capturedSource().componentStories(this.componentIdentity(pointer), offset, limit);
   }
   componentFiles(pointer: string, offset = 0, limit = 20): unknown {
     return this.capturedSource().readOwner(this.componentIdentity(pointer), offset, limit);
