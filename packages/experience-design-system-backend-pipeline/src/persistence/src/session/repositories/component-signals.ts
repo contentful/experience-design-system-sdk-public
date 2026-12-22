@@ -5,7 +5,7 @@ import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
 import { requiredField } from './source-evidence-store/source-lookup.js';
 import { signalId } from './shared/signal-id.js';
-import { boundKeySql } from './remote-bindings.js';
+import { exportKeySql } from './remote-bindings.js';
 import type {
   SourceCallerCoverage,
   SourceCallSiteRejection,
@@ -314,7 +314,7 @@ export interface UnresolvedSlotChild {
 export function loadUnresolvedSlotChildren(db: DatabaseSync, sessionId: string): UnresolvedSlotChild[] {
   return db
     .prepare(
-      `SELECT s.component_id AS componentId, ${boundKeySql('p')} AS key, s.slot_name AS slotName, s.subject_name AS name
+      `SELECT s.component_id AS componentId, ${exportKeySql('p')} AS key, s.slot_name AS slotName, s.subject_name AS name
        FROM component_signals s
        JOIN raw_components p ON p.session_id = s.session_id AND p.component_id = s.component_id
        WHERE s.session_id = ? AND s.category = 'reference' AND p.status = 'generated'

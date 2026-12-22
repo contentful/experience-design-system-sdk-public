@@ -21,7 +21,7 @@ import {
   withUnresolvedSlotChildren,
 } from '../../persistence/src/session/repositories/component-signals.js';
 import { sessionComponentReferences } from '../../persistence/src/session/repositories/component-links.js';
-import { boundKeySql } from '../../persistence/src/session/repositories/remote-bindings.js';
+import { exportKeySql } from '../../persistence/src/session/repositories/remote-bindings.js';
 import {
   loadCDFComponents,
   loadRawComponents,
@@ -138,7 +138,7 @@ function revalidateReviewWarnings(
   const raw = new Map(loadRawComponents(db, sessionId).map((item) => [item.component_id, item]));
   const rows = db
     .prepare(
-      `SELECT c.component_id, ${boundKeySql('c')} AS key, c.cdf_schema, c.status FROM raw_components c WHERE c.session_id = ?`,
+      `SELECT c.component_id, ${exportKeySql('c')} AS key, c.cdf_schema, c.status FROM raw_components c WHERE c.session_id = ?`,
     )
     .all(sessionId) as Array<{ component_id: string; key: string; cdf_schema: string | null; status: string }>;
   const drafts = new Map(rows.map((row) => [row.component_id, readGenerationReviewDraft(row.cdf_schema)]));
