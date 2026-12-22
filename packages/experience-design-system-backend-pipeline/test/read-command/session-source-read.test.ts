@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { captureComposeAndPublishExtractionSource } from '../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
@@ -75,7 +75,7 @@ beforeAll(async () => {
   sessionId = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
   const stepId = session.createStep(db, sessionId, 'analyze extract', {});
   const { components } = extraction;
-  session.storeRawComponents(db, sessionId, components, { extractionDiagnostics: extraction.extractionDiagnostics });
+  session.storeRawComponents(db, sessionId, components);
   await captureComposeAndPublishExtractionSource(
     db,
     {
@@ -93,7 +93,6 @@ beforeAll(async () => {
           sourcePath: component.sourcePath,
         })),
       },
-      scannedFiles: filePaths.map((path) => relative(root, path)),
       extractionDiagnostics: extraction.extractionDiagnostics,
     },
     {},
