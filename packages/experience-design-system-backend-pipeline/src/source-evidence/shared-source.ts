@@ -5,25 +5,6 @@ import type {
   ExplorationSourceInput,
 } from '@contentful/experience-design-system-types';
 
-export function findSourceOwnerFile(
-  capture: SourceCapture,
-  componentId: string,
-  sourcePath?: string | null,
-): SourceCapture['files'][number] | undefined {
-  return (
-    capture.files.find((file) =>
-      file.componentRefs.some((ref) => ref.componentId === componentId && ref.roles.includes('definition')),
-    ) ??
-    capture.files.find((file) =>
-      file.componentRefs.some(
-        (ref) =>
-          ref.componentId === componentId && (ref.roles.includes('binding') || ref.roles.includes('supplied-source')),
-      ),
-    ) ??
-    capture.files.find((file) => file.canonicalPath === sourcePath || file.displayPath === sourcePath)
-  );
-}
-
 function capturedRanges(
   file: SourceCapture['files'][number],
 ): Array<{ startLine: number; endLine: number; text: string }> {

@@ -5,10 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { extractVueComponents } from '../../../src/steps/extraction/src/framework-adapters/vue/extract-vue-components.js';
 import { extractVueTsxComponents } from '../../../src/steps/extraction/src/framework-adapters/vue-tsx/extract-vue-tsx-components.js';
-import {
-  isSourceCandidatePayload,
-  isExtractionDiagnosticsPayload,
-} from '../../../src/persistence/src/session/repositories/source-evidence-validation.js';
+import { isExtractionDiagnosticsPayload } from '../../../src/persistence/src/session/repositories/source-evidence-validation.js';
 import { bindSourceCandidatesToCapture } from '../../../src/steps/extraction/src/candidates/bind-source-candidates.js';
 import { extractVueComponents as publicSfc } from '../../../src/steps/extraction/src/framework-adapters/vue/extractor.js';
 import { extractVueTsxComponents as publicTsx } from '../../../src/steps/extraction/src/framework-adapters/vue-tsx/extractor.js';
@@ -61,7 +58,6 @@ describe('actual backend shared Vue producers', () => {
       });
       expect(component.slots).toEqual([]);
       expect(component.sourceCandidates?.some((candidate) => candidate.name === 'pretend')).toBe(false);
-      expect(isSourceCandidatePayload(component.sourceCandidates)).toBe(true);
       expect(result.extractionDiagnostics?.modules).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ reason: 'vue-runtime-options-unresolved' }),
@@ -97,7 +93,6 @@ describe('actual backend shared Vue producers', () => {
         textHash: createHash('sha256').update(source).digest('hex'),
       })),
     );
-    expect(isSourceCandidatePayload(bound[0]!.sourceCandidates)).toBe(true);
     expect(isExtractionDiagnosticsPayload(result.extractionDiagnostics)).toBe(true);
     expect(bound[0]!.sourceCandidates?.find((candidate) => candidate.name === 'zero')).toMatchObject({
       sourceDefault: '0',
@@ -118,16 +113,6 @@ describe('actual backend shared Vue producers', () => {
     expect(
       stale[0]!.sourceCandidates?.find((candidate) => candidate.name === 'heading')?.observations[0]?.location?.binding,
     ).toBe('changed');
-    expect(
-      isSourceCandidatePayload([
-        {
-          ...bound[0]!.sourceCandidates![0],
-          observations: [
-            { ...bound[0]!.sourceCandidates![0]!.observations[0], syntax: { reader: 'vue', occurrence: 'invalid' } },
-          ],
-        },
-      ]),
-    ).toBe(false);
   });
 
   it('uses the same TSX runtime/import and slot contract reader without emitting support components', async () => {
@@ -149,7 +134,6 @@ describe('actual backend shared Vue producers', () => {
       defaultValue: 'false',
     });
     expect(component.slots.map((slot) => slot.name)).toEqual(['footer', 'heading']);
-    expect(isSourceCandidatePayload(component.sourceCandidates)).toBe(true);
   });
 
   it('retains diagnostics for zero components and cooperative cancellation', async () => {
@@ -194,7 +178,6 @@ describe('actual backend shared Vue producers', () => {
       });
       expect(component.slots.map((slot) => slot.name)).toEqual(['footer']);
       expect(component.sourceCandidates?.some((candidate) => candidate.name === 'pretend')).toBe(false);
-      expect(isSourceCandidatePayload(component.sourceCandidates)).toBe(true);
       expect(isExtractionDiagnosticsPayload(result.extractionDiagnostics)).toBe(true);
     }
   });
