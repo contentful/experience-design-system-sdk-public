@@ -772,6 +772,13 @@ export class CapturedSourceReader {
     this.codec.access?.fileScan(file.fileId, file.displayPath, codeUnits);
     return this.currentResult({ full: true, lines, codeUnits });
   }
+  lineRange(file: CapturedFileHandle, start: number, end: number): { startLine: number; endLine: number } | undefined {
+    this.assertCurrent();
+    if (file.kind !== 'full') return this.currentResult(undefined);
+    const startLine = this.lineAtOffset(file, start);
+    const endLine = this.lineAtOffset(file, end);
+    return this.currentResult(startLine && endLine ? { startLine, endLine } : undefined);
+  }
   private lineAtOffset(file: CapturedFileHandle, offset: number): number | undefined {
     let starts = this.lineStarts.get(file.recordId);
     if (!starts) {

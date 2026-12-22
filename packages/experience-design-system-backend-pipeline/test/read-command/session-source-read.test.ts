@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { captureComposeAndPublishExtractionSource } from '../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
@@ -255,5 +256,63 @@ describe('symbols, imports and importers', () => {
     expect(importers.entries.map((entry: { file: { path: string } }) => entry.file.path)).toContain(file('Card.tsx'));
     expect(read(['importers', id('Card')]).json).toMatchObject({ total: 0, entries: [], nextOffset: null });
     expect(read(['imports', 'nope']).json.error).toContain('Unknown component id: nope');
+  });
+});
+
+describe('omission proofs by component id', () => {
+  function withProofs<T>(proofs: Record<string, string>, run: () => T): T {
+    const db = new DatabaseSync(dbPath);
+    const update = db.prepare(
+      'UPDATE raw_props SET omission_proof_json = ? WHERE session_id = ? AND component_id = ? AND name = ?',
+    );
+    try {
+      for (const [name, proof] of Object.entries(proofs)) update.run(proof, sessionId, id('Button'), name);
+      return run();
+    } finally {
+      db.prepare('UPDATE raw_props SET omission_proof_json = NULL WHERE session_id = ?').run(sessionId);
+      db.close();
+    }
+  }
+
+  it('pages the stored proofs of the excluded props, with the file of each call', () => {
+    const button = read(['source', id('Button')]).json.file;
+    const proof = JSON.stringify({
+      kind: 'runtime-callback',
+      calls: [
+        { fileId: button.fileId, start: 120, end: 140 },
+        { fileId: 'missing', start: 1, end: 2 },
+      ],
+    });
+    withProofs({ label: proof, tone: '{"kind":"unknown"}' }, () => {
+      const first = read(['omissions', id('Button'), '0', '1']).json;
+      expect(first).toEqual({
+        id: id('Button'),
+        total: 2,
+        offset: 0,
+        nextOffset: 1,
+        entries: [
+          {
+            name: 'label',
+            kind: 'runtime-callback',
+            calls: [
+              { start: 120, end: 140, startLine: 5, endLine: 6, file: button },
+              { start: 1, end: 2, file: { fileId: 'missing', status: 'not-captured' } },
+            ],
+          },
+        ],
+      });
+      expect(read(['source', id('Button'), '5', '6']).json.ranges[0].text).toContain('export function Button');
+      expect(read(['omissions', id('Button'), '1', '1']).json).toMatchObject({
+        nextOffset: null,
+        entries: [{ name: 'tone', status: 'invalid' }],
+      });
+    });
+  });
+
+  it('returns an empty page for a component with no proofs and the closest ids for an unknown id', () => {
+    expect(read(['omissions', id('Button')]).json).toMatchObject({ total: 0, entries: [], nextOffset: null });
+    expect(read(['omissions', id('Card')]).json).toMatchObject({ total: 0, entries: [] });
+    expect(read(['omissions', 'nope']).json.error).toContain('Unknown component id: nope');
+    expect(read(['omissions', id('Button'), '0', '0']).json.error).toBe('Page size must be positive');
   });
 });
