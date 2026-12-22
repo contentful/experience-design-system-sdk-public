@@ -422,6 +422,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
             return (
               <ScopeGateScreen
                 components={scopeFlow.load.components}
+                projectPath={scopeRun.input.projectPath}
                 {...(scopeRun.extraction.tokensPath ? { tokensPath: scopeRun.extraction.tokensPath } : {})}
                 onConfirm={scopeFlow.confirm}
                 onQuit={leaveImport}

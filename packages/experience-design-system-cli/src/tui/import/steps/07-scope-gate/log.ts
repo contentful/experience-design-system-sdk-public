@@ -1,3 +1,4 @@
+import { componentLabels } from './graph/index.js';
 import type { ScopeComponent, ScopeDecisions } from './types.js';
 
 // What the debug log says about the Scope gate. Only names and counts are stored. The point of the log is to show where
@@ -10,19 +11,6 @@ const capped = (names: string[]): { count: number; names: string[] } => ({
   count: names.length,
   names: names.slice(0, MAX_NAMES),
 });
-
-function distinctNames(components: ScopeComponent[]): Map<string, string> {
-  const byName = Map.groupBy(components, (component) => component.name);
-  return new Map(
-    components.map((component) => {
-      const sameName = byName.get(component.name)!;
-      if (sameName.length === 1) return [component.componentId, component.name];
-      const sameSource = sameName.filter((other) => other.source === component.source);
-      const detail = component.source && sameSource.length === 1 ? component.source : component.componentId;
-      return [component.componentId, `${component.name} (${detail})`];
-    }),
-  );
-}
 
 /** A count and its names as Summary lines: `Label: 2`, then the names as sub-points, and how many were left out. */
 function namedLines(label: string, { count, names }: { count: number; names: string[] }): string[] {
@@ -42,10 +30,12 @@ export function scopeGateLog({
   components,
   tokenCount,
   decisions,
+  projectPath,
 }: {
   components: ScopeComponent[];
   tokenCount: number;
   decisions: ScopeDecisions | null;
+  projectPath?: string;
 }): { summary: string[]; data: Record<string, unknown> } {
   const ai = { accepted: 0, rejected: 0, failed: 0, none: 0 };
   for (const component of components) ai[component.aiDecision ?? 'none'] += 1;
@@ -71,7 +61,7 @@ export function scopeGateLog({
   }
 
   const suggested = new Map(components.map((component) => [component.componentId, component.aiDecision]));
-  const names = distinctNames(components);
+  const names = componentLabels(components, projectPath);
   const against = (ids: string[], suggestion: 'accepted' | 'rejected') =>
     capped(ids.filter((id) => suggested.get(id) === suggestion).map((id) => names.get(id)!));
   const acceptedAgainstAi = against(decisions.accepted, 'rejected');
