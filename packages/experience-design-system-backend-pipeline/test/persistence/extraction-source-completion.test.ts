@@ -33,7 +33,7 @@ import {
   expandStoredReferenceIndex,
   mapReferenceIndexLocations,
   storedReferenceIndex,
-  type SourceReferenceIndex,
+  type StoredSourceReferenceIndex,
 } from '../../src/steps/extraction/src/types/source-references.js';
 import { readSourceInventory } from '../../src/steps/extraction/source-evidence/discovery-validation.js';
 import {
@@ -111,17 +111,6 @@ function digest(component: RawComponentDefinition): string {
     .digest('hex');
 }
 
-function storedObservations<T extends { referenceIndexes?: unknown[] }>(observations: T): T {
-  return observations.referenceIndexes
-    ? {
-        ...observations,
-        referenceIndexes: observations.referenceIndexes.map(
-          (index) => storedReferenceIndex(index as SourceReferenceIndex).index,
-        ),
-      }
-    : observations;
-}
-
 function original(input: Input) {
   const unavailable = new Map<number, RawComponentDefinition['componentFacts']>();
   const normalized = input.components.map((component, index) => {
@@ -135,7 +124,14 @@ function original(input: Input) {
   const bound = bindSourceCandidatesToCapture(normalized, input.capture.files);
   const referenceIndexes = input.components.flatMap((component) => {
     const index = component.componentFacts?.sourceObservations?.referenceIndex;
-    return index ? [bindSavedSourceReferences(index, input.capture.files)] : [];
+    return index
+      ? [
+          storedReferenceIndex(
+            bindSavedSourceReferences(index, input.capture.files),
+            deriveComponentId(component.name, component.source),
+          ).index,
+        ]
+      : [];
   });
   return {
     components: bound.map((component, index) =>
@@ -144,11 +140,11 @@ function original(input: Input) {
     candidateDigests: Object.fromEntries(
       bound.map((component) => [deriveComponentId(component.name, component.source), digest(component)]),
     ),
-    observations: storedObservations({
+    observations: {
       ...(input.observations.composition ? { composition: input.observations.composition } : {}),
       ...(referenceIndexes.length ? { referenceIndexes } : {}),
       ...(input.extractionDiagnostics?.modules.length ? { modules: input.extractionDiagnostics.modules } : {}),
-    }),
+    },
   };
 }
 
@@ -344,7 +340,7 @@ describe('detached extraction source completion', () => {
       }
       if (['changed', 'null', 'excerpts', 'unavailable', 'missing', 'range', 'alias'].includes(kind)) {
         const referenceRead = readStoredSourceReferences(
-          expandStoredReferenceIndex(prepared.observations.referenceIndexes![0] as SourceReferenceIndex),
+          expandStoredReferenceIndex(prepared.observations.referenceIndexes![0] as StoredSourceReferenceIndex),
         );
         expect(referenceRead.status).toBe('available');
         if (referenceRead.status !== 'available') throw new Error('Prepared reference index is unavailable');

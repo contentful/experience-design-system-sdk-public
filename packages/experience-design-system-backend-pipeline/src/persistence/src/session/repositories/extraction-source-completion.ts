@@ -161,7 +161,16 @@ export function prepareExtractionSourceCompletion(
       input.components.flatMap((component) => {
         const index = component.componentFacts?.sourceObservations?.referenceIndex;
         return index
-          ? [[index.componentDeclarationId, { name: component.name, source: component.source }] as const]
+          ? [
+              [
+                index.componentDeclarationId,
+                {
+                  componentId: deriveComponentId(component.name, component.source),
+                  name: component.name,
+                  source: component.source,
+                },
+              ] as const,
+            ]
           : [];
       }),
     ),

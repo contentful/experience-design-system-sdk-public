@@ -307,11 +307,12 @@ describe('splitCapturedObservationStatus', () => {
       ],
       referenceIndexes: [card, header],
       owners: new Map([
-        [card.componentDeclarationId, { name: 'Card', source: '/src/Card.tsx' }],
-        [header.componentDeclarationId, { name: 'Header', source: '/src/Header.tsx' }],
+        [card.componentDeclarationId, { componentId: 'card', name: 'Card', source: '/src/Card.tsx' }],
+        [header.componentDeclarationId, { componentId: 'header', name: 'Header', source: '/src/Header.tsx' }],
       ]),
     });
     expect(result).not.toHaveProperty('rejected');
+    expect(result.referenceIndexes.map((index) => index.componentId)).toEqual(['card', 'header']);
     expect(result.statuses.filter(({ category }) => category === 'rejected-call')).toEqual([
       {
         category: 'rejected-call',
@@ -360,7 +361,7 @@ describe('splitCapturedObservationStatus', () => {
         ],
       },
       referenceIndexes: [card],
-      owners: new Map([[card.componentDeclarationId, { name: 'C', source: '/src/C.tsx' }]]),
+      owners: new Map([[card.componentDeclarationId, { componentId: 'c', name: 'C', source: '/src/C.tsx' }]]),
     });
     expect(result).not.toHaveProperty('callerCoverage');
     expect(result.statuses.filter(({ category }) => category === 'caller-unknown')).toEqual([
@@ -401,7 +402,7 @@ describe('splitCapturedObservationStatus', () => {
     const known = referenceIndex('/src/Card.tsx', ['target-unresolved']);
     const result = split({
       referenceIndexes: [known],
-      owners: new Map([[known.componentDeclarationId, { name: 'Card', source: '/src/Card.tsx' }]]),
+      owners: new Map([[known.componentDeclarationId, { componentId: 'card', name: 'Card', source: '/src/Card.tsx' }]]),
     });
     expect(JSON.stringify(result.referenceIndexes)).not.toContain('reasons');
     expect(result.statuses).toEqual([
@@ -434,7 +435,7 @@ describe('splitCapturedObservationStatus', () => {
     } as SourceReferenceIndex;
     const result = split({
       referenceIndexes: [known],
-      owners: new Map([[known.componentDeclarationId, { name: 'Card', source: '/src/Card.tsx' }]]),
+      owners: new Map([[known.componentDeclarationId, { componentId: 'card', name: 'Card', source: '/src/Card.tsx' }]]),
     });
     expect(result.referenceIndexes[0]).not.toHaveProperty('coverage');
     expect(result.referenceIndexes[0]).not.toHaveProperty('omissions');

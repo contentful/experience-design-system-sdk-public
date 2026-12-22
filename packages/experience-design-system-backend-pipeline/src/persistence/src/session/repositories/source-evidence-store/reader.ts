@@ -456,15 +456,21 @@ export class CapturedSourceReader {
     owner: string,
     offset = 0,
     limit = 20,
-    options: { includeStories?: boolean; includeUsages?: boolean } = {},
+    options: { includeStories?: boolean } = {},
   ): CapturedPage<{ evidenceKind: string; evidenceOrdinal: number } & Record<string, unknown>> {
-    const kinds = JSON.stringify([
-      ...(options.includeUsages ? ['usage'] : []),
-      ...(options.includeStories ? ['story'] : []),
-    ]);
     return this.pageRows(
       'FROM evidence WHERE kind IN (SELECT value FROM json_each(?)) AND owner=?',
-      [kinds, lookupKey(owner)],
+      [JSON.stringify(options.includeStories ? ['story'] : []), lookupKey(owner)],
+      'ordinal,kind,payload_json',
+      offset,
+      limit,
+      CapturedSourceReader.evidenceEntry,
+    );
+  }
+  componentUsages(componentId: string, offset = 0, limit = 20) {
+    return this.pageRows(
+      "FROM evidence WHERE kind='usage' AND owner=?",
+      [lookupKey(componentId)],
       'ordinal,kind,payload_json',
       offset,
       limit,

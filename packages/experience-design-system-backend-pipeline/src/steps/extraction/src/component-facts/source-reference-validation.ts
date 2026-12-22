@@ -173,7 +173,8 @@ function readReferences(shape: Shape, value: unknown): ReferencesRead<StoredSour
   if (value && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion !== 1)
     return { status: 'unsupported' };
   if (
-    !record(value, shape === 'facts' ? [...indexKeys, 'coverage', 'omissions'] : indexKeys) ||
+    !record(value, shape === 'facts' ? [...indexKeys, 'coverage', 'omissions'] : ['componentId', ...indexKeys]) ||
+    (shape === 'stored' && (!text(value.componentId) || !value.componentId)) ||
     value.schemaVersion !== 1 ||
     value.semantics !== 'lexical-reference-observations' ||
     !text(value.componentDeclarationId) ||
