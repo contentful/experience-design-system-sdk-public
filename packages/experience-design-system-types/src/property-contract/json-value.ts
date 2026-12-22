@@ -1,3 +1,4 @@
+import { nodeBuiltin } from './node-builtin.js';
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export interface PropertyIssue {
   path: string;
@@ -9,34 +10,48 @@ export const childPath = (path: string, key: string | number): string =>
 
 /** Inspect descriptors before reading values; aliases are allowed, cycles are not. */
 export function jsonValueIssue(value: unknown, path = '', ancestors = new Set<object>()): PropertyIssue | undefined {
+  const issue = valueIssue(value, ancestors);
+  return issue && { path: issue.keys.reduceRight(childPath, path), message: issue.message };
+}
+
+interface ValueIssue {
+  keys: Array<string | number>;
+  message: string;
+}
+
+function valueIssue(value: unknown, ancestors: Set<object>): ValueIssue | undefined {
+  const issue = (message: string, key?: string | number): ValueIssue => ({
+    keys: key === undefined ? [] : [key],
+    message,
+  });
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
   if (typeof value === 'number')
     return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value))
       ? undefined
-      : { path, message: 'Expected finite JSON-safe number' };
-  if (typeof value !== 'object') return { path, message: 'Expected JSON value' };
-  if (nodeTypes?.isProxy(value)) return { path, message: 'Proxy is not supported JSON data' };
-  if (ancestors.has(value)) return { path, message: 'Cyclic JSON value' };
+      : issue('Expected finite JSON-safe number');
+  if (typeof value !== 'object') return issue('Expected JSON value');
+  if (nodeTypes?.isProxy(value)) return issue('Proxy is not supported JSON data');
+  if (ancestors.has(value)) return issue('Cyclic JSON value');
   const array = Array.isArray(value);
   const proto = Object.getPrototypeOf(value);
-  if (array && proto !== Array.prototype) return { path, message: 'Custom array prototype' };
-  if (!array && proto !== Object.prototype && proto !== null) return { path, message: 'Custom object prototype' };
+  if (array && proto !== Array.prototype) return issue('Custom array prototype');
+  if (!array && proto !== Object.prototype && proto !== null) return issue('Custom object prototype');
   ancestors.add(value);
   try {
     for (const key of Reflect.ownKeys(value)) {
       if (array && key === 'length') continue;
-      if (typeof key !== 'string') return { path, message: 'Symbol key is not JSON' };
+      if (typeof key !== 'string') return issue('Symbol key is not JSON');
       if (array && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length))
-        return { path: childPath(path, key), message: 'Extra array member' };
+        return issue('Extra array member', key);
       const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
-      if (!descriptor.enumerable || !own(descriptor, 'value'))
-        return { path: childPath(path, key), message: 'Expected enumerable data member' };
-      const issue = jsonValueIssue(descriptor.value, childPath(path, key), ancestors);
-      if (issue) return issue;
+      if (!descriptor.enumerable || !own(descriptor, 'value')) return issue('Expected enumerable data member', key);
+      const nested = valueIssue(descriptor.value, ancestors);
+      if (nested) {
+        nested.keys.push(key);
+        return nested;
+      }
     }
-    if (array)
-      for (let i = 0; i < value.length; i++)
-        if (!own(value, i)) return { path: childPath(path, i), message: 'Sparse array' };
+    if (array) for (let i = 0; i < value.length; i++) if (!own(value, i)) return issue('Sparse array', i);
   } finally {
     ancestors.delete(value);
   }
@@ -69,11 +84,7 @@ export function freezeJson<T>(value: T): Readonly<T> {
   }
   return value;
 }
-const nodeTypes = (
-  globalThis as typeof globalThis & {
-    process?: { getBuiltinModule?: (name: string) => { types: { isProxy: (value: unknown) => boolean } } };
-  }
-).process?.getBuiltinModule?.('node:util')?.types;
+const nodeTypes = nodeBuiltin<{ types: { isProxy: (value: unknown) => boolean } }>('node:util')?.types;
 
 /** Parse the entire document and reject duplicate decoded own keys. */
 export function parseStrictJson(text: string): unknown {

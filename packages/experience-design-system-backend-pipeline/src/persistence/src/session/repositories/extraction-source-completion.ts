@@ -17,10 +17,11 @@ import {
 } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readSourceInventory } from '../../../../steps/extraction/source-evidence/discovery-validation.js';
 import { readSourceReferences } from '../../../../steps/extraction/src/component-facts/source-reference-validation.js';
-import { readComponentFacts } from './component-facts-validation.js';
+import { readComponentFacts, type ComponentFactsRead } from './component-facts-validation.js';
 import { bindSavedSourceReferences } from './source-reference-binding.js';
 import { createCapturedLocationBinder, type CapturedLocationBinder } from './captured-file-lookup.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
+import { serializeRepresentationCandidates, type StoredPropCandidates } from './representation-candidates.js';
 import { splitCapturedObservationStatus, type CapturedSignalStatus } from './component-signals.js';
 import { prepareSourceTypeGraphs, type PreparedSourceTypeGraphs } from './source-type-graphs.js';
 import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
@@ -54,6 +55,7 @@ export interface PreparedExtractionSourceCompletion {
   components: RawComponentDefinition[];
   candidateDigests: Record<string, string>;
   sourceTypeGraphs: PreparedSourceTypeGraphs;
+  representationCandidates: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
   observations: NonNullable<SharedSource['observations']>;
   extractionDiagnostics: ExtractionSourceCompletionInput['extractionDiagnostics'];
   referenceIndexes: StoredSourceReferenceIndex[];
@@ -96,9 +98,11 @@ export function prepareExtractionSourceCompletion(
   source: ExtractionSourceCompletionSource,
 ): PreparedExtractionSourceCompletion {
   const unavailableComponentFacts = new Map<number, RawComponentDefinition['componentFacts']>();
+  const factsReads: ComponentFactsRead[] = [];
   const bindingComponents: RawComponentDefinition[] = profileImportSync('extraction.bind.validate-facts', () =>
     input.components.map((component, index) => {
       const read = readComponentFacts(component.componentFacts);
+      factsReads.push(read);
       if (read.status === 'available') return { ...component, componentFacts: read.facts! };
       if (component.componentFacts === undefined) return component;
       unavailableComponentFacts.set(index, component.componentFacts);
@@ -155,16 +159,37 @@ export function prepareExtractionSourceCompletion(
       ]),
     ),
   );
+  const components = boundComponents.map((component, index) =>
+    unavailableComponentFacts.has(index)
+      ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
+      : component,
+  );
+  const bindLocation = createCapturedLocationBinder(capturedLocations);
+  const sourceTypeGraphs = profileImportSync('extraction.bind.type-graphs', () =>
+    withinCurrent(() => prepareSourceTypeGraphs(boundComponents, bindLocation)),
+  );
+  const representationCandidates = profileImportSync('extraction.representation-candidates', () =>
+    withinCurrent(
+      () =>
+        new Map(
+          components.map((component, index) => {
+            const componentId = deriveComponentId(component.name, component.source);
+            const read = factsReads[index]!;
+            const boundRead =
+              read.status === 'available' ? { status: read.status, facts: component.componentFacts } : read;
+            return [
+              componentId,
+              serializeRepresentationCandidates(component, componentId, boundRead, bindLocation),
+            ] as const;
+          }),
+        ),
+    ),
+  );
   return {
-    components: boundComponents.map((component, index) =>
-      unavailableComponentFacts.has(index)
-        ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
-        : component,
-    ),
+    components,
     candidateDigests,
-    sourceTypeGraphs: profileImportSync('extraction.bind.type-graphs', () =>
-      withinCurrent(() => prepareSourceTypeGraphs(boundComponents, createCapturedLocationBinder(capturedLocations))),
-    ),
+    sourceTypeGraphs,
+    representationCandidates,
     observations: withStoryEvidence(
       {
         ...input.observations,

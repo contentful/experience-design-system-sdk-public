@@ -6,11 +6,13 @@ export type { RawComponentReadOptions } from './raw-component-read-admission.js'
 import { candidateEvidenceDigest } from './extraction-source-completion.js';
 import type { ComponentFactsRead } from './component-facts-validation.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
+import type { StoredPropCandidates } from './representation-candidates.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
 import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
 import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
+import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, boundKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -230,6 +232,7 @@ CREATE TABLE IF NOT EXISTS raw_slots (
 
 ${COMPONENT_LINKS_TABLE_SQL}
 ${REMOTE_ENTITIES_TABLES_SQL}
+${REMOTE_BINDINGS_TABLE_SQL}
 ${SOURCE_TYPE_GRAPH_TABLES_SQL}
 CREATE TABLE IF NOT EXISTS raw_token_groups (
   session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -442,6 +445,8 @@ function applyDbMigrations(db: DatabaseSync): void {
     ['source_end_offset', 'INTEGER'],
     ['source_location_json', 'TEXT'],
     ['source_reuses_json', 'TEXT'],
+    ['representation_candidates_json', 'TEXT'],
+    ['source_defaults_json', 'TEXT'],
   ])
     if (!rebuiltPropCols.some((c) => c.name === column)) db.exec(`ALTER TABLE raw_props ADD COLUMN ${column} ${type}`);
 
@@ -944,6 +949,7 @@ export function storeRawComponents(
     withinTransaction?: boolean;
     extractionDiagnostics?: ExtractionDiagnostics;
     sourceTypeGraphs?: PreparedSourceTypeGraphs;
+    representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
   },
 ): void {
   const now = new Date().toISOString();
@@ -960,8 +966,8 @@ export function storeRawComponents(
   );
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, representation_candidates_json, source_defaults_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -1087,6 +1093,7 @@ export function storeRawComponents(
       }
 
       const sourceGraphs = options?.sourceTypeGraphs?.props.get(componentId);
+      const candidates = options?.representationCandidates?.get(componentId);
       for (let i = 0; i < comp.props.length; i++) {
         const prop = comp.props[i]!;
         const sourceGraph = sourceGraphs?.get(prop.name);
@@ -1111,6 +1118,8 @@ export function storeRawComponents(
           sourceGraph?.endOffset ?? null,
           sourceGraph?.locationJson ?? null,
           sourceGraph?.reusesJson ?? null,
+          candidates?.get(prop.name)?.candidates ?? null,
+          candidates?.get(prop.name)?.defaults ?? null,
         );
         if (prop.allowedValues) {
           prop.allowedValues.forEach((v, j) => insertAllowedValue.run(sessionId, componentId, prop.name, j, v));
@@ -1766,7 +1775,7 @@ export async function loadComponentSourceRef(
 export async function loadComponentSourceRefs(db: DatabaseSync, sessionId: string): Promise<ComponentSourceRef[]> {
   const rows = db
     .prepare(
-      `SELECT component_id, name, source FROM raw_components WHERE session_id = ? AND status = 'generated' ORDER BY rowid`,
+      `SELECT c.component_id, ${boundKeySql('c')} AS name, c.source FROM raw_components c WHERE c.session_id = ? AND c.status = 'generated' ORDER BY c.rowid`,
     )
     .all(sessionId) as Array<{
     component_id: string;
@@ -2067,12 +2076,12 @@ export function loadCDFComponents(
   const ids = componentIds ?? [];
   const components = db
     .prepare(
-      `SELECT component_id, name, description, cdf_schema FROM raw_components
-       WHERE session_id = ? AND status = 'generated' ${only} ORDER BY rowid`,
+      `SELECT c.component_id, ${boundKeySql('c')} AS key, c.description, c.cdf_schema FROM raw_components c
+       WHERE c.session_id = ? AND c.status = 'generated' ${only} ORDER BY c.rowid`,
     )
     .all(sessionId, ...ids) as Array<{
     component_id: string;
-    name: string;
+    key: string;
     description: string | null;
     cdf_schema: string | null;
   }>;
@@ -2167,9 +2176,9 @@ export function loadCDFComponents(
   const toTokenPaths = (rows: typeof tokenPaths | undefined): string[] | undefined =>
     rows === undefined ? undefined : rows.map((r) => r.path);
 
-  return components.map(({ component_id, name, description, cdf_schema }) => {
+  return components.map(({ component_id, key, description, cdf_schema }) => {
     const draft = readGenerationReviewDraft(cdf_schema);
-    if (draft) return { componentId: component_id, key: name, entry: draft.entry };
+    if (draft) return { componentId: component_id, key, entry: draft.entry };
     const compProps = propsByComponent.get(component_id) ?? [];
 
     const $properties: CDFComponentEntry['$properties'] = {};
@@ -2226,7 +2235,7 @@ export function loadCDFComponents(
     const entry: CDFComponentEntry = { $type: 'component', $properties };
     if (description !== null) entry.$description = description;
     if (Object.keys($slots).length > 0) entry.$slots = $slots;
-    return { componentId: component_id, key: name, entry };
+    return { componentId: component_id, key, entry };
   });
 }
 
@@ -2424,11 +2433,8 @@ export function seedCDFFromPreviewResponse(
   for (const item of removedItems) {
     if (!item.fullProperties) continue;
 
-    const localComponent = db
-      .prepare(`SELECT component_id FROM raw_components WHERE session_id = ? AND name = ?`)
-      .get(sessionId, item.id ?? item.name) as { component_id: string } | undefined;
-
-    if (!localComponent) continue;
+    const componentId = boundComponentId(db, sessionId, item.id ?? item.name);
+    if (!componentId) continue;
 
     const contentProps = new Set(item.contentProperties);
     const designProps = new Set(item.designProperties);
@@ -2436,7 +2442,7 @@ export function seedCDFFromPreviewResponse(
     for (const [propName, propSummary] of Object.entries(item.fullProperties)) {
       const cdfType = mapContentfulTypeToCdfType(propSummary.type);
       const cdfCategory = resolveCdfCategory(propSummary.category, propName, contentProps, designProps);
-      const result = updateStmt.run(cdfType, cdfCategory, sessionId, localComponent.component_id, propName);
+      const result = updateStmt.run(cdfType, cdfCategory, sessionId, componentId, propName);
       totalSeeded += Number(result.changes);
     }
   }
@@ -2466,11 +2472,8 @@ export function seedDefaultsFromChangedItems(
   for (const { current } of changedItems) {
     if (!current.fullProperties) continue;
 
-    const localComponent = db
-      .prepare(`SELECT component_id FROM raw_components WHERE session_id = ? AND name = ?`)
-      .get(sessionId, current.id ?? current.name) as { component_id: string } | undefined;
-
-    if (!localComponent) continue;
+    const componentId = boundComponentId(db, sessionId, current.id ?? current.name);
+    if (!componentId) continue;
 
     const contentProps = new Set(current.contentProperties);
     const designProps = new Set(current.designProperties);
@@ -2479,13 +2482,13 @@ export function seedDefaultsFromChangedItems(
       if (propSummary.default !== undefined && propSummary.default !== null) {
         const defaultStr =
           typeof propSummary.default === 'string' ? propSummary.default : JSON.stringify(propSummary.default);
-        const result = updateDefaultStmt.run(defaultStr, sessionId, localComponent.component_id, propName);
+        const result = updateDefaultStmt.run(defaultStr, sessionId, componentId, propName);
         totalSeeded += Number(result.changes);
       }
 
       const cdfType = mapContentfulTypeToCdfType(propSummary.type);
       const cdfCategory = resolveCdfCategory(propSummary.category, propName, contentProps, designProps);
-      const result = updateCDFStmt.run(cdfType, cdfCategory, sessionId, localComponent.component_id, propName);
+      const result = updateCDFStmt.run(cdfType, cdfCategory, sessionId, componentId, propName);
       totalSeeded += Number(result.changes);
     }
   }
@@ -2602,6 +2605,7 @@ export interface ExtractionCompletionWrite {
   extractionDiagnostics?: ExtractionDiagnostics;
   outputs: Record<string, string>;
   sourceTypeGraphs?: PreparedSourceTypeGraphs;
+  representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
   capturedSource?: SealedCapturedSource;
   capturedSignals?: readonly CapturedSignalStatus[];
 }
@@ -2620,6 +2624,7 @@ export function writePreparedExtractionCompletion(
       withinTransaction: true,
       extractionDiagnostics: input.extractionDiagnostics,
       sourceTypeGraphs: input.sourceTypeGraphs,
+      representationCandidates: input.representationCandidates,
     }),
   );
   const source = input.capturedSource;

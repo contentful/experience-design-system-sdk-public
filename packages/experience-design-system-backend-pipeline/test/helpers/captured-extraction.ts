@@ -58,6 +58,7 @@ export function publishCapturedExtraction(
       stepId: input.stepId,
       components: prepared.components,
       sourceTypeGraphs: prepared.sourceTypeGraphs,
+      representationCandidates: prepared.representationCandidates,
       cycles: [],
       scannedFiles: input.scannedFiles ?? [],
       extractionDiagnostics: prepared.extractionDiagnostics,

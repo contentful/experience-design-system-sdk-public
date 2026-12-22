@@ -190,4 +190,17 @@ describe('json-value helpers', () => {
     const issue = jsonValueIssue(undefined);
     expect(issue).toBeDefined();
   });
+  it('jsonValueIssue reports the escaped path of the first issue under a base path', () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    const extra = Object.assign([1], { name: 'x' });
+    expect(jsonValueIssue({ ok: [1, { 'a/b~c': [0, Number.NaN] }] }, '/root')).toEqual({
+      path: '/root/ok/1/a~1b~0c/1',
+      message: 'Expected finite JSON-safe number',
+    });
+    expect(jsonValueIssue({ list: [1, , 3] })).toEqual({ path: '/list/1', message: 'Sparse array' });
+    expect(jsonValueIssue({ list: extra })).toEqual({ path: '/list/name', message: 'Extra array member' });
+    expect(jsonValueIssue({ nested: cyclic })).toEqual({ path: '/nested/self', message: 'Cyclic JSON value' });
+    expect(jsonValueIssue({ fine: [{ a: 'b' }] })).toBeUndefined();
+  });
 });

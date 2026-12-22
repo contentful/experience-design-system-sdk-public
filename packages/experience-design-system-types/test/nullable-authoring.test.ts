@@ -11,6 +11,8 @@ import {
   SAME_SPACE_RESOURCE_SOURCE,
   cdfToTarget,
   validateDiscriminatedUnionSourceDefinition,
+  prepareLogicalSourceGraph,
+  type DefaultIntent,
   type PropertyModel,
   type SourceGraphNode,
 } from '../src/index.js';
@@ -171,6 +173,31 @@ function labelCountModelWithNullLabelDefault(): PropertyModel {
   input.source.default = { expression: 'sourceDefault', state: 'value', value: { label: null, count: 3 } };
   return input;
 }
+
+it('sets logical default intents from a supplied path lookup instead of the source default', () => {
+  const input = labelCountModelWithNullLabelDefault();
+  const derived = prepareLogicalSourceGraph(input);
+  const rootLength = derived.nodes.find((node) => node.id === derived.rootId)!.path.length;
+  const intents = new Map(
+    derived.nodes.map((node) => [JSON.stringify(node.path.slice(rootLength)), node.defaultIntent]),
+  );
+  const paths: string[] = [];
+  const looked = prepareLogicalSourceGraph(
+    { identity: input.identity, source: { graph: input.source.graph } },
+    (path) => {
+      paths.push(JSON.stringify(path));
+      return intents.get(JSON.stringify(path)) as DefaultIntent | undefined;
+    },
+  );
+  expect(looked).toEqual(derived);
+  expect(looked.nodes.filter((node) => node.defaultIntent)).toHaveLength(3);
+  expect(paths).toHaveLength(derived.nodes.length);
+  expect(
+    prepareLogicalSourceGraph({ identity: input.identity, source: { graph: input.source.graph } }).nodes.some(
+      (node) => node.defaultIntent,
+    ),
+  ).toBe(false);
+});
 
 it('projects nested null defaults as unset fields while retaining the complete source default', () => {
   const input = labelCountModelWithNullLabelDefault();

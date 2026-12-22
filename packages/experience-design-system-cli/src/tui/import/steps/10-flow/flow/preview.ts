@@ -136,22 +136,8 @@ export async function runPreview(input: RunPreviewInput, deps: PreviewDeps): Pro
       let needsRepreview = false;
       const db = deps.openDb();
       try {
-        if (preview.components.removed.length > 0) {
-          const localNames = new Set(
-            (
-              db.prepare(`SELECT name FROM raw_components WHERE session_id = ?`).all(input.extractSessionId) as Array<{
-                name: string;
-              }>
-            ).map((row) => row.name),
-          );
-          const falseRemovals = preview.components.removed.filter((removed) =>
-            localNames.has(removed.id ?? removed.name),
-          );
-          if (falseRemovals.length > 0) {
-            const seeded = seedCDFFromPreviewResponse(db, input.extractSessionId, falseRemovals);
-            if (seeded > 0) needsRepreview = true;
-          }
-        }
+        if (seedCDFFromPreviewResponse(db, input.extractSessionId, preview.components.removed) > 0)
+          needsRepreview = true;
 
         if (preview.components.changed.length > 0) {
           const seededDefaults = seedDefaultsFromChangedItems(db, input.extractSessionId, preview.components.changed);
