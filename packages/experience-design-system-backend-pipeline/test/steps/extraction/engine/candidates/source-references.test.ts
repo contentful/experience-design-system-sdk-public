@@ -302,12 +302,12 @@ it('stores reference indexes without omitted or spread-provided filler and resto
     `import { Surface } from './Surface'; export const A = (rest: Record<string, never>) => <><Surface label="x" mode="a" /><Surface {...rest} label="y" /><Surface label="z" /></>;`,
   );
   const index = component.componentFacts!.sourceObservations!.referenceIndex!;
-  const { index: stored } = storedReferenceIndex(index);
+  const { index: stored } = storedReferenceIndex(index, 'surface');
   const inputs = stored.references.flatMap((reference) => reference.inputs);
   expect(inputs.some((input) => input.state === 'omitted')).toBe(false);
   expect(stored.references.some((reference) => (reference as { unknownSpread?: boolean }).unknownSpread)).toBe(true);
   expect(JSON.stringify(expandStoredReferenceIndex(stored))).toBe(JSON.stringify(withoutReasons(index)));
-  const plain = storedReferenceIndex({ ...index, references: index.references.slice(0, 1) }).index;
+  const plain = storedReferenceIndex({ ...index, references: index.references.slice(0, 1) }, 'surface').index;
   expect(expandStoredReferenceIndex(plain)).toBe(plain);
 });
 it('moves every reference, caller value and summary reason out of the stored index to the body that holds it', async () => {
@@ -315,7 +315,7 @@ it('moves every reference, caller value and summary reason out of the stored ind
     `import { Surface } from '@surface'; declare const unknown: Record<string, unknown>; declare const open: string; const one = <Surface label={open} {...unknown} mode="a"/>; const two = <Surface {...unknown} label="fixed" mode="b"/>;`,
   );
   const index = component.componentFacts!.sourceObservations!.referenceIndex!;
-  const { index: stored, reasons } = storedReferenceIndex(index);
+  const { index: stored, reasons } = storedReferenceIndex(index, 'surface');
   expect(JSON.stringify(stored)).not.toContain('"reasons"');
   expect(reasons.length).toBeGreaterThan(0);
   const at = (path: ReadonlyArray<string | number>) =>
@@ -330,6 +330,9 @@ it('moves every reference, caller value and summary reason out of the stored ind
   expect(readStoredSourceReferences(expandStoredReferenceIndex(stored)).status).toBe('available');
   expect(readSourceReferences(expandStoredReferenceIndex(stored)).status).toBe('corrupt');
   expect(readStoredSourceReferences(index).status).toBe('corrupt');
+  const { componentId: _componentId, ...unowned } = expandStoredReferenceIndex(stored);
+  expect(readStoredSourceReferences(unowned).status).toBe('corrupt');
+  expect(readStoredSourceReferences({ ...unowned, componentId: '' }).status).toBe('corrupt');
 });
 it('moves coverage and omissions out of the stored index as omission reasons', async () => {
   const f = await fixture(
@@ -342,14 +345,14 @@ it('moves coverage and omissions out of the stored index as omission reasons', a
   });
   const index = result.components[0]!.componentFacts!.sourceObservations!.referenceIndex!;
   expect(index.omissions.length).toBeGreaterThan(0);
-  const { index: stored, omissions } = storedReferenceIndex(index);
+  const { index: stored, omissions } = storedReferenceIndex(index, 'surface');
   expect(stored).not.toHaveProperty('coverage');
   expect(stored).not.toHaveProperty('omissions');
   expect(omissions).toEqual([
     ...new Set([`coverage-${index.coverage}`, ...index.omissions.map((item) => item.reason)]),
   ]);
   expect(
-    storedReferenceIndex({ ...index, coverage: 'complete-within-declared-bound', omissions: [] }).omissions,
+    storedReferenceIndex({ ...index, coverage: 'complete-within-declared-bound', omissions: [] }, 'surface').omissions,
   ).toEqual([]);
   expect(readStoredSourceReferences(expandStoredReferenceIndex(stored)).status).toBe('available');
   expect(readStoredSourceReferences({ ...expandStoredReferenceIndex(stored), omissions: [] }).status).toBe('corrupt');
@@ -361,14 +364,14 @@ it('keeps an omitted or unknown input that carries its own reasons out of the fi
   const index = structuredClone(component.componentFacts!.sourceObservations!.referenceIndex!);
   const position = index.references.findIndex(
     (reference) =>
-      storedReferenceIndex({ ...index, references: [reference] }).index.references[0]!.inputs.length <
+      storedReferenceIndex({ ...index, references: [reference] }, 'surface').index.references[0]!.inputs.length <
       reference.inputs.length,
   );
   expect(position).toBeGreaterThanOrEqual(0);
   const reference = index.references[position]!;
   const last = reference.inputs.at(-1)!;
   last.reasons = [...last.reasons, 'value-unresolved'];
-  const { index: stored, reasons } = storedReferenceIndex(index);
+  const { index: stored, reasons } = storedReferenceIndex(index, 'surface');
   const inputs = stored.references[position]!.inputs;
   expect(inputs.at(-1)!.name).toBe(last.name);
   expect(reasons).toContainEqual({
@@ -394,7 +397,9 @@ function originalReasons(
 }
 function withoutReasons(value: unknown): unknown {
   const { coverage: _coverage, omissions: _omissions, ...rest } = value as Record<string, unknown>;
-  return JSON.parse(JSON.stringify(rest, (key, item: unknown) => (key === 'reasons' ? undefined : item)));
+  return JSON.parse(
+    JSON.stringify({ componentId: 'surface', ...rest }, (key, item: unknown) => (key === 'reasons' ? undefined : item)),
+  );
 }
 function allReasons(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(allReasons);

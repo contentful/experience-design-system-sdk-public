@@ -33,7 +33,7 @@ import {
   expandStoredReferenceIndex,
   mapReferenceIndexLocations,
   storedReferenceIndex,
-  type SourceReferenceIndex,
+  type StoredSourceReferenceIndex,
 } from '../../src/steps/extraction/src/types/source-references.js';
 import { readSourceInventory } from '../../src/steps/extraction/source-evidence/discovery-validation.js';
 import {
@@ -111,17 +111,6 @@ function digest(component: RawComponentDefinition): string {
     .digest('hex');
 }
 
-function storedObservations<T extends { referenceIndexes?: unknown[] }>(observations: T): T {
-  return observations.referenceIndexes
-    ? {
-        ...observations,
-        referenceIndexes: observations.referenceIndexes.map(
-          (index) => storedReferenceIndex(index as SourceReferenceIndex).index,
-        ),
-      }
-    : observations;
-}
-
 function original(input: Input) {
   const unavailable = new Map<number, RawComponentDefinition['componentFacts']>();
   const normalized = input.components.map((component, index) => {
@@ -135,7 +124,14 @@ function original(input: Input) {
   const bound = bindSourceCandidatesToCapture(normalized, input.capture.files);
   const referenceIndexes = input.components.flatMap((component) => {
     const index = component.componentFacts?.sourceObservations?.referenceIndex;
-    return index ? [bindSavedSourceReferences(index, input.capture.files)] : [];
+    return index
+      ? [
+          storedReferenceIndex(
+            bindSavedSourceReferences(index, input.capture.files),
+            deriveComponentId(component.name, component.source),
+          ).index,
+        ]
+      : [];
   });
   return {
     components: bound.map((component, index) =>
@@ -144,11 +140,11 @@ function original(input: Input) {
     candidateDigests: Object.fromEntries(
       bound.map((component) => [deriveComponentId(component.name, component.source), digest(component)]),
     ),
-    observations: storedObservations({
+    observations: {
       ...(input.observations.composition ? { composition: input.observations.composition } : {}),
       ...(referenceIndexes.length ? { referenceIndexes } : {}),
       ...(input.extractionDiagnostics?.modules.length ? { modules: input.extractionDiagnostics.modules } : {}),
-    }),
+    },
   };
 }
 
@@ -344,7 +340,7 @@ describe('detached extraction source completion', () => {
       }
       if (['changed', 'null', 'excerpts', 'unavailable', 'missing', 'range', 'alias'].includes(kind)) {
         const referenceRead = readStoredSourceReferences(
-          expandStoredReferenceIndex(prepared.observations.referenceIndexes![0] as SourceReferenceIndex),
+          expandStoredReferenceIndex(prepared.observations.referenceIndexes![0] as StoredSourceReferenceIndex),
         );
         expect(referenceRead.status).toBe('available');
         if (referenceRead.status !== 'available') throw new Error('Prepared reference index is unavailable');
@@ -418,6 +414,64 @@ describe('detached extraction source completion', () => {
       expect(JSON.stringify(prepared.observations)).toBe(JSON.stringify(saved.observations));
       expect(input.extractionDiagnostics!.modules.length).toBeGreaterThan(0);
       expect(saved.observations.modules).toEqual(input.extractionDiagnostics!.modules);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps the usages of each component that shares one declaration under its own id', async () => {
+    const directory = join(root, 'aliases');
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, 'Button.tsx');
+    const caller = join(directory, 'Page.tsx');
+    writeFileSync(
+      path,
+      'export function Button(props: { label: string }) { return <button>{props.label}</button>; }\nexport { Button as PrimaryButton };\n',
+    );
+    writeFileSync(caller, `import {Button} from './Button'; export const Page = () => <Button label="go"/>;`);
+    writeFileSync(join(directory, 'tsconfig.json'), JSON.stringify({ compilerOptions: { jsx: 'preserve' } }));
+    const result = await extractReactComponents([path], undefined, {
+      projectRoot: directory,
+      evidenceFilePaths: [caller],
+    });
+    const ids = result.components.map((component) => deriveComponentId(component.name, component.source));
+    expect(result.components.map((component) => component.name).sort()).toEqual(['Button', 'PrimaryButton']);
+    expect(
+      new Set(
+        result.components.map((component) => component.componentFacts?.sourceObservations?.componentDeclarationId),
+      ).size,
+    ).toBe(1);
+    const capture = await captureSourceEvidence({
+      projectRoot: directory,
+      filePaths: [path],
+      evidenceFilePaths: [caller],
+      inventory: result.sourceInventory,
+      compilerSources: result.compilerSources,
+    });
+    const db = openPipelineDb(join(directory, 'pipeline.db'));
+    try {
+      const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+      const stepId = createStep(db, sessionId, 'analyze extract', {});
+      const input = {
+        sessionId,
+        stepId,
+        components: result.components,
+        capture,
+        observations: { rejected: [] },
+        extractionDiagnostics: result.extractionDiagnostics,
+      };
+      const prepared = completion.prepareExtractionSourceCompletion(input, { kind: 'capture', capture });
+      expect(prepared.referenceIndexes.map((index) => index.componentId)).toEqual(ids);
+      const handle = publishCapturedExtraction(db, input, { storageDirectory: directory });
+      const opened = openCapturedSource(db, sessionId, handle, { storageDirectory: directory });
+      if (opened.readiness !== 'ready') throw new Error(opened.reason);
+      try {
+        const totals = ids.map((id) => opened.authority.componentUsages(id).total);
+        expect(totals[0]).toBeGreaterThan(0);
+        expect(totals).toEqual(prepared.referenceIndexes.map((index) => index.references.length));
+      } finally {
+        opened.authority.close();
+      }
     } finally {
       db.close();
     }

@@ -1,11 +1,14 @@
 import {
   EVIDENCE_OPERATIONS,
+  includeStories,
   page,
   positivePage,
   readOperationRegistry,
+  sourceInputName,
+  storyPage,
   type ReadOperationSpecs,
 } from './operations.js';
-import type { SessionEvidenceReader } from './session-reader.js';
+import { SOURCE_PAGE_CODE_UNITS, type SessionEvidenceReader } from './session-reader.js';
 import type { SessionReadOperation } from './types.js';
 
 const componentId = { type: 'string', nonEmpty: 'Expected component id' } as const;
@@ -99,6 +102,63 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
   list: {
     ...EVIDENCE_OPERATIONS.list,
     run: (session, request) => EVIDENCE_OPERATIONS.list.run(session.evidence(), request),
+  },
+  source: {
+    params: {
+      componentId,
+      start: { type: 'integer', optional: true },
+      end: { type: 'integer', optional: true },
+      column: { type: 'integer', optional: true },
+    },
+    argv: ['componentId', 'start', 'end'],
+    check: ({ start, end }) => {
+      if (start === 0 || (end !== undefined && end < (start ?? 1)))
+        throw new Error('Expected an inclusive positive source line range');
+    },
+    doc: `read inclusive source lines of the definition file of one component, with the file's line count; START and END default to the whole file. Output is paged at ${SOURCE_PAGE_CODE_UNITS} code units: continue with START=nextStart, the same END and --column nextColumn when present, until nextStart is null.`,
+    run: (session, request) => session.source(request.componentId, request.start, request.end, request.column),
+  },
+  candidates: {
+    params: { componentId, name: sourceInputName },
+    argv: ['componentId', 'name'],
+    doc: 'read the representation alternatives stored at extraction for one input of one component.',
+    run: (session, request) => session.candidates(request.componentId, request.name),
+  },
+  component_stories: {
+    params: { componentId, includeStories, ...page },
+    argv: ['componentId', 'includeStories', 'offset', 'limit'],
+    check: storyPage,
+    doc: EVIDENCE_OPERATIONS.component_stories.doc,
+    run: (session, request) => session.componentStories(request.componentId, request.offset!, request.limit!),
+  },
+  prop_evidence: {
+    params: { componentId, name: sourceInputName, includeStories, ...page },
+    argv: ['componentId', 'name', 'includeStories', 'offset', 'limit'],
+    check: storyPage,
+    doc: EVIDENCE_OPERATIONS.prop_evidence.doc,
+    run: (session, request) => session.propEvidence(request.componentId, request.name, request.offset!, request.limit!),
+  },
+  read_location: {
+    ...EVIDENCE_OPERATIONS.read_location,
+    run: (session, request) => session.readLocation(request.ordinal),
+  },
+  find_symbol: {
+    ...EVIDENCE_OPERATIONS.find_symbol,
+    run: (session, request) => session.findSymbol(request.name, request.offset!, request.limit!),
+  },
+  imports: {
+    params: { componentId, ...page },
+    argv: ['componentId', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'page the imports of the definition file of one component: outcome, the @ pointer to the import record and the imported file.',
+    run: (session, request) => session.imports(request.componentId, request.offset!, request.limit!),
+  },
+  importers: {
+    params: { componentId, ...page },
+    argv: ['componentId', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'page the files that import the definition file of one component, with the @ pointer to each import record.',
+    run: (session, request) => session.importers(request.componentId, request.offset!, request.limit!),
   },
 };
 

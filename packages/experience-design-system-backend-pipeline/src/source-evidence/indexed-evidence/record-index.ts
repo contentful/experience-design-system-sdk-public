@@ -40,7 +40,9 @@ export class EvidenceRecordIndex {
         `);
         this.written = new Set();
         this.insert = this.db.prepare('INSERT INTO records (id, offset, bytes, kind, count) VALUES (?, ?, ?, ?, ?)');
-      } else if (![1, 2, 3, 4, 5, 6, 7].includes(Number(this.db.prepare('PRAGMA user_version').get()?.user_version))) {
+      } else if (
+        ![1, 2, 3, 4, 5, 6, 7, 8].includes(Number(this.db.prepare('PRAGMA user_version').get()?.user_version))
+      ) {
         throw new Error('Unsupported evidence record index');
       }
       this.lookup = this.db.prepare('SELECT offset, bytes, kind, count FROM records WHERE id = ?');

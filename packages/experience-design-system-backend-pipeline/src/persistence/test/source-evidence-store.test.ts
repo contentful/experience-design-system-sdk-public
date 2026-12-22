@@ -731,13 +731,113 @@ describe('captured source record authority', () => {
       used: { nodes: 1, references: 1, files: 0, depth: 0 },
     };
     const fixture = publish(capture([first, second]), {
-      referenceIndexes: [storedReferenceIndex(index as SourceReferenceIndex).index],
+      referenceIndexes: [storedReferenceIndex(index as SourceReferenceIndex, 'owner-a').index],
     });
     try {
       expect(fixture.authority.readOwner('owner-a').entries.map((entry) => entry.fileId)).toEqual(['one']);
       expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(1);
     } finally {
       fixture.authority.close();
+    }
+  });
+  it('pages the usages of one component by component id through the owner index', () => {
+    const files = [file('one'), file('two', 'owner-b')];
+    const at = (target: CapturedSourceFile, start: number) => ({
+      fileId: target.fileId,
+      canonicalPath: target.canonicalPath,
+      textHash: target.textHash,
+      startLine: 1,
+      endLine: 1,
+      startOffset: start,
+      endOffset: start + 1,
+      binding: 'verified' as const,
+    });
+    const identity = (location: ReturnType<typeof at>) =>
+      `${location.canonicalPath}:${location.textHash}:${location.startOffset}:${location.endOffset}`;
+    const index = (componentId: string, declaration: ReturnType<typeof at>, uses: ReturnType<typeof at>[]) =>
+      storedReferenceIndex(
+        {
+          schemaVersion: 1,
+          semantics: 'lexical-reference-observations',
+          componentDeclarationId: identity(declaration),
+          declaration,
+          files: [],
+          references: uses.map((location) => ({
+            id: `${identity(location)}:value`,
+            kind: 'value',
+            location,
+            expression: 'example',
+            owner: null,
+            ancestors: [],
+            conditions: [],
+            targets: [],
+            inputs: [],
+            history: [],
+            arguments: [],
+            reasons: ['unresolved'],
+          })),
+          summaries: [],
+          omissions: [],
+          coverage: 'partial',
+          limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
+          used: { nodes: 1, references: uses.length, files: 0, depth: 0 },
+        } as SourceReferenceIndex,
+        componentId,
+      ).index;
+    const buttonUses = [at(files[1]!, 4), at(files[1]!, 8), at(files[0]!, 6)];
+    const fixture = publish(capture(files), {
+      referenceIndexes: [
+        index('button', at(files[0]!, 0), buttonUses),
+        index('card', at(files[1]!, 0), [at(files[0]!, 2)]),
+      ],
+    });
+    const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
+    let queries: string[];
+    try {
+      const first = fixture.authority.componentUsages('button', 0, 2);
+      expect(first).toMatchObject({ offset: 0, total: 3, nextOffset: 2 });
+      expect(first.entries).toEqual(
+        buttonUses
+          .slice(0, 2)
+          .map((location, ordinal) => ({ ...location, evidenceKind: 'usage', evidenceOrdinal: ordinal })),
+      );
+      expect(fixture.authority.componentUsages('button', 2, 2)).toMatchObject({
+        entries: [{ ...buttonUses[2], evidenceKind: 'usage', evidenceOrdinal: 2 }],
+        nextOffset: null,
+      });
+      expect(fixture.authority.componentUsages('card').entries.map((entry) => entry.startOffset)).toEqual([2]);
+      expect(fixture.authority.componentUsages('missing')).toEqual({
+        entries: [],
+        offset: 0,
+        total: 0,
+        nextOffset: null,
+      });
+      expect(fixture.authority.componentStories('button')).toMatchObject({ entries: [], total: 0 });
+      expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(2);
+      queries = [
+        ...new Set(
+          prepared.mock.calls.map(([sql]) => sql).filter((sql) => /kind='(usage|story)' AND owner=\?/.test(sql)),
+        ),
+      ];
+    } finally {
+      prepared.mockRestore();
+      fixture.authority.close();
+    }
+    expect(queries).toHaveLength(4);
+    const lookup = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
+    try {
+      expect(lookup.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
+      for (const sql of queries) {
+        const plan = lookup
+          .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+          .all(...(sql.includes('LIMIT') ? ['"button"', 20, 0] : ['"button"']))
+          .map((row) => String(row.detail));
+        expect(plan).toEqual([
+          expect.stringMatching(/^SEARCH evidence USING (COVERING )?INDEX evidence_owner \(kind=\? AND owner=\?\)$/),
+        ]);
+      }
+    } finally {
+      lookup.close();
     }
   });
   it('lists the components in one file with their roles, filtered by role, through indexes only', () => {
@@ -787,7 +887,7 @@ describe('captured source record authority', () => {
       prepared.mockRestore();
       const index = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
       try {
-        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(7);
+        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
         for (const sql of queries) {
           const plan = index
             .prepare(`EXPLAIN QUERY PLAN ${sql}`)
@@ -877,7 +977,14 @@ describe('captured source record authority', () => {
           importers: ['button', 'card', 'page', 'missing'].map((id) =>
             source.resolution.flatMap((edge, ordinal) =>
               edge.targetFileId === id
-                ? [{ ordinal, recordId: expect.stringMatching(/^[a-f0-9]{64}$/), fromFileId: edge.fromFileId }]
+                ? [
+                    {
+                      ordinal,
+                      recordId: expect.stringMatching(/^[a-f0-9]{64}$/),
+                      outcome: edge.outcome,
+                      fromFileId: edge.fromFileId,
+                    },
+                  ]
                 : [],
             ),
           ),
@@ -938,7 +1045,7 @@ describe('captured source record authority', () => {
       expect(queries.length).toBeGreaterThanOrEqual(8);
       const index = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
       try {
-        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(7);
+        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
         const scans = queries.flatMap((sql) =>
           index
             .prepare(`EXPLAIN QUERY PLAN ${sql}`)
@@ -975,7 +1082,7 @@ describe('captured source record authority', () => {
       }
       const check = new DatabaseSync(path, { readOnly: true });
       try {
-        expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(7);
+        expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
         expect(
           check
             .prepare("SELECT name FROM sqlite_master WHERE name IN ('owners','input_file_bounds','owner_roles')")
@@ -1023,6 +1130,7 @@ describe('captured source record authority', () => {
       reasons: ['unresolved'],
     }));
     const index = {
+      componentId: 'owner-a',
       schemaVersion: 1,
       semantics: 'lexical-reference-observations',
       componentDeclarationId: identity,
@@ -1184,6 +1292,86 @@ describe('captured source record authority', () => {
     try {
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('missing')!).entries).toEqual([]);
       expect(fixture.authority.readFileChunks(fixture.authority.fileById('excerpt')!).entries[0]?.startLine).toBe(2);
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('reads inclusive line ranges in one pass with a code-unit budget', () => {
+    const text = (id: string, content: string) => ({
+      ...file(id, ''),
+      textHash: hash(content),
+      captured: { kind: 'full' as const, text: content },
+    });
+    const fixture = publish(
+      capture([
+        file('one'),
+        file('excerpt', '', 'excerpts'),
+        file('missing', '', 'unavailable'),
+        text('crlf', 'a\r\nb\r\n'),
+      ]),
+    );
+    try {
+      const one = fixture.authority.fileById('one')!;
+      expect(fixture.authority.readLines(one, 1, 99, 1000)).toEqual({
+        ranges: [{ startLine: 1, endLine: 3, text: 'first\nsecond 😀\nlast\ud800' }],
+        nextLine: null,
+        nextColumn: null,
+      });
+      expect(fixture.authority.readLines(one, 2, 2, 1000).ranges).toEqual([
+        { startLine: 2, endLine: 2, text: 'second 😀' },
+      ]);
+      expect(fixture.authority.readLines(one, 4, 9, 1000)).toEqual({ ranges: [], nextLine: null, nextColumn: null });
+      expect(fixture.authority.readLines(one, 1, 3, 12)).toEqual({
+        ranges: [{ startLine: 1, endLine: 1, text: 'first' }],
+        nextLine: 2,
+        nextColumn: null,
+      });
+      expect(fixture.authority.readLines(one, 2, 3, 3)).toEqual({
+        ranges: [{ startLine: 2, endLine: 2, text: 'sec' }],
+        nextLine: 2,
+        nextColumn: 3,
+      });
+      expect(fixture.authority.readLines(one, 2, 3, 3, 3)).toEqual({
+        ranges: [{ startLine: 2, endLine: 2, text: 'ond' }],
+        nextLine: 2,
+        nextColumn: 6,
+      });
+      expect(fixture.authority.readLines(one, 2, 3, 2, 6)).toEqual({
+        ranges: [{ startLine: 2, endLine: 2, text: ' ' }],
+        nextLine: 2,
+        nextColumn: 7,
+      });
+      expect(fixture.authority.readLines(one, 2, 3, 3, 7)).toEqual({
+        ranges: [{ startLine: 2, endLine: 2, text: '😀' }],
+        nextLine: 3,
+        nextColumn: null,
+      });
+      const crlf = fixture.authority.fileById('crlf')!;
+      expect(fixture.authority.readLines(crlf, 1, 99, 1000).ranges).toEqual([
+        { startLine: 1, endLine: 3, text: 'a\r\nb\r\n' },
+      ]);
+      expect(fixture.authority.readLines(crlf, 2, 2, 1000).ranges).toEqual([{ startLine: 2, endLine: 2, text: 'b\r' }]);
+      expect(fixture.authority.fullFileBounds(crlf).lines).toBe(3);
+      const excerpt = fixture.authority.fileById('excerpt')!;
+      expect(fixture.authority.readLines(excerpt, 1, 3, 1000).ranges).toEqual([
+        { startLine: 2, endLine: 2, text: 'second 😀' },
+      ]);
+      expect(fixture.authority.readLines(excerpt, 3, 3, 1000).ranges).toEqual([]);
+      expect(fixture.authority.readLines(fixture.authority.fileById('missing')!, 1, 3, 1000).ranges).toEqual([]);
+      expect(() => fixture.authority.readLines(one, 0, 3, 1000)).toThrow('Invalid captured line range');
+      expect(() => fixture.authority.readLines(one, 3, 2, 1000)).toThrow('Invalid captured line range');
+      expect(() => fixture.authority.readLines(one, 1, 2, 1000, -1)).toThrow('Invalid captured line column');
+    } finally {
+      fixture.authority.close();
+    }
+  });
+  it('returns the first file row of each file id in one read', () => {
+    const fixture = publish(capture([file('one'), file('two', 'owner-b')]));
+    try {
+      const files = fixture.authority.filesById(['two', 'one', 'absent', 'two']);
+      expect([...files.keys()].sort()).toEqual(['one', 'two']);
+      expect(files.get('one')).toEqual(fixture.authority.fileById('one'));
+      expect(fixture.authority.filesById([]).size).toBe(0);
     } finally {
       fixture.authority.close();
     }
