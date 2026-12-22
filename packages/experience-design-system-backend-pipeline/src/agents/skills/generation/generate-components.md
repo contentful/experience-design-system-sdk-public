@@ -6,7 +6,7 @@ Classify every prop and slot of the one component supplied below as a Contentful
 
 The runtime context carries:
 
-- **Raw component data**: one `RawComponentDefinition` — `name`, `source`, `props[]`, `slots[]`. Each prop has `name`, raw TypeScript `type`, `required`, and optionally `category` (a static-analysis hint: verify it, do not trust it), `allowedValues`, `defaultValue`, `description` and `tokenReference` (a raw token name such as `--brand-primary` or `tokens.blue500`). Each slot has `name` and optionally `description` and `allowedComponents`.
+- **Raw component data**: one `RawComponentDefinition` — `name`, `source`, `props[]`, `slots[]`. Each prop has `name`, raw TypeScript `type`, `required`, and optionally `category` (a static-analysis hint: verify it, do not trust it), `allowedValues`, `defaultValue`, `description`, `tokenReference` (a raw token name such as `--brand-primary` or `tokens.blue500`) and `omissionProof` (see Omission). Each slot has `name` and optionally `description` and `allowedComponents`.
 - **Component source references**: the component's own file and up to 5 imported files, as excerpts windowed around the prop names. `sourcePath` is a citation label, not a file to open. A **"uses not shown"** line names props with at least one use outside the excerpt: treat their consumption as unknown — do not classify them `token` on what is shown, and do not conclude they are unread or that the alternatives shown are exhaustive.
 - Optionally: DTCG token data, a token-name sidecar (raw name → DTCG path), the slot allowlist, and space context.
 
@@ -24,7 +24,7 @@ The category decides where the property appears in the editor, so correct the ra
 
 - Visual style props (`color`, `size`, `padding`, `spacing`, `variant`, `theme`, `bgColor`, `imageOnLeft`, `enableXxx`) → `design`.
 - Behavioral props (`disabled`, `loading`, `expanded`, `selected`, `checked`, `active`, `isOpen`, `isSearchVisible`, `showXxx`, `hideXxx`, `preview`, `hideContentForPersonalization`, `componentId`, `sectionKey`, `variantIndex`) → `state`.
-- Text and data props (`label`, `description`, `caption`, `text`, `boldText`, `labelText`, `richText`, `backgroundImage`, `link`, `placeholder`, `searchValue`, `total`, `slug`) hinted `design` → `content`. Apply this to `title` only when the component redeclares it with its own type or meaning; an inherited `title` is pass-through (rule 1).
+- Text and data props (`label`, `description`, `caption`, `text`, `boldText`, `labelText`, `richText`, `backgroundImage`, `link`, `placeholder`, `searchValue`, `total`, `slug`) hinted `design` → `content`.
 - Locale → `state`.
 
 ## Types
@@ -49,62 +49,40 @@ Exactly six `cdf_type` values. There is no `enum`, `number`, media or link type:
 - Preserve valid defaults exactly, including `false`, `0` and `""`. A `null` or `undefined` default is no default: omit `default`, never write `"null"`, `"undefined"`, `""`, `false` or `0` for it.
 - The source shown is bounded. Missing imports, callers, excerpts or files leave facts unknown; they do not prove a prop is unused or alternatives absent.
 - Keep uncertain props. State what is unknown in `reason` rather than dropping the prop or inventing a domain, requirement, token restriction or source fact.
-- Forwarding establishes use, not authorability. Follow the source to the consumer and judge whether the prop supplies editable content, design or state, or only implementation behavior; explain it in `reason`. Outside the pass-through and framework-internal exclusions below, names and forwarding patterns never justify classification or exclusion.
+- Forwarding establishes use, not authorability. Follow the source to the consumer and judge whether the prop supplies editable content, design or state, or only implementation behavior; explain it in `reason`. Names, inherited types, frameworks and forwarding patterns never justify classification or exclusion.
 
 ## `string` with `values` versus `token`
 
 Both describe a closed set, but the list holds different things: `string` `values` hold **variant names** the component accepts (`["primary","secondary"]`); a `token` prop's list holds **design token paths** (`$token.allowed`), produced by a separate step, never by you. A `string` prop is delivered as the plain name the component branches on; a `token` prop is resolved first, so the component would receive `"#0059c8"` instead of `"primary"`.
 
-For every value-carrying design prop (not booleans), answer these in order from the source shown and stop at the first that decides. The raw TypeScript type (`string`, `number`, `string | number`) answers none of them.
-
-- **Q1 — Does the component look the value up, switch on it, or compare it against names?** Indexed access (`tokens[fontColor]`, `SPACING[padding]`, `Record<Variant, Token>`), a `switch`/`if (variant === 'x')` chain, a `styles[variant]` lookup, or its own vocabulary (`allowedValues`, a literal union). A presence check or arithmetic is not a lookup. **Yes → `string` with the names in `values`, stop** (an open union stays `string` without `values`).
-- **Q2 — Is the value written straight into a style or attribute?** (`rx={radius}`, `padding: ${padding}`, `style={{ color }}`, `background: var(${bg})`.) It must reach the renderer without the component resolving it. A value that reaches the style only through a function (`gap: spacing(space)`, `color: resolveColor(color)`) is not written straight, and when that function is not shown, Q1 is unanswerable. One direct use is enough: also passing the value to a helper elsewhere (`foregroundForBackground(color)`) does not undo `backgroundColor: color`. **No → not `token`; continue with the decision tree.**
-- **Q3 — Is there a design-token reference at that use?** The parameter default is a token (`radius = tokens.borderRadiusSmall`), the raw prop has a `tokenReference`, or an inline `tokens.*` / `var(--*)` sits in the same expression. It must belong to this prop, not another line or a sibling's style object. **Yes → `token`, cite both lines (the interpolation and the reference) in `reason`. No → `string`.**
-
-Once Q2 and Q3 are both cited the prop is `token`: do not downgrade it for its type annotation or because the default "could be overridden". Nothing downstream corrects this.
-
-```tsx
-export const Divider = ({ thickness = tokens.borderWidthDefault, inset = 0 }: DividerProps) => (
-  <hr style={{ borderTopWidth: thickness, marginLeft: inset }} />
-);
-```
-
-`thickness`: Q1 no, Q2 yes, Q3 yes (token default) → `token`, whatever its `string | number` annotation. `inset`: Q1 no, Q2 yes, Q3 no (bare `0`) → `string`, `default: "0"`.
-
-Do not classify on the component's role. Design systems key primitives on token **names**, and those props are `string` with `values`:
+Use `token` only when the source contract consumes a resolved design token value. A lookup vocabulary consumes names and is not itself a token value, even when every name maps to a token:
 
 ```ts
 const { padding } = props; // "spacingXs"
 getSpacingStyles({ padding }); // → SpacingTable["spacingXs"] → "0.5rem"
 ```
 
-As `token`, the platform would deliver `"0.5rem"`, `SpacingTable["0.5rem"]` is undefined and the spacing disappears. A lookup map from names to tokens is Q1 yes; so are curated variant APIs (`Button`, `Tag`, `Badge`, `Avatar`). A design system may legitimately have zero `token` props.
+As `token`, the platform would deliver `"0.5rem"`, `SpacingTable["0.5rem"]` is undefined and the spacing disappears, so `padding` is `string` with `values`. A domain with an open alternative stays open even when its known values are also token names. Cite the consuming expression in `reason`, and preserve every source-supported alternative rather than inventing a narrower type to resolve uncertainty.
 
-**Ties go to `string`, only when Q1–Q3 cannot be answered** from the source shown: interpolated in one place and looked up in another, used in a file you cannot see, or truncated ("uses not shown"). Then emit `string` with `values` if the set is citable, else `string` without `values`, and record the ambiguity in `reason`. A wrong `token` breaks the component and is excluded from content-type mapping; that cost is why a genuine tie goes to `string`, not a reason to call a decided case a tie.
+## Omission
+
+Use `exclude_prop` only for a prop that carries an `omissionProof`: the extractor proved from the captured source that the component never needs a value for it. Its `kind` says what was proved (`runtime-callback`: an optional callback the component only calls); cite the kind in `reason`. Without an `omissionProof`, every prop is classified.
+
+DOM and accessibility props (`className`, `style`, `id`, `role`, `tabIndex`, `aria-*`, `data-*`), refs, event handlers, polymorphic `as` and theming overrides are judged like any other prop. Follow each to its consumer and decide whether an editor or designer could meaningfully set it on the rendered component; a used input that is not authorable is still classified, usually `state`, with its consumer in `reason`. Value independence, an unused input, a required input and missing representation support never justify exclusion on their own.
 
 ## Decision tree
 
-For each prop, in order:
+For each prop without an `omissionProof`, in order:
 
-1. **Pass-through → `exclude_prop`.** A prop is pass-through when it is inherited from a base interface the component extends (`React.HTMLAttributes<…>`, `AllHTMLAttributes`, a native element's or an ARIA attribute interface) or is a universal framework hook, **and the component does not redeclare it or give it its own meaning**. Test the type declaration, not a name list. Always exclude:
-   - framework internals: `ref`, `innerRef`, event handlers (`onSomething`), `testId`, `data-testid`, `key`;
-   - inherited, unredeclared HTML attributes, for example `className`, `class`, `classes`, `classNames`, `rootClassName`, `prefixCls`, `style`, `styles`, `id`, `role`, `tabIndex`, `htmlFor`, `slot`, `is`, `lang`, `dir`, `hidden`, `draggable`, `spellCheck`, `contentEditable`, `inputMode`, `autoComplete`, `autoFocus`, `translate`, `part`, `exportparts`;
-   - `aria-*`, `ariaSomething` and a bare `aria` object; any `data-*`;
-   - polymorphic `as`, `element`, `component` typed as an HTML tag string, a tag union (`'p' | 'h1' | …`) or a component reference, even when declared on the component: they change the rendered HTML, not marketer-visible behavior, and a tag union is not the component's own vocabulary;
-   - theming escape hatches: PrimeVue `dt`/`pt`/`ptOptions`/`unstyled`, `sx`, anything typed as a developer override or passthrough object.
-   
-   Compound names (`fileName`, `displayName`, `dataset`, `dataSource`, `roleDescription`, `idLabel`) are not pass-through, and neither is an inherited name the component redeclares (its own `title: string` documented as "card heading").
-2. **Semantic props that sound internal — classify, do not exclude.** `icon`/`leftIcon`/`rightIcon`/`prefixIcon`/`suffixIcon` (slot or `string` icon name); `items`/`options`/`actions`/`links` (a list of objects whose fields are all strings or booleans → `array` of `record`; a list of plain names or IDs → `string`, noted in `description`; exclude only deep objects with no flat form); bare `value` (`string`, with `values` from a fixed set); `name` (content `string`); `form` when not the HTML attribute (`string` unless a config object); `inputId`/`componentId` (`string`; content when marketer-set, excluded only when clearly generated); `accessibleNameRef`/`accessibleDescriptionRef` (`string`, `state`); telemetry such as `eventDetails` (`state`). Vue's `modelValue`/`modelModifiers` are already excluded upstream.
-3. **Positional or geometric design props** (`top`, `bottom`, `left`, `right`, `rotation`, `offset`, `zIndex`) → `string`, `design`.
-4. **Value-carrying design props → Q1–Q3 above,** before any type rule.
-5. **Union of string literals** → `string` with the literals as `values`, even when the source maps each literal to a token internally.
-6. **`href`, `url` or a clearly URL string** → `string`, `content`.
-7. **`string` / `number` / `boolean`** → `string`, `string` with the number as a string `default`, or `boolean` with a native `default`. A design prop reaches this rule only after leaving rule 4 at Q2 or Q3; a Q3-yes prop is already `token`.
-8. **Images and media** → a string the component uses as an image or video source (`<img src={src}>`, a `poster` or `backgroundImage` URL) is `string`, `content`. An image or media object whose fields are all strings or booleans (`{ url, alt }`) is a `record`, `content`; see Nested object props.
-9. **Rich text or markup** (`ReactNode` used as content, an HTML string) → `richtext`, `content`.
-10. **Anything else** → resolve the complex type before excluding.
-
-Exclude only callbacks and event handlers, refs, state setters (`Dispatch`), deep personalization/A-B configuration generics (`ExperienceConfiguration<T>`), arrays of rich objects with no flat form, and pass-through. An excluded prop is one the marketer can never configure, so prefer a reasoned classification. A prop whose type cannot be resolved (an opaque generic or intersection) is kept as `string` with the unknown stated in `reason`.
+1. **Semantic props that sound internal.** `icon`/`leftIcon`/`rightIcon`/`prefixIcon`/`suffixIcon` (slot or `string` icon name); `items`/`options`/`actions`/`links` (a list of objects whose fields are all strings or booleans → `array` of `record`; a list of plain names or IDs → `string`, noted in `description`); bare `value` (`string`, with `values` from a fixed set); `name` (content `string`); `form` when not the HTML attribute (`string` unless a config object); `inputId`/`componentId` (`string`; content when marketer-set, `state` when generated); `accessibleNameRef`/`accessibleDescriptionRef` (`string`, `state`); telemetry such as `eventDetails` (`state`).
+2. **Positional or geometric design props** (`top`, `bottom`, `left`, `right`, `rotation`, `offset`, `zIndex`) → `string`, `design`.
+3. **Design-token-bound props** → `token` only when the source consumes a resolved token value (see above).
+4. **Union of string literals** → `string` with the literals as `values`, even when the source maps each literal to a token internally.
+5. **`href`, `url` or a clearly URL string** → `string`, `content`.
+6. **`string` / `number` / `boolean`** → `string`, `string` with the number as a string `default`, or `boolean` with a native `default`.
+7. **Images and media** → a string the component uses as an image or video source (`<img src={src}>`, a `poster` or `backgroundImage` URL) is `string`, `content`. An image or media object whose fields are all strings or booleans (`{ url, alt }`) is a `record`, `content`; see Nested object props.
+8. **Rich text or markup** (`ReactNode` used as content, an HTML string) → `richtext`, `content`.
+9. **Anything else** → resolve the complex type. A prop whose type cannot be resolved or has no fitting type (an opaque generic, a function, a deep object) is kept as `string` in the category its consumer shows, with the limitation stated in `reason`.
 
 ## Output details
 
@@ -116,17 +94,16 @@ Exclude only callbacks and event handlers, refs, state setters (`Dispatch`), dee
 
 ### Example
 
-Input: `Button` with `label: string` (required, content), `variant: 'primary'|'secondary'|'ghost'` (design, default `'primary'`), `disabled: boolean` (hinted design), `onClick: () => void`, `className: string`, and an optional `icon` slot.
+Input: `Button` with `label: string` (required, content), `variant: 'primary'|'secondary'|'ghost'` (design, default `'primary'`), `disabled: boolean` (hinted design), `onClick?: () => void` with `omissionProof: {"kind":"runtime-callback"}`, and an optional `icon` slot.
 
 ```
-Starting Button classification — 5 props, 1 slot
-{"tool":"classify_component","description":"Primary action button with variant and state support","rationale":{"description":"Button is an atom — a single interactive control that triggers an action.","props":"Kept label, variant and disabled. Excluded onClick (event handler) and className (DOM pass-through).","slots":"Kept the icon slot as optional because the button renders correctly without it."}}
+Starting Button classification — 4 props, 1 slot
+{"tool":"classify_component","description":"Primary action button with variant and state support","rationale":{"description":"Button is an atom — a single interactive control that triggers an action.","props":"Kept label, variant and disabled. Excluded onClick, which carries a runtime-callback omission proof.","slots":"Kept the icon slot as optional because the button renders correctly without it."}}
 {"tool":"classify_prop","prop":"label","cdf_type":"string","cdf_category":"content","required":true,"description":"Button label text","reason":"Required string the button displays."}
 {"tool":"classify_prop","prop":"variant","cdf_type":"string","cdf_category":"design","required":false,"values":["primary","secondary","ghost"],"default":"primary","description":"Visual variant","reason":"Closed literal union copied as declared."}
 disabled is behavioral — raw category says design, correcting to state
 {"tool":"classify_prop","prop":"disabled","cdf_type":"boolean","cdf_category":"state","required":false,"default":false,"description":"Disables the button","reason":"Behavioral flag, not appearance."}
-{"tool":"exclude_prop","prop":"onClick","reason":"event handler — framework internal"}
-{"tool":"exclude_prop","prop":"className","reason":"DOM pass-through — not a marketer-configurable surface"}
+{"tool":"exclude_prop","prop":"onClick","reason":"omissionProof runtime-callback: an optional callback the button only calls."}
 {"tool":"classify_slot","slot":"icon","required":false,"description":"Optional leading icon","rationale":"Decorative leading glyph; optional because the button reads cleanly without it."}
 ```
 
@@ -142,8 +119,8 @@ Open domains and falsy defaults stay as declared:
 1. Each prop has exactly one `classify_prop` or `exclude_prop`; each slot one `classify_slot`; `classify_component` once, with its description and all three rationale fields. Even with zero props left, emit `classify_component`.
 2. Only the six types; `richtext`, `record` and `array` only in `content`; `required` is a JSON boolean.
 3. Every `values` array is non-empty and copied from evidence of the complete set; no open union was narrowed; no prop was dropped for lack of values.
-4. Every `token` prop cites Q2 and Q3, has `token_kind` (or the warning) and no `values`; every friendly-name prop is `string` with `values`; only genuinely unanswerable props were called ambiguous.
-5. Pass-through props are excluded by inheritance, not by name; redeclared names, positional props and the semantic props in rule 2 are classified.
+4. Every `token` prop cites the expression that consumes a resolved token value, has `token_kind` (or the warning) and no `values`; every friendly-name prop is `string` with `values`.
+5. Every `exclude_prop` is for a prop with an `omissionProof`; every other prop, DOM and accessibility props included, is classified.
 6. Defaults are preserved exactly, `null`/`undefined` defaults omitted, and no `required` was inferred.
 7. Uncertain props are present, with the unknown stated in `reason`.
 
@@ -152,16 +129,13 @@ Zero output is a failure. If every prop is uncertain, classify each as `{"tool":
 <!-- when: complex-types -->
 ## Resolving complex types
 
-A complex type is not automatically excluded. Ask whether a marketer could set the value in Contentful.
+A complex type is never excluded for its type; only an `omissionProof` allows exclusion. Ask whether a marketer could set the value in Contentful.
 
 | Raw type | Resolution |
 |---|---|
 | named finite type (`HeadingSize`, `ButtonVariant`), `variant` | `string` with values copied from the declaration shown, `design`; without the declaration, `string` without `values` |
-| `Section[]` or custom item arrays | items whose fields are all strings or booleans (title, label, href) → `array` of `record`; items referenced only by ID or key → `string`; exclude only rich objects with no flat form |
-| `ExperienceConfiguration<Variant>`, deep generics | exclude: `"personalization configuration — framework internal"` |
-| `React.Dispatch<…>` | exclude: `"React state setter — framework internal"` |
-| `React.RefObject<…>` | exclude: `"ref — framework internal"` |
-| `() => void`, callbacks | exclude: `"callback function — framework internal"` |
+| `Section[]` or custom item arrays | items whose fields are all strings or booleans (title, label, href) → `array` of `record`; items referenced only by ID or key → `string`; rich objects with no flat form → `string`, limitation in `reason` |
+| deep generics, callbacks, refs, state setters | `string`, `state`, with the consumer and the missing representation in `reason` |
 | `ReactNode` as a region (`children`, `icon`, `footer`) | a slot when it is an injectable area, `richtext` when it is inline markup |
 <!-- end when -->
 
@@ -184,7 +158,7 @@ A named type (`link?: LabeledLink`) hides its fields in the `type` text. When th
 {"tool":"classify_prop","prop":"link","cdf_type":"record","cdf_category":"content","required":false,"fields":{"url":{"$type":"string","$required":true},"openInNewTab":{"$type":"boolean","$required":false},"label":{"$type":"string","$required":true}},"description":"Call-to-action link","reason":"sourceShape resolves LabeledLink to string and boolean fields, so it is a record."}
 ```
 
-An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`; resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is excluded as `"opaque nested type"`.
+An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`; resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is kept as `string`, with `"opaque nested type"` in `reason`.
 <!-- end when -->
 
 <!-- when: slots -->
@@ -204,7 +178,7 @@ Each `classify_slot` becomes a `$slots` entry; `allowed_components` becomes `$al
 <!-- when: tokens -->
 ## Resolving `token_kind`
 
-`token_kind` becomes `$token.kind`: the DTCG `$type` of the token a `token` prop binds to. Resolve the reference cited at Q3 (`tokens.borderRadiusSmall`, `var(--brand-primary)`, a `tokenReference`) through the token-name sidecar when one is provided, otherwise by matching its spelling to the DTCG tree (`tokens.borderRadiusSmall` → `border-radius.border-radius-small`); the leaf's `$type` (`"dimension"`) is the kind. If it resolves to no leaf, keep `token`, omit `token_kind`, and write `"WARNING: token_kind unknown — <name> not found in token data"` in `description`.
+`token_kind` becomes `$token.kind`: the DTCG `$type` of the token a `token` prop binds to. Resolve the token reference the prop consumes (`tokens.borderRadiusSmall`, `var(--brand-primary)`, a `tokenReference`) through the token-name sidecar when one is provided, otherwise by matching its spelling to the DTCG tree (`tokens.borderRadiusSmall` → `border-radius.border-radius-small`); the leaf's `$type` (`"dimension"`) is the kind. If it resolves to no leaf, keep `token`, omit `token_kind`, and write `"WARNING: token_kind unknown — <name> not found in token data"` in `description`.
 
 A named variant backed by tokens is still `string` with `values`:
 
