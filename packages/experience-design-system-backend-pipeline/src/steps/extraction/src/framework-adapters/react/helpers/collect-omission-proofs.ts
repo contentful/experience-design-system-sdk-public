@@ -1,8 +1,9 @@
 import ts from 'typescript';
 import type { OmissionProof } from '../../../types/omission-proof.js';
+import type { SourceFactLocation } from '../../../candidates/types.js';
+import { sourceTextLocation } from '../../../candidates/source-location.js';
 
 type Callable = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
-type Range = OmissionProof['evidence'][number];
 
 const isCallable = (node: ts.Node): node is Callable =>
   ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
@@ -82,7 +83,17 @@ export function collectOmissionProofs(component: Callable, contract: ts.Type): M
   const parameter = component.parameters[0];
   if (!parameter || !component.body || parameter.dotDotDotToken || parameter.initializer) return proofs;
   const ast = component.getSourceFile();
-  const range = (node: ts.Node): Range => ({ startOffset: node.getStart(ast), endOffset: node.getEnd() });
+  const locate = (node: ts.Node): SourceFactLocation => {
+    const startOffset = node.getStart(ast);
+    const endOffset = node.getEnd();
+    const line = (offset: number) => ast.getLineAndCharacterOfPosition(offset).line + 1;
+    return sourceTextLocation(ast.fileName, ast.text, {
+      startLine: line(startOffset),
+      endLine: line(endOffset),
+      startOffset,
+      endOffset,
+    });
+  };
   const callbacks = contract.getProperties().flatMap((symbol) => {
     const declaration = symbol.declarations?.length === 1 ? symbol.declarations[0] : undefined;
     return declaration &&
@@ -132,14 +143,14 @@ export function collectOmissionProofs(component: Callable, contract: ts.Type): M
       if (isCallable(current)) return current;
     return undefined;
   };
-  const runtimeCallbackCalls = (uses: readonly ts.Node[] | undefined): Range[] | undefined => {
+  const runtimeCallbackCalls = (uses: readonly ts.Node[] | undefined): SourceFactLocation[] | undefined => {
     if (!uses) return undefined;
-    const calls: Range[] = [];
+    const calls: SourceFactLocation[] = [];
     for (const use of uses) {
       const handler = handlerOf(use);
       if (!handler || !deliveredToIntrinsic(handler)) return undefined;
       const call = guardedCall(use);
-      if (call) calls.push(range(call));
+      if (call) calls.push(locate(call));
       else if (!guardOnly(use)) return undefined;
     }
     return calls.length ? calls : undefined;
@@ -170,7 +181,7 @@ export function collectOmissionProofs(component: Callable, contract: ts.Type): M
 
   for (const name of callbacks) {
     const calls = runtimeCallbackCalls(usesOf(name));
-    if (calls) proofs.set(name, { kind: 'runtime-callback', evidence: calls });
+    if (calls) proofs.set(name, { kind: 'runtime-callback', calls });
   }
   return proofs;
 }

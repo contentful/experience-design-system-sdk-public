@@ -86,7 +86,7 @@ describe('source shapes in the generation prompt', () => {
         name: 'onClose',
         type: '() => void',
         required: false,
-        omissionProof: { kind: 'runtime-callback' as const, evidence: [{ startOffset: 1, endOffset: 2 }] },
+        omissionProof: { kind: 'runtime-callback' as const, calls: [] },
       };
       expect(toPromptComponent({ ...component!, props: [proven] }).props).toEqual([
         { name: 'onClose', type: '() => void', required: false },

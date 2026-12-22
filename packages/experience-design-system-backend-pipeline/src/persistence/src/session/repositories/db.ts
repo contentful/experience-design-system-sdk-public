@@ -61,6 +61,7 @@ import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file
 import { jsonValueIssue } from '@contentful/experience-design-system-types';
 import { isSourceCandidatePayload, isAlternateSourcePayload } from './source-evidence-validation.js';
 import { bindSourceCandidatesToCapture } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
+import { storedOmissionProof } from '../../../../steps/extraction/src/types/omission-proof.js';
 import {
   SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS,
   type ExtractionDiagnostics,
@@ -1077,7 +1078,7 @@ export function storeRawComponents(
           prop.sourceStartLine ?? null,
           prop.sourceEndLine ?? null,
           prop.sourceShape ? JSON.stringify(prop.sourceShape) : null,
-          prop.omissionProof ? JSON.stringify(prop.omissionProof) : null,
+          storedOmissionProof(prop.omissionProof),
         );
         if (prop.allowedValues) {
           prop.allowedValues.forEach((v, j) => insertAllowedValue.run(sessionId, componentId, prop.name, j, v));

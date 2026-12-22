@@ -19,7 +19,7 @@ import { readSourceInventory } from '../../../../steps/extraction/source-evidenc
 import { readSourceReferences } from '../../../../steps/extraction/src/component-facts/source-reference-validation.js';
 import { readComponentFacts } from './component-facts-validation.js';
 import { bindSavedSourceReferences } from './source-reference-binding.js';
-import type { CapturedLocationBinder } from './captured-file-lookup.js';
+import { createCapturedLocationBinder, type CapturedLocationBinder } from './captured-file-lookup.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
 import { splitCapturedObservationStatus, type CapturedSignalStatus } from './component-signals.js';
 import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
@@ -132,6 +132,24 @@ export function prepareExtractionSourceCompletion(
       ? bindSourceCandidatesToCapture(bindingComponents, source.capture.files)
       : withinCurrent(() => stampSourceCandidatesWithBindings(bindingComponents, source.bindings)),
   );
+  const bindLocation = createCapturedLocationBinder(capturedLocations);
+  const provenComponents = withinCurrent(() =>
+    boundComponents.map((component) =>
+      component.props.some((prop) => prop.omissionProof)
+        ? {
+            ...component,
+            props: component.props.map((prop) =>
+              prop.omissionProof
+                ? {
+                    ...prop,
+                    omissionProof: { ...prop.omissionProof, calls: prop.omissionProof.calls.map(bindLocation) },
+                  }
+                : prop,
+            ),
+          }
+        : component,
+    ),
+  );
   const stored = splitCapturedObservationStatus({
     rejected: input.observations.rejected,
     callerCoverage: input.observations.callerCoverage,
@@ -154,7 +172,7 @@ export function prepareExtractionSourceCompletion(
     ),
   );
   return {
-    components: boundComponents.map((component, index) =>
+    components: provenComponents.map((component, index) =>
       unavailableComponentFacts.has(index)
         ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
         : component,

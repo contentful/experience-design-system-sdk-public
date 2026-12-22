@@ -141,19 +141,32 @@ describe('components', () => {
     });
   });
 
-  it('stores an omission proof on its prop row and leaves other props without one', () => {
+  it('stores an omission proof by captured file id and leaves unbound or absent proofs empty', () => {
     const db = session.openPipelineDb(':memory:');
     const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'analyze extract' });
-    const proof = {
-      kind: 'runtime-callback' as const,
-      evidence: [{ startOffset: 40, endOffset: 55 }],
+    const call = {
+      fileId: 'src-1',
+      canonicalPath: '/project/Card.tsx',
+      textHash: 'hash',
+      startLine: 2,
+      endLine: 2,
+      startOffset: 40,
+      endOffset: 55,
+      binding: 'verified' as const,
     };
+    const proof = { kind: 'runtime-callback' as const, calls: [call] };
     session.storeRawComponents(db, sessionId, [
       {
         ...component('Card'),
         props: [
           { name: 'label', type: 'string', required: true },
           { name: 'legacy', type: 'string', required: false, omissionProof: proof },
+          {
+            name: 'stale',
+            type: 'string',
+            required: false,
+            omissionProof: { ...proof, calls: [call, { ...call, binding: 'changed' as const }] },
+          },
         ],
       },
     ]);
@@ -163,7 +176,14 @@ describe('components', () => {
       .map((row) => ({ ...row }));
     expect(rows).toEqual([
       { name: 'label', omission_proof_json: null },
-      { name: 'legacy', omission_proof_json: JSON.stringify(proof) },
+      {
+        name: 'legacy',
+        omission_proof_json: JSON.stringify({
+          kind: 'runtime-callback',
+          calls: [{ fileId: 'src-1', start: 40, end: 55 }],
+        }),
+      },
+      { name: 'stale', omission_proof_json: null },
     ]);
   });
 

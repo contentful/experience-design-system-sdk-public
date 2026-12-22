@@ -1,53 +1,46 @@
 import { z } from 'zod';
+import type { SourceFactLocation } from '../candidates/types.js';
 
-const SourceRangeSchema = z
-  .object({ startOffset: z.number().int().nonnegative(), endOffset: z.number().int().nonnegative() })
-  .strict();
-
-const OmissionProofSchema = z
+const StoredOmissionProofSchema = z
   .object({
     kind: z.enum(['runtime-callback']),
-    evidence: z.array(SourceRangeSchema).min(1),
+    calls: z
+      .array(
+        z
+          .object({
+            fileId: z.string().min(1),
+            start: z.number().int().nonnegative(),
+            end: z.number().int().nonnegative(),
+          })
+          .strict(),
+      )
+      .min(1),
   })
   .strict();
 
-export type OmissionProof = z.infer<typeof OmissionProofSchema>;
+export type StoredOmissionProof = z.infer<typeof StoredOmissionProofSchema>;
 
-export interface OmissionProofSubject {
-  name: string;
-  sourceStartLine: number | null;
-  sourceEndLine: number | null;
-  capturedText: string | null;
+export interface OmissionProof {
+  kind: StoredOmissionProof['kind'];
+  calls: SourceFactLocation[];
 }
 
-const escape = (text: string): string => text.replace(/[$]/g, '\\$&');
+export function storedOmissionProof(proof: OmissionProof | undefined): string | null {
+  if (!proof) return null;
+  const calls: StoredOmissionProof['calls'] = [];
+  for (const { binding, fileId, startOffset, endOffset } of proof.calls) {
+    if (binding !== 'verified' || !fileId || startOffset == null || endOffset == null) return null;
+    calls.push({ fileId, start: startOffset, end: endOffset });
+  }
+  return JSON.stringify({ kind: proof.kind, calls });
+}
 
-function parse(stored: string): OmissionProof | null {
+export function readOmissionProof(stored: string | null): StoredOmissionProof | null {
+  if (stored === null) return null;
   try {
-    const result = OmissionProofSchema.safeParse(JSON.parse(stored));
+    const result = StoredOmissionProofSchema.safeParse(JSON.parse(stored));
     return result.success ? result.data : null;
   } catch {
     return null;
   }
-}
-
-export function readOmissionProof(stored: string | null, subject: OmissionProofSubject): OmissionProof | null {
-  const { name, sourceStartLine, sourceEndLine, capturedText } = subject;
-  if (stored === null || capturedText === null || sourceStartLine === null || sourceEndLine === null) return null;
-  const proof = parse(stored);
-  if (!proof) return null;
-  const declaration = capturedText
-    .split('\n')
-    .slice(sourceStartLine - 1, sourceEndLine)
-    .join('\n');
-  if (!new RegExp(`(^|[^\\w$])${escape(name)}\\s*\\?\\s*:`).test(declaration)) return null;
-  const call = new RegExp(`^(?:[A-Za-z_$][\\w$]*\\.)?${escape(name)}(?:\\?\\.)?\\(`);
-  const current = proof.evidence.every(
-    ({ startOffset, endOffset }) =>
-      startOffset < endOffset &&
-      endOffset <= capturedText.length &&
-      call.test(capturedText.slice(startOffset, endOffset)) &&
-      capturedText[endOffset - 1] === ')',
-  );
-  return current ? proof : null;
 }
