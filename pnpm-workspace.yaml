@@ -1,4 +1,6 @@
 packages:
   - 'packages/*'
 minimumReleaseAge: 2880
+minimumReleaseAgeExclude:
+  - '@contentful/*'
 ignoreScripts: true
