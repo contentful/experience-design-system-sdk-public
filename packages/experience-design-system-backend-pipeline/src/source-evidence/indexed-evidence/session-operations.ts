@@ -160,6 +160,13 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     doc: 'page the files that import the definition file of one component, with the @ pointer to each import record.',
     run: (session, request) => session.importers(request.componentId, request.offset!, request.limit!),
   },
+  component_usages: {
+    params: { componentId, ...page },
+    argv: ['componentId', 'offset', 'limit'],
+    check: positivePage,
+    doc: 'page the lexical references to one component in the captured source (its declaration, imports and JSX tags): path and lines of each, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.',
+    run: (session, request) => session.componentUsages(request.componentId, request.offset!, request.limit!),
+  },
   omissions: {
     params: { componentId, ...page },
     argv: ['componentId', 'offset', 'limit'],

@@ -316,3 +316,31 @@ describe('omission proofs by component id', () => {
     expect(read(['omissions', id('Button'), '0', '0']).json.error).toBe('Page size must be positive');
   });
 });
+
+describe('usages by component id', () => {
+  it('pages the usage locations of one component, each resolvable with read_location', () => {
+    const all = read(['component_usages', id('Button')]).json;
+    expect(all).toMatchObject({ id: id('Button'), offset: 0, nextOffset: null });
+    expect(all.total).toBeGreaterThan(1);
+    const card = all.entries.find(
+      (entry: { path: string; startLine: number }) => entry.path === file('Card.tsx') && entry.startLine === 4,
+    );
+    expect(card).toEqual({ evidenceOrdinal: expect.any(Number), path: file('Card.tsx'), startLine: 4, endLine: 4 });
+    const location = read(['read_location', String(card.evidenceOrdinal)]).json;
+    expect(location).toMatchObject({ evidenceKind: 'usage', startLine: 4 });
+    expect(location.snippet.text).toContain('<Button label="Open"');
+    const first = read(['component_usages', id('Button'), '0', '1']).json;
+    expect(first).toMatchObject({ total: all.total, nextOffset: 1, entries: [all.entries[0]] });
+    expect(read(['component_usages', id('Button'), '1', '1']).json.entries).toEqual([all.entries[1]]);
+  });
+
+  it('lists only the declaration of an unused component and the closest ids for an unknown id', () => {
+    expect(read(['component_usages', id('Card')]).json).toMatchObject({
+      total: 1,
+      nextOffset: null,
+      entries: [{ path: file('Card.tsx'), startLine: 3, endLine: 3 }],
+    });
+    expect(read(['component_usages', 'nope']).json.error).toContain('Unknown component id: nope');
+    expect(read(['component_usages', id('Button'), '0', '0']).json.error).toBe('Page size must be positive');
+  });
+});
