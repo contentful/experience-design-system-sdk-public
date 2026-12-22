@@ -1,21 +1,20 @@
 import type { ComponentExtractor } from '../../../types/component-extractor.js';
-import { extractAstroComponents } from '../../../framework-adapters/astro/extractor.js';
 import {
   createReactCompilerPass,
   extractReactComponents,
   REACT_COMPONENT_FILE_PATTERN,
 } from '../../../framework-adapters/react/extractor.js';
-import { extractStencilComponents } from '../../../framework-adapters/stencil/extractor.js';
-import { extractSvelteComponents } from '../../../framework-adapters/svelte/extractor.js';
 import {
   createVueTsxCompilerPass,
   extractVueTsxComponents,
   VUE_TSX_COMPONENT_FILE_PATTERN,
 } from '../../../framework-adapters/vue-tsx/extractor.js';
-import { extractVueComponents } from '../../../framework-adapters/vue/extractor.js';
-import { extractWebComponentDefinitions } from '../../../framework-adapters/web-components/extractor.js';
-import { extractAngularComponents } from '../../../framework-adapters/angular/extract-angular-components.js';
 import { isAngularSourceFile } from '../../../framework-adapters/angular/helpers/is-angular-source-file.js';
+
+const loadOnFirstUse =
+  (load: () => Promise<ComponentExtractor['extract']>): ComponentExtractor['extract'] =>
+  async (...args) =>
+    (await load())(...args);
 
 export interface ExtractorFileGroup {
   extractor: ComponentExtractor;
@@ -26,7 +25,9 @@ export const extractorRegistry: readonly ComponentExtractor[] = [
   {
     name: 'stencil',
     fileFilter: (filePath) => /\.[jt]sx$/.test(filePath),
-    extract: extractStencilComponents,
+    extract: loadOnFirstUse(() =>
+      import('../../../framework-adapters/stencil/extractor.js').then((module) => module.extractStencilComponents),
+    ),
   },
   {
     name: 'react',
@@ -44,23 +45,35 @@ export const extractorRegistry: readonly ComponentExtractor[] = [
   {
     name: 'vue',
     fileFilter: (filePath) => filePath.endsWith('.vue'),
-    extract: extractVueComponents,
+    extract: loadOnFirstUse(() =>
+      import('../../../framework-adapters/vue/extractor.js').then((module) => module.extractVueComponents),
+    ),
   },
   {
     name: 'astro',
     fileFilter: (filePath) => filePath.endsWith('.astro'),
-    extract: extractAstroComponents,
+    extract: loadOnFirstUse(() =>
+      import('../../../framework-adapters/astro/extractor.js').then((module) => module.extractAstroComponents),
+    ),
   },
   {
     name: 'angular',
     fileFilter: isAngularSourceFile,
-    extract: extractAngularComponents,
+    extract: loadOnFirstUse(() =>
+      import('../../../framework-adapters/angular/extract-angular-components.js').then(
+        (module) => module.extractAngularComponents,
+      ),
+    ),
   },
   {
     name: 'web-components',
     fileFilter: (filePath) => /\.[jt]s$/.test(filePath) && !/\.[jt]sx$/.test(filePath) && !filePath.endsWith('.d.ts'),
     sourceGate: /\b(?:define|defineElement|defineCustomElement|compose|customElement)\b|@element\b/,
-    extract: extractWebComponentDefinitions,
+    extract: loadOnFirstUse(() =>
+      import('../../../framework-adapters/web-components/extractor.js').then(
+        (module) => module.extractWebComponentDefinitions,
+      ),
+    ),
   },
   {
     name: 'svelte',
@@ -70,7 +83,9 @@ export const extractorRegistry: readonly ComponentExtractor[] = [
       if (/^\+(page|layout|error)\.svelte$/.test(filename)) return false;
       return true;
     },
-    extract: extractSvelteComponents,
+    extract: loadOnFirstUse(() =>
+      import('../../../framework-adapters/svelte/extractor.js').then((module) => module.extractSvelteComponents),
+    ),
   },
 ];
 
