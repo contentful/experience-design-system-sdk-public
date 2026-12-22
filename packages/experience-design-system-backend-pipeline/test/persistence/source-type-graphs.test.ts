@@ -265,7 +265,6 @@ describe('source type graphs', () => {
         sessionId,
         stepId: createStep(db, sessionId, 'analyze extract', {}),
         components: extraction.components,
-        scannedFiles: filePaths,
         capture,
       },
       { storageDirectory },

@@ -277,11 +277,6 @@ export class CapturedSourceReader {
       limit,
     );
   }
-  selectedFiles(componentIds?: readonly string[], offset = 0, limit = 20): CapturedPage<CapturedFileHandle> {
-    this.assertCurrent();
-    this.lookup.selectOwners(componentIds);
-    return this.pageFilesWhere('WHERE EXISTS(SELECT 1 FROM selected s WHERE s.file_id=f.file_id)', [], offset, limit);
-  }
   fileById(fileId: string): CapturedFileHandle | undefined {
     this.assertCurrent();
     const row = this.lookupStatement('SELECT * FROM files WHERE file_id=? ORDER BY ordinal LIMIT 1').get(
@@ -322,15 +317,6 @@ export class CapturedSourceReader {
       'SELECT * FROM files WHERE canonical_path=? OR display_path=? ORDER BY ordinal LIMIT 1',
     ).get(lookupKey(sourcePath), lookupKey(sourcePath));
     return this.currentResult(row ? this.lookup.file(row) : undefined);
-  }
-  candidateDigest(componentId: string): string | undefined {
-    this.assertCurrent();
-    const candidates = this.codec.field({ ref: this.handle.rootRecordId }, 'candidateDigests');
-    if (candidates === undefined) return this.currentResult(undefined);
-    const digest = this.codec.field(candidates, componentId);
-    if (digest === undefined) return this.currentResult(undefined);
-    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid owner candidate digest');
-    return this.currentResult(digest);
   }
   outgoing(fileId: string, offset = 0, limit = 20) {
     return this.edgePage('from_id', fileId, offset, limit, (row) => ({

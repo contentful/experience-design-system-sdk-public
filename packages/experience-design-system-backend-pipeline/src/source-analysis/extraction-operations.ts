@@ -38,9 +38,7 @@ export async function executeExtractionOperation(
       const { openPipelineDb, storeRawComponents } = await import('../persistence/src/session/repositories/db.js');
       const db = openPipelineDb(task.input.dbPath);
       try {
-        storeRawComponents(db, task.input.sessionId, task.input.components, {
-          extractionDiagnostics: task.input.extractionDiagnostics,
-        });
+        storeRawComponents(db, task.input.sessionId, task.input.components);
       } finally {
         db.close();
       }

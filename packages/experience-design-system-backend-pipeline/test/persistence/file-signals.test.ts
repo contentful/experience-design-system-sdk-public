@@ -9,7 +9,10 @@ import { captureSourceEvidence } from '../../src/steps/extraction/source-evidenc
 import { hashCaptureJson } from '../../src/steps/extraction/source-evidence/json-fragments.js';
 import type { SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import { encodeCapturedSource } from '../../src/steps/extraction/source-evidence/captured-source-producer/index.js';
-import { beginCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/index.js';
+import {
+  beginCapturedSource,
+  openCapturedSource,
+} from '../../src/persistence/src/session/repositories/source-evidence-store/index.js';
 import type { ExtractionDiagnostics } from '../../src/steps/extraction/src/candidates/types.js';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 
@@ -35,18 +38,7 @@ const module = (fromPath: string, specifier: string, outcome: Module['outcome'])
   outcome,
   reason: null,
 });
-
-function diagnostics(modules: Module[]): ExtractionDiagnostics {
-  return {
-    schemaVersion: 1,
-    projects: [],
-    modules,
-    references: [],
-    coverage: 'partial',
-    limits: {},
-    used: {},
-  } as unknown as ExtractionDiagnostics;
-}
+const stored = (pointer: string, ...value: Parameters<typeof module>) => ({ module: module(...value), pointer });
 
 function project() {
   const directory = mkdtempSync(join(tmpdir(), 'file-signals-'));
@@ -90,15 +82,16 @@ async function extract(
   const original = { ...unsealed, resolution: [...unsealed.resolution, ...(options.resolution ?? [])] };
   const capture = options.resolution ? { ...original, digest: hashCaptureJson(original) } : captured;
   const writer = beginCapturedSource(db, { sessionId, extractionStepId: stepId, storageDirectory: files.directory });
-  const descriptor = encodeCapturedSource(writer, { capture, observations: { rejected: [] } });
+  const descriptor = encodeCapturedSource(writer, {
+    capture,
+    observations: modules.length ? { modules } : {},
+  });
   writer.publish(descriptor, (handle, capturedSource) =>
     session.writePreparedExtractionCompletion(db, {
       sessionId,
       stepId,
       components: [component],
       cycles: [],
-      scannedFiles: [files.surface],
-      extractionDiagnostics: diagnostics(modules),
       ...(options.withSource === false ? {} : { capturedSource }),
       outputs: {
         sessionId,
@@ -125,10 +118,10 @@ describe('file signal rows', () => {
         { path: '/p/a.ts', outcome: 'excluded', pointer: 'r7' },
       ],
       [
-        module('/p/b.ts', 'x', 'unresolved'),
-        module('/p/b.ts', 'y', 'unavailable'),
-        module('/p/b.ts', 'z', 'external'),
-        module('/p/b.ts', 'w', 'resolved'),
+        stored('m1', '/p/b.ts', 'x', 'unresolved'),
+        stored('m2', '/p/b.ts', 'y', 'unavailable'),
+        stored('m3', '/p/b.ts', 'z', 'external'),
+        stored('m4', '/p/b.ts', 'w', 'resolved'),
       ],
     );
     expect(rows.map(({ path, category, pointer }) => [path, category, pointer])).toEqual([
@@ -137,8 +130,8 @@ describe('file signal rows', () => {
       ['/p/a.ts', 'import-budget-exhausted', 'r3'],
       ['/p/a.ts', 'import-cycle', 'r4'],
       ['/p/a.ts', 'import-unsupported', 'r8'],
-      ['/p/b.ts', 'module-unresolved', JSON.stringify(['/p/b.ts', 'x'])],
-      ['/p/b.ts', 'module-unavailable', JSON.stringify(['/p/b.ts', 'y'])],
+      ['/p/b.ts', 'module-unresolved', 'm1'],
+      ['/p/b.ts', 'module-unavailable', 'm2'],
     ]);
     expect(new Set(rows.map((row) => row.signalId)).size).toBe(rows.length);
     expect(rows.every((row) => /^[a-f0-9]{64}$/.test(row.signalId))).toBe(true);
@@ -148,19 +141,15 @@ describe('file signal rows', () => {
     expect(() => fileSignalRows([{ path: '/p/a.ts', outcome: 'constructor' as never, pointer: 'r1' }], [])).toThrow(
       'Unknown source outcome: constructor',
     );
-    expect(() => fileSignalRows([], [module('/p/a.ts', 'x', 'later' as never)])).toThrow(
+    expect(() => fileSignalRows([], [stored('m1', '/p/a.ts', 'x', 'later' as never)])).toThrow(
       'Unknown source outcome: later',
     );
   });
 
-  it('keys a virtual Vue script module by its real Vue file and keeps the original path in the pointer', () => {
-    const [row] = fileSignalRows([], [module('/p/Card.vue.source-evidence.ts', 'Prop@1:0', 'unavailable')]);
-    expect(row).toMatchObject({
-      path: '/p/Card.vue',
-      category: 'module-unavailable',
-      pointer: JSON.stringify(['/p/Card.vue.source-evidence.ts', 'Prop@1:0']),
-    });
-    const [plain] = fileSignalRows([], [module('/p/other.source-evidence.ts', 'x', 'unresolved')]);
+  it('keys a virtual Vue script module by its real Vue file and points at the stored module outcome', () => {
+    const [row] = fileSignalRows([], [stored('m1', '/p/Card.vue.source-evidence.ts', 'Prop@1:0', 'unavailable')]);
+    expect(row).toMatchObject({ path: '/p/Card.vue', category: 'module-unavailable', pointer: 'm1' });
+    const [plain] = fileSignalRows([], [stored('m2', '/p/other.source-evidence.ts', 'x', 'unresolved')]);
     expect(plain!.path).toBe('/p/other.source-evidence.ts');
   });
 
@@ -186,6 +175,20 @@ describe('file signals at extraction completion', () => {
     ]);
     const imported = rows.find((row) => row.category === 'import-unresolved')!;
     expect(imported.pointer).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('points a module outcome at its stored record', async () => {
+    const files = project();
+    const outcome = module(files.surface, 'react', 'unresolved');
+    const { db, sessionId } = await extract([outcome, module(files.surface, './helper', 'resolved')], { files });
+    const row = loadFileSignals(db, sessionId).find((item) => item.category === 'module-unresolved')!;
+    const opened = openCapturedSource(db, sessionId, undefined, { storageDirectory: files.directory });
+    if (opened.readiness !== 'ready') throw new Error(opened.reason);
+    try {
+      expect(opened.authority.readBoundedRecord({ ref: String(row.pointer) })).toEqual(outcome);
+    } finally {
+      opened.authority.close();
+    }
   });
 
   it('gives identical signal ids when the same source is extracted again', async () => {

@@ -17,7 +17,6 @@ import {
   type ResolveCompositionResult,
 } from '../../../orchestrators/run-extract-and-compose-session/helpers/resolve-composition.js';
 import { calculateSlotCycles } from '../../../orchestrators/run-extract-and-compose-session/helpers/persist-slot-cycles.js';
-import { withoutComponentFacts } from '../../../orchestrators/run-extract-and-compose-session/helpers/without-component-facts.js';
 import { retryDatabaseWrite } from '../../../orchestrators/run-extract-and-compose-session/helpers/retry-database-write.js';
 import type { ExtractAndComposeProgress } from '../../../orchestrators/run-extract-and-compose-session/types.js';
 import type { RawComponentDefinition } from '../src/types/component.js';
@@ -34,7 +33,6 @@ export interface CaptureComposeAndPublishExtractionInput {
   stepId: number;
   captureRequest: CaptureSourceEvidenceRequest;
   components: RawComponentDefinition[];
-  scannedFiles: string[];
   extractionDiagnostics?: ExtractionDiagnostics;
 }
 export interface CaptureComposeAndPublishExtractionOptions {
@@ -93,24 +91,18 @@ export async function captureComposeAndPublishExtractionSource(
         maximumFileBytes: options.maximumCompilerFileBytes,
       }),
     );
-    const {
-      descriptor,
-      components,
-      sourceTypeGraphs,
-      representationCandidates,
-      extractionDiagnostics,
-      capturedSignals,
-    } = prepareAndFinalizeCapture(writer, recorded, {
-      composition,
-      extractionDiagnostics: input.extractionDiagnostics,
-      bindings,
-      signal,
-      onProgress: options.onProgress,
-      releaseBindings: () => {
-        bindings?.close();
-        bindings = undefined;
-      },
-    });
+    const { descriptor, components, sourceTypeGraphs, representationCandidates, capturedSignals } =
+      prepareAndFinalizeCapture(writer, recorded, {
+        composition,
+        extractionDiagnostics: input.extractionDiagnostics,
+        bindings,
+        signal,
+        onProgress: options.onProgress,
+        releaseBindings: () => {
+          bindings?.close();
+          bindings = undefined;
+        },
+      });
     throwIfAborted(signal);
     const sourceEvidenceHandle = await profileImportAsync('extraction.publish', () =>
       retryDatabaseWrite(
@@ -124,8 +116,6 @@ export async function captureComposeAndPublishExtractionSource(
                 sourceTypeGraphs,
                 representationCandidates,
                 cycles,
-                scannedFiles: input.scannedFiles,
-                extractionDiagnostics,
                 capturedSource,
                 capturedSignals,
                 outputs: {
@@ -203,7 +193,6 @@ function prepareAndFinalizeCapture(
       { kind: 'producer', bindings: input.bindings },
     ),
   );
-  prepared.components = withoutComponentFacts(prepared.components);
   input.releaseBindings();
   throwIfAborted(signal);
   input.onProgress?.({ kind: 'source', phase: 'publishing', activity: 'Publishing captured source evidence…' });
@@ -226,7 +215,6 @@ function prepareAndFinalizeCapture(
     components: prepared.components,
     sourceTypeGraphs: prepared.sourceTypeGraphs,
     representationCandidates: prepared.representationCandidates,
-    extractionDiagnostics: prepared.extractionDiagnostics,
     capturedSignals: prepared.capturedSignals,
   };
 }

@@ -7,6 +7,7 @@ import {
 } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { signalId } from './shared/signal-id.js';
+import type { CapturedModuleOutcome } from './captured-modules.js';
 
 type ModuleDiagnostic = ExtractionDiagnostics['modules'][number];
 
@@ -55,17 +56,16 @@ function row(category: FileSignalCategory, path: string, pointer: string): FileS
 
 export function fileSignalRows(
   imports: Iterable<ImportOutcome>,
-  modules: readonly ModuleDiagnostic[],
+  modules: Iterable<CapturedModuleOutcome>,
 ): FileSignalRow[] {
   const rows: FileSignalRow[] = [];
   for (const { path, outcome, pointer } of imports) {
     const category = categoryOf(IMPORT_CATEGORIES, outcome);
     if (category) rows.push(row(category, path, pointer));
   }
-  for (const { fromPath, specifier, outcome } of modules) {
-    const category = categoryOf(MODULE_CATEGORIES, outcome);
-    if (category)
-      rows.push(row(category, canonicalSourceFactPath(vueFilePath(fromPath)), JSON.stringify([fromPath, specifier])));
+  for (const { module, pointer } of modules) {
+    const category = categoryOf(MODULE_CATEGORIES, module.outcome);
+    if (category) rows.push(row(category, canonicalSourceFactPath(vueFilePath(module.fromPath)), pointer));
   }
   return rows;
 }

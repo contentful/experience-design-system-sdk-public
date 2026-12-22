@@ -10,7 +10,6 @@ import type {
   SourceCallSiteRejection,
 } from '../../../../steps/composition/src/helpers/edges/source-call-site-evidence.js';
 import {
-  bindCompilerReadsToCapture,
   bindSourceCandidatesToCapture,
   stampSourceCandidatesWithBindings,
   type CapturedSourceHashBinding,
@@ -38,7 +37,6 @@ export interface ExtractionSourceCompletionInput {
 export interface ExtractionSourceCompletionBindings {
   candidate: CapturedSourceHashBinding;
   closure: CapturedSourceHashBinding;
-  compiler: CapturedSourceHashBinding;
   bindLocation: CapturedLocationBinder;
   withinCurrent<T>(work: () => T): T;
 }
@@ -57,7 +55,6 @@ export interface PreparedExtractionSourceCompletion {
   sourceTypeGraphs: PreparedSourceTypeGraphs;
   representationCandidates: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
   observations: NonNullable<SharedSource['observations']>;
-  extractionDiagnostics: ExtractionSourceCompletionInput['extractionDiagnostics'];
   referenceIndexes: StoredSourceReferenceIndex[];
   capturedSignals: CapturedSignalStatus[];
 }
@@ -192,17 +189,11 @@ export function prepareExtractionSourceCompletion(
     representationCandidates,
     observations: withStoryEvidence(
       {
-        ...input.observations,
-        rejected: stored.rejected,
-        ...(stored.callerCoverage ? { callerCoverage: stored.callerCoverage } : {}),
+        ...(input.observations.composition ? { composition: input.observations.composition } : {}),
         ...(stored.referenceIndexes.length ? { referenceIndexes: stored.referenceIndexes } : {}),
+        ...(input.extractionDiagnostics?.modules.length ? { modules: input.extractionDiagnostics.modules } : {}),
       },
       input.components,
-    ),
-    extractionDiagnostics: profileImportSync('extraction.bind.compiler-reads', () =>
-      source.kind === 'capture'
-        ? bindCompilerReadsToCapture(input.extractionDiagnostics, source.capture.files)
-        : withinCurrent(() => bindCompilerReadsToCapture(input.extractionDiagnostics, [], source.bindings.compiler)),
     ),
     referenceIndexes: stored.referenceIndexes,
     capturedSignals: stored.statuses,

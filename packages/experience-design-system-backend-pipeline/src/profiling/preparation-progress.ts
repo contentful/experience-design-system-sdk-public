@@ -28,7 +28,6 @@ const labels = {
   'extraction.bind.references': 'Bind collected source references',
   'extraction.bind.graphs': 'Bind component facts and candidate type graphs',
   'extraction.bind.candidate-digests': 'Fingerprint bound candidate evidence',
-  'extraction.bind.compiler-reads': 'Bind compiler read receipts',
   'extraction.finalize.encode-observations': 'Encode collected observations and references',
   'extraction.finalize.encode-candidate-digests': 'Encode candidate fingerprints',
   'source.finalize.root': 'Assemble final captured root',

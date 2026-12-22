@@ -110,7 +110,7 @@ describe('runSelection', () => {
     });
   });
 
-  it('builds the same prompt whether or not the saved components carry source facts', async () => {
+  it('builds the same prompt whether or not the extracted components carry source facts', async () => {
     const path = join(dir, 'Card.tsx');
     await writeFile(path, 'export function Card({ title }: { title: string }) { return <h2>{title}</h2>; }');
     const [fresh] = (await extractComponents({ filePaths: [path], projectRoot: dir })).components;
@@ -122,7 +122,7 @@ describe('runSelection', () => {
       try {
         sessionId = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
         storeRawComponents(db, sessionId, [saved!]);
-        expect(loadRawComponents(db, sessionId)[0]?.componentFacts !== undefined).toBe(saved === extracted);
+        expect(loadRawComponents(db, sessionId)[0]).not.toHaveProperty('componentFacts');
       } finally {
         db.close();
       }

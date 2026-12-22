@@ -4,7 +4,6 @@ export type SourceFactCertainty = 'certain' | 'ambiguous' | 'unknown';
 type SourceDomainOpenness = 'closed' | 'open' | 'unknown';
 export type SourceFactBinding = 'verified' | 'changed' | 'unverified' | 'unavailable';
 export const SOURCE_FACT_SCHEMA_VERSION = 4;
-export const SUPPORTED_SOURCE_FACT_SCHEMA_VERSIONS = [3, 4] as const;
 
 export interface SourceFactLocation {
   fileId: string | null;
@@ -159,7 +158,6 @@ export interface CompilerReadReceipt {
   byteLength: number;
   outcome: 'read' | 'unavailable';
   reason: string | null;
-  binding?: SourceFactBinding;
 }
 
 export interface ExtractionDiagnostics {

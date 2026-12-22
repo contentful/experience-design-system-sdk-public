@@ -55,9 +55,6 @@ function fixture(path = ':memory:') {
   resources.push(() => db.close());
   const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
   storeRawComponents(db, sessionId, [component('Selected'), component('Unselected')]);
-  db.prepare(
-    'INSERT INTO raw_component_source_evidence(session_id,component_id) SELECT session_id,component_id FROM raw_components',
-  ).run();
   const ids = db.prepare('SELECT name, component_id FROM raw_components').all() as Array<{
     name: string;
     component_id: string;
@@ -75,7 +72,7 @@ describe('raw component read admission', () => {
     expect(parse).not.toHaveBeenCalled();
   });
 
-  it('does not hydrate huge unselected metadata, props, values, slots or evidence', () => {
+  it('does not hydrate huge unselected metadata, props, values or slots', () => {
     const { db, sessionId } = fixture();
     const expected = load(db, sessionId, new Set(['Selected']));
     const huge = 'x'.repeat(9 * 1024 ** 2);
@@ -87,24 +84,16 @@ describe('raw component read admission', () => {
     );
     db.prepare('UPDATE raw_slots SET description=? WHERE component_id != ?').run(huge, expected[0]!.component_id);
     db.prepare('UPDATE component_links SET slot_name=? WHERE parent_id != ?').run(huge, expected[0]!.component_id);
-    db.prepare('UPDATE raw_component_source_evidence SET component_facts_json=? WHERE component_id != ?').run(
-      huge,
-      expected[0]!.component_id,
-    );
     const statements: string[] = [];
     const prepare = db.prepare.bind(db);
     vi.spyOn(db, 'prepare').mockImplementation((sql) => {
-      if (
-        /SELECT .*FROM raw_|FROM raw_(components|props|prop_allowed_values|slots|component_source_evidence)|FROM component_links/s.test(
-          sql,
-        )
-      )
+      if (/SELECT .*FROM raw_|FROM raw_(components|props|prop_allowed_values|slots)|FROM component_links/s.test(sql))
         statements.push(sql);
       return prepare(sql);
     });
     expect(load(db, sessionId, new Set(['Selected']))).toEqual(expected);
     const hydration = statements.filter((sql) => !/COUNT|SUM|MAX|length\(/i.test(sql));
-    expect(hydration).toHaveLength(6);
+    expect(hydration).toHaveLength(5);
     expect(hydration.every((sql) => /json_each\(/.test(sql))).toBe(true);
     expect(() => load(db, sessionId, new Set(['Unselected']), undefined, { maxOwnerBytes: 8 * 1024 ** 2 })).toThrow(
       ImportMemoryCapacityError,
@@ -215,7 +204,7 @@ describe('raw component read admission', () => {
     expect(large.output).toEqual(small.output);
     expect(large.observation.hydratedRows).toBe(small.observation.hydratedRows);
     expect(large.observation.hydratedBytes).toBe(small.observation.hydratedBytes);
-    expect(small.observation.hydratedRows).toBe(7);
+    expect(small.observation.hydratedRows).toBe(6);
     console.log(JSON.stringify({ rawReadObservations: { small: small.observation, large: large.observation } }));
   });
 
@@ -318,8 +307,8 @@ describe('raw component read admission', () => {
   it('accepts the exact row boundary and rejects the next row without changing output', () => {
     const { db, sessionId, selectedId } = fixture();
     const expected = load(db, sessionId, undefined, new Set([selectedId]));
-    expect(load(db, sessionId, undefined, new Set([selectedId]), { maxRows: 7 })).toEqual(expected);
-    expect(() => load(db, sessionId, undefined, new Set([selectedId]), { maxRows: 6 })).toThrow(
+    expect(load(db, sessionId, undefined, new Set([selectedId]), { maxRows: 6 })).toEqual(expected);
+    expect(() => load(db, sessionId, undefined, new Set([selectedId]), { maxRows: 5 })).toThrow(
       ImportMemoryCapacityError,
     );
   });

@@ -7,6 +7,7 @@ import {
   openCapturedSource,
 } from '../../src/persistence/src/session/repositories/source-evidence-store/index.js';
 import type { CapturedSourceHandle } from '../../src/persistence/src/session/repositories/source-evidence-store/types.js';
+import { recordId } from '../../src/persistence/src/session/repositories/source-evidence-store/exact-codec.js';
 import { encodeCapturedSource } from '../../src/steps/extraction/source-evidence/captured-source-producer/index.js';
 import type { SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import type { ExtractionDiagnostics } from '../../src/steps/extraction/src/candidates/types.js';
@@ -26,7 +27,6 @@ export interface CapturedExtraction {
   capture: SourceCapture;
   observations?: Observations;
   extractionDiagnostics?: ExtractionDiagnostics;
-  scannedFiles?: string[];
 }
 
 export function publishCapturedExtraction(
@@ -60,8 +60,6 @@ export function publishCapturedExtraction(
       sourceTypeGraphs: prepared.sourceTypeGraphs,
       representationCandidates: prepared.representationCandidates,
       cycles: [],
-      scannedFiles: input.scannedFiles ?? [],
-      extractionDiagnostics: prepared.extractionDiagnostics,
       capturedSource,
       capturedSignals: prepared.capturedSignals,
       outputs: {
@@ -96,46 +94,49 @@ export function readSavedSource(
   }
 }
 
-export function storedSettledRenders(observations: SavedSource['observations']) {
+export function storedSettledRenders(db: DatabaseSync, sessionId: string) {
   const rejected = new Set(
-    (observations.rejected as Array<{ sourcePath: string; startLine: number; endLine: number; excerpt: string }>).map(
-      (body) => JSON.stringify([body.sourcePath, body.startLine, body.endLine, body.excerpt]),
-    ),
+    db
+      .prepare("SELECT pointer FROM component_signals WHERE session_id = ? AND category = 'rejected-call'")
+      .all(sessionId)
+      .map((row) => String(row.pointer)),
   );
-  return (observations.referenceIndexes ?? [])
-    .map((index) => expandStoredReferenceIndex(index as StoredSourceReferenceIndex))
-    .flatMap((index) =>
-      index.references
-        .filter(
-          (reference) =>
-            reference.kind === 'jsx' &&
-            reference.location.binding === 'verified' &&
-            reference.targets.some((target) => target.declarationId === index.componentDeclarationId) &&
-            !rejected.has(
-              JSON.stringify([
-                reference.location.canonicalPath,
-                reference.location.startLine,
-                reference.location.endLine,
-                reference.expression,
-              ]),
-            ),
-        )
-        .map((reference) => ({
-          childDeclarationId: index.componentDeclarationId,
-          childSourcePath: index.declaration.canonicalPath,
-          sourcePath: reference.location.canonicalPath,
-          startOffset: reference.location.startOffset,
-          endOffset: reference.location.endOffset,
-          startLine: reference.location.startLine,
-          endLine: reference.location.endLine,
-          sourceTextHash: reference.location.textHash,
-          excerpt: reference.expression,
-          parentDeclarationId: reference.owner
-            ? `${reference.owner.canonicalPath}:${reference.owner.textHash}:${reference.owner.startOffset}:${reference.owner.endOffset}`
-            : null,
-        })),
-    )
-    .sort(renderOrder);
+  const opened = openCapturedSource(db, sessionId);
+  if (opened.readiness !== 'ready') throw new Error(opened.reason);
+  const { codec, observations } = opened.authority;
+  try {
+    const stored = codec.field(observations, 'referenceIndexes');
+    return [...(stored ? codec.entries(stored) : [])]
+      .flatMap(({ value }) => {
+        const index = expandStoredReferenceIndex(codec.materialize(value) as StoredSourceReferenceIndex);
+        const ids = [...codec.entries(codec.field(value, 'references')!)].map((entry) => recordId(entry.value));
+        return index.references
+          .filter(
+            (reference, position) =>
+              reference.kind === 'jsx' &&
+              reference.location.binding === 'verified' &&
+              reference.targets.some((target) => target.declarationId === index.componentDeclarationId) &&
+              !rejected.has(ids[position]!),
+          )
+          .map((reference) => ({
+            childDeclarationId: index.componentDeclarationId,
+            childSourcePath: index.declaration.canonicalPath,
+            sourcePath: reference.location.canonicalPath,
+            startOffset: reference.location.startOffset,
+            endOffset: reference.location.endOffset,
+            startLine: reference.location.startLine,
+            endLine: reference.location.endLine,
+            sourceTextHash: reference.location.textHash,
+            excerpt: reference.expression,
+            parentDeclarationId: reference.owner
+              ? `${reference.owner.canonicalPath}:${reference.owner.textHash}:${reference.owner.startOffset}:${reference.owner.endOffset}`
+              : null,
+          }));
+      })
+      .sort(renderOrder);
+  } finally {
+    opened.authority.close();
+  }
 }
 
 export function expectedSettledRenders(renders: readonly SourceCallSiteEvidence[]) {
