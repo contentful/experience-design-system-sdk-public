@@ -332,6 +332,7 @@ it('moves every reference, caller value and summary reason out of the stored ind
   expect(readStoredSourceReferences(index).status).toBe('corrupt');
   const { componentId: _componentId, ...unowned } = expandStoredReferenceIndex(stored);
   expect(readStoredSourceReferences(unowned).status).toBe('corrupt');
+  expect(readStoredSourceReferences({ ...unowned, componentId: '' }).status).toBe('corrupt');
 });
 it('moves coverage and omissions out of the stored index as omission reasons', async () => {
   const f = await fixture(
