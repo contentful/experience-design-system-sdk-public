@@ -759,6 +759,7 @@ describe('captured source record authority', () => {
       declaration: ReturnType<typeof at>,
       uses: ReturnType<typeof at>[],
       kinds: string[] = [],
+      untargeted: ReturnType<typeof at>[] = [],
     ) =>
       storedReferenceIndex(
         {
@@ -767,32 +768,48 @@ describe('captured source record authority', () => {
           componentDeclarationId: identity(declaration),
           declaration,
           files: [],
-          references: uses.map((location, position) => ({
-            id: `${identity(location)}:${kinds[position] ?? 'value'}`,
-            kind: kinds[position] ?? 'value',
-            location,
-            expression: 'example',
-            owner: null,
-            ancestors: [],
-            conditions: [],
-            targets: [],
-            inputs: [],
-            history: [],
-            arguments: [],
-            reasons: ['unresolved'],
-          })),
+          references: [
+            ...uses.map((location, position) => ({
+              id: `${identity(location)}:${kinds[position] ?? 'value'}`,
+              kind: kinds[position] ?? 'value',
+              location,
+              expression: 'example',
+              owner: null,
+              ancestors: [],
+              conditions: [],
+              targets: [{ declarationId: identity(declaration), location: declaration, conditions: [] }],
+              inputs: [],
+              history: [],
+              arguments: [],
+              reasons: [],
+            })),
+            ...untargeted.map((location, position) => ({
+              id: `${identity(location)}:${position ? 'jsx' : 'call'}`,
+              kind: position ? 'jsx' : 'call',
+              location,
+              expression: 'example',
+              owner: null,
+              ancestors: [],
+              conditions: [],
+              targets: [],
+              inputs: [],
+              history: [],
+              arguments: [],
+              reasons: ['target-unresolved'],
+            })),
+          ],
           summaries: [],
           omissions: [],
           coverage: 'partial',
           limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
-          used: { nodes: 1, references: uses.length, files: 0, depth: 0 },
+          used: { nodes: 1, references: uses.length + untargeted.length, files: 0, depth: 0 },
         } as SourceReferenceIndex,
         componentId,
       ).index;
     const buttonUses = [at(files[1]!, 4), at(files[1]!, 8), at(files[0]!, 6)];
     const fixture = publish(capture(files), {
       referenceIndexes: [
-        index('button', at(files[0]!, 0), buttonUses, ['jsx', 'value', 'call']),
+        index('button', at(files[0]!, 0), buttonUses, ['jsx', 'value', 'call'], [at(files[0]!, 10), at(files[0]!, 12)]),
         index('card', at(files[1]!, 0), [at(files[0]!, 2)]),
       ],
     });
@@ -825,6 +842,16 @@ describe('captured source record authority', () => {
           .componentUsages('button', 1, 1, { kinds: ['jsx', 'call'] })
           .entries.map((entry) => entry.evidenceOrdinal),
       ).toEqual([2]);
+      expect(
+        fixture.authority
+          .componentUsages('button', 0, 20, { kinds: ['jsx', 'call'] })
+          .entries.map((entry) => entry.startOffset),
+      ).toEqual([4, 6]);
+      expect(
+        fixture.authority.readBoundedRecord(
+          fixture.authority.readObservationPage('referenceIndexes').entries[0]!.value,
+        ),
+      ).toMatchObject({ references: { length: 5 } });
       expect(fixture.authority.componentUsages('button', 0, 20, { kinds: ['import'] })).toMatchObject({
         entries: [],
         total: 0,

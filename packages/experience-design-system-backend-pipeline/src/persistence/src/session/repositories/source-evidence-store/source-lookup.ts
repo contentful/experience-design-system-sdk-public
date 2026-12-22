@@ -416,14 +416,15 @@ function writeMetadata(
     for (const index of referenceIndexes ?? storedReferenceIndexes(codec, observations)) {
       countImportWork('referenceCount', index.references.length);
       for (const reference of index.references)
-        insertEvidence.run(
-          ordinal++,
-          'usage',
-          lookupKey(index.componentId),
-          reference.location.canonicalPath ? lookupKey(reference.location.canonicalPath) : null,
-          JSON.stringify(reference.location),
-          reference.kind,
-        );
+        if (reference.targets.length)
+          insertEvidence.run(
+            ordinal++,
+            'usage',
+            lookupKey(index.componentId),
+            reference.location.canonicalPath ? lookupKey(reference.location.canonicalPath) : null,
+            JSON.stringify(reference.location),
+            reference.kind,
+          );
     }
   });
   profileImportWork('source.lookup.evidence', () => {
