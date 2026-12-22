@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS components (
 
 export const remoteComponentId = (sysId: string): string => `remote:${sysId}`;
 
+export const remoteSysId = (componentId: string): string => componentId.slice(remoteComponentId('').length);
+
 export const isRemoteComponentId = (componentId: string): boolean => componentId.startsWith('remote:');
 
 export function prepareComponentInsert(db: DatabaseSync): (sessionId: string, componentId: string) => void {

@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { replaceRemoteEntities } from '../../src/persistence/src/session/repositories/remote-entities.js';
+import {
+  loadRemoteEntities,
+  replaceRemoteEntities,
+} from '../../src/persistence/src/session/repositories/remote-entities.js';
 import { spaceWithComponents } from '../helpers/space-entities.js';
 import type { DatabaseSync } from 'node:sqlite';
 import * as sessionDb from '../../src/persistence/src/session/repositories/db.js';
@@ -18,6 +21,7 @@ import {
 import { storeGenerationReviewDraft } from '../../src/persistence/src/session/repositories/generation-review-drafts.js';
 import {
   alignComponentIds,
+  bindRemoteComponents,
   resolveComponentIds,
 } from '../../src/persistence/src/session/services/component-identity.js';
 import { annotatePreview } from '../../src/steps/apply/src/helpers/annotate-preview.js';
@@ -88,10 +92,17 @@ it('aligns a retained review draft and its known references while preserving unk
       agentOutput: 'example',
       allowedComponentNames: ['Card', 'Panel', 'Missing'],
     });
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['card', 'panel']));
+    bindRemoteComponents(
+      db,
+      sessionId,
+      loadRawComponents(db, sessionId),
+      loadRemoteEntities(db, sessionId)!.components,
+    );
     alignComponentIds(db, sessionId, ['card', 'panel']);
     const retained = db
       .prepare('SELECT cdf_schema FROM raw_components WHERE session_id = ? AND name = ?')
-      .get(sessionId, 'panel') as { cdf_schema: string };
+      .get(sessionId, 'Panel') as { cdf_schema: string };
     expect(JSON.parse(retained.cdf_schema).allowedComponentNames).toEqual(['card', 'panel', 'Missing']);
     expect(loadCDFComponents(db, sessionId)[0]).toMatchObject({
       key: 'panel',
@@ -162,7 +173,8 @@ describe('one persisted component ID', () => {
         },
       ]);
       expect(document()).toHaveProperty('panel.$slots.children.$allowedComponents', ['card']);
-      expect((await generate()).results.map((r) => r.componentName)).toEqual(['card', 'panel', 'Badge']);
+      expect((await generate()).results.map((r) => r.componentName)).toEqual(['Card', 'Panel', 'Badge']);
+      expect(loadRawComponents(db, sessionId).map((c) => c.name)).toEqual(['Card', 'Panel', 'Badge', 'Rejected']);
       expect(document()).toHaveProperty('panel.$slots.children.$allowedComponents', ['card']);
     } finally {
       open.mockRestore();
