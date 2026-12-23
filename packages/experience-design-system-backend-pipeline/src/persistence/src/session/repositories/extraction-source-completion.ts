@@ -23,6 +23,7 @@ import { deriveComponentId } from '../helpers/components/derive-component-id.js'
 import { serializeRepresentationCandidates, type StoredPropCandidates } from './representation-candidates.js';
 import { splitCapturedObservationStatus, type CapturedSignalStatus } from './component-signals.js';
 import { prepareSourceTypeGraphs, type PreparedSourceTypeGraphs } from './source-type-graphs.js';
+import { preparePropForwards, type PreparedPropForwards } from './prop-forwards.js';
 import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
 
 export interface ExtractionSourceCompletionInput {
@@ -53,6 +54,7 @@ export interface PreparedExtractionSourceCompletion {
   components: RawComponentDefinition[];
   candidateDigests: Record<string, string>;
   sourceTypeGraphs: PreparedSourceTypeGraphs;
+  propForwards: PreparedPropForwards;
   representationCandidates: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
   observations: NonNullable<SharedSource['observations']>;
   referenceIndexes: StoredSourceReferenceIndex[];
@@ -183,6 +185,12 @@ export function prepareExtractionSourceCompletion(
   const sourceTypeGraphs = profileImportSync('extraction.bind.type-graphs', () =>
     withinCurrent(() => prepareSourceTypeGraphs(boundComponents, bindLocation)),
   );
+  const propForwards = profileImportWork('extraction.prop-forwards', () => {
+    const prepared = preparePropForwards(input.components, factsReads);
+    currentImportWorkTiming()?.count('recordCount', prepared.rows.length);
+    currentImportWorkTiming()?.count('unresolvedForwards', prepared.unresolved);
+    return prepared;
+  });
   const representationCandidates = profileImportSync('extraction.representation-candidates', () =>
     withinCurrent(
       () =>
@@ -204,6 +212,7 @@ export function prepareExtractionSourceCompletion(
     components,
     candidateDigests,
     sourceTypeGraphs,
+    propForwards,
     representationCandidates,
     observations: withStoryEvidence(
       {

@@ -91,7 +91,7 @@ export async function captureComposeAndPublishExtractionSource(
         maximumFileBytes: options.maximumCompilerFileBytes,
       }),
     );
-    const { descriptor, components, sourceTypeGraphs, representationCandidates, capturedSignals } =
+    const { descriptor, components, sourceTypeGraphs, propForwards, representationCandidates, capturedSignals } =
       prepareAndFinalizeCapture(writer, recorded, {
         composition,
         extractionDiagnostics: input.extractionDiagnostics,
@@ -115,6 +115,7 @@ export async function captureComposeAndPublishExtractionSource(
                 components,
                 sourceTypeGraphs,
                 representationCandidates,
+                propForwards,
                 cycles,
                 capturedSource,
                 capturedSignals,
@@ -214,6 +215,7 @@ function prepareAndFinalizeCapture(
     descriptor,
     components: prepared.components,
     sourceTypeGraphs: prepared.sourceTypeGraphs,
+    propForwards: prepared.propForwards.rows,
     representationCandidates: prepared.representationCandidates,
     capturedSignals: prepared.capturedSignals,
   };
