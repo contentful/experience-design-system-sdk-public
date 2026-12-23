@@ -13,8 +13,9 @@ import { publishCapturedExtraction } from '../helpers/captured-extraction.js';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 
 const button = `import { forwardRef, type ReactNode } from 'react';
-export function Button({ variant, tone, active, label, size, children }: {
-  variant: 'a' | 'b'; tone?: string; active?: boolean; label?: string; size?: string; children?: ReactNode;
+export function Button({ variant, tone, active, label, size, style, items, icon, children }: {
+  variant: 'a' | 'b'; tone?: string; active?: boolean; label?: string; size?: string;
+  style?: { color?: string }; items?: string[]; icon?: unknown; children?: ReactNode;
 }) {
   return <button className={variant} data-tone={tone} disabled={active} title={label} data-size={size}>{children}</button>;
 }
@@ -24,6 +25,7 @@ export const Fancy = forwardRef<HTMLDivElement, { tone: string }>(function Fancy
 
 const card = (body: string) => `import { Button, Fancy } from './Button';
 function Local({ size }: { size: string }) { return <i title={size} />; }
+const id = (value: string) => value;
 export function Card({ variant, ctaTone, size, theme, disabled, fallback }: {
   variant: 'a' | 'b'; ctaTone: string; size: string; theme: { variant: 'a' | 'b' }; disabled: boolean; fallback?: string;
 }) {
@@ -153,6 +155,10 @@ describe('prop forwards', () => {
         "<Button label={fallback ?? 'none'} />",
         '<Button size={disabled ? size : theme.variant} />',
         '<Button tone={String(ctaTone)} />',
+        '<Button style={{ color: ctaTone }} />',
+        '<Button items={[ctaTone]} />',
+        '<Button icon={<Fancy tone={ctaTone} />} />',
+        '<Button tone={id(ctaTone)} />',
       ].join(''),
     );
     const card = components.find((item) => item.name === 'Card')!;
@@ -167,13 +173,20 @@ describe('prop forwards', () => {
       'size>size:false',
       'theme.variant>size:false',
       'ctaTone>tone:true',
+      'ctaTone>style:true',
+      'ctaTone>items:true',
+      'ctaTone>tone:false',
+      'ctaTone>icon:true',
+      'ctaTone>tone:true',
     ]);
-    expect(rows().map((row) => `${row.parent_prop}>${row.child_prop}`)).toEqual([
-      'fallback>label',
-      'size>size',
-      'variant>variant',
+    const name = new Map(components.map((item) => [deriveComponentId(item.name, item.source), item.name]));
+    expect(rows().map((row) => `${row.parent_prop}>${name.get(String(row.child_id))}.${row.child_prop}`)).toEqual([
+      'ctaTone>Fancy.tone',
+      'fallback>Button.label',
+      'size>Button.size',
+      'variant>Button.variant',
     ]);
-    expect(prepare(components)).toMatchObject({ unresolved: 1, transformed: 2 });
+    expect(prepare(components)).toMatchObject({ unresolved: 1, transformed: 7 });
   }, 60_000);
   it('resolves children wrapped in forwardRef or memo to the wrapped component', async () => {
     const components = await extractFiles({

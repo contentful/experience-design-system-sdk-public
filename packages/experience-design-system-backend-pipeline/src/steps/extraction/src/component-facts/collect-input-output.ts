@@ -665,7 +665,9 @@ export function collectInputOutput(
       return evaluate(site.arguments[0], next);
     if (ts.isCallExpression(site)) {
       const target = evaluate(site.expression, next);
-      const arguments_ = site.arguments.map((argument) => evaluate(argument, { ...next, context: 'referenced' }));
+      const arguments_ = site.arguments.map((argument) =>
+        transformed(evaluate(argument, { ...next, context: 'referenced' })),
+      );
       const results = (target.targets ?? []).map((route) =>
         invoke(route.node, arguments_, site, { ...next, conditions: [...next.conditions, ...route.conditions] }),
       );
@@ -675,12 +677,13 @@ export function collectInputOutput(
       }
       return joinResults(results);
     }
-    if (ts.isObjectLiteralExpression(site)) return object(site, next);
+    if (ts.isObjectLiteralExpression(site)) return transformed(object(site, next));
     if (ts.isArrayLiteralExpression(site)) {
       const fields = new Map(site.elements.map((element, index) => [String(index), evaluate(element, next)]));
-      return { ...join([...fields.values()]), fields };
+      return transformed({ ...join([...fields.values()]), fields });
     }
-    if (ts.isJsxElement(site) || ts.isJsxSelfClosingElement(site) || ts.isJsxFragment(site)) return jsx(site, next);
+    if (ts.isJsxElement(site) || ts.isJsxSelfClosingElement(site) || ts.isJsxFragment(site))
+      return transformed(jsx(site, next));
     if (ts.isTemplateExpression(site))
       return transformed(join(site.templateSpans.map((span) => evaluate(span.expression, next))));
     if (ts.isPrefixUnaryExpression(site) || ts.isPostfixUnaryExpression(site))

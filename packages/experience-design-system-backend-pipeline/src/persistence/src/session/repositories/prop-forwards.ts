@@ -54,19 +54,22 @@ export function preparePropForwards(
   observations.forEach((observation, parent) => {
     for (const witness of observation?.inputOutput?.witnesses ?? []) {
       const destination = witness.destination;
-      if (witness.kind !== 'receiver-input' || witness.strength === 'unknown' || !destination) continue;
-      if (destination.kind === 'intrinsic') continue;
+      if (witness.kind !== 'receiver-input' || !destination || destination.kind === 'intrinsic') continue;
       const targets = byDeclaration.get(destination.declarationId ?? '') ?? [];
       if (targets.length && targets.every((child) => slots[child]!.has(destination.inputName))) continue;
       const children =
         witness.inputPath.length === 1 && props[parent]!.has(witness.inputName)
           ? targets.filter((child) => props[child]!.has(destination.inputName))
           : [];
-      if (!children.length) unresolved++;
-      else if (witness.transformed) {
+      if (!children.length) {
+        if (witness.strength !== 'unknown') unresolved++;
+        continue;
+      }
+      if (witness.transformed) {
         transformed++;
         continue;
       }
+      if (witness.strength === 'unknown') continue;
       for (const child of children) {
         const row: PropForward = {
           parentId: ids[parent]!,
