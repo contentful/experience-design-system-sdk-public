@@ -10,6 +10,9 @@ import {
   READ_SEPARATOR,
   SESSION_READ_REGISTRY,
   sessionOperationUsageLines,
+  WORK_BUNDLES,
+  workBundle,
+  type WorkPlan,
 } from './session-operations.js';
 import { SessionEvidenceReader } from './session-reader.js';
 
@@ -24,23 +27,13 @@ type ReadLog = Pick<AgentRead, 'op' | 'args' | 'bytes' | 'ms'>;
 const line = (value: unknown): string => JSON.stringify(value) + '\n';
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-interface WorkPlan {
-  assignment: unknown;
-  reads: string[][];
-}
-
-const WORK_BUNDLES: Record<string, (reader: SessionEvidenceReader, subjectId: string) => WorkPlan> = {
-  components: (reader, id) => {
-    const { omissions, ...assignment } = reader.assignment(id);
-    return { assignment, reads: [['component', id], ['source', id], ...(omissions ? [['omissions', id]] : [])] };
-  },
-};
+const runnerCall = () => parseAgentCallId(process.env.EDS_AGENT_CALL_ID ?? '');
 
 function planWork(reader: SessionEvidenceReader, values: readonly string[]): WorkPlan {
   if (values.length) throw new Error('Unexpected trailing arguments; work takes no arguments');
-  const call = parseAgentCallId(process.env.EDS_AGENT_CALL_ID ?? '');
+  const call = runnerCall();
   if (!call) throw new Error('work needs a runner call');
-  const bundle = WORK_BUNDLES[call.agent];
+  const bundle = workBundle(call.agent);
   if (!bundle)
     throw new Error(
       `No work bundle for agent ${call.agent}; bundles exist for ${Object.keys(WORK_BUNDLES).join(', ')}`,
@@ -138,7 +131,7 @@ function runSessionReader(
     return {
       request: { op: 'help' },
       result: {
-        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command)],
+        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command, runnerCall()?.agent)],
       },
     };
   }

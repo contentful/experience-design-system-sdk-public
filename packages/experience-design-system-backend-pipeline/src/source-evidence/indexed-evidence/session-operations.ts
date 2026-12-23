@@ -199,7 +199,29 @@ export const SESSION_READ_REGISTRY = readOperationRegistry(SESSION_OPERATIONS, {
   several: `join operations with ${READ_SEPARATOR}`,
 });
 
-export const sessionOperationUsageLines = (command: string): string[] => [
-  `${command} work: your assignment and the reads every call needs (component, source page 1, and omissions when a prop has a proof).`,
-  `${command} OP ARGS ${READ_SEPARATOR} OP ARGS: run up to ${MAX_READ_OPERATIONS} operations in one command (work counts its reads), with ${READ_SEPARATOR} as a word of its own between them. Prints one JSON line per operation: {"op","args","result"} or {"op","args","error"}. Single-quote an argument with spaces or JSON, and write ' inside it as \\u0027.`,
-];
+export interface WorkPlan {
+  assignment: unknown;
+  reads: string[][];
+}
+
+export const WORK_BUNDLES: Record<string, (reader: SessionEvidenceReader, subjectId: string) => WorkPlan> = {
+  components: (reader, id) => {
+    const { omissions, ...assignment } = reader.assignment(id);
+    return { assignment, reads: [['component', id], ['source', id], ...(omissions ? [['omissions', id]] : [])] };
+  },
+};
+
+export const workBundle = (agent: string | undefined) =>
+  agent && Object.hasOwn(WORK_BUNDLES, agent) ? WORK_BUNDLES[agent] : undefined;
+
+export const sessionOperationUsageLines = (command: string, agent: string | undefined): string[] => {
+  const work = workBundle(agent);
+  return [
+    ...(work
+      ? [
+          `${command} work: your assignment and the reads every call needs (component, source page 1, and omissions when a prop has a proof).`,
+        ]
+      : []),
+    `${command} OP ARGS ${READ_SEPARATOR} OP ARGS: run up to ${MAX_READ_OPERATIONS} operations in one command${work ? ' (work counts its reads)' : ''}, with ${READ_SEPARATOR} as a word of its own between them. Prints one JSON line per operation: {"op","args","result"} or {"op","args","error"}. Single-quote an argument with spaces or JSON, and write ' inside it as \\u0027.`,
+  ];
+};
