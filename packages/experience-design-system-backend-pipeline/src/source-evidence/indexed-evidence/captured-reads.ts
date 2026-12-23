@@ -45,6 +45,7 @@ export function readPropModel(
       sdkValid: plan.sdkValid,
       issues: plan.issues,
       requirements: plan.requirements,
+      ...(plan.branchSelections ? { branchSelections: plan.branchSelections } : {}),
     },
     models: plan.models.map(({ key, originalKey, nodeId, entry }) => ({
       key,
@@ -55,17 +56,34 @@ export function readPropModel(
       slots: entry.$slots ?? {},
     })),
     sourceNodes: plan.mappings.map(
-      ({ nodeId, sourceNodeId, path, required, disposition, componentKey, field, slot, targetNodeId, reason }) => ({
+      ({
         nodeId,
         sourceNodeId,
         path,
         required,
+        readonly,
+        disposition,
+        componentKey,
+        field,
+        slot,
+        targetNodeId,
+        reason,
+        variant,
+        branchConditions,
+      }) => ({
+        nodeId,
+        sourceNodeId,
+        path,
+        required,
+        readonly,
         disposition,
         ...(componentKey === undefined ? {} : { componentKey }),
         ...(field === undefined ? {} : { field }),
         ...(slot === undefined ? {} : { slot }),
         ...(targetNodeId === undefined ? {} : { targetNodeId }),
         ...(reason === undefined ? {} : { reason }),
+        ...(variant === undefined ? {} : { variant }),
+        ...(branchConditions === undefined ? {} : { branchConditions }),
       }),
     ),
   };

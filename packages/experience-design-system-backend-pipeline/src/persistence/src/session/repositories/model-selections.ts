@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS model_selections (
   edits_json   TEXT,
   renames_json TEXT,
   PRIMARY KEY (session_id, component_id, prop_name),
-  FOREIGN KEY (session_id, component_id) REFERENCES raw_components(session_id, component_id) ON DELETE CASCADE
+  FOREIGN KEY (session_id, component_id, prop_name) REFERENCES raw_props(session_id, component_id, name) ON DELETE CASCADE
 ) WITHOUT ROWID;
 `;
 

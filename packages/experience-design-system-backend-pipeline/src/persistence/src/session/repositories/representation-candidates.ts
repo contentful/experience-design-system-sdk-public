@@ -294,7 +294,7 @@ export interface StoredPropSource {
   graph: PropertyModel['source']['graph'];
   typeText: string;
   defaultExpression: string | null;
-  shape: CDFFieldDefinition | null;
+  shapeJson: string | null;
 }
 
 export function loadStoredPropSource(
@@ -331,7 +331,7 @@ export function loadStoredPropSource(
     graph,
     typeText: row.type,
     defaultExpression: row.default_value,
-    shape: row.source_shape === null ? null : (JSON.parse(row.source_shape) as CDFFieldDefinition),
+    shapeJson: row.source_shape,
   };
 }
 
@@ -342,7 +342,7 @@ export function storedPropertyModel(source: StoredPropSource, componentId: strin
     source: {
       typeText: source.typeText,
       graph: source.graph,
-      shape: source.shape,
+      shape: source.shapeJson === null ? null : (JSON.parse(source.shapeJson) as CDFFieldDefinition),
       ...(source.defaults ? { default: { expression: source.defaultExpression ?? '', ...sourceDefault } } : {}),
       observations: [],
     },

@@ -57,7 +57,18 @@ beforeAll(async () => {
         '}',
       ].join('\n'),
     );
-  const filePaths = ['Hero.tsx', 'Banner.tsx', 'shapes.ts'].map(file);
+  writeFileSync(
+    file('Media.tsx'),
+    [
+      'export interface MediaProps {',
+      "  media: { kind: 'video'; video: { src: string; meta: { title: string } } } | { kind: 'image'; image: { src: string; meta: { alt: string } } };",
+      '}',
+      'export function Media(props: MediaProps) {',
+      '  return <figure>{props.media.kind}</figure>;',
+      '}',
+    ].join('\n'),
+  );
+  const filePaths = ['Hero.tsx', 'Banner.tsx', 'Media.tsx', 'shapes.ts'].map(file);
   const extraction = await extractReactComponents(filePaths, undefined, { projectRoot: root });
   mkdirSync(join(root, 'home'));
   dbPath = join(root, 'home', 'pipeline.db');
@@ -154,6 +165,18 @@ describe('model by component id and input', () => {
       ['cta.link.tracking.campaign', 'native-field', inner.key, 'tracking'],
     ]);
     expect(json.plan).not.toHaveProperty('sourceModel');
+  });
+
+  it('says which branch of a union of nested records each node lands in', () => {
+    const json = read(['model', id('Media'), 'media']).json;
+    const [selection] = json.plan.branchSelections;
+    expect(selection).toMatchObject({ discriminator: 'kind', slot: 'variant' });
+    expect(selection.branches.map((branch: { tag: string }) => branch.tag)).toEqual(['video', 'image']);
+    const branchRoots = json.sourceNodes.filter((node: { variant?: unknown }) => node.variant);
+    expect(branchRoots.map((node: { variant: { componentKey: string } }) => node.variant.componentKey)).toEqual(
+      selection.branches.map((branch: { modelKey: string }) => branch.modelKey),
+    );
+    expect(json.sourceNodes.every((node: { readonly: unknown }) => typeof node.readonly === 'boolean')).toBe(true);
   });
 
   it('refuses an input that a native property holds', () => {
