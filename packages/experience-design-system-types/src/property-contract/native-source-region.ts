@@ -20,6 +20,19 @@ export function scalarUnionVariants(
   return members.length > 1 ? members : undefined;
 }
 
+export function textNumberUnion(
+  node: Pick<LogicalSourceNode, 'kind' | 'alternatives'>,
+  nodes: ReadonlyMap<string, Pick<LogicalSourceNode, 'kind'>>,
+): boolean {
+  if (node.kind !== 'union') return false;
+  const kinds = new Set(
+    (node.alternatives ?? [])
+      .map((id) => nodes.get(id)?.kind)
+      .filter((kind) => !['null', 'undefined', 'never'].includes(kind ?? '')),
+  );
+  return kinds.size === 2 && kinds.has('string') && kinds.has('number');
+}
+
 export function nativeSourceRegion(
   nodeId: string,
   nodes: ReadonlyMap<string, LogicalSourceNode>,
@@ -65,6 +78,7 @@ export function nativeSourceRegion(
       }
       return { $type: 'DiscriminatedUnion', $required: presence, discriminator: union.discriminator, members };
     }
+    if (textNumberUnion(node, nodes)) return { $type: 'string', $required: presence };
     const scalar = values[0]?.kind;
     if (
       !values.length ||

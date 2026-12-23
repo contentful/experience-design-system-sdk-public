@@ -27,6 +27,7 @@ import { validateDiscriminatedUnionSourceDefinition } from './discriminated-unio
 import { validateNullHandlingSource, type NullHandlingJudgment } from './null-handling.js';
 import { authoringSourceGraph, validateUnionAuthoringSource, type UnionAuthoringJudgment } from './union-authoring.js';
 import { reachableSourceNodeIds, sourceGraphChildIds } from './source-graph-children.js';
+import { textNumberUnion } from './native-source-region.js';
 
 export type MapperAvailability = 'enabled' | 'unavailable' | 'unknown';
 export interface SourceGraphDeclaration {
@@ -720,6 +721,11 @@ export function validateSourceDomain(
         issues.push({ path, message: 'Finite source domain is not enforced; source retained' });
       return;
     }
+    if (target.type === 'String' && textNumberUnion(node, nodes)) {
+      if (target.required !== undefined && expectedRequired !== target.required)
+        issues.push({ path, message: 'Representation does not preserve authoring requiredness' });
+      return;
+    }
     if (node.kind === 'reference' || node.kind === 'union' || node.kind === 'intersection') {
       const memberTarget = { ...target };
       if (node.kind === 'union') delete memberTarget.defaultValue;
@@ -802,6 +808,25 @@ export function validateSourceDomain(
   if (own(definition, 'defaultValue'))
     defaultDomain(graph.rootId, definition.defaultValue!, '/defaultValue', new Set());
   return issues;
+}
+
+function textDefault(target: TargetDefinition, value: JsonValue): JsonValue {
+  if (target.type === 'String' && typeof value === 'number') return String(value);
+  if (target.type === 'Array' && target.items && Array.isArray(value))
+    return value.map((item) => textDefault(target.items!, item));
+  if (target.type === 'Record' && target.fields && value && typeof value === 'object' && !Array.isArray(value)) {
+    const result = cloneJson(value);
+    for (const [key, field] of Object.entries(target.fields))
+      if (own(result, key))
+        Object.defineProperty(result, key, {
+          value: textDefault(field, result[key]!),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+    return result;
+  }
+  return value;
 }
 
 export function projectProperty(
@@ -986,12 +1011,14 @@ export function projectProperty(
         defaults(field, t.fields![key]!, childPath(childPath(path, 'fields'), key));
   };
   defaults(representation, target, '');
+  const sourceTarget = cloneJson(target);
+  if (own(target, 'defaultValue')) target.defaultValue = textDefault(target, target.defaultValue!);
   const validation = validateTargetDefinition(target);
   issues.push(...validation.issues);
   if (validation.valid) {
     const domainIssues = isSourceBoundRepresentation(target.type)
       ? []
-      : validateSourceDomain(authoringSourceGraph(model), target, model.nullHandling);
+      : validateSourceDomain(authoringSourceGraph(model), sourceTarget, model.nullHandling);
     issues.push(...domainIssues);
     if (domainIssues.length) unsupported = true;
   }
