@@ -86,6 +86,13 @@ export type EvidenceReadOperation =
 
 export type TreeDirection = 'down' | 'up' | 'both';
 export type SessionReadOperation =
+  | {
+      op: 'component_usages';
+      componentId: string;
+      references?: 'renders' | 'all';
+      offset?: number;
+      limit?: number;
+    }
   | { op: 'omissions'; componentId: string; offset?: number; limit?: number }
   | { op: 'source'; componentId: string; start?: number; end?: number; column?: number }
   | { op: 'candidates'; componentId: string; name: string }
