@@ -87,14 +87,15 @@ describe('running the generation pool', () => {
     );
   const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
 
-  it('starts a parent before its child and returns results in input order', async () => {
-    const started: string[] = [];
+  it('starts a parent before its child ends and returns results in input order', async () => {
+    const events: string[] = [];
     const results = await start(['Page', 'Card'], [['Page', 'Card']], 10, async (id) => {
-      started.push(id);
+      events.push(`start ${id}`);
       await tick();
+      events.push(`end ${id}`);
       return id;
     });
-    expect(started.sort()).toEqual(['Card', 'Page']);
+    expect(events.indexOf('start Page')).toBeLessThan(events.indexOf('end Card'));
     expect(results).toEqual(['Page', 'Card']);
   });
 
