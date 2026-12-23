@@ -129,12 +129,6 @@ export type {
   ReviewEvent,
   ReviewSessionPaths,
 } from './persistence/src/index.js';
-export { generateCdfComponents } from './steps/generation/src/controller/generate-cdf-components-endpoint.js';
-export type {
-  GenerateCdfComponentsRequest,
-  GenerateCdfComponentsResponse,
-  CdfGenerationFailure,
-} from './steps/generation/src/types/contract.js';
 export { applyComponents } from './steps/apply/src/controller/endpoint/apply-components-endpoint.js';
 export type {
   ApplyEndpointRequest,
