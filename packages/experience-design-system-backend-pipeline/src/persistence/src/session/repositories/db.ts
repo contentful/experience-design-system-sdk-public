@@ -1845,9 +1845,13 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
             deleteAllowedValues.run(sessionId, componentId, propName);
             insertStringAllowedValues(componentId, propName, prop.$values ?? []);
           }
-          if (prop.$default !== undefined && !isTokenProp)
+          if (!isTokenProp)
             updateDefault.run(
-              typeof prop.$default === 'string' ? prop.$default : JSON.stringify(prop.$default),
+              prop.$default === undefined
+                ? null
+                : typeof prop.$default === 'string'
+                  ? prop.$default
+                  : JSON.stringify(prop.$default),
               sessionId,
               componentId,
               propName,

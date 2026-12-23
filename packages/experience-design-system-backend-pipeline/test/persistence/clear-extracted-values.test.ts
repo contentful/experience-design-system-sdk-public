@@ -10,6 +10,7 @@ import {
   storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
 import { sessionComponentReferences } from '../../src/persistence/src/session/repositories/component-links.js';
+import { releaseHeldComponents } from '../../src/persistence/src/session/repositories/held-components.js';
 import {
   applyGenerationReply,
   holdGenerationReply,
@@ -144,5 +145,40 @@ describe('held components', () => {
     });
     storeCDFComponents(db, sessionId, [held()]);
     expect(held().entry.$properties.tone).toMatchObject({ $values: ['info', 'warning'], $default: 'info' });
+  });
+
+  it('show the extracted values, not an earlier held guess, when the next run leaves values out', () => {
+    const { db, sessionId, componentId } = alert();
+    const hold = (call: Record<string, unknown>) =>
+      holdGenerationReply(
+        db,
+        sessionId,
+        { componentId, name: 'Alert', props: loadRawComponents(db, sessionId)[0]!.props, slots: [] },
+        JSON.stringify({ tool: 'classify_prop', prop: 'tone', cdf_type: 'string', cdf_category: 'design', ...call }),
+        { reason: 'Preflight failed.', callId: 'components:alert:1' },
+      );
+    hold({ values: ['x', 'y', 'z'] });
+    hold({});
+    expect(loadCDFComponents(db, sessionId, undefined, { includeHeld: true })[0]!.entry.$properties.tone).toMatchObject(
+      { $values: ['info', 'warning'], $default: 'info' },
+    );
+  });
+
+  it('do not bring back a default the reviewer removed when released and saved', () => {
+    const { db, sessionId, componentId } = alert();
+    holdGenerationReply(
+      db,
+      sessionId,
+      { componentId, name: 'Alert', props: [tonePropDefinition], slots: [] },
+      JSON.stringify({ tool: 'classify_prop', prop: 'tone', cdf_type: 'string', cdf_category: 'design' }),
+      { reason: 'Preflight failed.', callId: 'components:alert:1' },
+    );
+    const held = loadCDFComponents(db, sessionId, undefined, { includeHeld: true })[0]!;
+    const { $default: _removed, ...tone } = held.entry.$properties.tone!;
+    storeCDFComponents(db, sessionId, [{ ...held, entry: { ...held.entry, $properties: { tone } } }]);
+    storeCDFComponents(db, sessionId, releaseHeldComponents(db, sessionId, [componentId]));
+    const released = loadCDFComponents(db, sessionId)[0]!.entry.$properties.tone;
+    expect(released).not.toHaveProperty('$default');
+    expect(released).toMatchObject({ $values: ['info', 'warning'] });
   });
 });
