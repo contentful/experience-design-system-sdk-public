@@ -59,7 +59,7 @@ Preserve uncertain inclusion and explain what the evidence supports.
 
 ## Finding evidence
 
-The list carries no evidence. Read it with the read tool, one operation per command, passing the component id. The tool's usage gives each operation's arguments.
+The list carries no evidence. Read it with the read tool, passing the component id; join several operations in one command as `READ OP ARGS + OP ARGS`. The tool's usage gives each operation's arguments.
 
 - `component`: the extracted definition. Props with types, defaults, categories and allowed values, slots, child links, and the pointer to the definition file. Start here.
 - `source`: the definition file's lines. This is where you see what the component renders: visible markup, or only its children, a portal, a context provider, effects or nothing.
@@ -107,7 +107,7 @@ Emit one JSON object on a single line. Lines not starting with `{` are ignored b
 Runtime context:
 
 Read tool. In each command below, READ stands for: node read.mjs
-Run one operation per command, typing the command out in full each time; each prints one JSON line. Only that exact form is allowed: shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied. If a read is denied, fix its form and run it again. COMPONENT_ID is an id from the list:
+Type each command out in full, and join several operations in one command as READ OP ARGS + OP ARGS; each operation prints one JSON line. Only that exact form is allowed: shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied. If a read is denied, fix its form and run it again. COMPONENT_ID is an id from the list:
 ```
 READ component COMPONENT_ID: read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.
 READ source COMPONENT_ID START END [--column COLUMN]: read inclusive source lines of the definition file of one component, with the file's line count; START and END default to the whole file. Output is paged at 32768 code units: continue with START=nextStart, the same END and --column nextColumn when present, until nextStart is null.

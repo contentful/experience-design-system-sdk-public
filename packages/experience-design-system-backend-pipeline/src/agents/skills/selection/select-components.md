@@ -32,7 +32,7 @@ Preserve uncertain inclusion and explain what the evidence supports.
 
 ## Finding evidence
 
-The list carries no evidence. Read it with the read tool, one operation per command, passing the component id. The tool's usage gives each operation's arguments.
+The list carries no evidence. Read it with the read tool, passing the component id; join several operations in one command as `READ OP ARGS + OP ARGS`. The tool's usage gives each operation's arguments.
 
 - `component`: the extracted definition. Props with types, defaults, categories and allowed values, slots, child links, and the pointer to the definition file. Start here.
 - `source`: the definition file's lines. This is where you see what the component renders: visible markup, or only its children, a portal, a context provider, effects or nothing.
