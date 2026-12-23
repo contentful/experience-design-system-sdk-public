@@ -815,6 +815,7 @@ describe('captured source record authority', () => {
     });
     const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
     let queries: string[];
+    let renders: ReturnType<typeof fixture.authority.componentUsages>;
     try {
       const first = fixture.authority.componentUsages('button', 0, 2);
       expect(first).toMatchObject({ offset: 0, total: 3, nextOffset: 2 });
@@ -834,7 +835,7 @@ describe('captured source record authority', () => {
         total: 0,
         nextOffset: null,
       });
-      const renders = fixture.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] });
+      renders = fixture.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] });
       expect(renders).toMatchObject({ total: 2, nextOffset: 1 });
       expect(renders.entries).toEqual([{ ...buttonUses[0], evidenceKind: 'usage', evidenceOrdinal: 0 }]);
       expect(
@@ -883,6 +884,28 @@ describe('captured source record authority', () => {
       }
     } finally {
       lookup.close();
+    }
+    const path = join(fixture.writer.directory, 'record-index.sqlite');
+    chmodSync(path, 0o600);
+    const old = new DatabaseSync(path);
+    old.exec(`ALTER TABLE evidence DROP COLUMN reference_kind;
+      INSERT INTO evidence VALUES(99,'usage','"button"',NULL,NULL,'{}');
+      PRAGMA user_version=8;`);
+    old.close();
+    chmodSync(path, 0o400);
+    const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+    if (reopened.readiness !== 'ready') throw new Error(reopened.reason);
+    try {
+      expect(reopened.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] })).toEqual(renders);
+      expect(reopened.authority.componentUsages('button')).toMatchObject({ total: 3 });
+    } finally {
+      reopened.authority.close();
+    }
+    const rebuilt = new DatabaseSync(path, { readOnly: true });
+    try {
+      expect(rebuilt.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
+    } finally {
+      rebuilt.close();
     }
   });
   it('lists the components in one file with their roles, filtered by role, through indexes only', () => {
