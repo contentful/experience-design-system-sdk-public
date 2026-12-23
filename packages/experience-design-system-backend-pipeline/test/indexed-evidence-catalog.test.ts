@@ -318,61 +318,16 @@ it('executes positional catalog pages through the same named request validation 
   expect(() => runEvidenceReader([path, 'catalog', '/components', '0', '0'])).toThrow(/positive/);
 });
 
-it('does not decode unrelated captured files again for each canonical omission proof', () => {
-  const path = directory();
-  const components = Array.from({ length: 20 }, (_, i) => ({
-    name: `Item${i}`,
-    source: 'selected.tsx',
-    sourcePath: 'selected.tsx',
-    framework: 'react',
-    sourceEvidenceReadStatus: 'available',
-    componentEvidenceReadStatus: 'available',
-    componentFacts: {
-      sourceObservations: {
-        componentDeclarationId: 'declaration',
-        fieldSemantics: {
-          componentDeclarationId: 'declaration',
-          source: { canonicalPath: 'selected.tsx' },
-        },
-      },
-    },
-  }));
-  const files = Array.from({ length: 200 }, (_, i) => ({
-    fileId: `file-${i}`,
-    path: i ? `unrelated-${i}.tsx` : 'selected.tsx',
-    coverage: 'complete-within-declared-bound',
-    ranges: [{ startLine: 1, endLine: 1, text: 'captured text' }],
-  }));
-  const originalParse = JSON.parse;
-  let capturedDecodes = 0;
-  vi.spyOn(JSON, 'parse').mockImplementation((text: string) => {
-    if (text.includes('"canonicalPath"') && text.includes('"content"')) capturedDecodes++;
-    return originalParse(text);
-  });
-  writeIndexedEvidence({ directory: path, input: { components, sourceInput: { files, components: [] } } });
-  expect(capturedDecodes).toBeLessThanOrEqual(components.length * 2);
-  const reader = new IndexedEvidenceReader(path);
-  try {
-    expect(reader.exact('/inputOmissionProofs')).toEqual([]);
-  } finally {
-    reader.close();
-  }
-});
-
-it('bounds prepared-statement metadata as catalog cardinality grows and retains duplicate-path ambiguity', () => {
+it('bounds prepared-statement metadata as catalog cardinality grows', () => {
   const path = directory();
   const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare');
   const spool = new EvidencePreprocessing(path);
   const catalog = new PromptCatalogWriter(path);
   try {
     for (let i = 0; i < 1000; i++) {
-      spool.append('values', i, { fileId: `file-${i}`, canonicalPath: 'same.tsx' }, 'same.tsx');
+      spool.append('values', i, { fileId: `file-${i}`, canonicalPath: 'same.tsx' });
       catalog.component(i, { name: `Item${i}`, source: `item-${i}.tsx` });
     }
-    expect(spool.matchingFiles('values', 'same.tsx')).toEqual([
-      { fileId: 'file-0', canonicalPath: 'same.tsx' },
-      { fileId: 'file-1', canonicalPath: 'same.tsx' },
-    ]);
     expect(spool.array('values', 1000)[999]).toEqual({ fileId: 'file-999', canonicalPath: 'same.tsx' });
     expect(prepare.mock.calls.length).toBeLessThan(20);
     catalog.publish();

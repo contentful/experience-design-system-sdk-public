@@ -164,13 +164,20 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     params: {
       componentId,
       references: { type: 'choice', values: ['renders', 'all'], default: 'renders' },
+      includeStories,
       ...page,
     },
     argv: ['componentId', 'offset', 'limit'],
     check: positivePage,
-    doc: 'page the render sites of one component in the captured source, story files included: one row per JSX element or direct call. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path, code-unit offsets and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.',
+    doc: 'page the render sites of one component in the captured source: one row per JSX element or direct call. Usages in story files are left out; request them with --include-stories true. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path, code-unit offsets and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.',
     run: (session, request) =>
-      session.componentUsages(request.componentId, request.references!, request.offset!, request.limit!),
+      session.componentUsages(
+        request.componentId,
+        request.references!,
+        request.includeStories!,
+        request.offset!,
+        request.limit!,
+      ),
   },
   omissions: {
     params: { componentId, ...page },

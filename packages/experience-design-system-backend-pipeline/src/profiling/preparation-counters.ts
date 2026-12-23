@@ -26,7 +26,6 @@ const counterNames = [
   'fileCacheHits',
   'fileCacheMisses',
   'residentEvictions',
-  'omissionScans',
 ] as const;
 type CounterName = (typeof counterNames)[number];
 type OwnerPhase = 'inventory' | 'component-encoding' | 'evidence-encoding';
