@@ -20,8 +20,9 @@ const TREE_EDGE_CAP = 1000;
 const STORE_PAGE = 100;
 export const SOURCE_PAGE_CODE_UNITS = 32768;
 const OWN_FILE_ROLES = ['definition', 'supplied-source'];
-const COMPONENT_COLUMNS =
-  'name, source, framework, status, description, extraction_confidence, needs_review, reject_reason';
+const COMPONENT_COLUMNS = `name, source, framework, status, description, extraction_confidence, needs_review, reject_reason,
+  (SELECT b.remote_component_id FROM remote_bindings b
+    WHERE b.session_id = raw_components.session_id AND b.component_id = raw_components.component_id) AS remote`;
 
 const readablePointer = (pointer: unknown): unknown =>
   typeof pointer === 'string' && /^[a-f0-9]{64}$/.test(pointer) ? `@${pointer}` : pointer;

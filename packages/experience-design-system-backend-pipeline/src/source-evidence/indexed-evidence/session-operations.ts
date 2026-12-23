@@ -17,7 +17,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
   component: {
     params: { componentId },
     argv: ['componentId'],
-    doc: 'read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.',
+    doc: 'read one component by id: its extracted row, the remote: id of the space component it is bound to, props with allowed values, slots, child links and the pointer to its definition file.',
     run: (session, request) => session.component(request.componentId),
   },
   signals: {
