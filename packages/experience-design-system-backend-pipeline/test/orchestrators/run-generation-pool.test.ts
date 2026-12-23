@@ -81,8 +81,9 @@ describe('running the generation pool', () => {
     links: Link[],
     concurrency: number,
     worker: (id: string, wait: Wait) => Promise<R>,
+    warmUp = false,
   ) =>
-    runGenerationPool(ids, linkGroups(ids, links), concurrency, (id, _index, wait) =>
+    runGenerationPool(ids, linkGroups(ids, links), { concurrency, warmUp }, (id, _index, wait) =>
       worker(id, (child) => wait(ids.indexOf(child))),
     );
   const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
@@ -180,6 +181,46 @@ describe('running the generation pool', () => {
       },
     );
     expect(turns).toEqual({ Menu: 'cycle', Page: 'suspended', Nav: 'cycle' });
+  });
+
+  it('with a warm-up, starts nothing else until the first component completes', async () => {
+    const events: string[] = [];
+    await start(
+      ['A', 'B', 'C'],
+      [],
+      10,
+      async (id) => {
+        events.push(`start ${id}`);
+        await tick();
+        events.push(`end ${id}`);
+      },
+      true,
+    );
+    expect(events.slice(0, 3)).toEqual(['start A', 'end A', 'start B']);
+    expect(events.indexOf('start C')).toBeLessThan(events.indexOf('end B'));
+  });
+
+  it('releases the pool when the warm-up suspends on a wait', async () => {
+    const events: string[] = [];
+    await start(
+      ['A', 'B'],
+      [],
+      10,
+      async (id, wait) => {
+        events.push(`start ${id}`);
+        if (id === 'A') {
+          const turn = wait('B');
+          if (turn.state === 'suspended') await turn.resumed;
+        } else await tick();
+        events.push(`end ${id}`);
+      },
+      true,
+    );
+    expect(events).toEqual(['start A', 'start B', 'end B', 'end A']);
+  });
+
+  it('runs a single component without holding anything', async () => {
+    expect(await start(['A'], [], 10, async (id) => id, true)).toEqual(['A']);
   });
 
   it('keeps to the concurrency and starts the child with the longest chain above it first', async () => {

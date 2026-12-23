@@ -51,7 +51,7 @@ beforeEach(() => {
   sessionDb.storeRawComponents(
     db,
     sessionId,
-    ['Card', 'Item'].map((name) => ({
+    ['Badge', 'Card', 'Item'].map((name) => ({
       name,
       source: `src/${name}.tsx`,
       framework: 'react' as const,
@@ -60,9 +60,11 @@ beforeEach(() => {
     })),
   );
   ids = new Map(sessionDb.loadRawComponents(db, sessionId).map((c) => [c.name, c.component_id]));
-  db.prepare(
+  const link = db.prepare(
     "INSERT INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by) VALUES (?, ?, 'renders', '', ?, 'host')",
-  ).run(sessionId, ids.get('Card')!, ids.get('Item')!);
+  );
+  link.run(sessionId, ids.get('Card')!, ids.get('Badge')!);
+  link.run(sessionId, ids.get('Card')!, ids.get('Item')!);
   sessionDb.applyScopeDecisions(db, sessionId, { accepted: [...ids.values()], rejected: [] });
 });
 
@@ -79,6 +81,7 @@ describe('waiting for a pending child', () => {
     const calls: InvokeAgentOptions[] = [];
     invoke.mockImplementation(async (options) => {
       calls.push(options);
+      if (options.purpose?.includes('Badge')) return reply(label);
       if (options.purpose?.includes('Item')) {
         await item;
         return reply(label);
@@ -98,7 +101,7 @@ describe('waiting for a pending child', () => {
       },
     });
 
-    expect(results.map((result) => result.failed)).toEqual([false, false]);
+    expect(results.map((result) => result.failed)).toEqual([false, false, false]);
     const card = calls.filter((call) => call.purpose?.includes('Card'));
     expect(card.map((call) => call.purpose)).toEqual(['generate Card', 'resume Card']);
     expect(card[0]!.env?.EDS_GENERATION_WAIT).toBe('1');
@@ -128,6 +131,7 @@ describe('waiting for a pending child', () => {
     let releaseItem!: () => void;
     const item = new Promise<void>((resolve) => (releaseItem = resolve));
     invoke.mockImplementation(async (options) => {
+      if (options.purpose?.includes('Badge')) return reply(label);
       if (options.purpose?.includes('Item')) {
         await item;
         return { ...reply(label), ...answeredFromPrompt };
@@ -148,7 +152,7 @@ describe('waiting for a pending child', () => {
         },
       });
 
-      expect(results.map((result) => result.failed)).toEqual([false, false]);
+      expect(results.map((result) => result.failed)).toEqual([false, false, false]);
       const store = new DatabaseSync(file, { readOnly: true });
       const kept = store.prepare('SELECT reply_text FROM agent_replies').all() as Array<{ reply_text: string }>;
       store.close();
@@ -171,7 +175,7 @@ describe('waiting for a pending child', () => {
       promptOverrides: [],
     });
 
-    expect(results[0]).toMatchObject({ failed: true, failureKind: 'preflight' });
+    expect(results[1]).toMatchObject({ failed: true, failureKind: 'preflight' });
     expect(invoke.mock.calls.every(([options]) => options.env?.EDS_GENERATION_WAIT === undefined)).toBe(true);
     expect(invoke.mock.calls.some(([options]) => options.conversation)).toBe(false);
   });

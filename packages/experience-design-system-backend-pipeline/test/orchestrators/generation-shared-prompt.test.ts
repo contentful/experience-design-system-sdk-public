@@ -104,3 +104,35 @@ describe('one generate prompt for every component', () => {
     ).toEqual([`components:${card}:1`, `components:${card}:2`]);
   });
 });
+
+describe('warm-up call', () => {
+  const timeline = () => {
+    const events: string[] = [];
+    invoke.mockImplementation(async (options) => {
+      const id = subject(options).subjectId;
+      events.push(`start ${names.get(id)}`);
+      await tick();
+      events.push(`end ${names.get(id)}`);
+      return classify(PROPS[names.get(id)!]!);
+    });
+    return events;
+  };
+
+  it('on claude, runs the first component alone before the pool starts', async () => {
+    const events = timeline();
+
+    await run('claude');
+
+    expect(events[0]).toMatch(/^start /);
+    expect(events[1]).toBe(events[0]!.replace('start', 'end'));
+    expect(events.slice(2, 4).every((event) => event.startsWith('start '))).toBe(true);
+  });
+
+  it('on other runtimes, starts the pool at once', async () => {
+    const events = timeline();
+
+    await run('codex');
+
+    expect(events.slice(0, 2).every((event) => event.startsWith('start '))).toBe(true);
+  });
+});

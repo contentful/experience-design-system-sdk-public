@@ -50,6 +50,8 @@ const GENERATION_READS: ReadonlyArray<SessionReadOperation['op']> = [
 ];
 const SPACE_READS: ReadonlyArray<SessionReadOperation['op']> = ['remote_similar', 'remote', 'remote_diff', 'tokens'];
 
+const CACHE_SHARING_AGENTS: ReadonlySet<AgentName> = new Set(['claude']);
+
 const DEFAULT_COMPONENT_CONCURRENCY = Number(process.env['EDS_GENERATE_CONCURRENCY'] ?? 10);
 
 export async function runGenerateComponentsSession(
@@ -125,7 +127,8 @@ export async function runGenerateComponentsSession(
     const positions = new Map(ids.map((id, index) => [id, index]));
     const groups = linkGroups(ids, componentLinkPairs(db, request.sessionId));
     if (replies) revisions = openSourceRevisions(db, request.sessionId);
-    const results = await runGenerationPool(components, groups, concurrency, (component, index, wait) =>
+    const pool = { concurrency, warmUp: CACHE_SHARING_AGENTS.has(agent) };
+    const results = await runGenerationPool(components, groups, pool, (component, index, wait) =>
       runOneGenerateComponent(
         {
           db,
