@@ -1,7 +1,7 @@
 import { contentDigest } from './content-digest.js';
 import { cloneJson, freezeJson, type JsonValue } from './json-value.js';
-import { prepareLogicalSourceGraph, type LogicalSourceGraph } from './logical-source-graph.js';
-import { nativeSourceRegion, scalarUnionVariants } from './native-source-region.js';
+import { prepareLogicalSourceGraph, type LogicalSourceGraph, type LogicalSourceNode } from './logical-source-graph.js';
+import { nativeSourceRegion, sourceRecordFields } from './native-source-region.js';
 import { LOCAL_NATIVE_PROPERTY_PROFILE, type PropertyModel } from './property-model.js';
 
 export interface AnalysisRepresentationCandidates {
@@ -42,16 +42,11 @@ export function prepareAnalysisRepresentationCandidates(
   try {
     const logicalGraph = prepareLogicalSourceGraph(model);
     const nodes = new Map(logicalGraph.nodes.map((node) => [node.id, node]));
-    const strategies: Array<'native' | 'component-model'> = [];
-    if (nativeSourceRegion(logicalGraph.rootId, nodes)) strategies.push('native');
-    if (
-      logicalGraph.nodes.some(
-        (node) =>
-          ['record', 'array', 'tuple', 'intersection', 'renderable'].includes(node.kind) ||
-          (scalarUnionVariants(node, nodes) && !nativeSourceRegion(node.id, nodes)),
-      )
-    )
-      strategies.push('component-model');
+    const strategies: Array<'native' | 'component-model'> = nativeSourceRegion(logicalGraph.rootId, nodes)
+      ? ['native']
+      : recordNeedsModel(logicalGraph.rootId, nodes)
+        ? ['component-model']
+        : [];
     result = {
       ...common,
       status: 'prepared',
@@ -72,4 +67,18 @@ export function prepareAnalysisRepresentationCandidates(
     };
   }
   return freezeJson(cloneJson({ ...result, candidateSetHash: contentDigest(result) }));
+}
+
+function recordNeedsModel(
+  nodeId: string,
+  nodes: ReadonlyMap<string, LogicalSourceNode>,
+  seen = new Set<string>(),
+): boolean {
+  const node = nodes.get(nodeId);
+  if (!node || seen.has(nodeId)) return false;
+  seen.add(nodeId);
+  const fields = sourceRecordFields(node, nodes);
+  if (fields) return fields.some((field) => !nativeSourceRegion(field.nodeId, nodes, 'field'));
+  const next = node.kind === 'array' ? node.items : ['reference', 'union'].includes(node.kind) ? node.alternatives : [];
+  return (next ?? []).some((id) => recordNeedsModel(id, nodes, seen));
 }
