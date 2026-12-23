@@ -8,7 +8,7 @@ import { buildPrompt } from '../../../agents/prompts/build-prompt.js';
 import { ISOLATED_AGENT_ENV } from '../../../agents/constants/isolated-agent-env.js';
 import { describeAgentFailure } from '../../../agents/helpers/metadata/describe-agent-failure.js';
 import { invokeAgentWithOutput } from '../../../agents/services/invoke-agent-with-output.js';
-import { agentCallId, runAgentCall } from '../../../agents/services/run-agent-call.js';
+import { agentCallId, runAgentCall, type AgentCallReply } from '../../../agents/services/run-agent-call.js';
 import {
   renameEmptySlots,
   type ComponentKey,
@@ -189,13 +189,15 @@ export async function runOneGenerateComponent(
       return { id: childId, error: error instanceof Error ? error.message : String(error) };
     }
   };
+  const recordCall = agentCallRecorder(db, scope);
+  const followUpCalls: AgentCallReply[] = [];
   const callPrompt = followUp ? `${prompt}\n\n${followUp.message}` : prompt;
   const outcome = await runAgentCall({
     subjectId: component.component_id,
     prompt: callPrompt,
     maxAttempts,
     retryBackoffMs: RETRY_BACKOFF_MS,
-    record: agentCallRecorder(db, scope),
+    record: followUp ? (reply) => void followUpCalls.push(reply) : recordCall,
     reuse: followUp ? undefined : replies?.reuse(scope),
     callEnv: { sessionId, agent: 'components', dbPath },
     invoke: async (attemptPrompt, attempt, callEnv) => {
@@ -280,6 +282,7 @@ export async function runOneGenerateComponent(
   });
 
   if (outcome.status === 'accepted') {
+    followUpCalls.forEach(recordCall);
     const applied = outcome.value;
     onProgress?.({
       kind: 'component:completed',

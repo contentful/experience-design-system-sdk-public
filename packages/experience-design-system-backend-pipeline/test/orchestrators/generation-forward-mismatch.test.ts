@@ -224,6 +224,85 @@ describe('forwarded prop mismatch check', () => {
       status: 'generated',
     });
     expect(warnings()).toHaveLength(1);
+    expect(
+      db
+        .prepare('SELECT attempt, status, reply_text FROM agent_calls WHERE subject_id = ? ORDER BY attempt')
+        .all(ids.get('Alert')!),
+    ).toEqual([{ attempt: 1, status: 'accepted', reply_text: JSON.stringify(prop('iconName')) }]);
+  });
+
+  it('clears a warning from an earlier run when the parent is generated without its child', async () => {
+    forward('Alert', 'iconName', 'Icon', 'name');
+    agent({
+      'generate Alert': reply(prop('iconName')),
+      'generate Icon': reply(prop('name', icons)),
+      'recheck Alert': reply(prop('iconName')),
+    });
+    await run();
+    expect(warnings()).toHaveLength(1);
+    calls = [];
+    agent({ 'generate Alert': reply(prop('iconName', icons)) });
+    await run([ids.get('Alert')!]);
+    expect(purposes()).toEqual(['generate Alert']);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('replaces only forward warnings and keeps other signals', async () => {
+    forward('Alert', 'iconName', 'Icon', 'name');
+    db.prepare(
+      `INSERT INTO component_signals (session_id, component_id, signal_id, category, reason, certainty)
+       VALUES (?, ?, 'kept', 'review', 'keep me', 'unknown')`,
+    ).run(sessionId, ids.get('Alert')!);
+    agent({
+      'generate Alert': reply(prop('iconName')),
+      'generate Icon': reply(prop('name', icons)),
+      'recheck Alert': reply(prop('iconName')),
+    });
+    await run();
+    agent({
+      'generate Alert': reply(prop('iconName')),
+      'generate Icon': reply(prop('name', icons)),
+      'recheck Alert': reply(prop('iconName', icons)),
+    });
+    await run();
+    expect(warnings()).toEqual([]);
+    expect(
+      db
+        .prepare("SELECT reason FROM component_signals WHERE category = 'review' AND component_id = ?")
+        .all(ids.get('Alert')!),
+    ).toEqual([{ reason: 'keep me' }]);
+  });
+
+  it('reruns a held parent with a fresh call and releases it when the rerun agrees', async () => {
+    forward('Alert', 'iconName', 'Icon', 'name');
+    let alertCalls = 0;
+    invoke.mockImplementation(async (options) => {
+      calls.push(options);
+      if (options.purpose?.startsWith('generate Icon')) return reply(prop('name', icons));
+      alertCalls++;
+      return alertCalls <= 2 ? reply(prop('iconName'), prop('missing')) : reply(prop('iconName', icons));
+    });
+    const { results } = await run();
+    const alert = calls.filter((call) => call.purpose?.includes('Alert'));
+    expect(alert.map((call) => call.purpose)).toEqual([
+      'generate Alert',
+      'generate Alert (attempt 2)',
+      'generate Alert',
+    ]);
+    expect(alert[2]!.conversation).toBeUndefined();
+    expect(alert[2]!.prompt).toContain('- Alert.iconName → Icon.name: string vs string [check, info]');
+    expect(results[0]).toMatchObject({ componentName: 'Alert', failed: false });
+    expect(results[0]!.reviewRequired).toBeUndefined();
+    expect(db.prepare('SELECT status FROM raw_components WHERE component_id = ?').get(ids.get('Alert')!)).toEqual({
+      status: 'generated',
+    });
+    expect(
+      db
+        .prepare("SELECT count(*) AS holds FROM component_signals WHERE category = 'hold' AND component_id = ?")
+        .get(ids.get('Alert')!),
+    ).toEqual({ holds: 0 });
+    expect(events.some((event) => event.kind === 'component:review-cleared' && event.name === 'Alert')).toBe(true);
+    expect(warnings()).toEqual([]);
   });
 
   it('never keeps a rerun reply for quick resume', async () => {
@@ -266,5 +345,17 @@ describe('decisionsAgree', () => {
     expect(decisionsAgree(token('color'), token('color'))).toBe(true);
     expect(decisionsAgree(token('color'), token('spacing'))).toBe(false);
     expect(decisionsAgree(token(), token('color'))).toBe(true);
+  });
+
+  it('compares the item type of arrays and the fields of records', () => {
+    const array = (items: object) =>
+      ({ $type: 'array' as const, $category: 'content' as const, $items: items }) as never;
+    const record = (fields: object) =>
+      ({ $type: 'record' as const, $category: 'content' as const, $fields: fields }) as never;
+    expect(decisionsAgree(array({ $type: 'string' }), array({ $type: 'string' }))).toBe(true);
+    expect(decisionsAgree(array({ $type: 'string' }), array({ $type: 'number' }))).toBe(false);
+    expect(decisionsAgree(record({ a: { $type: 'string' } }), record({ a: { $type: 'string' } }))).toBe(true);
+    expect(decisionsAgree(record({ a: { $type: 'string' } }), record({ a: { $type: 'number' } }))).toBe(false);
+    expect(decisionsAgree(record({ a: { $type: 'string' } }), record({ b: { $type: 'string' } }))).toBe(false);
   });
 });

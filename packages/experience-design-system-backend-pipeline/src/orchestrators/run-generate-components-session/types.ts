@@ -52,6 +52,7 @@ export type GenerateComponentsProgress =
       state: 'rerun' | 'warning';
       message: string;
     }
+  | { kind: 'component:review-cleared'; name: string }
   | {
       kind: 'component:slot-renamed';
       componentName: string;

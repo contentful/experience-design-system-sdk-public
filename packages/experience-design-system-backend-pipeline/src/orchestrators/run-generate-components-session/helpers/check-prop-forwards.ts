@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { CDFPropertyDefinition } from '@contentful/experience-design-system-types';
+import type { CDFFieldDefinition } from '@contentful/experience-design-system-types';
 import { loadCDFComponents, type RawComponentWithId } from '../../../persistence/src/session/repositories/db.js';
 import { loadPropForwards, type PropForward } from '../../../persistence/src/session/repositories/prop-forwards.js';
 import { replaceForwardWarnings } from '../../../persistence/src/session/repositories/held-components.js';
@@ -24,17 +24,37 @@ interface CheckPropForwardsOptions {
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
 }
 
-function describeDecision(property: CDFPropertyDefinition): string {
+function describeDecision(property: CDFFieldDefinition): string {
   const kind = property['$token.kind'];
   const values = property.$values;
-  return [property.$type, ...(kind ? [kind] : []), ...(values?.length ? [`[${values.join(', ')}]`] : [])].join(' ');
+  const fields = property.$fields;
+  return [
+    property.$type,
+    ...(kind ? [kind] : []),
+    ...(values?.length ? [`[${values.join(', ')}]`] : []),
+    ...(property.$items ? [`of ${describeDecision(property.$items)}`] : []),
+    ...(fields
+      ? [
+          `{ ${Object.entries(fields)
+            .map(([name, field]) => `${name}: ${describeDecision(field)}`)
+            .join(', ')} }`,
+        ]
+      : []),
+  ].join(' ');
 }
 
-export function decisionsAgree(parent: CDFPropertyDefinition, child: CDFPropertyDefinition): boolean {
+export function decisionsAgree(parent: CDFFieldDefinition, child: CDFFieldDefinition): boolean {
   if (parent.$type !== child.$type) return false;
   const parentKind = parent['$token.kind'];
   const childKind = child['$token.kind'];
   if (parentKind && childKind && parentKind !== childKind) return false;
+  if (parent.$items && child.$items && !decisionsAgree(parent.$items, child.$items)) return false;
+  if (parent.$fields && child.$fields) {
+    const names = Object.keys(child.$fields);
+    if (names.length !== Object.keys(parent.$fields).length) return false;
+    if (!names.every((name) => parent.$fields![name] && decisionsAgree(parent.$fields![name], child.$fields![name]!)))
+      return false;
+  }
   if (!child.$values?.length) return true;
   const allowed = new Set(child.$values.map(String));
   return !!parent.$values?.length && parent.$values.every((value) => allowed.has(String(value)));
@@ -78,9 +98,9 @@ export async function checkPropForwards(options: CheckPropForwardsOptions): Prom
   const forwards = loadPropForwards(db, sessionId).filter(
     (forward) => positions.has(forward.parentId) && positions.has(forward.childId),
   );
-  if (forwards.length === 0) return;
+  const runIds = [...positions.keys()];
+  if (forwards.length === 0) return replaceForwardWarnings(db, sessionId, runIds, []);
   const ids = [...new Set(forwards.flatMap((forward) => [forward.parentId, forward.childId]))];
-  const parentIds = [...new Set(forwards.map((forward) => forward.parentId))];
   const byParent = Map.groupBy(findMismatches(db, sessionId, forwards, ids), (mismatch) => mismatch.forward.parentId);
   const rerunIds = [...byParent.keys()];
   await runGenerationPool(rerunIds, linkGroups(rerunIds, []), concurrency, async (parentId) => {
@@ -101,13 +121,15 @@ export async function checkPropForwards(options: CheckPropForwardsOptions): Prom
       message: forwardMismatchMessage(findings, lines),
       conversation: previous.conversation,
     });
-    if (!result.failed) results[index] = { ...result, renamedSlotsCount: previous.renamedSlotsCount };
+    if (result.failed) return;
+    results[index] = { ...result, renamedSlotsCount: previous.renamedSlotsCount };
+    if (previous.reviewRequired) onProgress?.({ kind: 'component:review-cleared', name: components[index]!.name });
   });
   const remaining = rerunIds.length ? findMismatches(db, sessionId, forwards, ids) : [];
   replaceForwardWarnings(
     db,
     sessionId,
-    parentIds,
+    runIds,
     remaining.map((mismatch) => ({ componentId: mismatch.forward.parentId, reason: mismatch.line })),
   );
   for (const mismatch of remaining)
