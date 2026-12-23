@@ -83,12 +83,60 @@ describe('omission proofs at extraction', () => {
     expect(proofs.onClose).toMatchObject({ kind: 'runtime-callback', calls: [at('props.onClose?.()')] });
   });
 
+  it('proves a callback handed straight to an intrinsic event handler', async () => {
+    const source = `
+      type EventHandler<E> = { bivarianceHack(event: E): void }['bivarianceHack'];
+      interface Props { label: string; onSelect?: () => void; onPress?: EventHandler<MouseEvent> | undefined }
+      export function Example({ label, onSelect, onPress }: Props) {
+        return <div><a onClick={onSelect}>{label}</a><button onClick={onPress}>{label}</button></div>;
+      }
+    `;
+    const { proofs, at } = await extract(source);
+    const value = (name: string) => {
+      const { startOffset } = at(`{${name}}`);
+      return { startOffset: startOffset + 1, endOffset: startOffset + 1 + name.length };
+    };
+    expect(proofs).toEqual({
+      label: null,
+      onSelect: { kind: 'runtime-callback', calls: [value('onSelect')] },
+      onPress: { kind: 'runtime-callback', calls: [value('onPress')] },
+    });
+  });
+
+  it('proves a guarded call in a local function that runs only from intrinsic handlers', async () => {
+    const source = `
+      import { useState } from 'react';
+      interface Props { items: string[]; onChange?: (index: number) => void }
+      export function Example({ items, onChange }: Props) {
+        const [, setSelected] = useState(0);
+        const select = (index: number) => {
+          setSelected(index);
+          onChange?.(index);
+        };
+        return <div>{items.map((item, index) => <button onClick={() => select(index)}>{item}</button>)}</div>;
+      }
+    `;
+    const { proofs, at } = await extract(source);
+    expect(proofs.onChange).toEqual({ kind: 'runtime-callback', calls: [at('onChange?.(index)')] });
+  });
+
+  it('gives no proof to a callback handed to a child component or a local function a child receives', async () => {
+    const { proofs } = await extract(`
+      import { Picker } from './picker';
+      interface Props { onPick?: () => void; onChoose?: () => void; onSelect?: (index: number) => void }
+      export function Example({ onPick, onChoose, onSelect }: Props) {
+        const choose = () => { onChoose?.(); };
+        return <div><Picker onChange={onPick} /><Picker onChange={choose} /><a onClick={() => onSelect?.(1)} href={String(onSelect)} /></div>;
+      }
+    `);
+    expect(proofs).toEqual({ onPick: null, onChoose: null, onSelect: null });
+  });
+
   it('gives no proof to a callback that can reach the output or the application unguarded', async () => {
     const { proofs } = await extract(`
       import { track } from './track';
       import { Picker } from './picker';
       interface Props {
-        onSelect?: () => void;
         onFormat?: () => string;
         onPick?: () => void;
         onTrack?: () => void;
@@ -96,11 +144,10 @@ describe('omission proofs at extraction', () => {
         onSpread?: () => void;
         onRequired: () => void;
       }
-      export function Example({ onSelect, onFormat, onPick, onTrack, onSave, onSpread, onRequired }: Props) {
+      export function Example({ onFormat, onPick, onTrack, onSave, onSpread, onRequired }: Props) {
         track(onTrack);
         return (
           <div>
-            <a onClick={onSelect} />
             <button onClick={() => { onFormat?.(); }} />
             <Picker onChange={() => { onPick?.(); }} />
             <button onClick={() => onSave && onSave()} />
@@ -111,7 +158,6 @@ describe('omission proofs at extraction', () => {
       }
     `);
     expect(proofs).toEqual({
-      onSelect: null,
       onFormat: null,
       onPick: null,
       onTrack: null,

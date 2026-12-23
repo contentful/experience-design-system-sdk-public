@@ -131,6 +131,7 @@ describe('compact extraction execution', () => {
     await writeFile(
       join(project, 'Card.tsx'),
       `import type { Ref } from 'react';
+import { Link } from './Link';
 export function Card({ label, className, ariaLabel, onDismiss, onSelect, panelRef }: {
   label: string;
   className?: string;
@@ -141,7 +142,7 @@ export function Card({ label, className, ariaLabel, onDismiss, onSelect, panelRe
 }) {
   return (
     <div ref={panelRef} className={className} aria-label={ariaLabel}>
-      <a onClick={onSelect}>{label}</a>
+      <Link onClick={onSelect}>{label}</Link>
       <button onClick={() => onDismiss?.()}>x</button>
     </div>
   );
