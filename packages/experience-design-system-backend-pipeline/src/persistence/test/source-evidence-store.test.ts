@@ -754,7 +754,13 @@ describe('captured source record authority', () => {
     });
     const identity = (location: ReturnType<typeof at>) =>
       `${location.canonicalPath}:${location.textHash}:${location.startOffset}:${location.endOffset}`;
-    const index = (componentId: string, declaration: ReturnType<typeof at>, uses: ReturnType<typeof at>[]) =>
+    const index = (
+      componentId: string,
+      declaration: ReturnType<typeof at>,
+      uses: ReturnType<typeof at>[],
+      kinds: string[] = [],
+      untargeted: ReturnType<typeof at>[] = [],
+    ) =>
       storedReferenceIndex(
         {
           schemaVersion: 1,
@@ -762,37 +768,54 @@ describe('captured source record authority', () => {
           componentDeclarationId: identity(declaration),
           declaration,
           files: [],
-          references: uses.map((location) => ({
-            id: `${identity(location)}:value`,
-            kind: 'value',
-            location,
-            expression: 'example',
-            owner: null,
-            ancestors: [],
-            conditions: [],
-            targets: [],
-            inputs: [],
-            history: [],
-            arguments: [],
-            reasons: ['unresolved'],
-          })),
+          references: [
+            ...uses.map((location, position) => ({
+              id: `${identity(location)}:${kinds[position] ?? 'value'}`,
+              kind: kinds[position] ?? 'value',
+              location,
+              expression: 'example',
+              owner: null,
+              ancestors: [],
+              conditions: [],
+              targets: [{ declarationId: identity(declaration), location: declaration, conditions: [] }],
+              inputs: [],
+              history: [],
+              arguments: [],
+              reasons: [],
+            })),
+            ...untargeted.map((location, position) => ({
+              id: `${identity(location)}:${position ? 'jsx' : 'call'}`,
+              kind: position ? 'jsx' : 'call',
+              location,
+              expression: 'example',
+              owner: null,
+              ancestors: [],
+              conditions: [],
+              targets: [],
+              inputs: [],
+              history: [],
+              arguments: [],
+              reasons: ['target-unresolved'],
+            })),
+          ],
           summaries: [],
           omissions: [],
           coverage: 'partial',
           limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
-          used: { nodes: 1, references: uses.length, files: 0, depth: 0 },
+          used: { nodes: 1, references: uses.length + untargeted.length, files: 0, depth: 0 },
         } as SourceReferenceIndex,
         componentId,
       ).index;
     const buttonUses = [at(files[1]!, 4), at(files[1]!, 8), at(files[0]!, 6)];
     const fixture = publish(capture(files), {
       referenceIndexes: [
-        index('button', at(files[0]!, 0), buttonUses),
+        index('button', at(files[0]!, 0), buttonUses, ['jsx', 'value', 'call'], [at(files[0]!, 10), at(files[0]!, 12)]),
         index('card', at(files[1]!, 0), [at(files[0]!, 2)]),
       ],
     });
     const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
     let queries: string[];
+    let renders: ReturnType<typeof fixture.authority.componentUsages>;
     try {
       const first = fixture.authority.componentUsages('button', 0, 2);
       expect(first).toMatchObject({ offset: 0, total: 3, nextOffset: 2 });
@@ -812,6 +835,28 @@ describe('captured source record authority', () => {
         total: 0,
         nextOffset: null,
       });
+      renders = fixture.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] });
+      expect(renders).toMatchObject({ total: 2, nextOffset: 1 });
+      expect(renders.entries).toEqual([{ ...buttonUses[0], evidenceKind: 'usage', evidenceOrdinal: 0 }]);
+      expect(
+        fixture.authority
+          .componentUsages('button', 1, 1, { kinds: ['jsx', 'call'] })
+          .entries.map((entry) => entry.evidenceOrdinal),
+      ).toEqual([2]);
+      expect(
+        fixture.authority
+          .componentUsages('button', 0, 20, { kinds: ['jsx', 'call'] })
+          .entries.map((entry) => entry.startOffset),
+      ).toEqual([4, 6]);
+      expect(
+        fixture.authority.readBoundedRecord(
+          fixture.authority.readObservationPage('referenceIndexes').entries[0]!.value,
+        ),
+      ).toMatchObject({ references: { length: 5 } });
+      expect(fixture.authority.componentUsages('button', 0, 20, { kinds: ['import'] })).toMatchObject({
+        entries: [],
+        total: 0,
+      });
       expect(fixture.authority.componentStories('button')).toMatchObject({ entries: [], total: 0 });
       expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(2);
       queries = [
@@ -823,21 +868,44 @@ describe('captured source record authority', () => {
       prepared.mockRestore();
       fixture.authority.close();
     }
-    expect(queries).toHaveLength(4);
+    expect(queries).toHaveLength(6);
     const lookup = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
     try {
-      expect(lookup.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
+      expect(lookup.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
       for (const sql of queries) {
+        const filtered = sql.includes('json_each');
         const plan = lookup
           .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-          .all(...(sql.includes('LIMIT') ? ['"button"', 20, 0] : ['"button"']))
+          .all(...['"button"', ...(filtered ? ['["jsx"]'] : []), ...(sql.includes('LIMIT') ? [20, 0] : [])])
           .map((row) => String(row.detail));
-        expect(plan).toEqual([
-          expect.stringMatching(/^SEARCH evidence USING (COVERING )?INDEX evidence_owner \(kind=\? AND owner=\?\)$/),
-        ]);
+        expect(plan[0]).toMatch(/^SEARCH evidence USING (COVERING )?INDEX evidence_owner \(kind=\? AND owner=\?\)$/);
+        expect(plan.filter((detail) => /TEMP B-TREE|^SCAN evidence/.test(detail))).toEqual([]);
+        if (!filtered) expect(plan).toHaveLength(1);
       }
     } finally {
       lookup.close();
+    }
+    const path = join(fixture.writer.directory, 'record-index.sqlite');
+    chmodSync(path, 0o600);
+    const old = new DatabaseSync(path);
+    old.exec(`ALTER TABLE evidence DROP COLUMN reference_kind;
+      INSERT INTO evidence VALUES(99,'usage','"button"',NULL,NULL,'{}');
+      PRAGMA user_version=8;`);
+    old.close();
+    chmodSync(path, 0o400);
+    const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+    if (reopened.readiness !== 'ready') throw new Error(reopened.reason);
+    try {
+      expect(reopened.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] })).toEqual(renders);
+      expect(reopened.authority.componentUsages('button')).toMatchObject({ total: 3 });
+    } finally {
+      reopened.authority.close();
+    }
+    const rebuilt = new DatabaseSync(path, { readOnly: true });
+    try {
+      expect(rebuilt.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
+    } finally {
+      rebuilt.close();
     }
   });
   it('lists the components in one file with their roles, filtered by role, through indexes only', () => {
@@ -887,7 +955,7 @@ describe('captured source record authority', () => {
       prepared.mockRestore();
       const index = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
       try {
-        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
+        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
         for (const sql of queries) {
           const plan = index
             .prepare(`EXPLAIN QUERY PLAN ${sql}`)
@@ -1045,7 +1113,7 @@ describe('captured source record authority', () => {
       expect(queries.length).toBeGreaterThanOrEqual(8);
       const index = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
       try {
-        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
+        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
         const scans = queries.flatMap((sql) =>
           index
             .prepare(`EXPLAIN QUERY PLAN ${sql}`)
@@ -1082,7 +1150,7 @@ describe('captured source record authority', () => {
       }
       const check = new DatabaseSync(path, { readOnly: true });
       try {
-        expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(8);
+        expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
         expect(
           check
             .prepare("SELECT name FROM sqlite_master WHERE name IN ('owners','input_file_bounds','owner_roles')")
