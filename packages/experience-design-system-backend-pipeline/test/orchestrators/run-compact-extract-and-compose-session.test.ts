@@ -127,6 +127,41 @@ describe('compact extraction execution', () => {
     }
   });
 
+  it('stores DOM, accessibility, callback and ref inputs with the proofs extraction found', async () => {
+    await writeFile(
+      join(project, 'Card.tsx'),
+      `import type { Ref } from 'react';
+import { Link } from './Link';
+export function Card({ label, className, ariaLabel, onDismiss, onSelect, panelRef }: {
+  label: string;
+  className?: string;
+  ariaLabel?: string;
+  onDismiss?: () => void;
+  onSelect?: () => void;
+  panelRef?: Ref<HTMLDivElement>;
+}) {
+  return (
+    <div ref={panelRef} className={className} aria-label={ariaLabel}>
+      <Link onClick={onSelect}>{label}</Link>
+      <button onClick={() => onDismiss?.()}>x</button>
+    </div>
+  );
+}
+`,
+    );
+    const [card] = saved(await runCompact(request())).raw;
+    expect(card!.props.map((prop) => prop.name).sort()).toEqual([
+      'ariaLabel',
+      'className',
+      'label',
+      'onDismiss',
+      'onSelect',
+      'panelRef',
+    ]);
+    const proofs = Object.fromEntries(card!.props.map((prop) => [prop.name, prop.omissionProof?.kind ?? null]));
+    expect(proofs).toMatchObject({ onDismiss: 'runtime-callback', onSelect: null, className: null, panelRef: null });
+  });
+
   it('returns only compact counts and an authoritative complete handle while the parent stays responsive', async () => {
     let ticks = 0;
     const heartbeat = setInterval(() => ticks++, 5);

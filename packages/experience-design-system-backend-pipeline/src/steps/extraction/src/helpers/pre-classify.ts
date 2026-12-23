@@ -1,8 +1,7 @@
 import type { RawPropDefinition, RawComponentDefinition } from '../types/component.js';
-import { isExcludedProp } from './prop-exclusion.js';
 
 export interface PreClassification {
-  category: 'content' | 'design' | 'state' | 'exclude';
+  category: 'content' | 'design' | 'state';
   cdfTypeHint?: 'string' | 'enum' | 'richtext' | 'boolean';
 }
 
@@ -38,10 +37,6 @@ function isComplexType(type: string): boolean {
  */
 export function preClassifyProp(prop: RawPropDefinition): PreClassification | undefined {
   const { name, type } = prop;
-
-  if (isExcludedProp(prop)) {
-    return { category: 'exclude' };
-  }
 
   // Rule 7: String literal union
   if (isStringLiteralUnion(type)) {
@@ -121,37 +116,13 @@ export function preClassifyProp(prop: RawPropDefinition): PreClassification | un
  * Applies pre-classification to all props in a component definition.
  * - Leaves existing category values unchanged
  * - Sets category for content/design/state matches
- * - Removes props that match an exclusion rule so they cannot reach agent classification
  */
 export function preClassifyComponent(component: RawComponentDefinition): RawComponentDefinition {
-  const props = component.props.flatMap((prop) => {
-    const result = preClassifyProp(prop);
-
-    // Excluded props are developer-facing wiring and must not be included in
-    // the component payload passed to classification or generation, even if a
-    // prior step assigned them a category.
-    if (result?.category === 'exclude') {
-      return [];
-    }
-
-    // Provenance is extraction-only evidence. Do not add it to the payload
-    // presented to downstream agents.
+  const props = component.props.map((prop) => {
     const { domAttribute: _domAttribute, ...authorableProp } = prop;
-
-    if (prop.category) {
-      return [authorableProp];
-    }
-
-    if (!result) {
-      return [authorableProp];
-    }
-
-    return [
-      {
-        ...authorableProp,
-        category: result.category as 'content' | 'design' | 'state',
-      },
-    ];
+    if (prop.category) return authorableProp;
+    const result = preClassifyProp(prop);
+    return result ? { ...authorableProp, category: result.category } : authorableProp;
   });
 
   return { ...component, props };

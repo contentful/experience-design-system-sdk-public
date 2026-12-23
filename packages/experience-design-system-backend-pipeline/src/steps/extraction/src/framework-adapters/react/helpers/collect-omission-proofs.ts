@@ -40,10 +40,24 @@ function intrinsicAttributeValue(node: ts.Node): boolean {
   );
 }
 
-function voidCallback(type: ts.TypeNode | undefined): boolean {
-  if (!type) return false;
-  if (ts.isParenthesizedTypeNode(type)) return voidCallback(type.type);
-  return ts.isFunctionTypeNode(type) && !type.typeParameters?.length && type.type.kind === ts.SyntaxKind.VoidKeyword;
+function intrinsicHandlerValue(node: ts.Node): boolean {
+  if (!intrinsicAttributeValue(node)) return false;
+  const attribute = node.parent.parent as ts.JsxAttribute;
+  return /^on[A-Z]/.test(attribute.name.getText());
+}
+
+function voidCallback(checker: ts.TypeChecker, symbol: ts.Symbol, location: ts.Node): boolean {
+  const signatures = checker
+    .getNonNullableType(checker.getTypeOfSymbolAtLocation(symbol, location))
+    .getCallSignatures();
+  return (
+    signatures.length > 0 &&
+    signatures.every(
+      (signature) =>
+        !signature.typeParameters?.length &&
+        (checker.getReturnTypeOfSignature(signature).flags & ts.TypeFlags.Void) !== 0,
+    )
+  );
 }
 
 function guardedCall(reference: ts.Node): ts.CallExpression | undefined {
@@ -78,7 +92,11 @@ function guardOnly(reference: ts.Node): boolean {
   );
 }
 
-export function collectOmissionProofs(component: Callable, contract: ts.Type): Map<string, OmissionProof> {
+export function collectOmissionProofs(
+  component: Callable,
+  contract: ts.Type,
+  checker: ts.TypeChecker,
+): Map<string, OmissionProof> {
   const proofs = new Map<string, OmissionProof>();
   const parameter = component.parameters[0];
   if (!parameter || !component.body || parameter.dotDotDotToken || parameter.initializer) return proofs;
@@ -100,8 +118,7 @@ export function collectOmissionProofs(component: Callable, contract: ts.Type): M
       ts.isPropertySignature(declaration) &&
       declaration.questionToken &&
       symbol.flags & ts.SymbolFlags.Optional &&
-      declaration.getSourceFile() === ast &&
-      voidCallback(declaration.type)
+      voidCallback(checker, symbol, component)
       ? [symbol.getName()]
       : [];
   });
@@ -133,22 +150,35 @@ export function collectOmissionProofs(component: Callable, contract: ts.Type): M
       return undefined;
     return references.get(variable.name.text)?.filter((node) => node !== variable.name);
   };
-  const deliveredToIntrinsic = (handler: Callable): boolean => {
-    if (intrinsicAttributeValue(handler)) return true;
-    const uses = constReferences(handler);
-    return !!uses?.length && uses.every(intrinsicAttributeValue);
-  };
   const handlerOf = (node: ts.Node): Callable | undefined => {
     for (let current = node.parent; current !== component; current = current.parent)
       if (isCallable(current)) return current;
     return undefined;
   };
+  const runsInside = (handler: Callable | undefined, seen = new Set<Callable>()): boolean => {
+    if (!handler) return true;
+    if (intrinsicAttributeValue(handler)) return true;
+    if (seen.has(handler)) return false;
+    seen.add(handler);
+    const uses = constReferences(handler);
+    return (
+      !!uses?.length &&
+      uses.every(
+        (use) =>
+          intrinsicAttributeValue(use) ||
+          (ts.isCallExpression(use.parent) && use.parent.expression === use && runsInside(handlerOf(use), seen)),
+      )
+    );
+  };
   const runtimeCallbackCalls = (uses: readonly ts.Node[] | undefined): SourceFactLocation[] | undefined => {
     if (!uses) return undefined;
     const calls: SourceFactLocation[] = [];
     for (const use of uses) {
-      const handler = handlerOf(use);
-      if (!handler || !deliveredToIntrinsic(handler)) return undefined;
+      if (intrinsicHandlerValue(use)) {
+        calls.push(locate(use));
+        continue;
+      }
+      if (!runsInside(handlerOf(use))) return undefined;
       const call = guardedCall(use);
       if (call) calls.push(locate(call));
       else if (!guardOnly(use)) return undefined;

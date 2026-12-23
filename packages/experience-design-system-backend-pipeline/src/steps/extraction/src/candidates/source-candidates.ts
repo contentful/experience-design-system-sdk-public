@@ -190,7 +190,6 @@ export function observeTypeProps(
     sourceDefaults?: ReadonlyMap<string, string>;
     sourceDefaultNodes?: ReadonlyMap<string, Node>;
     virtualSource?: { path: string; originalPath: string; sourceHash: string; lineOffset: number };
-    isExcludedName?: (name: string) => boolean;
   } = {},
 ): SourceCandidateObservation[] {
   const timing = currentImportWorkTiming();
@@ -229,16 +228,15 @@ export function observeTypeProps(
     const sourceDefault = options.sourceDefaults?.get(prop.name) ?? prop.defaultValue ?? null;
     const fallback =
       declarations[0] ?? type.getSymbol()?.getDeclarations()[0] ?? type.getAliasSymbol()?.getDeclarations()[0];
-    const excluded = options.isExcludedName?.(prop.name) ?? false;
     const resolved =
-      property && fallback && !excluded
+      property && fallback
         ? measure('sourceGraphMs', () =>
             captureNativeSource(property.getTypeAtLocation(fallback), fallback, declaredRequired, [prop.name]),
           )
         : null;
     timing?.count('graphNodes', resolved?.graph.nodes.length ?? 0);
     const domain =
-      property && fallback && !excluded
+      property && fallback
         ? measure('sourceDomainMs', () => describeCompilerDomain(property.getTypeAtLocation(fallback), sourceTypeText))
         : describeSourceDomain(sourceTypeText);
     const fact: CompilerPropFact = {
@@ -272,7 +270,7 @@ export function observeTypeProps(
           : null,
       advisoryShape: resolved?.shape ?? null,
       ...(resolved ? { sourceGraph: resolved.graph } : {}),
-      shapeNotes: resolved?.notes ?? [excluded ? 'excluded-prop' : 'source-type-location-unavailable'],
+      shapeNotes: resolved?.notes ?? ['source-type-location-unavailable'],
       requiredFieldDropped: resolved?.requiredFieldDropped ?? null,
     };
     return {
