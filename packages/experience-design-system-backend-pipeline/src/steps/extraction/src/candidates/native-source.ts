@@ -358,7 +358,7 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
   const visit = function* (request: Request): Generator<Request, string | undefined, string | undefined> {
     const { type: t, at, required: req, keys, path, syntax } = request;
     const { facts: nullability, syntaxDeclarations } = sourceNullability(t, at, syntax);
-    const renderContract = renderableSourceContract(syntax);
+    const renderContract = renderableSourceContract(syntax, t);
     const structural =
       t.isObject() || t.isIntersection() || (t.isUnion() && t.getUnionTypes().some((part) => part.isObject()));
     const context = JSON.stringify(nullability);
