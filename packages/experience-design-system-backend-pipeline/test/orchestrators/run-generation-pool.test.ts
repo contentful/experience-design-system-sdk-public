@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   linkGroups,
   runGenerationPool,
@@ -217,6 +217,48 @@ describe('running the generation pool', () => {
       true,
     );
     expect(events).toEqual(['start A', 'start B', 'end B', 'end A']);
+  });
+
+  it('drains the pool after a warm-up that fails', async () => {
+    const started: string[] = [];
+    const results = await start(
+      ['A', 'B', 'C'],
+      [],
+      10,
+      async (id) => {
+        started.push(id);
+        await tick();
+        return id === 'A' ? 'failed' : 'ok';
+      },
+      true,
+    );
+    expect(started).toEqual(['A', 'B', 'C']);
+    expect(results).toEqual(['failed', 'ok', 'ok']);
+  });
+
+  it('drains the pool after a warm-up that times out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const started: string[] = [];
+      const pending = start(
+        ['A', 'B', 'C'],
+        [],
+        10,
+        async (id) => {
+          started.push(id);
+          if (id === 'A') await new Promise((resolve) => setTimeout(resolve, 300_000));
+          return id === 'A' ? 'timed-out' : 'ok';
+        },
+        true,
+      );
+      await vi.advanceTimersByTimeAsync(299_999);
+      expect(started).toEqual(['A']);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toEqual(['timed-out', 'ok', 'ok']);
+      expect(started).toEqual(['A', 'B', 'C']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('runs a single component without holding anything', async () => {
