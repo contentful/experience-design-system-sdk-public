@@ -308,7 +308,8 @@ const sameNames = (left: object = {}, right: object = {}): boolean =>
 
 const STRUCTURE_KEYS = ['$type', '$values', '$items', '$fields', '$token.kind', '$token.allowed'] as const;
 
-const EDITABLE_DEFAULT_TYPES: ReadonlySet<string> = new Set(['boolean', 'string', 'token']);
+const editorShowsDefault = (value: unknown): boolean =>
+  typeof value === 'boolean' || (typeof value === 'string' && value !== '');
 
 const structural = (value: unknown): unknown =>
   value === undefined || (Array.isArray(value) && value.length === 0) ? undefined : value;
@@ -326,7 +327,11 @@ function reviewedDescription(
   }
 }
 
-function reviewedModelEntry(base: CDFComponentEntry, draft: CDFComponentEntry): CDFComponentEntry {
+function reviewedModelEntry(
+  base: CDFComponentEntry,
+  shown: CDFComponentEntry,
+  draft: CDFComponentEntry,
+): CDFComponentEntry {
   if (!sameNames(base.$properties, draft.$properties) || !sameNames(base.$slots, draft.$slots))
     throw new Error(
       'A model keeps the fields and slots of its source type; only its name, descriptions, field categories and defaults can change',
@@ -346,10 +351,19 @@ function reviewedModelEntry(base: CDFComponentEntry, draft: CDFComponentEntry): 
     target.$category = field.$category;
     reviewedDescription(target, target.$description, field.$description, undefined);
     if (Object.hasOwn(field, '$default')) target.$default = field.$default;
-    else if (field.$category !== 'content' && EDITABLE_DEFAULT_TYPES.has(field.$type)) delete target.$default;
+    else if (field.$category !== 'content' && editorShowsDefault(target.$default)) delete target.$default;
   }
   for (const [name, slot] of Object.entries(draft.$slots ?? {})) {
     const target = entry.$slots![name]!;
+    const current = shown.$slots![name]!;
+    const changed = [
+      ...(!!slot.$required !== !!current.$required ? ['$required'] : []),
+      ...(!jsonEqual(structural(slot.$allowedComponents), structural(current.$allowedComponents))
+        ? ['$allowedComponents']
+        : []),
+    ];
+    if (changed.length)
+      throw new Error(`Model slot '${name}' keeps its source ${changed.join(', ')}; only its description can change`);
     reviewedDescription(target, target.$description, slot.$description, '');
   }
   return entry;
@@ -371,7 +385,8 @@ export function saveReviewedModel(
     const { edits, renames } = modelPlanSelection(plan);
     const base = edits[model.originalKey];
     if (!base) throw new Error(`Model ${model.key} is no longer part of its owner's plan; reload review`);
-    edits[model.originalKey] = reviewedModelEntry(base, draft);
+    const shown = plan.models.find((generated) => generated.originalKey === model.originalKey)!.entry;
+    edits[model.originalKey] = reviewedModelEntry(base, shown, draft);
     if (model.key !== renames[model.originalKey]) {
       const own = new Set(Object.values(renames));
       if (loadTakenComponentNames(db, sessionId).has(model.key) && !own.has(model.key))

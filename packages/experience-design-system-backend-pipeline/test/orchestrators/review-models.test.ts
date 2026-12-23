@@ -304,8 +304,15 @@ describe('review of generated models', () => {
     delete cleared.$slots!.link!.$description;
     save(row('HeroCta'), cleared);
     const doc = document() as Record<string, CDFComponentEntry>;
-    expect(doc.HeroCta!.$description).toBe('');
-    expect(doc.HeroCta!.$slots!.link!.$description).toBe('');
+    expect(doc.HeroCta).not.toHaveProperty('$description');
+    expect(doc.HeroCta!.$slots!.link).not.toHaveProperty('$description');
+    const [stored] = query(
+      'SELECT edits_json FROM model_selections WHERE session_id = ? AND component_id = ?',
+      project.id('Hero'),
+    ) as Array<{ edits_json: string }>;
+    const edit = (JSON.parse(stored!.edits_json) as Record<string, CDFComponentEntry>)[row('HeroCta').componentId]!;
+    expect(edit.$description).toBe('');
+    expect(edit.$slots!.link!.$description).toBe('');
   });
 
   it('keeps a property that replaces a removed model slot', () => {
@@ -360,5 +367,34 @@ describe('review of generated models', () => {
     expect(rows().map((entry) => entry.key)).toEqual(['Banner', 'BannerCta', 'BannerCtaLink', 'Hero']);
     expect((await generate(['Hero'])).allOk).toBe(true);
     expect(document()).toHaveProperty('HeroCta');
+  });
+
+  it('refuses a changed requiredness or allowed list on a model slot', () => {
+    const model = row('HeroCta');
+    const optional = structuredClone(model.entry);
+    optional.$slots!.link!.$required = false;
+    expect(() => save(model, optional)).toThrow("Model slot 'link' keeps its source $required");
+    const other = structuredClone(model.entry);
+    other.$slots!.link!.$allowedComponents = ['BannerCtaLink'];
+    expect(() => save(model, other)).toThrow("Model slot 'link' keeps its source $allowedComponents");
+  });
+
+  it('keeps an empty default when the field editor leaves it out of a description-only save', () => {
+    const model = row('HeroCta');
+    const empty = structuredClone(model.entry);
+    empty.$properties.label = { ...empty.$properties.label!, $category: 'design', $default: '' };
+    save(model, empty);
+    const described = structuredClone(row('HeroCta').entry);
+    delete described.$properties.label!.$default;
+    described.$properties.label!.$description = 'The button text.';
+    save(row('HeroCta'), described);
+    expect(row('HeroCta').entry.$properties.label).toMatchObject({ $default: '', $description: 'The button text.' });
+  });
+
+  it('refuses an owner draft that keeps a model slot and adds a property of the same name', () => {
+    const hero = row('Hero');
+    const both = structuredClone(hero.entry);
+    both.$properties.cta = { $type: 'string', $category: 'content' };
+    expect(() => save(hero, both)).toThrow("'cta' is both a model slot and a property");
   });
 });

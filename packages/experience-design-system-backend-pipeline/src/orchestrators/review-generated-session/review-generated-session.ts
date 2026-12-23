@@ -253,6 +253,27 @@ export function finalizeReviewSession(
   };
 }
 
+function assertNoPropertyOverModelSlot(
+  db: DatabaseSync,
+  sessionId: string,
+  componentId: string,
+  entry: CDFComponentEntry,
+): void {
+  const clash = (
+    db
+      .prepare(
+        `SELECT DISTINCT l.slot_name FROM component_links l
+         JOIN raw_components c ON c.session_id = l.session_id AND c.component_id = l.parent_id AND c.status <> 'held'
+         WHERE l.session_id = ? AND l.parent_id = ? AND l.kind = 'model'`,
+      )
+      .all(sessionId, componentId) as Array<{ slot_name: string }>
+  ).find(({ slot_name: slot }) => entry.$slots?.[slot] && Object.hasOwn(entry.$properties, slot));
+  if (clash)
+    throw new Error(
+      `'${clash.slot_name}' is both a model slot and a property; remove the slot to keep the property, or remove the property`,
+    );
+}
+
 export function saveGeneratedReviewComponent(
   sessionId: string,
   component: Pick<GeneratedReviewEntry, 'componentId' | 'key'> & { entry?: CDFComponentEntry },
@@ -263,7 +284,10 @@ export function saveGeneratedReviewComponent(
   try {
     const binding = component.entry?.$model;
     if (binding) saveReviewedModel(db, sessionId, { originalKey: component.componentId, key, binding }, entry);
-    else storeCDFComponents(db, sessionId, [{ componentId: component.componentId, key: component.key, entry }]);
+    else {
+      assertNoPropertyOverModelSlot(db, sessionId, component.componentId, entry);
+      storeCDFComponents(db, sessionId, [{ componentId: component.componentId, key: component.key, entry }]);
+    }
   } finally {
     db.close();
   }
