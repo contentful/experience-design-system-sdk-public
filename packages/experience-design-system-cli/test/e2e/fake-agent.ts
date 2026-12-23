@@ -18,8 +18,8 @@ export interface FakeAgent {
 // Plain CommonJS, because it is written to a file with no extension and run by node.
 const SCRIPT = String.raw`
 const { appendFileSync, writeFileSync } = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { execSync } = require('node:child_process');
 const args = process.argv.slice(2);
 const note = (skill) => process.env.FAKE_AGENT_CALLS && appendFileSync(process.env.FAKE_AGENT_CALLS, skill + '\n');
 const lines = [];
@@ -93,9 +93,11 @@ function generateComponents(prompt) {
     }
   });
   const keys = blocks.find((block) => Array.isArray(block) && block.length > 0 && block[0].id && block[0].key) || [];
-  const read = (prompt.match(/READ stands for: (.*)/) || [])[1];
+  const read = prompt.match(/READ stands for: (.*)\n/);
+  if (!read || !args.includes('--allowedTools=Bash(' + read[1] + ':*)')) return;
+  const [runner, ...script] = read[1].split(' ');
   for (const key of keys) {
-    const component = JSON.parse(execSync(read + ' component ' + key.id, { encoding: 'utf8' }));
+    const component = JSON.parse(execFileSync(runner, [...script, 'component', key.id], { encoding: 'utf8' }));
     say({ tool: 'classify_component', description: 'The ' + component.name + ' component.', rationale: { description: 'Renders visible UI.', props: 'Every prop is classified.', slots: 'Every slot is classified.' } });
     for (const prop of component.props) say(classifyProp(prop));
     for (const slot of component.slots || []) say({ tool: 'classify_slot', slot: slot.name, required: false, allowed_components: [], description: 'What goes inside ' + component.name + '.', rationale: 'Kept so editors can compose it.' });
