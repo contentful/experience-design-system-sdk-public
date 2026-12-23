@@ -11,6 +11,7 @@ import { readCommand } from '../../src/source-evidence/indexed-evidence/read-com
 import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
 import type { SourceTypeGraphFiles } from '../../src/persistence/src/session/repositories/source-type-graphs.js';
 import { saveModelSelection } from '../../src/persistence/src/session/repositories/model-selections.js';
+import { loadStoredPropSource } from '../../src/persistence/src/session/repositories/representation-candidates.js';
 
 let root: string;
 let dbPath: string;
@@ -126,9 +127,11 @@ function withDb<T>(run: (db: DatabaseSync, files: SourceTypeGraphFiles) => T): T
 }
 
 const modelCandidate = (name: string): string =>
-  read(['candidates', id(name), 'cta']).json.candidates.find(
-    (candidate: { strategy: string }) => candidate.strategy === 'component-model',
-  ).id;
+  withDb((db, files) =>
+    loadStoredPropSource(db, sessionId, files, id(name), 'cta').stored.candidates.find(
+      (candidate) => candidate.strategy === 'component-model',
+    ),
+  )!.id;
 
 describe('model by component id and input', () => {
   it('derives the plan of a nested record: an outer model with a required slot for the inner one', () => {
