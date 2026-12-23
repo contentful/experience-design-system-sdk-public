@@ -200,15 +200,35 @@ Tag.variant has allowedValues ["primary","secondary","warning","negative"]; its 
 
 The target space is connected, so the read tool also has its components and tokens:
 
-- `remote_similar` with the export key ranks space components by name; the first rows within two character edits are a likely match. Read one with `remote` and compare it with `remote_diff COMPONENT_ID REMOTE_ID`.
+- `component` names the space component this one is bound to in `remote` (a `remote:` id). Apply updates that space component, so start a bound component from the space: read `remote_diff COMPONENT_ID REMOTE_ID`, then `remote REMOTE_ID` for what the diff does not compare (descriptions, defaults, design-prop `validations`).
+- Without `remote`, `remote_similar` with the export key ranks space components by name; the first rows within two character edits are a likely match. Apply creates a new component, so a similar space component is alignment for review only: never copy its representation.
 - `tokens` pages the discovered and space tokens once per name.
 
-Space context is optional alignment for review. It never sets the current component's names, categories, slot shape, requiredness or value domain:
+`prop` is always the codebase prop name (the database key), and slot names come from the current contract.
 
-1. `prop` is always the codebase prop name (the database key). Put a likely correspondence in `reason`, e.g. `"looks like existing space prop 'variant' — customer may want to reconcile at review"`.
-2. Classify categories and finite values from the current source; note any difference from the space in `reason` without bridging it with guessed values.
-3. Keep slot names from the current contract; note a supported match in `rationale`.
-4. Every classification influenced by a space component cites it in `reason`. Never realign silently.
-5. Cite alignment only with a space component you read. Slot `allowed_components` stays limited to the hard allowlist.
-6. For a `token` design prop, prefer an existing token found with `tokens`. Cite the token in `reason`. With no semantic match, propose a new token; the review diff shows it.
+### Judging a bound component
+
+Apply rewrites the space component when any field differs, so a needless difference is a spurious update the customer must review. Judge each `remote_diff` difference, and each field the diff leaves out, as one of two:
+
+1. **A code change**: the source no longer fits the space representation. A prop or slot was added or removed, the declared value set, requiredness or default changed, or the component consumes a different type. Classify from the source as usual, and name the difference in `reason`: `"Updates space: the declared union gained 'ghost'."`
+2. **An equally valid representation**: the source fits the space representation as well as your own reading. Examples: a category the consumer supports either way, `string` where you would pick `richtext` for plain text, or different description wording. Keep the remote: write the space representation in the tool call, with its category, type, `required`, `values` and `default`, and its `description` text verbatim. Start `reason` with `Kept space representation:` and say what you would have written otherwise.
+
+Rules for keeping:
+
+- The evidence rules still apply. Keep a space `values` list only when it is the complete set the source accepts. Never keep a list that rejects a value the component accepts, or that offers one it does not handle. Keep slot children only when they are allowlist names the contract accepts.
+- Keep the component's, each prop's and each slot's space description while it still describes what the source does. A reworded description is an update.
+- A prop you classify `state` is not imported, so its absence from the space is not a difference. A prop the space lacks may be such a prop: classify it from the source alone.
+- A field the tool calls cannot write back is a code fact. Examples: a default the source declares where the space has none, an extracted value list where the space prop is open, or a space type no `cdf_type` produces. Classify from the source and cite the difference.
+- Space types map as follows. Content `String` → `string`, `Boolean` → `boolean`, `RichText` → `richtext`, `Record` → `record`, `Array` → `array`. Design `String` → `string`, whose `validations` pattern `^(a|b)$` lists its values. Design `Boolean` → `boolean`, `DTCG.*` → `token`. A content default is `defaultValue`; a design default is `fallbackValue.value`.
+- Every classification influenced by a space component cites it in `reason`. Never realign silently, and cite only a space component you read.
+- For a `token` design prop, prefer an existing token found with `tokens`. Cite the token in `reason`. With no semantic match, propose a new token; the review diff shows it.
+
+```
+component → remote: remote:button
+remote_diff → variant allowedValues added ["ghost"]; label no difference
+remote → description "Primary action button"; label "Button label text" (String, required); variant "Visual style", validations ^(primary|secondary)$, fallbackValue primary
+{"tool":"classify_component","description":"Primary action button","rationale":{"description":"Kept the space description; Button is an atom that triggers an action.","props":"Kept label as in the space. Updated variant, whose declared union gained ghost.","slots":"No slots — the component renders no injectable regions."}}
+{"tool":"classify_prop","prop":"label","cdf_type":"string","cdf_category":"content","required":true,"description":"Button label text","reason":"Kept space representation: the source reads label as a required string; I would have described it as 'Text shown on the button'."}
+{"tool":"classify_prop","prop":"variant","cdf_type":"string","cdf_category":"design","required":false,"values":["primary","secondary","ghost"],"default":"primary","description":"Visual style","reason":"Updates space: the declared union gained 'ghost'. Kept the space description."}
+```
 <!-- end when -->
