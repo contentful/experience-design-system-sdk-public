@@ -58,6 +58,40 @@ describe('local agent prompt transport', () => {
     expect(streamed).toEqual(['raw output']);
   });
 
+  it('grants Claude only the read command when the caller names one', async () => {
+    await runAgent({
+      agent: 'claude',
+      prompt: 'task',
+      timeoutMs: 20_000,
+      tools: ['Read'],
+      readCommand: 'node /opt/eds/read.mjs',
+    });
+
+    expect(captures[0].args).toEqual(
+      expect.arrayContaining([
+        '--tools=Bash',
+        '--allowedTools=Bash(node /opt/eds/read.mjs:*)',
+        '--permission-mode',
+        'dontAsk',
+      ]),
+    );
+    expect(captures[0].args).not.toContain('--tools=Read');
+  });
+
+  it('passes the opencode read command grant through the agent environment', async () => {
+    await runAgent({
+      agent: 'opencode',
+      prompt: 'task',
+      timeoutMs: 20_000,
+      readCommand: 'node /opt/eds/read.mjs',
+      env: { A: '1' },
+    });
+
+    const env = vi.mocked(spawn).mock.calls[0]?.[2]?.env ?? {};
+    expect(env['A']).toBe('1');
+    expect(JSON.parse(env['OPENCODE_CONFIG_CONTENT'] ?? '')).toMatchObject({ permission: { '*': 'deny' } });
+  });
+
   it('delivers prompts through the production local invoker without caller transport flags', async () => {
     const prompt = 'source evidence '.repeat(40_000);
     const invoker = createLocalCliAgentInvoker();
