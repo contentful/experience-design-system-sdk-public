@@ -1,8 +1,10 @@
-import { resolve } from 'node:path';
 import { alignComponentIds, bindRemoteComponents } from '../../persistence/src/session/services/component-identity.js';
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
-import { loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
+import { loadComponentKeys, loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
+import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
+import { sessionReadCommand, sessionReadUsage } from '../../source-evidence/indexed-evidence/read-command.js';
+import type { SessionReadOperation } from '../../source-evidence/indexed-evidence/types.js';
 import { openAgentReplyStore, type AgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
 import {
   componentReferences,
@@ -15,7 +17,6 @@ import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed
 import { resolveGeneratePrompt } from './helpers/resolve-generate-prompt.js';
 import { runOneGenerateComponent } from './helpers/run-one-generate-component.js';
 import { runWithPool } from './helpers/run-with-pool.js';
-import { writeSpaceInventory } from './helpers/write-space-inventory.js';
 import { bindAnalyticsSessionId } from '../../analytics/index.js';
 import type { RunGenerateComponentsSessionRequest, RunGenerateComponentsSessionResponse } from './types.js';
 
@@ -26,6 +27,23 @@ export type {
   RunGenerateComponentsSessionRequest,
   RunGenerateComponentsSessionResponse,
 } from './types.js';
+
+const GENERATION_READS: ReadonlyArray<SessionReadOperation['op']> = [
+  'component',
+  'source',
+  'omissions',
+  'candidates',
+  'component_usages',
+  'imports',
+  'importers',
+  'tree',
+  'signals',
+  'find_symbol',
+  'read_location',
+  'read',
+  'list',
+];
+const SPACE_READS: ReadonlyArray<SessionReadOperation['op']> = ['remote_similar', 'remote', 'remote_diff', 'tokens'];
 
 const DEFAULT_COMPONENT_CONCURRENCY = Number(process.env['EDS_GENERATE_CONCURRENCY'] ?? 10);
 
@@ -68,10 +86,12 @@ export async function runGenerateComponentsSession(
     components = filtered;
 
     const duplicateNames = collectDuplicateNames(components);
-    const spaceInventory =
-      existingEntities && request.spaceInventoryRoot
-        ? await writeSpaceInventory(resolve(request.spaceInventoryRoot), existingEntities)
-        : undefined;
+    const keys = new Map(loadComponentKeys(db, request.sessionId).map((key) => [key.id, key]));
+    const space = existingEntities
+      ? { components: existingEntities.components.length, tokens: existingEntities.tokens.length }
+      : null;
+    const readCommand = sessionReadCommand();
+    const readUsage = sessionReadUsage('READ', space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS);
     const invoker = createLocalCliAgentInvoker({});
     const concurrency = Math.max(1, Math.min(DEFAULT_COMPONENT_CONCURRENCY, components.length));
     const results = await runWithPool(components, concurrency, (component, index) =>
@@ -87,8 +107,11 @@ export async function runGenerateComponentsSession(
           verbose: request.verbose ?? false,
           skillPathOverride: effectiveSkillPath,
           skillContentOverride: prompt.text,
-          existingContentfulEntities: existingEntities,
-          spaceInventory,
+          space,
+          readCommand,
+          readUsage,
+          dbPath: getPipelineDbPath(),
+          componentKey: keys.get(component.component_id)!,
           componentReferences: references,
           replies,
           onProgress: request.onProgress,

@@ -14,12 +14,10 @@ import { parseToolCalls } from '../../../agents/parsers/parse-tool-calls.js';
 import {
   applyToolCalls,
   loadCDFComponents,
-  loadComponentSourceRef,
   renameEmptySlots,
+  type ComponentKey,
   type RawComponentWithId,
 } from '../../../persistence/src/session/repositories/db.js';
-import { summarizeForGenerateAgent } from '../../../steps/generation/src/controller/existing-entities/summarize-for-generate.js';
-import type { ExistingContentfulEntities } from '../../../steps/generation/src/types/existing-entities.js';
 import type {
   AgentAttemptSummary,
   ComponentDiagnostics,
@@ -27,20 +25,15 @@ import type {
   GeneratedComponentResult,
   GenerateComponentsProgress,
 } from '../types.js';
-import type { SpaceInventory } from './write-space-inventory.js';
 import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import type { ComponentReferences } from '../../../persistence/src/session/repositories/component-links.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
-import { recommendSpaceCandidates } from './recommend-space-candidates.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
 import {
   GenerationPreflightError,
   validateGeneratedCDF,
   validateGenerationCalls,
 } from './validate-generation-preflight.js';
-import { stripPropProvenance } from '../../../agents/prompts/helpers/strip-prop-provenance.js';
-
-const GENERATION_TOOLS = ['Read', 'Grep', 'Glob'] as const;
 
 const DEFAULT_TIMEOUT_MS = Number(process.env['EDS_AGENT_TIMEOUT_MS'] ?? 5 * 60 * 1000);
 const RETRY_BACKOFF_MS = Number(process.env['EDS_RETRY_BACKOFF_MS'] ?? 5_000);
@@ -56,8 +49,11 @@ export interface RunOneGenerateComponentOptions {
   verbose: boolean;
   skillPathOverride: string | undefined;
   skillContentOverride: string | undefined;
-  existingContentfulEntities: ExistingContentfulEntities | null | undefined;
-  spaceInventory: SpaceInventory | undefined;
+  space: { components: number; tokens: number } | null;
+  readCommand: string;
+  readUsage: string;
+  dbPath: string;
+  componentKey: ComponentKey;
   componentReferences: ComponentReferences;
   replies: AgentReplyStore | undefined;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
@@ -80,8 +76,11 @@ export async function runOneGenerateComponent(
     verbose,
     skillPathOverride,
     skillContentOverride,
-    existingContentfulEntities,
-    spaceInventory,
+    space,
+    readCommand,
+    readUsage,
+    dbPath,
+    componentKey,
     componentReferences,
     replies,
     onProgress,
@@ -107,67 +106,33 @@ export async function runOneGenerateComponent(
       : slot,
   );
 
-  const rawComponentsInline = JSON.stringify([
-    {
-      name: component.name,
-      source: component.source,
-      framework: component.framework,
-      props: component.props.map(stripPropProvenance),
-      slots: effectiveSlots,
-    },
-  ]);
-  const sourceRef = await loadComponentSourceRef(
-    component.name,
-    component.source,
-    component.props.map((p) => p.name),
-    component.props.map((p) => p.type),
-  );
-  const likelyMatch = existingContentfulEntities
-    ? summarizeForGenerateAgent(existingContentfulEntities, component.name).likelyMatch
-    : undefined;
-  const existingComponentsInline = likelyMatch ? JSON.stringify({ likelyMatch }) : undefined;
+  const componentKeysInline = JSON.stringify([componentKey]);
   const componentAllowlistInline = JSON.stringify([...componentReferences.keys()].sort());
-  const spaceCandidatesInline = existingContentfulEntities
-    ? JSON.stringify(
-        recommendSpaceCandidates({
-          entities: existingContentfulEntities,
-          componentName: component.name,
-          props: component.props,
-          sources: [sourceRef.content ?? '', ...(sourceRef.siblingFiles ?? []).map((file) => file.content)],
-        }),
-      )
-    : undefined;
   const prompt = await buildPrompt({
     skill: 'components',
     mode: 'autonomous',
-    rawComponentsInline,
     tokensInline,
     tokenMapInline,
     outDir: process.cwd(),
-    componentName: component.name,
-    componentSourceRefs: [sourceRef],
+    componentName: componentKey.key,
     skillPathOverride,
     skillContentOverride,
-    existingComponentsInline,
-    spaceInventoryIndexInline: spaceInventory?.indexInline,
-    spaceCandidatesInline,
+    componentKeysInline,
+    readToolCommand: readCommand,
+    readToolUsageInline: readUsage,
     componentAllowlistInline,
+    ...(space ? { space } : {}),
   });
   const promptSizes = measureGeneratePrompt({
     prompt,
-    rawComponentsInline,
+    componentKeysInline,
+    readToolUsageInline: readUsage,
     props: component.props,
     slotCount: effectiveSlots.length,
-    sourceRef,
-    existingComponentsInline,
-    spaceInventoryIndexInline: spaceInventory?.indexInline,
-    spaceCandidatesInline,
     componentAllowlistInline,
     tokensInline,
     tokenMapInline,
-    space: existingContentfulEntities
-      ? { components: existingContentfulEntities.components.length, tokens: existingContentfulEntities.tokens.length }
-      : null,
+    space,
   });
   const attempts: AgentAttemptSummary[] = [];
   let contextProbe: ContextProbe | undefined;
@@ -176,8 +141,6 @@ export async function runOneGenerateComponent(
     attempts: [...attempts],
     ...(contextProbe ? { context_probe: contextProbe } : {}),
   });
-  const readableDirectories = spaceInventory ? [spaceInventory.directory] : undefined;
-
   const maxAttempts = 2;
   const scope: AgentCallScope = { sessionId, agent: 'components', runtime: agent, model };
   const call = async (options: Omit<InvokeAgentOptions, 'onOutput'>) =>
@@ -189,7 +152,8 @@ export async function runOneGenerateComponent(
     retryBackoffMs: RETRY_BACKOFF_MS,
     record: agentCallRecorder(db, scope),
     reuse: replies?.reuse(scope),
-    invoke: async (attemptPrompt, attempt) => {
+    callEnv: { sessionId, agent: 'components', dbPath },
+    invoke: async (attemptPrompt, attempt, callEnv) => {
       onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
       const purpose = attempt > 1 ? `generate ${component.name} (attempt ${attempt})` : `generate ${component.name}`;
       const callOptions = {
@@ -197,10 +161,9 @@ export async function runOneGenerateComponent(
         model,
         purpose,
         timeoutMs: DEFAULT_TIMEOUT_MS,
-        tools: GENERATION_TOOLS,
+        readCommand,
         strictMcpConfig: true,
-        env: ISOLATED_AGENT_ENV,
-        ...(readableDirectories ? { readableDirectories } : {}),
+        env: { ...ISOLATED_AGENT_ENV, ...callEnv },
       };
       let result = await call({ ...callOptions, prompt: attemptPrompt });
       attempts.push(summarizeAttempt(attempt, result));
@@ -210,10 +173,9 @@ export async function runOneGenerateComponent(
           agent,
           model,
           purpose: `context probe for ${component.name}`,
-          tools: GENERATION_TOOLS,
+          readCommand,
           strictMcpConfig: true,
-          env: ISOLATED_AGENT_ENV,
-          ...(readableDirectories ? { readableDirectories } : {}),
+          env: { ...ISOLATED_AGENT_ENV, ...callEnv },
         });
         if (result.conversation) {
           const continued = await compactAndContinue(call, {
@@ -257,7 +219,7 @@ export async function runOneGenerateComponent(
       }
     },
     retryPrompt: (feedback) =>
-      `${prompt}\n\n${feedback}\nRegenerate the complete component tool calls, correcting these errors. Use only properties and slots from the supplied extracted component and component names from the allowlist.`,
+      `${prompt}\n\n${feedback}\nRegenerate the complete component tool calls, correcting these errors. Use only the properties and slots the component read returns and component names from the allowlist.`,
     onRejected: (feedback, attempt) =>
       onProgress?.({
         kind: 'component:preflight-failed',

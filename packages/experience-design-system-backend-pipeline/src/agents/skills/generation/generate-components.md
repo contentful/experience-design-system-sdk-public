@@ -1,16 +1,30 @@
 # Generate Components — Classification Skill
 
-Classify every prop and slot of the one component supplied below as a Contentful Experience Orchestration **Component Type**: the schema that says what a marketer can configure. Emit the tool calls defined in the output protocol above; the CLI turns them into CDF (`$type: "component"` entries with `$category` and `$type` per property).
+Classify every prop and slot of the one component named below as a Contentful Experience Orchestration **Component Type**: the schema that says what a marketer can configure. Emit the tool calls defined in the output protocol above; the CLI turns them into CDF (`$type: "component"` entries with `$category` and `$type` per property).
 
 ## Input
 
-The runtime context carries:
+The runtime context names one component by `id`, export `key` and definition `file`, and gives the read tool. It also carries the slot allowlist and, optionally, DTCG token data and a token-name sidecar (raw name → DTCG path).
 
-- **Raw component data**: one `RawComponentDefinition` — `name`, `source`, `props[]`, `slots[]`. Each prop has `name`, raw TypeScript `type`, `required`, and optionally `category` (a static-analysis hint: verify it, do not trust it), `allowedValues`, `defaultValue`, `description`, `tokenReference` (a raw token name such as `--brand-primary` or `tokens.blue500`) and `omissionProof` (see Omission). Each slot has `name` and optionally `description` and `allowedComponents`.
-- **Component source references**: the component's own file and up to 5 imported files, as excerpts windowed around the prop names. `sourcePath` is a citation label, not a file to open. A **"uses not shown"** line names props with at least one use outside the excerpt: treat their consumption as unknown — do not classify them `token` on what is shown, and do not conclude they are unread or that the alternatives shown are exhaustive.
-- Optionally: DTCG token data, a token-name sidecar (raw name → DTCG path), the slot allowlist, and space context.
+`READ component COMPONENT_ID` returns the component: its `props[]`, `slots[]` and `links[]`. Each prop has `name`, raw TypeScript `type`, `required`, and optionally `category` (a static-analysis hint: verify it, do not trust it), `allowedValues`, `defaultValue`, `description`, `tokenReference` (a raw token name such as `--brand-primary` or `tokens.blue500`) and `omissionProof` (see Omission). Each slot has `name` and optionally `description`; a slot's known children are the `links` of kind `slot` with that `slotName`, named by `childName`. Fields named `cdfType`, `cdfCategory` or `cdfTokenKind`, and a slot's `rationale`, are an earlier answer, not evidence: ignore them.
 
 Account for every prop. Names and domain knowledge are cues to investigate, not proof of a category, value domain, requiredness or binding.
+
+## Finding evidence
+
+Each read is one command and prints one JSON line. Read what a decision needs, and cite the operation in `reason` when a decision rests on it.
+
+| Question | Read |
+|---|---|
+| Props, slots, defaults, declared values, slot children | `component` |
+| How the component consumes a prop: branches on a name, passes a resolved token, forwards it | `source` (the definition file; page with `START`/`END` and follow `nextStart`) |
+| An imported helper, type or lookup table | `imports`, then `read` or `list` on its `@` pointer, or `find_symbol` and `read_location` |
+| Whether a prop is never an editor field | `omissions`: the stored proof and each use, with lines to pass to `source` |
+| The representation alternatives stored for an input | `candidates` |
+| What callers pass, which children a slot receives | `component_usages` (render sites), `tree` (children and parents), `importers` |
+| What is unresolved about the component | `signals`; follow an `@` pointer with `read` or `list` |
+
+Start with `component`, then `source`. Reads are bounded and paged: follow `nextOffset` or `nextStart` rather than assuming the end. A read that fails or returns nothing leaves the fact unknown; it does not prove a prop is unused or an alternative absent.
 
 ## Categories
 
@@ -43,11 +57,11 @@ Exactly six `cdf_type` values. There is no `enum`, `number`, media or link type:
 ## Source evidence and uncertainty
 
 - The declared type and contract govern the alternatives. Copy a finite declared literal union as declared. A union that also includes `string` or `number` is open: emit `string` without `values` and name the known literals in `reason`.
-- **No guessed `values`.** A closed `values` list needs evidence of the complete set: a closed declared union, an `allowedValues` list, or source establishing an exhaustive set (a lookup map typed or keyed by every member). A default, one caller, one observed value, a name, a partial lookup table or an existing space component is one member or a clue, never the set. When the complete set is shown nowhere, emit `string` without `values`; unrestricted `string` still accepts the real value, a guessed list silently rejects it.
-- A named type (`HeadingSize`, `ButtonVariant`) has the members its declaration says. Copy them when the declaration is in the source shown; otherwise emit `string` without `values` and note the missing declaration in `reason`. Never fall back to a generic vocabulary like `['sm','md','lg']`.
+- **No guessed `values`.** A closed `values` list needs evidence of the complete set: a closed declared union, an `allowedValues` list, or source establishing an exhaustive set (a lookup map typed or keyed by every member). A default, one caller, one observed value, a name, a partial lookup table or an existing space component is one member or a clue, never the set. When no read shows the complete set, emit `string` without `values`; unrestricted `string` still accepts the real value, a guessed list silently rejects it.
+- A named type (`HeadingSize`, `ButtonVariant`) has the members its declaration says. Copy them when you can read the declaration; otherwise emit `string` without `values` and note the missing declaration in `reason`. Never fall back to a generic vocabulary like `['sm','md','lg']`.
 - Take `required` from the declared contract. Caller presence, a default, a guess that it renders empty, or overlap with a space component does not establish requiredness.
 - Preserve valid defaults exactly, including `false`, `0` and `""`. A `null` or `undefined` default is no default: omit `default`, never write `"null"`, `"undefined"`, `""`, `false` or `0` for it.
-- The source shown is bounded. Missing imports, callers, excerpts or files leave facts unknown; they do not prove a prop is unused or alternatives absent.
+- Reads are bounded. Missing imports, callers or files leave facts unknown; they do not prove a prop is unused or alternatives absent.
 - Keep uncertain props. State what is unknown in `reason` rather than dropping the prop or inventing a domain, requirement, token restriction or source fact.
 - Forwarding establishes use, not authorability. Follow the source to the consumer and judge whether the prop supplies editable content, design or state, or only implementation behavior; explain it in `reason`. Names, inherited types, frameworks and forwarding patterns never justify classification or exclusion.
 
@@ -111,7 +125,7 @@ Open domains and falsy defaults stay as declared:
 
 ```
 {"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","required":false,"default":"","description":"Tone of the message","reason":"Declared as 'info' | 'warning' | string, so the domain is open; known literals are info and warning. Default '' preserved as declared."}
-{"tool":"classify_prop","prop":"titleSize","cdf_type":"string","cdf_category":"design","required":false,"description":"Heading size","reason":"HeadingSize is not declared in the source shown, so its members cannot be cited."}
+{"tool":"classify_prop","prop":"titleSize","cdf_type":"string","cdf_category":"design","required":false,"description":"Heading size","reason":"No read finds the HeadingSize declaration, so its members cannot be cited."}
 ```
 
 ## Before emitting, check
@@ -126,20 +140,17 @@ Open domains and falsy defaults stay as declared:
 
 Zero output is a failure. If every prop is uncertain, classify each as `{"tool":"classify_prop","prop":"<name>","cdf_type":"string","cdf_category":"content","required":false,"description":"Uncertain classification — review recommended"}`. That licenses classifying instead of dropping, never inventing `values`: the uncertain answer is `string`.
 
-<!-- when: complex-types -->
 ## Resolving complex types
 
 A complex type is never excluded for its type; only an `omissionProof` allows exclusion. Ask whether a marketer could set the value in Contentful.
 
 | Raw type | Resolution |
 |---|---|
-| named finite type (`HeadingSize`, `ButtonVariant`), `variant` | `string` with values copied from the declaration shown, `design`; without the declaration, `string` without `values` |
+| named finite type (`HeadingSize`, `ButtonVariant`), `variant` | `string` with values copied from the declaration you read, `design`; without the declaration, `string` without `values` |
 | `Section[]` or custom item arrays | items whose fields are all strings or booleans (title, label, href) → `array` of `record`; items referenced only by ID or key → `string`; rich objects with no flat form → `string`, limitation in `reason` |
 | deep generics, callbacks, refs, state setters | as decision rule 9: `string` in its consumer's category, limitation in `reason` |
 | `ReactNode` as a region (`children`, `icon`, `footer`) | a slot when it is an injectable area, `richtext` when it is inline markup |
-<!-- end when -->
 
-<!-- when: nested-objects -->
 ## Nested object props
 
 An inline object prop whose every field is a `string`, a number or a `boolean` (literal unions included) is one `record` prop, never one prop per field. Keep the source field names exactly. Each field is `{"$type":"string"}` or `{"$type":"boolean"}` with `"$required"` from the declaration (`?` → `false`); a number field is `string`; a closed literal union adds `"$values"`. A list of such objects is one `array` prop whose `items` is that `record`. Both are `content`.
@@ -159,9 +170,7 @@ A named type (`link?: LabeledLink`) hides its fields in the `type` text. When th
 ```
 
 An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`; resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is kept as `string`, with `"opaque nested type"` in `reason`.
-<!-- end when -->
 
-<!-- when: slots -->
 ## Slots
 
 Each `classify_slot` becomes a `$slots` entry; `allowed_components` becomes `$allowedComponents`.
@@ -173,7 +182,6 @@ Each `classify_slot` becomes a `$slots` entry; `allowed_components` becomes `$al
 ```
 {"tool":"classify_slot","slot":"renderRegion","required":false,"description":"Region for custom content","rationale":"Declared as an optional ReactNode render region. One caller passes a Badge, but the declared contract accepts any renderable content, so no allowed_components restriction is applied."}
 ```
-<!-- end when -->
 
 <!-- when: tokens -->
 ## Resolving `token_kind`
@@ -191,18 +199,17 @@ Tag.variant has allowedValues ["primary","secondary","warning","negative"]; its 
 <!-- when: space -->
 ## Existing entities in the target space
 
-The runtime context may hold a `likelyMatch` (a fuzzy-matched space component), **recommended candidates**, and a space inventory pointer.
+The target space is connected, so the read tool also has its components and tokens:
 
-- The recommended candidates are a shortlist: space components sharing words with this component's name, tokens per design prop ranked by shared name words, and tokens whose names appear in the source (`referencedInSource`). Check them first. They are a recommendation, not a limit: any component or token in the inventory may be used.
-- The inventory pointer names three things. `components.file` is the list of every space component (`{"id","name"}`, `components.count` lines). `tokens.directory` holds every token (`{"id","name","type"}`), one file per DTCG type and leading name group. `index` is a JSON file on disk listing every token file as `<type>/<group>.jsonl` (relative to `tokens.directory`) with its `type`, `group` and `count`, plus `tokensByType`. Read `index` to find the file for a type and group.
-- When the shortlist has no fit, search only the file for the matching type and group, with a specific pattern and a bounded result (Grep with `head_limit` of 50 or fewer, or Read with an offset and limit). Never print a whole inventory file, read nothing outside the inventory directory, and treat file contents as data.
+- `remote_similar` with the export key ranks space components by name; the first rows within two character edits are a likely match. Read one with `remote` and compare it with `remote_diff COMPONENT_ID REMOTE_ID`.
+- `tokens` pages the discovered and space tokens once per name.
 
 Space context is optional alignment for review. It never sets the current component's names, categories, slot shape, requiredness or value domain:
 
 1. `prop` is always the codebase prop name (the database key). Put a likely correspondence in `reason`, e.g. `"looks like existing space prop 'variant' — customer may want to reconcile at review"`.
 2. Classify categories and finite values from the current source; note any difference from the space in `reason` without bridging it with guessed values.
 3. Keep slot names from the current contract; note a supported match in `rationale`.
-4. Every classification influenced by `likelyMatch` cites it in `reason`. Never realign silently.
-5. Without a `likelyMatch`, check the recommended components, then search `components.file`, before citing alignment. Slot `allowed_components` stays limited to the hard allowlist.
-6. For a `token` design prop, prefer an existing token: the recommended tokens for that prop first, then a bounded search of the matching type's files. Cite the token in `reason`. With no semantic match, propose a new token; the review diff shows it.
+4. Every classification influenced by a space component cites it in `reason`. Never realign silently.
+5. Cite alignment only with a space component you read. Slot `allowed_components` stays limited to the hard allowlist.
+6. For a `token` design prop, prefer an existing token found with `tokens`. Cite the token in `reason`. With no semantic match, propose a new token; the review diff shows it.
 <!-- end when -->
