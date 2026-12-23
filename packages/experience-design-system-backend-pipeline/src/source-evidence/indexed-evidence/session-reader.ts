@@ -47,6 +47,75 @@ const fileEntry = (file: CapturedFileHandle) => ({
 
 const FINDINGS_SQL = (alias: string) =>
   `(${alias}.status = 'generated' AND ${alias}.cdf_schema IS NULL AND (:since IS NULL OR ${alias}.extracted_at >= :since))`;
+const PENDING_SQL = (alias: string) =>
+  `(:since IS NOT NULL AND ${alias}.status = 'generated' AND ${alias}.cdf_schema IS NULL AND (${alias}.extracted_at IS NULL OR ${alias}.extracted_at < :since))`;
+
+export interface FindingsRun {
+  since: string | null;
+  waits: boolean;
+}
+
+export function componentFindings(
+  db: DatabaseSync,
+  sessionId: string,
+  id: string,
+  { since, waits }: FindingsRun,
+): unknown {
+  const row = db
+    .prepare(
+      `SELECT status, ${FINDINGS_SQL('c')} AS findings, ${PENDING_SQL('c')} AS pending, description,
+        component_description_rationale AS description_rationale, props_rationale, slots_rationale
+      FROM raw_components c WHERE session_id = :session AND component_id = :id`,
+    )
+    .get({ session: sessionId, id, since }) as Row | undefined;
+  if (!row) return undefined;
+  if (row.pending === 1)
+    return {
+      id,
+      findings: false,
+      pending: true,
+      ...(waits ? { next: `End your turn with {"wait":"${id}"} if you need its decisions.` } : {}),
+    };
+  if (row.findings !== 1) return { id, status: row.status, findings: false };
+  const values = allowedValuesByProp(db, sessionId, id);
+  const props = (
+    db
+      .prepare(
+        `SELECT name, cdf_type, cdf_category, cdf_token_kind, cdf_structure AS cdf_structure_json, required, description,
+          rationale FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position`,
+      )
+      .all(sessionId, id) as Row[]
+  ).map((prop) => ({
+    ...compact(prop),
+    required: prop.required === 1,
+    ...(values.has(String(prop.name)) ? { values: values.get(String(prop.name)) } : {}),
+  }));
+  const slots = (
+    db
+      .prepare(
+        'SELECT name, required, description, rationale FROM raw_slots WHERE session_id = ? AND component_id = ? ORDER BY position',
+      )
+      .all(sessionId, id) as Row[]
+  ).map((slot) => ({ ...compact(slot), required: slot.required === 1 }));
+  const links = componentLinks(db, sessionId, id)
+    .filter((link) => link.decided_by === 'generate')
+    .map(({ decided_by: _decidedBy, ...link }) => compact({ ...link, slot_name: link.slot_name || null }));
+  const rationale = compact({
+    description: row.description_rationale,
+    props: row.props_rationale,
+    slots: row.slots_rationale,
+  });
+  return {
+    id,
+    status: row.status,
+    findings: true,
+    ...(row.description === null ? {} : { description: row.description }),
+    ...(Object.keys(rationale).length ? { rationale } : {}),
+    props,
+    slots,
+    links,
+  };
+}
 
 interface PropRow {
   source_shape: string | null;
@@ -100,6 +169,12 @@ FROM (
 )
 WHERE :category IS NULL OR category = :category`;
 
+export interface SessionReaderRun {
+  generatedSince?: string;
+  referenceIds?: readonly string[];
+  waits?: boolean;
+}
+
 export class SessionEvidenceReader {
   private store?: CapturedSourceReader;
   private storeUnavailable?: string;
@@ -111,19 +186,19 @@ export class SessionEvidenceReader {
     readonly sessionId: string,
     private readonly generatedSince: string | null,
     private readonly referenceIds: readonly string[] | undefined,
+    private readonly waits: boolean,
   ) {}
 
   static open(
     dbPath: string,
     sessionId: string,
-    generatedSince?: string,
-    referenceIds?: readonly string[],
+    { generatedSince, referenceIds, waits = false }: SessionReaderRun = {},
   ): SessionEvidenceReader {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       if (!db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId))
         throw new Error(`Unknown session: ${sessionId}`);
-      return new SessionEvidenceReader(db, dbPath, sessionId, generatedSince ?? null, referenceIds);
+      return new SessionEvidenceReader(db, dbPath, sessionId, generatedSince ?? null, referenceIds, waits);
     } catch (error) {
       db.close();
       throw error;
@@ -361,57 +436,12 @@ export class SessionEvidenceReader {
   }
 
   findings(id: string): unknown {
-    const { sessionId } = this;
-    const row = this.db
-      .prepare(
-        `SELECT status, ${FINDINGS_SQL('c')} AS findings, description,
-          component_description_rationale AS description_rationale, props_rationale, slots_rationale
-        FROM raw_components c WHERE session_id = :session AND component_id = :id`,
-      )
-      .get({ session: sessionId, id, since: this.generatedSince }) as Row | undefined;
-    if (!row) {
+    const found = componentFindings(this.db, this.sessionId, id, { since: this.generatedSince, waits: this.waits });
+    if (found === undefined) {
       this.assertComponent(id);
       return { id, findings: false };
     }
-    if (row.findings !== 1) return { id, status: row.status, findings: false };
-    const values = allowedValuesByProp(this.db, sessionId, id);
-    const props = (
-      this.db
-        .prepare(
-          `SELECT name, cdf_type, cdf_category, cdf_token_kind, cdf_structure AS cdf_structure_json, required, description,
-            rationale FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position`,
-        )
-        .all(sessionId, id) as Row[]
-    ).map((prop) => ({
-      ...compact(prop),
-      required: prop.required === 1,
-      ...(values.has(String(prop.name)) ? { values: values.get(String(prop.name)) } : {}),
-    }));
-    const slots = (
-      this.db
-        .prepare(
-          'SELECT name, required, description, rationale FROM raw_slots WHERE session_id = ? AND component_id = ? ORDER BY position',
-        )
-        .all(sessionId, id) as Row[]
-    ).map((slot) => ({ ...compact(slot), required: slot.required === 1 }));
-    const links = componentLinks(this.db, sessionId, id)
-      .filter((link) => link.decided_by === 'generate')
-      .map(({ decided_by: _decidedBy, ...link }) => compact({ ...link, slot_name: link.slot_name || null }));
-    const rationale = compact({
-      description: row.description_rationale,
-      props: row.props_rationale,
-      slots: row.slots_rationale,
-    });
-    return {
-      id,
-      status: row.status,
-      findings: true,
-      ...(row.description === null ? {} : { description: row.description }),
-      ...(Object.keys(rationale).length ? { rationale } : {}),
-      props,
-      slots,
-      links,
-    };
+    return found;
   }
 
   files(id: string, offset: number, limit: number): unknown {
