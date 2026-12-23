@@ -88,7 +88,7 @@ export async function runGenerateComponentsSession(
       ? { components: existingEntities.components.length, tokens: existingEntities.tokens.length }
       : null;
     const readCommand = sessionReadCommand();
-    const readUsage = sessionReadUsage('READ', space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS);
+    const readUsage = sessionReadUsage('READ', space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS, true);
     const invoker = createLocalCliAgentInvoker({});
     const concurrency = Math.max(1, Math.min(DEFAULT_COMPONENT_CONCURRENCY, components.length));
     const startedAt = new Date().toISOString();
