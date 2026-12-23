@@ -16,7 +16,10 @@ export function componentSourceRevision(store: CapturedSourceReader, componentId
   const files: string[] = [];
   for (let offset: number | null = 0; offset !== null; ) {
     const page = store.ownerFiles(componentId, { offset, limit: PAGE });
-    files.push(...page.entries.map(({ file }) => `${file.canonicalPath}:${file.textHash ?? ''}`));
+    for (const { file } of page.entries) {
+      if (file.textHash === null) return undefined;
+      files.push(`${file.canonicalPath}:${file.textHash}`);
+    }
     offset = page.nextOffset;
   }
   if (files.length === 0) return undefined;

@@ -31,4 +31,16 @@ describe('component source revision', () => {
     expect(componentSourceRevision(store([['src/Card.tsx', 'b']]), 'c1')).not.toBe(before);
     expect(componentSourceRevision(store([]), 'c1')).toBeUndefined();
   });
+
+  it('is absent when any owner file has no text hash', () => {
+    expect(
+      componentSourceRevision(
+        store([
+          ['src/Card.tsx', 'a'],
+          ['src/index.ts', null],
+        ]),
+        'c1',
+      ),
+    ).toBeUndefined();
+  });
 });
