@@ -155,3 +155,14 @@ function reuseStoredReply<P, V>(options: RunAgentCallOptions<P, V>): AgentCallOu
   record?.({ ...last, subjectId, callPrompt: prompt, status: 'accepted', reused: true });
   return { subjectId, last, status: 'accepted', value: check.value, reused: true };
 }
+
+export interface AgentCallId {
+  agent: string;
+  subjectId: string;
+  attempt: number;
+}
+
+export function parseAgentCallId(callId: string): AgentCallId | undefined {
+  const match = /^([^:]+):(.+):([1-9]\d*)$/.exec(callId);
+  return match ? { agent: match[1]!, subjectId: match[2]!, attempt: Number(match[3]) } : undefined;
+}
