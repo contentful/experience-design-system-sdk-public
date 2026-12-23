@@ -111,29 +111,8 @@ Read tool. In each command below, READ stands for: 'node' 'read.mjs'
 Run one operation per command; each prints one JSON line. COMPONENT_ID is an id from the list:
 ```
 READ component COMPONENT_ID: read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.
-READ signals COMPONENT_ID OFFSET LIMIT [--category CATEGORY]: page the open and resolved signals of one component and of the files it defines or supplies. Pass an @ pointer to read; module-* file signals carry [fromPath, specifier] instead, because module outcomes have no stored record yet, and reference signals carry null.
-READ tree COMPONENT_ID [--down|--up|--both] [--depth DEPTH]: read the lineage of one component in one call: children down, parents up, cycles marked, open signal counts per node.
-READ files COMPONENT_ID OFFSET LIMIT: page the captured files of one component with its roles in each file.
-READ file PATH OFFSET LIMIT: page the components in one file, with that file and its signals.
-READ remote_names OFFSET LIMIT: page the space components in fetch order, as remote: id and name.
-READ remote_similar NAME LIMIT: rank space components by name: likely matches (at most 2 character edits on the comparison key) first, then shared words, then edits; default top 5.
-READ remote REMOTE: read one space component by remote: id or name: props with content allowed values or design tokens, slots and slot children.
-READ remote_diff COMPONENT_ID REMOTE_ID: list the differences between one discovered component (proposed) and one space component (current): props only here (added) or only in the space (removed), category, required, content allowed values, design tokens, slots, and slot children by bound id. Types are shown side by side, not judged. Slot required is stated only after generation. Not compared: description, display names, defaults and fallbacks, design-prop validations, slot size bounds, viewports and componentTree. This is evidence, not the publish verdict.
-READ tokens OFFSET LIMIT: page discovered and space tokens once per name (discovered path = space name).
-READ read POINTER DEPTH: inspect structure; default depth 1. Unexpanded records return evidenceId, kind, count and unread:true, never absence.
-READ exact POINTER: reconstruct the complete original value, resolving all storage references; this can allocate the complete expanded graph.
-READ list POINTER OFFSET LIMIT: page an object, array or text chunks; default offset 0 and limit 20. Follow nextOffset until null.
 READ source COMPONENT_ID START END [--column COLUMN]: read inclusive source lines of the definition file of one component, with the file's line count; START and END default to the whole file. Output is paged at 32768 code units: continue with START=nextStart, the same END and --column nextColumn when present, until nextStart is null.
-READ candidates COMPONENT_ID NAME: read the representation alternatives stored at extraction for one input of one component.
-READ component_stories COMPONENT_ID INCLUDE_STORIES OFFSET LIMIT: page story declarations and story usages of one component; requires includeStories true.
-READ prop_evidence COMPONENT_ID NAME INCLUDE_STORIES OFFSET LIMIT: page story args and story usage values for one input of one component; requires includeStories true.
-READ read_location ORDINAL: resolve one evidenceOrdinal to path, lines and a bounded source snippet.
-READ find_symbol NAME OFFSET LIMIT: page components declared or referenced under one exact name, with their role and captured file.
-READ imports COMPONENT_ID OFFSET LIMIT: page the imports of the definition file of one component: outcome, the @ pointer to the import record and the imported file.
 READ importers COMPONENT_ID OFFSET LIMIT: page the files that import the definition file of one component, with the @ pointer to each import record.
-batch: one JSON envelope {"operations":[{"id":"...","op":"...",...}]} on stdin with at most 100 operations and unique nonempty IDs:
-printf '%s\n' '<json>' | READ batch
-Replace <json> with the JSON on one line inside single quotes; send several lines as several quoted arguments. Inside the JSON write each apostrophe as \u0027. Run it as this one command only: here-documents, redirects, temporary files, shell variables, cd, node -e and commands joined with ;, && or further pipes are denied.
 ```
 
 Components (JSON: id, export key, definition file):

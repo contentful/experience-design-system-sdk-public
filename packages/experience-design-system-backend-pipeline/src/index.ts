@@ -95,13 +95,6 @@ export type {
   Closure,
   ClosureNode,
 } from './steps/composition/src/types/graph.js';
-export { selectComponents } from './steps/selection/src/controller/select-components-endpoint.js';
-export type {
-  SelectComponentsEndpointRequest,
-  SelectComponentsEndpointResponse,
-  ComponentSelection,
-  SelectionServiceResult,
-} from './steps/selection/src/types/contract.js';
 export { loadAndValidateForReview } from './steps/selection/src/controller/review/load-and-validate-for-review.js';
 export { mergePreviewValidationErrorsIntoReviewSession } from './steps/selection/src/controller/review/merge-preview-validation-errors-into-review-session.js';
 export { mergePreviewValidationErrorsIntoReviewSession as patchReviewStateWithValidationErrors } from './steps/selection/src/controller/review/merge-preview-validation-errors-into-review-session.js';

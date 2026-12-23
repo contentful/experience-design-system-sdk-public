@@ -87,7 +87,7 @@ packages/experience-design-system-backend-pipeline/
 Entry points (under `src/`):
 
 - **Extraction:** `steps/extraction/src/controller/extract-components-endpoint.ts`; extractors in `steps/extraction/src/framework-adapters/` (react, vue, vue-tsx, astro, stencil, web-components, svelte, angular).
-- **Selection:** `steps/selection/src/controller/select-components-endpoint.ts`.
+- **Selection:** the CLI step `tui/import/steps/06-extraction/selection.ts` (the agent call); review helpers in `steps/selection/src/controller/review/`.
 - **Generation:** `steps/generation/src/controller/generate-cdf-components-endpoint.ts`; token mapping in `controller/map-tokens/`; writing `components.json` and `tokens.json` in `controller/export/`.
 - **Apply:** `steps/apply/src/controller/endpoint/apply-components-endpoint.ts`; the HTTP wrapper (retry, polling) is `helpers/api-client/api-client.ts`.
 - **Orchestration:** `orchestrators/*/run-*-session.ts` tie steps and the session database together.

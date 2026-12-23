@@ -7,6 +7,7 @@ import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipelin
 import { runEvidenceReader } from './read.js';
 import { SESSION_READ_REGISTRY } from './session-operations.js';
 import { SessionEvidenceReader } from './session-reader.js';
+import type { SessionReadOperation } from './types.js';
 
 export interface ReadCommandOutput {
   stdout: string;
@@ -17,7 +18,12 @@ export interface ReadCommandOutput {
 export const sessionReadCommand = (): string =>
   [process.execPath, fileURLToPath(new URL('../../../tools/read.mjs', import.meta.url))].map(shellArgument).join(' ');
 
-export const sessionReadUsage = (command: string): string => SESSION_READ_REGISTRY.usage(command).join('\n');
+export function sessionReadUsage(command: string, operations: ReadonlyArray<SessionReadOperation['op']>): string {
+  const docs = SESSION_READ_REGISTRY.docs();
+  return SESSION_READ_REGISTRY.names
+    .flatMap((name, index) => (operations.includes(name) ? [`${command} ${docs[index]}`] : []))
+    .join('\n');
+}
 
 const line = (value: unknown): string => JSON.stringify(value) + '\n';
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));

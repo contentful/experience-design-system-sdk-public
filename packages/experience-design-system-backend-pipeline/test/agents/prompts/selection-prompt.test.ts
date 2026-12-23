@@ -14,10 +14,16 @@ const selectionPrompt = () =>
     outDir: '/tmp/out',
     componentKeysInline: JSON.stringify(keys),
     readToolCommand: "'node' 'read.mjs'",
-    readToolUsageInline: sessionReadUsage('READ'),
+    readToolUsageInline: sessionReadUsage('READ', ['component', 'source', 'importers']),
   });
 
 describe('selection prompt', () => {
+  it('lists only the given read operations and no batch command', async () => {
+    const prompt = await selectionPrompt();
+    expect(prompt.match(/^READ \w+/gm)).toEqual(['READ component', 'READ source', 'READ importers']);
+    expect(prompt).not.toContain('batch');
+  });
+
   it('gives the agent component keys and the read operations', async () => {
     await expect(await selectionPrompt()).toMatchFileSnapshot('__snapshots__/selection-prompt.txt');
   });

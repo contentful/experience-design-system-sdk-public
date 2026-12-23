@@ -1,38 +1,15 @@
 # Step 3 — Selection
 
-Runs the AI agent to decide which extracted components belong in the final CDF.
+Decides which extracted components belong in the final CDF.
 
-## What it does
+## What runs where
 
-1. Builds a selection prompt (`skill: 'select'`, `mode: 'autonomous'`) with the full component list inlined.
-2. Invokes the agent via `createLocalCliAgentInvoker` and parses `select_component` / `reject_component` tool calls.
-3. Returns one `ComponentSelection` per decision — accepted entries pass through to generation; rejected entries carry a reason string.
+- **The agent call** lives in the CLI step `tui/import/steps/06-extraction/selection.ts`. It lists every session component by id, export key and definition file (`loadComponentKeys`), gives the agent the session read command (`sessionReadCommand`, `sessionReadUsage`), and writes `accepted` or `rejected` to `raw_components` by component id.
+- **This folder** holds the review helpers that run after generation: `loadAndValidateForReview`, `mergePreviewValidationErrorsIntoReviewSession` and `rejectComponentsByName`.
 
-Empty input short-circuits with no agent call. A timeout or a non-zero exit throws.
+## Evidence
 
-## Input
-
-`SelectComponentsEndpointRequest`
-
-| Field                                 | Type                             | Notes                                                   |
-|---------------------------------------|----------------------------------|---------------------------------------------------------|
-| `components`                          | `RawComponentDefinition[]`       | From Step 2 (or Step 1 when composition is skipped)     |
-| `agent`                               | `AgentName?`                     | Defaults to `claude`                                    |
-| `model`                               | `string?`                        | Per-agent model override                                |
-| `promptText` / `promptPath`           | `string?`                        | Override the built-in `select` skill prompt             |
-| `onWarning`                           | callback                         | Human-readable warnings                                 |
-
-## Output
-
-`SelectComponentsEndpointResponse` — `{ selections: ComponentSelection[], warnings: string[] }`. Each selection: `{ name, component_id, decision: 'accepted'|'rejected', reason: string|null }`.
-
-## Cache
-
-None. Every run calls the agent.
-
-## External calls
-
-AI agent via `createLocalCliAgentInvoker` from this package's `src/agents/`. Timeout: `EDS_AGENT_TIMEOUT_MS` env or 5 min. Claude and Codex prompts go over stdin by default; other agents use argv. There is no application prompt-size limit. No HTTP calls.
+The prompt carries no extracted definitions. The agent reads what it needs with the read tool, and every read is logged in `agent_reads`. A reject needs read proof (see `agents/skills/selection/select-components.md`).
 
 ## DSI contribution
 

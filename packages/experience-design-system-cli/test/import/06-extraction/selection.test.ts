@@ -155,6 +155,7 @@ describe('runSelection', () => {
     expect(prompt).toContain(`{"id":"${ids.Card}","key":"Card","file":"src/Card.tsx"}`);
     expect(prompt).toMatch(/READ stands for: '[^']+' '[^']+read\.mjs'/);
     expect(prompt).toContain('READ component COMPONENT_ID');
+    expect(prompt).not.toMatch(/READ (remote|tokens|candidates|batch)/);
     expect(prompt).not.toContain('"props"');
   });
 

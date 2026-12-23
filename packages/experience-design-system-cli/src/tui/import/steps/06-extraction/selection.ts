@@ -20,6 +20,23 @@ import type { SelectionStats } from './types.js';
 
 const SELECT_SKILL_PATH = findSkillPath('select-components.md');
 
+const SELECTION_READS = [
+  'component',
+  'signals',
+  'tree',
+  'files',
+  'file',
+  'read',
+  'list',
+  'source',
+  'component_stories',
+  'prop_evidence',
+  'read_location',
+  'find_symbol',
+  'imports',
+  'importers',
+] as const;
+
 const DEFAULT_TIMEOUT_MS = Number(process.env.EDS_AGENT_TIMEOUT_MS ?? 5 * 60 * 1000);
 
 export interface SelectionOptions {
@@ -70,7 +87,7 @@ async function selectAndStore(
     mode: 'autonomous',
     componentKeysInline: JSON.stringify(components),
     readToolCommand: sessionReadCommand(),
-    readToolUsageInline: sessionReadUsage('READ'),
+    readToolUsageInline: sessionReadUsage('READ', SELECTION_READS),
     outDir: process.cwd(),
     ...(options.promptText !== undefined
       ? { skillContentOverride: options.promptText }

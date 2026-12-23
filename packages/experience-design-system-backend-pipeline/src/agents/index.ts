@@ -26,7 +26,6 @@ export { resolvePromptOverride } from './helpers/prompt-overrides/resolve-prompt
 export { buildUserAgent } from './helpers/metadata/build-user-agent.js';
 
 // --- Parsers (agent stdout → structured tool calls) ---
-export { parseSelectToolCalls } from './parsers/parse-select-tool-calls.js';
 export { parseToolCalls } from './parsers/parse-tool-calls.js';
 export { parseTokenToolCalls } from './parsers/parse-token-tool-calls.js';
 export { parseMapTokenPropToolCalls } from './parsers/parse-map-token-prop-tool-calls.js';
