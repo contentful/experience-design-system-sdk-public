@@ -14,6 +14,7 @@ import {
   createStep,
   getOrCreateSession,
   loadRawComponents,
+  loadScopeComponents,
   openPipelineDb,
 } from '../src/persistence/src/session/repositories/db.js';
 import { publishCapturedExtraction, readSavedSource } from './helpers/captured-extraction.js';
@@ -258,6 +259,9 @@ export function Surface(props: {
   );
   expect(strategies).toEqual({ flat: ['native'], nested: ['component-model'], rows: ['native'] });
   for (const { expanded, extracted } of rows) expect(expanded).toEqual(extracted);
+  expect(loadScopeComponents(db, sessionId).map(({ name, models }) => ({ name, models }))).toEqual([
+    { name: 'Surface', models: [{ property: 'nested', name: 'Surface.nested' }] },
+  ]);
 });
 
 it('stores the source revision only when the stored graph cannot rebuild it', () => {

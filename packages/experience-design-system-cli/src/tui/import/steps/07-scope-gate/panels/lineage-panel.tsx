@@ -5,6 +5,7 @@ import {
   remoteSysId,
   type ComponentTree,
   type LineageEdge,
+  type ScopeComponentRow,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { PALETTE } from '@tui/theme.js';
 import { lineagePaneHeight } from '../sidebar/lineage-layout.js';
@@ -21,6 +22,7 @@ interface LineageLine {
 interface LineagePanelProps {
   read: LineageRead | undefined;
   title: string;
+  models: ScopeComponentRow['models'];
   labelOf: (id: string) => string | undefined;
   width: number;
   maxLines: number;
@@ -85,14 +87,25 @@ function LineageRow({ line }: { line: LineageLine }): React.ReactElement {
   );
 }
 
-export function LineagePanel({ read, title, labelOf, width, maxLines }: LineagePanelProps): React.ReactElement {
+function modelLines(models: ScopeComponentRow['models']): LineageLine[] {
+  if (!models.length) return [];
+  return [
+    { text: 'Possible models', depth: 0, heading: true },
+    ...models.map((model) => ({ text: model.name, depth: 1 })),
+  ];
+}
+
+export function LineagePanel({ read, title, models, labelOf, width, maxLines }: LineagePanelProps): React.ReactElement {
   if (maxLines === 0)
     return <Text color={PALETTE.muted}>{"Terminal too short to show where it's used · [l/Esc] close"}</Text>;
   const lines: LineageLine[] = !read
     ? [{ text: 'No component on this row', depth: 0, muted: true }]
-    : read.ok
-      ? lineageLines(read.tree, labelOf)
-      : [{ text: `Unavailable: ${read.message}`, depth: 0, muted: true }];
+    : [
+        ...(read.ok
+          ? lineageLines(read.tree, labelOf)
+          : [{ text: `Unavailable: ${read.message}`, depth: 0, muted: true as const }]),
+        ...modelLines(models),
+      ];
   const shown = lines.length > maxLines ? lines.slice(0, maxLines - 1) : lines;
   const hidden = lines.length - shown.length;
   return (
