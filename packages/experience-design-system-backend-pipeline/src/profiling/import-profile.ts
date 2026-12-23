@@ -110,6 +110,7 @@ export const importWorkMetrics = [
   'scannedFiles',
   'rowsWritten',
   'unresolvedForwards',
+  'transformedForwards',
   'configNearestMs',
   'configParseMs',
   'configReferenceMs',

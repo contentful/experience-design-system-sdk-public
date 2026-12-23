@@ -189,6 +189,7 @@ export function prepareExtractionSourceCompletion(
     const prepared = preparePropForwards(input.components, factsReads);
     currentImportWorkTiming()?.count('recordCount', prepared.rows.length);
     currentImportWorkTiming()?.count('unresolvedForwards', prepared.unresolved);
+    currentImportWorkTiming()?.count('transformedForwards', prepared.transformed);
     return prepared;
   });
   const representationCandidates = profileImportSync('extraction.representation-candidates', () =>

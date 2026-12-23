@@ -29,6 +29,7 @@ export interface PropForward {
 export interface PreparedPropForwards {
   rows: PropForward[];
   unresolved: number;
+  transformed: number;
 }
 
 export function preparePropForwards(
@@ -49,6 +50,7 @@ export function preparePropForwards(
   });
   const rows = new Map<string, PropForward>();
   let unresolved = 0;
+  let transformed = 0;
   observations.forEach((observation, parent) => {
     for (const witness of observation?.inputOutput?.witnesses ?? []) {
       const destination = witness.destination;
@@ -61,6 +63,10 @@ export function preparePropForwards(
           ? targets.filter((child) => props[child]!.has(destination.inputName))
           : [];
       if (!children.length) unresolved++;
+      else if (witness.transformed) {
+        transformed++;
+        continue;
+      }
       for (const child of children) {
         const row: PropForward = {
           parentId: ids[parent]!,
@@ -74,7 +80,7 @@ export function preparePropForwards(
       }
     }
   });
-  return { rows: [...rows.values()], unresolved };
+  return { rows: [...rows.values()], unresolved, transformed };
 }
 
 export function writePropForwards(db: DatabaseSync, sessionId: string, rows: readonly PropForward[]): void {

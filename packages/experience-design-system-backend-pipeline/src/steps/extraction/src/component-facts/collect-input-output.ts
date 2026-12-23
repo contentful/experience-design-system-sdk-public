@@ -28,6 +28,7 @@ interface Dependency {
   conditions: SourceInputOutputWitness['conditions'];
   enclosing?: SourceOutputDestination[];
   sinks?: OutputSink[];
+  transformed?: boolean;
 }
 interface OutputSink {
   kind: SourceInputOutputWitness['kind'];
@@ -70,6 +71,10 @@ const joinResults = (values: Value[]): Value =>
         ...join(values),
         memberOriginsUnavailable: values.some((value) => value.fields || value.memberOriginsUnavailable),
       };
+const transformed = (value: Value): Value => ({
+  ...value,
+  dependencies: value.dependencies.map((dependency) => ({ ...dependency, transformed: true })),
+});
 function uncertain(value: Value, reason: string): Value {
   return {
     ...value,
@@ -227,6 +232,7 @@ export function collectInputOutput(
         via: dependency.via,
         conditions,
         strength: reasons.length ? 'unknown' : dependency.via.length > 1 ? 'inferred' : 'exact',
+        transformed: dependency.transformed === true,
         reasons,
       };
       const key = JSON.stringify(witness);
@@ -651,7 +657,7 @@ export function collectInputOutput(
         site.operatorToken.kind <= ts.SyntaxKind.LastAssignment
       )
         return uncertain(evaluate(site.right, next), 'assignment-expression');
-      return join([evaluate(site.left, next), evaluate(site.right, next)]);
+      return transformed(join([evaluate(site.left, next), evaluate(site.right, next)]));
     }
     if (ts.isCallExpression(site)) {
       const target = evaluate(site.expression, next);
@@ -661,7 +667,7 @@ export function collectInputOutput(
       );
       if (!results.length || target.reasons.length) {
         omitted('call-result-unavailable', site);
-        results.push(uncertain(join([target, ...arguments_]), 'call-result-unavailable'));
+        results.push(uncertain(transformed(join([target, ...arguments_])), 'call-result-unavailable'));
       }
       return joinResults(results);
     }
@@ -671,8 +677,10 @@ export function collectInputOutput(
       return { ...join([...fields.values()]), fields };
     }
     if (ts.isJsxElement(site) || ts.isJsxSelfClosingElement(site) || ts.isJsxFragment(site)) return jsx(site, next);
-    if (ts.isTemplateExpression(site)) return join(site.templateSpans.map((span) => evaluate(span.expression, next)));
-    if (ts.isPrefixUnaryExpression(site) || ts.isPostfixUnaryExpression(site)) return evaluate(site.operand, next);
+    if (ts.isTemplateExpression(site))
+      return transformed(join(site.templateSpans.map((span) => evaluate(span.expression, next))));
+    if (ts.isPrefixUnaryExpression(site) || ts.isPostfixUnaryExpression(site))
+      return transformed(evaluate(site.operand, next));
     if (
       [
         ts.SyntaxKind.TrueKeyword,

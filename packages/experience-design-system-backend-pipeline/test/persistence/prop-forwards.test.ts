@@ -13,8 +13,10 @@ import { publishCapturedExtraction } from '../helpers/captured-extraction.js';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 
 const button = `import { forwardRef, type ReactNode } from 'react';
-export function Button({ variant, tone, children }: { variant: 'a' | 'b'; tone?: string; children?: ReactNode }) {
-  return <button className={variant} data-tone={tone}>{children}</button>;
+export function Button({ variant, tone, active, label, size, children }: {
+  variant: 'a' | 'b'; tone?: string; active?: boolean; label?: string; size?: string; children?: ReactNode;
+}) {
+  return <button className={variant} data-tone={tone} disabled={active} title={label} data-size={size}>{children}</button>;
 }
 export const Fancy = forwardRef<HTMLDivElement, { tone: string }>(function Fancy({ tone }, ref) {
   return <div ref={ref} title={tone} />;
@@ -22,7 +24,9 @@ export const Fancy = forwardRef<HTMLDivElement, { tone: string }>(function Fancy
 
 const card = (body: string) => `import { Button, Fancy } from './Button';
 function Local({ size }: { size: string }) { return <i title={size} />; }
-export function Card({ variant, ctaTone, size, theme }: { variant: 'a' | 'b'; ctaTone: string; size: string; theme: { variant: 'a' | 'b' } }) {
+export function Card({ variant, ctaTone, size, theme, disabled, fallback }: {
+  variant: 'a' | 'b'; ctaTone: string; size: string; theme: { variant: 'a' | 'b' }; disabled: boolean; fallback?: string;
+}) {
   return <div>${body}</div>;
 }`;
 
@@ -93,7 +97,7 @@ describe('prop forwards', () => {
       components,
       components.map((item) => readComponentFacts(item.componentFacts)),
     );
-    expect(prepared).toEqual({ rows: [], unresolved: 3 });
+    expect(prepared).toEqual({ rows: [], unresolved: 3, transformed: 0 });
   }, 60_000);
 
   it('replaces the rows when extraction runs again', async () => {
@@ -118,7 +122,7 @@ describe('prop forwards', () => {
   it('counts a nested input path as unresolved instead of forwarding the whole prop', async () => {
     const components = await extract('<Button variant={theme.variant} />');
     expect(rows()).toEqual([]);
-    expect(prepare(components)).toEqual({ rows: [], unresolved: 1 });
+    expect(prepare(components)).toEqual({ rows: [], unresolved: 1, transformed: 0 });
   }, 60_000);
 
   it('neither stores nor counts a value passed into a child slot', async () => {
@@ -137,5 +141,36 @@ describe('prop forwards', () => {
     );
     witnesses[1]!.strength = 'exact';
     expect(preparePropForwards(components, reads).rows.map((row) => row.strength)).toEqual(['exact']);
+  }, 60_000);
+  it('stores pass-through values and counts transformed ones', async () => {
+    const components = await extract(
+      [
+        '<Button variant={variant} />',
+        '<Button tone={`${ctaTone}-strong`} />',
+        '<Button active={!disabled} />',
+        "<Button label={fallback ?? 'none'} />",
+        '<Button size={disabled ? size : theme.variant} />',
+        '<Button tone={String(ctaTone)} />',
+      ].join(''),
+    );
+    const card = components.find((item) => item.name === 'Card')!;
+    const flags = card
+      .componentFacts!.sourceObservations!.inputOutput!.witnesses.filter((witness) => witness.kind === 'receiver-input')
+      .map((witness) => `${witness.inputPath.join('.')}>${witness.destination!.inputName}:${witness.transformed}`);
+    expect(flags).toEqual([
+      'variant>variant:false',
+      'ctaTone>tone:true',
+      'disabled>active:true',
+      'fallback>label:false',
+      'size>size:false',
+      'theme.variant>size:false',
+      'ctaTone>tone:true',
+    ]);
+    expect(rows().map((row) => `${row.parent_prop}>${row.child_prop}`)).toEqual([
+      'fallback>label',
+      'size>size',
+      'variant>variant',
+    ]);
+    expect(prepare(components)).toMatchObject({ unresolved: 1, transformed: 2 });
   }, 60_000);
 });
