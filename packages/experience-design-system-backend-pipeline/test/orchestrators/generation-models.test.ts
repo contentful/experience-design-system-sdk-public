@@ -194,6 +194,20 @@ describe('generation with named models', () => {
       expect(readRaw(readEnv(), [op, heroModel]).stderr).toContain(`Unknown component id: ${heroModel}`);
   });
 
+  it('validates a draft that selects a named model, without writing it', () => {
+    const { candidateId } = read(readEnv(), ['model', project.id('Hero'), 'cta']) as { candidateId: string };
+    const draft = (cta: object) =>
+      [component('Hero banner.'), text('title'), cta].map((call) => JSON.stringify(call)).join('\n');
+    expect(read(readEnv(), ['validate', project.id('Hero'), draft(select('cta', candidateId))])).toMatchObject({
+      valid: true,
+    });
+    expect(read(readEnv(), ['validate', project.id('Hero'), draft(text('cta'))])).toMatchObject({
+      valid: false,
+      errors: expect.stringContaining('select it with representation_selection'),
+    });
+    expect(modelLinks()).toEqual([]);
+  });
+
   it('generates a prop whose model was not named as before, with a warning, without blocking the owner', async () => {
     agent.reply = modelReply;
     const result = await generate(['Card']);
