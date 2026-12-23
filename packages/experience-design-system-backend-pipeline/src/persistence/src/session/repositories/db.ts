@@ -1840,10 +1840,6 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
   const updateModelSlotDescription = db.prepare(
     'UPDATE raw_props SET description = ? WHERE session_id = ? AND component_id = ? AND name = ?',
   );
-  const markModelLinkUser = db.prepare(
-    `UPDATE component_links SET decided_by = 'user'
-     WHERE session_id = ? AND parent_id = ? AND kind = 'model' AND slot_name = ?`,
-  );
   const storeModelSlots = (
     componentId: string,
     entry: CDFComponentEntry,
@@ -1858,9 +1854,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
         continue;
       }
       const next = reviewed.$description ?? null;
-      if (next === description) continue;
-      updateModelSlotDescription.run(next, sessionId, componentId, slot);
-      markModelLinkUser.run(sessionId, componentId, slot);
+      if (next !== description) updateModelSlotDescription.run(next, sessionId, componentId, slot);
     }
   };
   const updateHeldDraft = db.prepare(

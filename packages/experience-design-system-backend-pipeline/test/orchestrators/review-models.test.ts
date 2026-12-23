@@ -51,6 +51,17 @@ function readModel(env: Record<string, string>, name: string, prop: string): { c
 
 const agent = { category: 'content' };
 
+function readOp(env: Record<string, string>, op: string, id: string): unknown {
+  const saved = process.env.EDS_SESSION_ID;
+  process.env.EDS_SESSION_ID = env.EDS_SESSION_ID ?? '';
+  try {
+    return JSON.parse(readCommand([op, id]).stdout) as unknown;
+  } finally {
+    if (saved === undefined) delete process.env.EDS_SESSION_ID;
+    else process.env.EDS_SESSION_ID = saved;
+  }
+}
+
 function reply(name: string, env: Record<string, string>): string[] {
   const select = (prop: string) => ({
     tool: 'classify_prop',
@@ -180,7 +191,12 @@ describe('review of generated models', () => {
         "SELECT decided_by FROM component_links WHERE session_id = ? AND kind = 'model' AND parent_id = ?",
         project.id('Hero'),
       ),
-    ).toEqual([{ decided_by: 'user' }]);
+    ).toEqual([{ decided_by: 'generate' }]);
+    const env = { EDS_SESSION_ID: project.sessionId };
+    const linked = (op: string) =>
+      JSON.stringify((readOp(env, op, project.id('Hero')) as { links?: unknown }).links ?? []);
+    expect(linked('findings')).toContain(row('HeroCta').componentId);
+    expect(linked('component')).not.toContain('Model_');
     expect(loadGeneratedReviewFamily(project.sessionId, project.id('Hero')).map((entry) => entry.key)).toEqual([
       'Hero',
       'HeroCta',

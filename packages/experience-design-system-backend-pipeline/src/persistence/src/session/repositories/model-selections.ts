@@ -21,7 +21,6 @@ import {
 import { exportKeySql } from './remote-bindings.js';
 import { boundGraphFiles, type SourceTypeGraphFiles } from './source-type-graphs.js';
 import { openCapturedSource } from './source-evidence-store/reader.js';
-import { withTransaction } from './shared/with-transaction.js';
 
 export const MODEL_SELECTIONS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS model_selections (
@@ -379,13 +378,7 @@ export function saveReviewedModel(
         throw new Error(`Component name '${model.key}' is already taken`);
       renames[model.originalKey] = model.key;
     }
-    withTransaction(db, () => {
-      saveModelSelection(db, sessionId, files, owner.componentId, owner.prop, { candidateId, edits, renames });
-      db.prepare(
-        `UPDATE component_links SET decided_by = 'user'
-         WHERE session_id = ? AND parent_id = ? AND kind = 'model' AND slot_name = ?`,
-      ).run(sessionId, owner.componentId, plan.attachment!.slot);
-    });
+    saveModelSelection(db, sessionId, files, owner.componentId, owner.prop, { candidateId, edits, renames });
   } finally {
     opened.authority.close();
   }
