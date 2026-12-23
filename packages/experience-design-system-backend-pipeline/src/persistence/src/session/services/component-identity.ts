@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readGenerationReviewDraft } from '../repositories/generation-review-drafts.js';
+import { readHeldDraft } from '../repositories/held-components.js';
 import { remoteComponentId, remoteSysId, remoteSysIdSql } from '../repositories/components.js';
 import {
   exportKeySql,
@@ -381,11 +381,12 @@ export function bindRemoteComponents(
 export function alignComponentIds(db: DatabaseSync, sessionId: string, existingIds: readonly string[]): void {
   const components = db
     .prepare(
-      `SELECT c.name, c.component_id, c.cdf_schema, ${exportKeySql('c')} AS key FROM raw_components c WHERE c.session_id = ?`,
+      `SELECT c.name, c.component_id, c.status, c.cdf_schema, ${exportKeySql('c')} AS key FROM raw_components c WHERE c.session_id = ?`,
     )
     .all(sessionId) as {
     name: string;
     component_id: string;
+    status: string;
     cdf_schema: string | null;
     key: string;
   }[];
@@ -399,16 +400,14 @@ export function alignComponentIds(db: DatabaseSync, sessionId: string, existingI
   const updateDraft = db.prepare('UPDATE raw_components SET cdf_schema = ? WHERE session_id = ? AND component_id = ?');
   withTransaction(db, () => {
     for (const component of components) {
-      const draft = readGenerationReviewDraft(component.cdf_schema);
-      if (!draft) continue;
-      for (const slot of Object.values(draft.entry.$slots ?? {})) {
+      if (component.status !== 'held' || component.cdf_schema === null) continue;
+      const draft = readHeldDraft(component.cdf_schema);
+      for (const slot of Object.values(draft.$slots ?? {})) {
         if (Array.isArray(slot.$allowedComponents))
           slot.$allowedComponents = slot.$allowedComponents.map((name) =>
             typeof name === 'string' ? resolveReference(name) : name,
           );
       }
-      if (draft.allowedComponentNames)
-        draft.allowedComponentNames = [...new Set(draft.allowedComponentNames.map(resolveReference))];
       updateDraft.run(JSON.stringify(draft), sessionId, component.component_id);
     }
   });

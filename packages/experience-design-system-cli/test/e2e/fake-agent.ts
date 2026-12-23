@@ -106,6 +106,10 @@ function generateComponents(prompt) {
     say({ tool: 'classify_component', description: 'The ' + component.name + ' component.', rationale: { description: 'Renders visible UI.', props: 'Every prop is classified.', slots: 'Every slot is classified.' } });
     for (const prop of component.props) say(classifyProp(prop));
     for (const slot of component.slots || []) say({ tool: 'classify_slot', slot: slot.name, required: false, allowed_components: [], description: 'What goes inside ' + component.name + '.', rationale: 'Kept so editors can compose it.' });
+    if (component.name !== process.env.FAKE_AGENT_FAIL) continue;
+    say({ tool: 'classify_slot', slot: 'ghost', required: false, allowed_components: [], description: 'Not in the source.', rationale: 'Invented.' });
+    const check = JSON.parse(execFileSync(runner, [...script, 'validate', key.id, ...lines], { encoding: 'utf8' }));
+    note('validate ' + (check.valid ? 'valid' : 'invalid'));
   }
 }
 

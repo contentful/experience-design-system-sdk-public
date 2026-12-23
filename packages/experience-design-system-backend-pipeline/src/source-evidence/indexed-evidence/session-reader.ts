@@ -22,6 +22,10 @@ import { RemoteReader } from './remote-reader.js';
 import { allowedValuesByProp, closest, compact, componentLinks, paged, sqlPage, type Row } from './session-rows.js';
 import { walkLineage, type ComponentTree, type LineageLink } from './lineage.js';
 import type { TreeDirection } from './types.js';
+import {
+  checkGenerationDraft,
+  type GenerationDraftCheck,
+} from '../../orchestrators/run-generate-components-session/helpers/apply-generation-reply.js';
 
 const TREE_EDGE_CAP = 1000;
 const STORE_PAGE = 100;
@@ -109,16 +113,23 @@ export class SessionEvidenceReader {
   private spaceReader?: RemoteReader;
   private constructor(
     private readonly db: DatabaseSync,
+    private readonly dbPath: string,
     readonly sessionId: string,
     private readonly generatedSince: string | null,
+    private readonly referenceIds: readonly string[] | undefined,
   ) {}
 
-  static open(dbPath: string, sessionId: string, generatedSince?: string): SessionEvidenceReader {
+  static open(
+    dbPath: string,
+    sessionId: string,
+    generatedSince?: string,
+    referenceIds?: readonly string[],
+  ): SessionEvidenceReader {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       if (!db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId))
         throw new Error(`Unknown session: ${sessionId}`);
-      return new SessionEvidenceReader(db, sessionId, generatedSince ?? null);
+      return new SessionEvidenceReader(db, dbPath, sessionId, generatedSince ?? null, referenceIds);
     } catch (error) {
       db.close();
       throw error;
@@ -190,6 +201,17 @@ export class SessionEvidenceReader {
       offset = page.nextOffset;
     }
     return files;
+  }
+
+  validate(id: string, draft: string): GenerationDraftCheck {
+    const db = new DatabaseSync(this.dbPath);
+    try {
+      db.exec('PRAGMA busy_timeout = 5000');
+      db.exec('PRAGMA foreign_keys = ON');
+      return checkGenerationDraft(db, this.sessionId, id, draft, this.referenceIds);
+    } finally {
+      db.close();
+    }
   }
 
   component(id: string): unknown {

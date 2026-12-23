@@ -76,7 +76,10 @@ describe('raw component read admission', () => {
     const { db, sessionId } = fixture();
     const expected = load(db, sessionId, new Set(['Selected']));
     const huge = 'x'.repeat(9 * 1024 ** 2);
-    db.prepare("UPDATE raw_components SET review_reasons=? WHERE name='Unselected'").run(huge);
+    db.prepare(
+      `INSERT INTO component_signals (session_id, component_id, signal_id, category, reason, certainty)
+       SELECT session_id, component_id, 'huge', 'review', ?, 'unknown' FROM raw_components WHERE name = 'Unselected'`,
+    ).run(huge);
     db.prepare('UPDATE raw_props SET default_value=? WHERE component_id != ?').run(huge, expected[0]!.component_id);
     db.prepare('UPDATE raw_prop_allowed_values SET value=? WHERE component_id != ?').run(
       huge,
@@ -93,7 +96,7 @@ describe('raw component read admission', () => {
     });
     expect(load(db, sessionId, new Set(['Selected']))).toEqual(expected);
     const hydration = statements.filter((sql) => !/COUNT|SUM|MAX|length\(/i.test(sql));
-    expect(hydration).toHaveLength(5);
+    expect(hydration).toHaveLength(6);
     expect(hydration.every((sql) => /json_each\(/.test(sql))).toBe(true);
     expect(() => load(db, sessionId, new Set(['Unselected']), undefined, { maxOwnerBytes: 8 * 1024 ** 2 })).toThrow(
       ImportMemoryCapacityError,

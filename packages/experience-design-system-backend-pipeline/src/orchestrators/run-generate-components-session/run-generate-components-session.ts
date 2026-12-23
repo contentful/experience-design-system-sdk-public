@@ -8,8 +8,7 @@ import type { SessionReadOperation } from '../../source-evidence/indexed-evidenc
 import { openAgentReplyStore, type AgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
 import {
   componentLinkPairs,
-  componentReferences,
-  remoteComponentReferences,
+  sessionComponentReferences,
 } from '../../persistence/src/session/repositories/component-links.js';
 import { loadRemoteEntities } from '../../persistence/src/session/repositories/remote-entities.js';
 import { buildEmptySessionResponse } from './helpers/build-empty-session-response.js';
@@ -40,6 +39,7 @@ const GENERATION_READS: ReadonlyArray<SessionReadOperation['op']> = [
   'tree',
   'findings',
   'signals',
+  'validate',
   'find_symbol',
   'read_location',
   'read',
@@ -68,15 +68,10 @@ export async function runGenerateComponentsSession(
 
     const existingEntities = loadRemoteEntities(db, request.sessionId);
     const { exportKeys } = bindRemoteComponents(db, request.sessionId, components, existingEntities?.components ?? []);
-    const references = componentReferences(
-      [
-        ...components.map((c) => [c.name, c.component_id] as const),
-        ...components.flatMap((c) => {
-          const key = exportKeys.get(c.component_id);
-          return key && key !== c.name ? [[key, c.component_id] as const] : [];
-        }),
-      ],
-      remoteComponentReferences(db, request.sessionId),
+    const references = sessionComponentReferences(
+      db,
+      request.sessionId,
+      components.map((c) => c.component_id),
     );
     const { components: filtered, dropped } = filterDroppedAllowedComponents(
       db,

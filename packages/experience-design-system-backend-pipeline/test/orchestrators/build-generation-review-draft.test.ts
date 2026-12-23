@@ -17,4 +17,16 @@ describe('excluded properties in retained proposals', () => {
       $category: 'unattached',
     });
   });
+
+  it('keeps the extracted description of an excluded prop', () => {
+    const stdout = JSON.stringify({ tool: 'exclude_prop', prop: 'value' });
+    const draft = buildGenerationReviewDraft(stdout, base, [
+      { name: 'value', type: 'string', required: false, description: 'From the source.' },
+    ]);
+    expect(draft.$properties.value).toEqual({
+      $type: 'string',
+      $category: 'unattached',
+      $description: 'From the source.',
+    });
+  });
 });

@@ -247,7 +247,7 @@ describe('reading a component by id', () => {
 
   it('names the valid operations for an unknown operation', () => {
     expect(read(['components', id('Card')]).json.error).toBe(
-      'Expected component, signals, tree, findings, files, file, remote_names, remote_similar, remote, remote_diff, tokens, read, exact, list, source, candidates, model, component_stories, prop_evidence, read_location, find_symbol, imports, importers, component_usages or omissions',
+      'Expected component, validate, signals, tree, findings, files, file, remote_names, remote_similar, remote, remote_diff, tokens, read, exact, list, source, candidates, model, component_stories, prop_evidence, read_location, find_symbol, imports, importers, component_usages or omissions',
     );
   });
 });
@@ -623,7 +623,7 @@ describe('the read log', () => {
   });
 
   it('has no batch operation', () => {
-    expect(read(['batch']).json.error).toContain('Expected component, signals');
+    expect(read(['batch']).json.error).toContain('Expected component, validate, signals');
   });
 });
 
