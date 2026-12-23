@@ -19,19 +19,24 @@ export async function exploreModels(
 ): Promise<ModelExplorationResult> {
   const dbPath = getPipelineDbPath();
   const db = openPipelineDb(dbPath);
-  const empty: ModelExplorationResult = { explored: 0, held: 0, warnings: [], promptChars: [] };
+  const empty: ModelExplorationResult = { explored: 0, held: 0, saved: 0, warnings: [], promptChars: [] };
   try {
-    if (acceptedModelWork(db, input.sessionId, input.decisions.accepted).length === 0) return empty;
+    const work = acceptedModelWork(db, input.sessionId, input.decisions.accepted);
+    if (work.length === 0) return empty;
     const opened = openCapturedSource(db, input.sessionId);
     if (opened.readiness !== 'ready')
-      return { ...empty, warnings: [`Models not named: captured source unavailable (${opened.reason})`] };
+      return {
+        ...empty,
+        held: work.reduce((count, component) => count + component.inputs.length, 0),
+        warnings: [`Models not named: captured source unavailable (${opened.reason})`],
+      };
     const replies = input.agentReplies && openAgentReplyStore(input.agentReplies);
     try {
       return await runModelExploration({
         db,
         dbPath,
         sessionId: input.sessionId,
-        acceptedIds: input.decisions.accepted,
+        work,
         files: {
           fileById: (fileId) => opened.authority.fileById(fileId),
           bindLocation: (location) => opened.authority.bindLocation(location),

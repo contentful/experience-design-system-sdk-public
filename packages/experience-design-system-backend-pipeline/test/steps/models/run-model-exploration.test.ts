@@ -11,9 +11,10 @@ import { readCommand } from '../../../src/source-evidence/indexed-evidence/read-
 import { openCapturedSource } from '../../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
 import {
   deriveModelPlan,
-  saveModelSelection,
+  loadTakenComponentNames,
 } from '../../../src/persistence/src/session/repositories/model-selections.js';
 import {
+  acceptedModelWork,
   runModelExploration,
   type ModelExplorationRequest,
 } from '../../../src/steps/models/src/services/run-model-exploration.js';
@@ -165,13 +166,9 @@ function stubAgent(reply: Reply = () => null) {
   return { invoker, prompts, options };
 }
 
-async function explore(
-  acceptedNames: string[],
-  invoker: ModelExplorationRequest['invoker'],
-  seed?: (db: DatabaseSync, files: ModelExplorationRequest['files']) => void,
-) {
+async function explore(acceptedNames: string[], invoker: ModelExplorationRequest['invoker'], keep = false) {
   const db = session.openPipelineDb(dbPath);
-  db.exec('DELETE FROM model_selections');
+  if (!keep) db.exec('DELETE FROM model_selections');
   const opened = openCapturedSource(db, sessionId);
   if (opened.readiness !== 'ready') throw new Error(opened.reason);
   const files = {
@@ -179,12 +176,11 @@ async function explore(
     bindLocation: opened.authority.bindLocation.bind(opened.authority),
   } as ModelExplorationRequest['files'];
   try {
-    seed?.(db, files);
     const result = await runModelExploration({
       db,
       dbPath,
       sessionId,
-      acceptedIds: acceptedNames.map(id),
+      work: acceptedModelWork(db, sessionId, acceptedNames.map(id)),
       files,
       invoker,
       agent: 'claude',
@@ -296,25 +292,36 @@ describe('model exploration after scope', () => {
     }
   });
 
-  it("keeps the user's saved rename and edits over the explorer's", async () => {
-    const run = await explore(['Hero'], stubAgent().invoker, (db, files) => {
-      const { candidateId, plan } = deriveModelPlan(db, sessionId, files, id('Hero'), 'cta');
-      const [outer] = plan.models;
-      const entry = structuredClone(outer!.entry);
-      delete entry.$model;
-      for (const slot of Object.values(entry.$slots ?? {})) if (slot.$modelBinding) slot.$modelBinding.planId = '';
-      entry.$description = 'Written by the user.';
-      saveModelSelection(db, sessionId, files, id('Hero'), 'cta', {
-        candidateId,
-        renames: { [outer!.originalKey]: 'UserCta' },
-        edits: { [outer!.originalKey]: entry },
-      });
-    });
+  it('makes no agent call on a second run for inputs that are already saved', async () => {
+    const first = await explore(['Hero', 'Card'], stubAgent().invoker);
+    first.close();
+    const agent = stubAgent();
+    const second = await explore(['Hero', 'Card'], agent.invoker, true);
     try {
-      const { plan } = deriveModelPlan(run.db, sessionId, run.files, id('Hero'), 'cta');
-      expect(plan.models.map((model) => model.key)).toEqual(['UserCta', 'HeroCta1']);
-      expect(plan.models[0]!.entry.$description).toBe('Written by the user.');
-      expect(plan.models[1]!.entry.$description).toBe('Data for cta.');
+      expect(agent.prompts).toEqual([]);
+      expect(second.result).toEqual({ explored: 0, held: 0, saved: 3, warnings: [], promptChars: [] });
+    } finally {
+      second.close();
+    }
+  });
+
+  it('takes every session export key and every saved model name', async () => {
+    const run = await explore(['Hero', 'Card'], stubAgent().invoker);
+    try {
+      expect([...loadTakenComponentNames(run.db, sessionId)].sort()).toEqual(
+        [
+          'Banner',
+          'Card',
+          'CardAuthor',
+          'CardAuthor1',
+          'CardPromo',
+          'CardPromo1',
+          'Hero',
+          'HeroCta',
+          'HeroCta1',
+          'Media',
+        ].sort(),
+      );
     } finally {
       run.close();
     }
@@ -324,7 +331,7 @@ describe('model exploration after scope', () => {
     const agent = stubAgent();
     const run = await explore([], agent.invoker);
     try {
-      expect(run.result).toEqual({ explored: 0, held: 0, warnings: [], promptChars: [] });
+      expect(run.result).toEqual({ explored: 0, held: 0, saved: 0, warnings: [], promptChars: [] });
       expect(agent.prompts).toEqual([]);
     } finally {
       run.close();

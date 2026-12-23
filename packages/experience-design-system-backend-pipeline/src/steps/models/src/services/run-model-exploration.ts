@@ -15,7 +15,7 @@ import {
   deriveModelPlan,
   loadModelInputs,
   loadTakenComponentNames,
-  mergeModelSelection,
+  saveModelSelection,
   type ModelInput,
 } from '../../../../persistence/src/session/repositories/model-selections.js';
 import type { SourceTypeGraphFiles } from '../../../../persistence/src/session/repositories/source-type-graphs.js';
@@ -48,13 +48,13 @@ const MAX_ATTEMPTS = 2;
 export type ModelExplorationProgress =
   | { kind: 'started'; total: number }
   | { kind: 'component'; done: number; total: number; name: string; explored: number; held: number }
-  | { kind: 'done'; explored: number; held: number; warnings: string[] };
+  | { kind: 'done'; explored: number; held: number; saved: number; warnings: string[] };
 
 export interface ModelExplorationRequest {
   db: DatabaseSync;
   dbPath: string;
   sessionId: string;
-  acceptedIds: readonly string[];
+  work: readonly ComponentWork[];
   files: SourceTypeGraphFiles;
   invoker: AgentInvoker;
   agent: AgentName;
@@ -67,11 +67,12 @@ export interface ModelExplorationRequest {
 export interface ModelExplorationResult {
   explored: number;
   held: number;
+  saved: number;
   warnings: string[];
   promptChars: number[];
 }
 
-interface ComponentWork {
+export interface ComponentWork {
   componentId: string;
   key: string;
   inputs: ModelInput[];
@@ -83,17 +84,22 @@ export function acceptedModelWork(
   acceptedIds: readonly string[],
 ): ComponentWork[] {
   const accepted = new Set(acceptedIds);
-  const keys = new Map(
-    (
-      db
-        .prepare(`SELECT r.component_id, ${exportKeySql('r')} AS key FROM raw_components r WHERE r.session_id = ?`)
-        .all(sessionId) as Array<{ component_id: string; key: string }>
-    ).map((row) => [row.component_id, row.key]),
-  );
   const byComponent = new Map<string, ModelInput[]>();
   for (const input of loadModelInputs(db, sessionId))
     if (accepted.has(input.componentId))
       byComponent.set(input.componentId, [...(byComponent.get(input.componentId) ?? []), input]);
+  if (byComponent.size === 0) return [];
+  const ids = [...byComponent.keys()];
+  const keys = new Map(
+    (
+      db
+        .prepare(
+          `SELECT r.component_id, ${exportKeySql('r')} AS key FROM raw_components r
+           WHERE r.session_id = ? AND r.component_id IN (${ids.map(() => '?').join(',')})`,
+        )
+        .all(sessionId, ...ids) as Array<{ component_id: string; key: string }>
+    ).map((row) => [row.component_id, row.key]),
+  );
   return [...byComponent].map(([componentId, inputs]) => ({
     componentId,
     key: keys.get(componentId) ?? componentId,
@@ -118,32 +124,42 @@ function explorerSelection(plan: ExpectedModelInput['plan'], explored: ExploredM
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+type ExpectedInput = ExpectedModelInput & { candidateId: string };
+
+function pendingInputs(request: ModelExplorationRequest, component: ComponentWork, result: ModelExplorationResult) {
+  const pending: ExpectedInput[] = [];
+  for (const input of component.inputs) {
+    try {
+      const derived = deriveModelPlan(request.db, request.sessionId, request.files, component.componentId, input.name);
+      if (derived.selected) result.saved++;
+      else pending.push({ name: input.name, candidateId: derived.candidateId, plan: derived.plan });
+    } catch (error) {
+      result.held++;
+      result.warnings.push(`${component.key}.${input.name}: model skipped: ${message(error)}`);
+    }
+  }
+  return pending;
+}
+
 export async function runModelExploration(request: ModelExplorationRequest): Promise<ModelExplorationResult> {
-  const { db, sessionId, files } = request;
-  const work = acceptedModelWork(db, sessionId, request.acceptedIds);
-  const result: ModelExplorationResult = { explored: 0, held: 0, warnings: [], promptChars: [] };
-  if (work.length === 0) return result;
-  request.onProgress?.({ kind: 'started', total: work.length });
+  const { db, sessionId } = request;
+  const result: ModelExplorationResult = { explored: 0, held: 0, saved: 0, warnings: [], promptChars: [] };
+  const calls = request.work.flatMap((component) => {
+    const expected = pendingInputs(request, component, result);
+    return expected.length ? [{ component, expected }] : [];
+  });
+  if (calls.length === 0) return result;
+  request.onProgress?.({ kind: 'started', total: calls.length });
   const scope: AgentCallScope = { sessionId, agent: 'model-component', runtime: request.agent, model: request.model };
-  const taken = new Set<string>();
+  const taken = loadTakenComponentNames(db, sessionId);
   let done = 0;
 
-  await runWithPool(work, Math.max(1, Math.min(MODEL_CONCURRENCY, work.length)), async (component) => {
-    const expected: Array<ExpectedModelInput & { candidateId: string }> = [];
-    for (const input of component.inputs) {
-      try {
-        const { candidateId, plan } = deriveModelPlan(db, sessionId, files, component.componentId, input.name);
-        expected.push({ name: input.name, candidateId, plan });
-      } catch (error) {
-        result.held++;
-        result.warnings.push(`${component.key}.${input.name}: model skipped: ${message(error)}`);
-      }
-    }
-    if (expected.length) await exploreComponent(request, scope, component, expected, taken, result);
+  await runWithPool(calls, Math.max(1, Math.min(MODEL_CONCURRENCY, calls.length)), async ({ component, expected }) => {
+    await exploreComponent(request, scope, component, expected, taken, result);
     request.onProgress?.({
       kind: 'component',
       done: ++done,
-      total: work.length,
+      total: calls.length,
       name: component.key,
       explored: result.explored,
       held: result.held,
@@ -156,12 +172,11 @@ async function exploreComponent(
   request: ModelExplorationRequest,
   scope: AgentCallScope,
   component: ComponentWork,
-  expected: Array<ExpectedModelInput & { candidateId: string }>,
+  expected: ExpectedInput[],
   taken: Set<string>,
   result: ModelExplorationResult,
 ): Promise<void> {
   const { db, sessionId, files } = request;
-  const reserved = loadTakenComponentNames(db, sessionId, component.componentId);
   const prompt = await buildPrompt({
     skill: 'model-component',
     mode: 'autonomous',
@@ -204,7 +219,7 @@ async function exploreComponent(
       ).result,
     parse: parseModelComponentOutput,
     validate: (parsed) => {
-      const check = validateModelComponentOutput(parsed, expected, new Set([...reserved, ...taken]));
+      const check = validateModelComponentOutput(parsed, expected, taken);
       if (check.ok) for (const explored of check.value) for (const call of explored.calls) taken.add(call.name);
       return check;
     },
@@ -220,7 +235,7 @@ async function exploreComponent(
   for (const explored of outcome.value) {
     const input = expected.find((item) => item.name === explored.input)!;
     try {
-      mergeModelSelection(db, sessionId, files, component.componentId, input.name, {
+      saveModelSelection(db, sessionId, files, component.componentId, input.name, {
         candidateId: input.candidateId,
         ...explorerSelection(input.plan, explored),
       });

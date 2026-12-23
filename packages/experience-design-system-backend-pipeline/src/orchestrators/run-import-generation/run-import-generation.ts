@@ -72,7 +72,7 @@ export async function runImportGeneration(
 
   try {
     const models = await deps.exploreModels(input, (event) => onProgress({ kind: 'models', event }));
-    if (models.explored || models.held || models.warnings.length)
+    if (models.explored || models.held || models.saved || models.warnings.length)
       onProgress({ kind: 'models', event: { kind: 'done', ...models } });
   } catch (error) {
     return fail('name models', errorMessage(error));

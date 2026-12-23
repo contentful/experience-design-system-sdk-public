@@ -60,7 +60,7 @@ function fakes(overrides: Partial<GenerationDeps> = {}) {
     }),
     exploreModels: vi.fn(async () => {
       calls.push('models');
-      return { explored: 0, held: 0, warnings: [], promptChars: [] };
+      return { explored: 0, held: 0, saved: 0, warnings: [], promptChars: [] };
     }),
     runGenerate: vi.fn(async () => {
       calls.push('generate');
@@ -130,6 +130,7 @@ describe('runGeneration', () => {
         exploreModels: vi.fn(async () => ({
           explored: 1,
           held: 1,
+          saved: 0,
           warnings: ['Card.media: held'],
           promptChars: [900],
         })),
@@ -138,7 +139,7 @@ describe('runGeneration', () => {
       await runGeneration(input(), (progress) => seen.push(progress), busy.deps);
       expect(seen).toContainEqual({
         kind: 'models',
-        event: { kind: 'done', explored: 1, held: 1, warnings: ['Card.media: held'], promptChars: [900] },
+        event: { kind: 'done', explored: 1, held: 1, saved: 0, warnings: ['Card.media: held'], promptChars: [900] },
       });
     });
 

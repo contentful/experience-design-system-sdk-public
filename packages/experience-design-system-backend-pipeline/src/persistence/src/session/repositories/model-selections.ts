@@ -156,34 +156,15 @@ export function loadModelInputs(db: DatabaseSync, sessionId: string): ModelInput
   });
 }
 
-export function loadTakenComponentNames(db: DatabaseSync, sessionId: string, exceptComponentId: string): Set<string> {
+export function loadTakenComponentNames(db: DatabaseSync, sessionId: string): Set<string> {
   const keys = db
     .prepare(`SELECT ${exportKeySql('r')} AS key FROM raw_components r WHERE r.session_id = ?`)
     .all(sessionId) as Array<{ key: string }>;
   const renames = db
-    .prepare(
-      'SELECT renames_json FROM model_selections WHERE session_id = ? AND component_id != ? AND renames_json IS NOT NULL',
-    )
-    .all(sessionId, exceptComponentId) as Array<{ renames_json: string }>;
+    .prepare('SELECT renames_json FROM model_selections WHERE session_id = ? AND renames_json IS NOT NULL')
+    .all(sessionId) as Array<{ renames_json: string }>;
   return new Set([
     ...keys.map((row) => row.key),
     ...renames.flatMap((row) => Object.values(JSON.parse(row.renames_json) as Record<string, string>)),
   ]);
-}
-
-export function mergeModelSelection(
-  db: DatabaseSync,
-  sessionId: string,
-  files: SourceTypeGraphFiles,
-  componentId: string,
-  name: string,
-  proposed: ModelSelection,
-): void {
-  const saved = loadModelSelection(db, sessionId, componentId, name);
-  const kept = saved?.candidateId === proposed.candidateId ? saved : undefined;
-  saveModelSelection(db, sessionId, files, componentId, name, {
-    candidateId: proposed.candidateId,
-    edits: { ...proposed.edits, ...kept?.edits },
-    renames: { ...proposed.renames, ...kept?.renames },
-  });
 }
