@@ -27,6 +27,7 @@ import { compactModelComponents } from './compact-model-components.js';
 import { AUTHORING_PRESENCE_POLICY, authoringPresence, type AuthoringPresence } from './authoring-presence.js';
 import { projectSourceDefault, reconstructAuthoringValue } from './authoring-default.js';
 import { applyModelComponentExploration, type ModelComponentExploration } from './model-exploration.js';
+import { hideFixedModelFields } from './fixed-model-fields.js';
 import {
   LOCAL_NATIVE_PROPERTY_PROFILE,
   projectProperty,
@@ -784,6 +785,9 @@ export function deriveEditableRepresentationPlans(
         : 'singleton-slot-cardinality',
     });
   }
+  for (const generated of models.values())
+    if (hideFixedModelFields(generated, nodes, mappings))
+      requirements.push({ path: '/' + generated.key, capability: 'intrinsic-field-reconstruction' });
   const modelExplorations = options.modelExplorations ? cloneJson([...options.modelExplorations]) : undefined;
   if (modelExplorations) {
     const seen = new Set<string>();
@@ -791,9 +795,7 @@ export function deriveEditableRepresentationPlans(
       const generated = models.get(report.modelKey);
       if (!generated || seen.has(report.modelKey)) throw new Error('Unknown or duplicate model exploration owner');
       seen.add(report.modelKey);
-      applyModelComponentExploration(report, generated, nodes, mappings, model.identity.sourceRevision);
-      if (report.properties.some((field) => field.authorability === 'fixed'))
-        requirements.push({ path: '/' + generated.key, capability: 'intrinsic-field-reconstruction' });
+      applyModelComponentExploration(report, generated, mappings, model.identity.sourceRevision);
     }
   }
   for (const generated of models.values()) {
@@ -822,13 +824,13 @@ export function deriveEditableRepresentationPlans(
       throw new Error('Edited model changes source-owned structure');
     for (const [field, edited] of Object.entries(edit.$properties)) {
       const original = generated.entry.$properties[field]!;
-      const structural = cloneJson(edited);
-      delete structural.$description;
-      delete structural.$default;
-      const originalStructural = cloneJson(original);
-      delete originalStructural.$description;
-      delete originalStructural.$default;
-      if (!jsonEqual(structural, originalStructural) || !validateCDFProperty(edited).valid)
+      const { $description: _d, $default: _v, $category: _c, ...structural } = edited;
+      const { $description: _od, $default: _ov, $category: _oc, ...originalStructural } = original;
+      if (
+        !jsonEqual(structural, originalStructural) ||
+        !['content', 'design'].includes(edited.$category as string) ||
+        !validateCDFProperty(edited).valid
+      )
         throw new Error('Edited model field violates source type or requiredness');
       const mapped = [...mappings.values()].find(
         (mapping) => mapping.componentKey === generated.key && mapping.field === field,
