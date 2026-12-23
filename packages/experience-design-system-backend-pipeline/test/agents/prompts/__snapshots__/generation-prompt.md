@@ -230,13 +230,23 @@ Each `classify_slot` becomes a `$slots` entry; `allowed_components` becomes `$al
 {"tool":"classify_slot","slot":"renderRegion","required":false,"description":"Region for custom content","rationale":"Declared as an optional ReactNode render region. One caller passes a Badge, but the declared contract accepts any renderable content, so no allowed_components restriction is applied."}
 ```
 
+## Resolving `token_kind`
+
+`token_kind` becomes `$token.kind`: the DTCG `$type` of the token a `token` prop binds to. Resolve the token reference the prop consumes (`tokens.borderRadiusSmall`, `var(--brand-primary)`, a `tokenReference`) through the token-name sidecar when one is provided, otherwise by matching its spelling to the DTCG tree (`tokens.borderRadiusSmall` → `border-radius.border-radius-small`); the leaf's `$type` (`"dimension"`) is the kind. If it resolves to no leaf, keep `token`, omit `token_kind`, and write `"WARNING: token_kind unknown — <name> not found in token data"` in `description`.
+
+A named variant backed by tokens is still `string` with `values`:
+
+```
+Tag.variant has allowedValues ["primary","secondary","warning","negative"]; its styles map each to a token.
+{"tool":"classify_prop","prop":"variant","cdf_type":"string","cdf_category":"design","required":false,"values":["primary","secondary","warning","negative"],"default":"primary","description":"Visual variant","reason":"Token-backed internally, but the component consumes the variant name."}
+```
 
 
 
 Runtime context:
 
 Read tool. In each command below, READ stands for: node /eds/read.mjs
-Run one operation per command; each prints one JSON line. COMPONENT_ID is an id from the list:
+Run one operation per command, typing the command out in full each time; each prints one JSON line. Only that exact form is allowed: shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied. If a read is denied, fix its form and run it again. COMPONENT_ID is an id from the list:
 ```
 READ component COMPONENT_ID: read one component by id.
 ```

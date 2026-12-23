@@ -16,7 +16,7 @@ export interface ReadCommandOutput {
 }
 
 export const sessionReadCommand = (): string =>
-  [process.execPath, fileURLToPath(new URL('../../../tools/read.mjs', import.meta.url))].map(shellArgument).join(' ');
+  `${process.execPath} ${fileURLToPath(new URL('../../../tools/read.mjs', import.meta.url))}`;
 
 export function sessionReadUsage(command: string, operations: ReadonlyArray<SessionReadOperation['op']>): string {
   const docs = SESSION_READ_REGISTRY.docs();

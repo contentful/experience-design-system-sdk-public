@@ -183,7 +183,6 @@ Each `classify_slot` becomes a `$slots` entry; `allowed_components` becomes `$al
 {"tool":"classify_slot","slot":"renderRegion","required":false,"description":"Region for custom content","rationale":"Declared as an optional ReactNode render region. One caller passes a Badge, but the declared contract accepts any renderable content, so no allowed_components restriction is applied."}
 ```
 
-<!-- when: tokens -->
 ## Resolving `token_kind`
 
 `token_kind` becomes `$token.kind`: the DTCG `$type` of the token a `token` prop binds to. Resolve the token reference the prop consumes (`tokens.borderRadiusSmall`, `var(--brand-primary)`, a `tokenReference`) through the token-name sidecar when one is provided, otherwise by matching its spelling to the DTCG tree (`tokens.borderRadiusSmall` → `border-radius.border-radius-small`); the leaf's `$type` (`"dimension"`) is the kind. If it resolves to no leaf, keep `token`, omit `token_kind`, and write `"WARNING: token_kind unknown — <name> not found in token data"` in `description`.
@@ -194,7 +193,6 @@ A named variant backed by tokens is still `string` with `values`:
 Tag.variant has allowedValues ["primary","secondary","warning","negative"]; its styles map each to a token.
 {"tool":"classify_prop","prop":"variant","cdf_type":"string","cdf_category":"design","required":false,"values":["primary","secondary","warning","negative"],"default":"primary","description":"Visual variant","reason":"Token-backed internally, but the component consumes the variant name."}
 ```
-<!-- end when -->
 
 <!-- when: space -->
 ## Existing entities in the target space

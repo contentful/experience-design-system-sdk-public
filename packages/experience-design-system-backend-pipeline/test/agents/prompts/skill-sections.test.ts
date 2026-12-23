@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { buildPrompt } from '../../../src/agents/prompts/build-prompt.js';
 import type { PromptOptions } from '../../../src/agents/types/prompts.js';
 
-const CORE = ['## Resolving complex types', '## Nested object props', '## Slots', '## Finding evidence'];
-const HEADINGS = {
-  tokens: '## Resolving `token_kind`',
-  space: '## Existing entities in the target space',
-};
+const CORE = [
+  '## Resolving complex types',
+  '## Nested object props',
+  '## Slots',
+  '## Resolving `token_kind`',
+  '## Finding evidence',
+];
+const SPACE = '## Existing entities in the target space';
 
 const keyed: Partial<PromptOptions> = {
   componentKeysInline: JSON.stringify([{ id: 'c1', key: 'Card', file: 'src/Card.tsx' }]),
@@ -19,28 +22,19 @@ const build = (overrides: Partial<PromptOptions>) =>
   buildPrompt({ skill: 'components', mode: 'autonomous', outDir: '/tmp/out', ...keyed, ...overrides });
 
 describe('generation skill sections', () => {
-  it('keeps the core rules and leaves out the conditional sections a run without tokens or space does not need', async () => {
+  it('keeps every rule section and leaves out the space section when no space is connected', async () => {
     const prompt = await build({});
 
     for (const heading of CORE) expect(prompt).toContain(heading);
-    for (const heading of Object.values(HEADINGS)) expect(prompt).not.toContain(heading);
+    expect(prompt).not.toContain(SPACE);
     expect(prompt).toContain('## Decision tree');
     expect(prompt).not.toContain('<!--');
   });
 
-  it('includes token resolution when the run or the space supplies tokens', async () => {
-    const prompts = await Promise.all([
-      build({ tokensInline: '[{"name":"color.brand"}]' }),
-      build({ tokenMapInline: '{"--brand":"color.brand"}' }),
-      build({ space: { components: 0, tokens: 12 } }),
-    ]);
-
-    for (const prompt of prompts) expect(prompt).toContain(HEADINGS.tokens);
-  });
-
   it('includes the space section only when the space has entities', async () => {
-    expect(await build({ space: { components: 3, tokens: 0 } })).toContain(HEADINGS.space);
-    expect(await build({ space: { components: 0, tokens: 0 } })).not.toContain(HEADINGS.space);
+    expect(await build({ space: { components: 3, tokens: 0 } })).toContain(SPACE);
+    expect(await build({ space: { components: 0, tokens: 2 } })).toContain(SPACE);
+    expect(await build({ space: { components: 0, tokens: 0 } })).not.toContain(SPACE);
   });
 
   it('names the component by its keys and the read tool, and inlines none of its data', async () => {
