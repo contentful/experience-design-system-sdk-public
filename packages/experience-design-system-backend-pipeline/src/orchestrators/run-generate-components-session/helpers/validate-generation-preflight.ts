@@ -7,7 +7,6 @@ import {
   type CDFValidationError,
 } from '@contentful/experience-design-system-types';
 import type { ToolCall } from '../../../agents/types/tool-calls.js';
-import type { RawComponentDefinition } from '../../../steps/extraction/src/types/component.js';
 
 export class GenerationPreflightError extends Error {
   constructor(readonly errors: string[]) {
@@ -17,7 +16,7 @@ export class GenerationPreflightError extends Error {
 }
 
 export function validateGenerationCalls(
-  component: Pick<RawComponentDefinition, 'props' | 'slots'>,
+  component: { props: ReadonlyArray<{ name: string }>; slots: ReadonlyArray<{ name: string }> },
   calls: ToolCall[],
   allowedComponentNames: Pick<ReadonlySet<string>, 'has'>,
   invalidCalls: string[],

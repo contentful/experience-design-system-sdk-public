@@ -263,6 +263,24 @@ describe('runGeneration', () => {
       expect(deps.runMapTokens).toHaveBeenCalledTimes(1);
     });
 
+    it('continues to review when a component is held after its agent failed and a sibling generated', async () => {
+      const response = generatedResponse({ allOk: false });
+      response.results[0] = {
+        ...response.results[0]!,
+        failed: true,
+        reviewRequired: true,
+        error: 'timed out after 5 minutes',
+      };
+      const { deps } = fakes({ runGenerate: vi.fn(async () => response) });
+      expect(await runGeneration(input(), () => {}, deps)).toMatchObject({
+        ok: true,
+        generation: {
+          route: 'review',
+          generationIssues: [{ componentName: 'Button', error: 'timed out after 5 minutes' }],
+        },
+      });
+    });
+
     it('stops at a failed save without generating or mapping', async () => {
       const { deps, calls } = fakes({
         saveDecisions: vi.fn(async () => {

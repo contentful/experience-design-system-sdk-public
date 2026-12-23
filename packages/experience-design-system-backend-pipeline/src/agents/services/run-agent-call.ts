@@ -62,11 +62,15 @@ export interface RunAgentCallOptions<P, V> {
   callEnv?: AgentCallEnvScope;
 }
 
+export function agentCallId(agent: Skill, subjectId: string, attempt: number): string {
+  return `${agent}:${subjectId}:${attempt}`;
+}
+
 function agentCallEnv(scope: AgentCallEnvScope, subjectId: string, attempt: number): Record<string, string> {
   return {
     EDS_SESSION_ID: scope.sessionId,
     EDS_PIPELINE_DB_PATH: scope.dbPath,
-    EDS_AGENT_CALL_ID: `${scope.agent}:${subjectId}:${attempt}`,
+    EDS_AGENT_CALL_ID: agentCallId(scope.agent, subjectId, attempt),
   };
 }
 

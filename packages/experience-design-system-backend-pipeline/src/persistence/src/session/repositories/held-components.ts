@@ -1,0 +1,90 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
+import type { GenerationIssue } from '@contentful/experience-design-system-types/handoff';
+import { signalId } from './shared/signal-id.js';
+import { exportKeySql } from './remote-bindings.js';
+
+const HOLD_SIGNAL = "category = 'review' AND pointer IS NOT NULL";
+
+export function reviewSignalId(reason: string, pointer: string | null): string {
+  return signalId('review', null, `${pointer}:${reason}`);
+}
+
+export function prepareReviewSignalWrite(
+  db: DatabaseSync,
+): (sessionId: string, componentId: string, reason: string, pointer: string | null) => void {
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO component_signals (session_id, component_id, signal_id, category, reason, certainty, pointer)
+     VALUES (?, ?, ?, 'review', ?, 'unknown', ?)`,
+  );
+  return (sessionId, componentId, reason, pointer) =>
+    insert.run(sessionId, componentId, reviewSignalId(reason, pointer), reason, pointer);
+}
+
+export function clearHoldSignal(db: DatabaseSync, sessionId: string, componentId: string): void {
+  db.prepare(`DELETE FROM component_signals WHERE session_id = ? AND component_id = ? AND ${HOLD_SIGNAL}`).run(
+    sessionId,
+    componentId,
+  );
+}
+
+export function readHeldDraft(serialized: string): CDFComponentEntry {
+  return JSON.parse(serialized) as CDFComponentEntry;
+}
+
+export function holdComponent(
+  db: DatabaseSync,
+  sessionId: string,
+  componentId: string,
+  hold: { draft: CDFComponentEntry; reason: string; callId: string },
+): void {
+  db.prepare(
+    "UPDATE raw_components SET status = 'held', needs_review = 1, cdf_schema = ? WHERE session_id = ? AND component_id = ?",
+  ).run(JSON.stringify(hold.draft), sessionId, componentId);
+  clearHoldSignal(db, sessionId, componentId);
+  prepareReviewSignalWrite(db)(sessionId, componentId, hold.reason, hold.callId);
+}
+
+export interface ReleasedComponent {
+  componentId: string;
+  key: string;
+  entry: CDFComponentEntry;
+}
+
+export function releaseHeldComponents(
+  db: DatabaseSync,
+  sessionId: string,
+  componentIds: readonly string[],
+): ReleasedComponent[] {
+  const ids = JSON.stringify(componentIds);
+  const held = db
+    .prepare(
+      `SELECT c.component_id, ${exportKeySql('c')} AS key, c.cdf_schema FROM raw_components c
+       WHERE c.session_id = ? AND c.status = 'held' AND c.component_id IN (SELECT value FROM json_each(?))`,
+    )
+    .all(sessionId, ids) as Array<{ component_id: string; key: string; cdf_schema: string }>;
+  db.prepare(
+    `UPDATE raw_components SET status = 'generated', cdf_schema = NULL
+     WHERE session_id = ? AND status = 'held' AND component_id IN (SELECT value FROM json_each(?))`,
+  ).run(sessionId, ids);
+  db.prepare(
+    `UPDATE component_signals SET resolved_by = 'review'
+     WHERE session_id = ? AND ${HOLD_SIGNAL} AND component_id IN (SELECT value FROM json_each(?))`,
+  ).run(sessionId, ids);
+  return held.map((row) => ({ componentId: row.component_id, key: row.key, entry: readHeldDraft(row.cdf_schema) }));
+}
+
+export type StoredGenerationIssue = GenerationIssue & { componentId: string };
+
+export function loadHeldComponentIssues(db: DatabaseSync, sessionId: string): StoredGenerationIssue[] {
+  return db
+    .prepare(
+      `SELECT c.component_id AS componentId, c.name AS componentName, s.reason AS error
+       FROM raw_components c
+       JOIN component_signals s ON s.session_id = c.session_id AND s.component_id = c.component_id
+         AND s.category = 'review' AND s.pointer IS NOT NULL
+       WHERE c.session_id = ? AND c.status = 'held'
+       ORDER BY c.rowid`,
+    )
+    .all(sessionId) as unknown as StoredGenerationIssue[];
+}
