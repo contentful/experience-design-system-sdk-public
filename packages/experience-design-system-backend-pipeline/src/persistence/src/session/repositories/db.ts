@@ -3,17 +3,13 @@ import { assertCapturedSourceReadable } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
-import {
-  offersModel,
-  type StoredPropCandidates,
-  type StoredRepresentationCandidates,
-} from './representation-candidates.js';
+import type { StoredPropCandidates } from './representation-candidates.js';
 import { modelLabel } from '@contentful/experience-design-system-types';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
 import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
-import { MODEL_SELECTIONS_TABLE_SQL } from './model-selections.js';
+import { loadModelInputs, MODEL_SELECTIONS_TABLE_SQL } from './model-selections.js';
 import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
 import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
@@ -2119,17 +2115,10 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
       .all(sessionId) as Array<{ parent_id: string; slot_name: string; child_id: string }>
   ).filter((link) => scoped.has(link.child_id));
 
-  const modelRows = (
-    db
-      .prepare(
-        `SELECT component_id, name, representation_candidates_json FROM raw_props
-         WHERE session_id = ? AND representation_candidates_json LIKE '%"component-model"%' ORDER BY component_id, position`,
-      )
-      .all(sessionId) as Array<{ component_id: string; name: string; representation_candidates_json: string }>
-  ).filter((row) => offersModel(JSON.parse(row.representation_candidates_json) as StoredRepresentationCandidates));
+  const modelRows = loadModelInputs(db, sessionId).filter((input) => !input.stale);
 
   const slotsByComponent = indexRowsByKey(slotRows, (s) => s.component_id);
-  const modelsByComponent = indexRowsByKey(modelRows, (m) => m.component_id);
+  const modelsByComponent = indexRowsByKey(modelRows, (m) => m.componentId);
   const allowedBySlot = indexRowsByKey(allowedRows, (a) => `${a.parent_id}::${a.slot_name}`);
 
   return rows.map((r) => {

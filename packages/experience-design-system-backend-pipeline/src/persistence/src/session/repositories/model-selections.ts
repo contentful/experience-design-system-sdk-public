@@ -5,7 +5,14 @@ import {
   type CDFComponentEntry,
   type RepresentationPlan,
 } from '@contentful/experience-design-system-types';
-import { loadStoredPropSource, storedPropertyModel, type StoredPropSource } from './representation-candidates.js';
+import {
+  loadStoredPropSource,
+  offersModel,
+  storedPropertyModel,
+  type StoredPropSource,
+  type StoredRepresentationCandidates,
+} from './representation-candidates.js';
+import { exportKeySql } from './remote-bindings.js';
 import type { SourceTypeGraphFiles } from './source-type-graphs.js';
 
 export const MODEL_SELECTIONS_TABLE_SQL = `
@@ -124,4 +131,52 @@ export function saveModelSelection(
     selection.edits ? JSON.stringify(selection.edits) : null,
     selection.renames ? JSON.stringify(selection.renames) : null,
   );
+}
+
+export interface ModelInput {
+  componentId: string;
+  name: string;
+  stale: boolean;
+}
+
+export function loadModelInputs(db: DatabaseSync, sessionId: string): ModelInput[] {
+  return (
+    db
+      .prepare(
+        `SELECT component_id, name, representation_candidates_json FROM raw_props
+         WHERE session_id = ? AND representation_candidates_json LIKE '%"component-model"%' ORDER BY component_id, position`,
+      )
+      .all(sessionId) as Array<{ component_id: string; name: string; representation_candidates_json: string }>
+  ).flatMap((row): ModelInput[] => {
+    const stored = JSON.parse(row.representation_candidates_json) as StoredRepresentationCandidates;
+    if (offersModel(stored)) return [{ componentId: row.component_id, name: row.name, stale: false }];
+    return stored.candidates.some((candidate) => candidate.strategy === 'component-model')
+      ? [{ componentId: row.component_id, name: row.name, stale: true }]
+      : [];
+  });
+}
+
+export function countSavedModelInputs(db: DatabaseSync, sessionId: string, inputs: readonly ModelInput[]): number {
+  const saved = new Set(
+    (
+      db.prepare('SELECT component_id, prop_name FROM model_selections WHERE session_id = ?').all(sessionId) as Array<{
+        component_id: string;
+        prop_name: string;
+      }>
+    ).map((row) => `${row.component_id}\u0000${row.prop_name}`),
+  );
+  return inputs.filter((input) => saved.has(`${input.componentId}\u0000${input.name}`)).length;
+}
+
+export function loadTakenComponentNames(db: DatabaseSync, sessionId: string): Set<string> {
+  const keys = db
+    .prepare(`SELECT ${exportKeySql('r')} AS key FROM raw_components r WHERE r.session_id = ?`)
+    .all(sessionId) as Array<{ key: string }>;
+  const renames = db
+    .prepare('SELECT renames_json FROM model_selections WHERE session_id = ? AND renames_json IS NOT NULL')
+    .all(sessionId) as Array<{ renames_json: string }>;
+  return new Set([
+    ...keys.map((row) => row.key),
+    ...renames.flatMap((row) => Object.values(JSON.parse(row.renames_json) as Record<string, string>)),
+  ]);
 }

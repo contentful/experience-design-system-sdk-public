@@ -1,6 +1,7 @@
 import type { GenerationHandoff } from '@contentful/experience-design-system-types/handoff';
 import type { ComponentDiagnostics, GenerateComponentsProgress } from '../run-generate-components-session/types.js';
 import type { AgentReplyStoreLocation } from '../../persistence/src/agent-replies/agent-reply-store.js';
+import type { ModelExplorationProgress } from '../../steps/models/src/services/run-model-exploration.js';
 
 export interface ImportGenerationInput {
   /** The extraction session the scope was decided on. */
@@ -21,10 +22,16 @@ export interface ImportGenerationInput {
 }
 
 export type ImportGenerationProgress =
+  | { kind: 'models'; event: ModelExplorationProgress }
   | { kind: 'components'; event: GenerateComponentsProgress }
   | { kind: 'map-tokens'; eligible: boolean; state: 'idle' | 'running' | 'complete' };
 
-export type ImportGenerationStepName = 'save decisions' | 'generate components' | 'map tokens' | `${string} auth check`;
+export type ImportGenerationStepName =
+  | 'save decisions'
+  | 'name models'
+  | 'generate components'
+  | 'map tokens'
+  | `${string} auth check`;
 
 export type ImportGenerationResult =
   | { ok: true; generation: GenerationHandoff }

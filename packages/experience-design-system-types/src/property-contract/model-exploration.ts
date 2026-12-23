@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import type { CDFComponentEntry } from '../cdf/types.js';
-import type { LogicalSourceNode } from './logical-source-graph.js';
-import { cloneJson, jsonEqual, own, type JsonValue } from './json-value.js';
+import { jsonEqual } from './json-value.js';
 import { isGeneratedModelKey } from './content-digest.js';
 import type { LogicalPhysicalMapping, RepresentationPlan } from './representation-plan.js';
 
@@ -25,7 +24,6 @@ export const ModelComponentExplorationSchema = z
         .object({
           ...judgment,
           category: z.enum(['content', 'design']),
-          authorability: z.enum(['editable', 'fixed', 'uncertain']),
         })
         .strict(),
     ),
@@ -42,7 +40,6 @@ export const modelComponentExplorationJsonSchema = JSON.parse(
 export function applyModelComponentExploration(
   input: ModelComponentExploration,
   model: { key: string; nodeId: string; entry: CDFComponentEntry },
-  nodes: ReadonlyMap<string, LogicalSourceNode>,
   mappings: Map<string, LogicalPhysicalMapping>,
   sourceRevision: string,
 ): void {
@@ -79,38 +76,8 @@ export function applyModelComponentExploration(
       mapped.map((item) => item.nodeId),
     );
     const property = model.entry.$properties[field.name]!;
-    if (field.authorability === 'fixed') {
-      const value =
-        property.$type === 'Literal' && own(property, 'value')
-          ? property.value
-          : property.$values?.length === 1
-            ? property.$values[0]
-            : undefined;
-      if (!property.$required || value === undefined)
-        throw new Error(`Cannot hide ${field.name}: no required intrinsic literal proves a reconstruction value`);
-      const root = mapped.find((item) => item.withinValue?.path.length === 0);
-      const node = root && nodes.get(root.nodeId);
-      if (
-        !node ||
-        !node.required ||
-        node.domain.provenance !== 'compiler' ||
-        node.domain.openness !== 'closed' ||
-        node.domain.declaredValues.length !== 1 ||
-        !jsonEqual(node.domain.declaredValues[0], value) ||
-        node.nullable !== false ||
-        node.undefinable !== false
-      )
-        throw new Error(`Cannot hide ${field.name}: source presence or literal identity remains uncertain`);
-      for (const item of mapped) {
-        item.disposition = 'reconstruction';
-        item.reconstruction = { kind: 'fixed-value', value: cloneJson(value as JsonValue) };
-        item.reason = field.reasoning;
-      }
-      delete model.entry.$properties[field.name];
-    } else {
-      property.$category = field.category;
-      property.$description = field.description;
-    }
+    property.$category = field.category;
+    property.$description = field.description;
   }
   for (const slot of report.slots) {
     const definition = model.entry.$slots![slot.name]!;

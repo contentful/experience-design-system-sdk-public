@@ -13,7 +13,9 @@ export function resolveSkillPath(skill: Skill): string {
       ? 'consensus'
       : file === 'select-components.md' || file === 'debate-select.md'
         ? 'selection'
-        : 'generation';
+        : skill === 'model-component'
+          ? 'models'
+          : 'generation';
   const relativePaths = [
     ...new Set([skill.startsWith('explore-') ? join('explore', file) : file, join(stepDir, file)]),
   ];

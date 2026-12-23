@@ -7,6 +7,7 @@ import {
   runGenerateComponentsSession,
   type RunGenerateComponentsSessionResponse,
 } from '../run-generate-components-session/run-generate-components-session.js';
+import { exploreModels } from './helpers/explore-models.js';
 import { prepareMapTokens } from './helpers/prepare-map-tokens.js';
 import { saveDecisions } from './helpers/save-decisions.js';
 import type {
@@ -24,6 +25,7 @@ const MAX_DIAGNOSED_COMPONENTS = 5;
 export interface ImportGenerationDeps {
   checkAgentAuth: typeof checkAgentAuth;
   saveDecisions: typeof saveDecisions;
+  exploreModels: typeof exploreModels;
   runGenerate: typeof runGenerateComponentsSession;
   runMapTokens: typeof runMapTokens;
   prepareMapTokens: typeof prepareMapTokens;
@@ -32,6 +34,7 @@ export interface ImportGenerationDeps {
 const realDeps: ImportGenerationDeps = {
   checkAgentAuth,
   saveDecisions,
+  exploreModels,
   runGenerate: runGenerateComponentsSession,
   runMapTokens,
   prepareMapTokens,
@@ -65,6 +68,14 @@ export async function runImportGeneration(
       ),
       authStatus: auth,
     };
+  }
+
+  try {
+    const models = await deps.exploreModels(input, (event) => onProgress({ kind: 'models', event }));
+    if (models.explored || models.held || models.saved || models.warnings.length)
+      onProgress({ kind: 'models', event: { kind: 'done', ...models } });
+  } catch (error) {
+    return fail('name models', errorMessage(error));
   }
 
   let generated: RunGenerateComponentsSessionResponse;

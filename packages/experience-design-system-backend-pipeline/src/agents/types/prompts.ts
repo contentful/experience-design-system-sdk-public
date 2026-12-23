@@ -16,7 +16,7 @@ export type Skill =
   | 'debate-select'
   | 'explore-components'
   | 'explore-inventory'
-  | 'explore-model'
+  | 'model-component'
   | 'tier'
   | 'verify'
   | 'check'
@@ -72,6 +72,9 @@ export interface PromptOptions {
   /** For debate-select: the serialized disagreement under review. */
   disagreementInline?: string;
   rawComponentsInline?: string;
+  componentKeysInline?: string;
+  readToolCommand?: string;
+  readToolUsageInline?: string;
   /** Scoped plain compiler/source-candidate evidence, separate from authoring props. */
   compilerEvidenceInline?: string;
   /** Current per-component exploration judgments, retained as advisory evidence. */

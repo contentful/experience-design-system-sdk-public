@@ -27,6 +27,7 @@ import { compactModelComponents } from './compact-model-components.js';
 import { AUTHORING_PRESENCE_POLICY, authoringPresence, type AuthoringPresence } from './authoring-presence.js';
 import { projectSourceDefault, reconstructAuthoringValue } from './authoring-default.js';
 import { applyModelComponentExploration, type ModelComponentExploration } from './model-exploration.js';
+import { hideFixedModelFields } from './fixed-model-fields.js';
 import {
   LOCAL_NATIVE_PROPERTY_PROFILE,
   projectProperty,
@@ -784,6 +785,9 @@ export function deriveEditableRepresentationPlans(
         : 'singleton-slot-cardinality',
     });
   }
+  for (const generated of models.values())
+    if (hideFixedModelFields(generated, nodes, mappings))
+      requirements.push({ path: '/' + generated.key, capability: 'intrinsic-field-reconstruction' });
   const modelExplorations = options.modelExplorations ? cloneJson([...options.modelExplorations]) : undefined;
   if (modelExplorations) {
     const seen = new Set<string>();
@@ -791,9 +795,7 @@ export function deriveEditableRepresentationPlans(
       const generated = models.get(report.modelKey);
       if (!generated || seen.has(report.modelKey)) throw new Error('Unknown or duplicate model exploration owner');
       seen.add(report.modelKey);
-      applyModelComponentExploration(report, generated, nodes, mappings, model.identity.sourceRevision);
-      if (report.properties.some((field) => field.authorability === 'fixed'))
-        requirements.push({ path: '/' + generated.key, capability: 'intrinsic-field-reconstruction' });
+      applyModelComponentExploration(report, generated, mappings, model.identity.sourceRevision);
     }
   }
   for (const generated of models.values()) {
@@ -822,13 +824,13 @@ export function deriveEditableRepresentationPlans(
       throw new Error('Edited model changes source-owned structure');
     for (const [field, edited] of Object.entries(edit.$properties)) {
       const original = generated.entry.$properties[field]!;
-      const structural = cloneJson(edited);
-      delete structural.$description;
-      delete structural.$default;
-      const originalStructural = cloneJson(original);
-      delete originalStructural.$description;
-      delete originalStructural.$default;
-      if (!jsonEqual(structural, originalStructural) || !validateCDFProperty(edited).valid)
+      const { $description: _d, $default: _v, $category: _c, ...structural } = edited;
+      const { $description: _od, $default: _ov, $category: _oc, ...originalStructural } = original;
+      if (
+        !jsonEqual(structural, originalStructural) ||
+        !['content', 'design'].includes(edited.$category as string) ||
+        !validateCDFProperty(edited).valid
+      )
         throw new Error('Edited model field violates source type or requiredness');
       const mapped = [...mappings.values()].find(
         (mapping) => mapping.componentKey === generated.key && mapping.field === field,
@@ -922,6 +924,34 @@ export function deriveEditableRepresentationPlans(
   return plans;
 }
 
+export function modelPlanSelection(plan: Pick<RepresentationPlan, 'models'>): {
+  edits: Record<string, CDFComponentEntry>;
+  renames: Record<string, string>;
+} {
+  const edits: Record<string, CDFComponentEntry> = Object.create(null);
+  const renames: Record<string, string> = Object.create(null);
+  const originalKeys = new Map(plan.models.map((generated) => [generated.key, generated.originalKey]));
+  for (const generated of plan.models) {
+    if (
+      !generated ||
+      typeof generated.key !== 'string' ||
+      typeof generated.originalKey !== 'string' ||
+      own(edits, generated.originalKey) ||
+      originalKeys.size !== plan.models.length
+    )
+      throw new Error('Duplicate or invalid generated model identity');
+    renames[generated.originalKey] = generated.key;
+    edits[generated.originalKey] = cloneJson(generated.entry);
+    delete edits[generated.originalKey]!.$model;
+    for (const slot of Object.values(edits[generated.originalKey]!.$slots ?? {})) {
+      if (slot.$modelBinding) slot.$modelBinding.planId = '';
+      if (slot.$allowedComponents)
+        slot.$allowedComponents = slot.$allowedComponents.map((key) => originalKeys.get(key) ?? key);
+    }
+  }
+  return { edits, renames };
+}
+
 export function validateRepresentationPlan(input: unknown, model: PropertyModel, context?: JsonValue): PropertyIssue[] {
   const unsafe = jsonValueIssue(input);
   if (unsafe || !input || typeof input !== 'object' || Array.isArray(input))
@@ -937,27 +967,7 @@ export function validateRepresentationPlan(input: unknown, model: PropertyModel,
       !['native', 'component-model'].includes(plan.kind)
     )
       throw new Error('Malformed representation plan');
-    const edits: Record<string, CDFComponentEntry> = Object.create(null);
-    const renames: Record<string, string> = Object.create(null);
-    const originalKeys = new Map(plan.models.map((generated) => [generated.key, generated.originalKey]));
-    for (const generated of plan.models) {
-      if (
-        !generated ||
-        typeof generated.key !== 'string' ||
-        typeof generated.originalKey !== 'string' ||
-        own(edits, generated.originalKey) ||
-        originalKeys.size !== plan.models.length
-      )
-        throw new Error('Duplicate or invalid generated model identity');
-      renames[generated.originalKey] = generated.key;
-      edits[generated.originalKey] = cloneJson(generated.entry);
-      delete edits[generated.originalKey]!.$model;
-      for (const slot of Object.values(edits[generated.originalKey]!.$slots ?? {})) {
-        if (slot.$modelBinding) slot.$modelBinding.planId = '';
-        if (slot.$allowedComponents)
-          slot.$allowedComponents = slot.$allowedComponents.map((key) => originalKeys.get(key) ?? key);
-      }
-    }
+    const { edits, renames } = modelPlanSelection(plan);
     const expected = deriveEditableRepresentationPlans(model, {
       context,
       modelEdits: edits,

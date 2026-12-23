@@ -118,6 +118,26 @@ describe('the Generation debug log', () => {
     expect(written).not.toContain('  - call 1');
   });
 
+  it('writes every model naming warning', () => {
+    const { summary, data } = generationLog({
+      input,
+      result: { ok: false, step: 'generate components', message: 'boom' },
+      rows: [],
+      modelWarnings: ['Card: models held without names: timed-out', 'Hero.cta: model skipped: stale'],
+    });
+
+    expect(summary).toEqual(
+      expect.arrayContaining([
+        'Model naming warnings:',
+        '- Card: models held without names: timed-out',
+        '- Hero.cta: model skipped: stale',
+      ]),
+    );
+    expect(data).toMatchObject({
+      model_warnings: ['Card: models held without names: timed-out', 'Hero.cta: model skipped: stale'],
+    });
+  });
+
   it('names the model the default resolves to, instead of only saying "default model"', () => {
     const { summary, data } = generationLog({
       input,
