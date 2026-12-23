@@ -23,9 +23,12 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 | Whether a prop is never an editor field | `omissions`: the stored proof and each use, with lines to pass to `source` |
 | The representation alternatives stored for an input | `candidates` |
 | What callers pass, which children a slot receives | `component_usages` (render sites), `tree` (children and parents), `importers` |
+| What a child component decided | `findings` on the child id |
 | What is unresolved about the component | `signals`; follow an `@` pointer with `read` or `list` |
 
 Always read `component`, then `source`, before classifying: how the component uses a prop (rendered as HTML, passed to a style, forwarded) decides its type and category, and the declared type alone does not. Reads are bounded and paged: follow `nextOffset` or `nextStart` rather than assuming the end. A read that fails or returns nothing leaves the fact unknown; it does not prove a prop is unused or an alternative absent.
+
+Children are generated before their parents. When the component has children in `links` or `tree`, read each child's `findings` before classifying the slot that holds it or a prop it forwards to the child, and keep consistent with them: they are applied decisions, not hints. `findings: false` means the child has no decisions yet (it failed, is held for review, or shares a cycle with this component); use its `component` and `source` instead.
 
 ## Categories
 

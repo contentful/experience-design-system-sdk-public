@@ -7,6 +7,7 @@ import { sessionReadCommand, sessionReadUsage } from '../../source-evidence/inde
 import type { SessionReadOperation } from '../../source-evidence/indexed-evidence/types.js';
 import { openAgentReplyStore, type AgentReplyStore } from '../../persistence/src/agent-replies/agent-reply-store.js';
 import {
+  componentLinkPairs,
   componentReferences,
   remoteComponentReferences,
 } from '../../persistence/src/session/repositories/component-links.js';
@@ -16,7 +17,7 @@ import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
 import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed-components.js';
 import { resolveGeneratePrompt } from './helpers/resolve-generate-prompt.js';
 import { runOneGenerateComponent } from './helpers/run-one-generate-component.js';
-import { runWithPool } from './helpers/run-with-pool.js';
+import { childrenFirstGroups, runChildrenFirst } from './helpers/run-children-first.js';
 import { bindAnalyticsSessionId } from '../../analytics/index.js';
 import type { RunGenerateComponentsSessionRequest, RunGenerateComponentsSessionResponse } from './types.js';
 
@@ -37,6 +38,7 @@ const GENERATION_READS: ReadonlyArray<SessionReadOperation['op']> = [
   'imports',
   'importers',
   'tree',
+  'findings',
   'signals',
   'find_symbol',
   'read_location',
@@ -94,7 +96,12 @@ export async function runGenerateComponentsSession(
     const readUsage = sessionReadUsage('READ', space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS);
     const invoker = createLocalCliAgentInvoker({});
     const concurrency = Math.max(1, Math.min(DEFAULT_COMPONENT_CONCURRENCY, components.length));
-    const results = await runWithPool(components, concurrency, (component, index) =>
+    const startedAt = new Date().toISOString();
+    const order = childrenFirstGroups(
+      components.map((component) => component.component_id),
+      componentLinkPairs(db, request.sessionId),
+    );
+    const results = await runChildrenFirst(components, order, concurrency, (component, index) =>
       runOneGenerateComponent(
         {
           db,
@@ -111,6 +118,7 @@ export async function runGenerateComponentsSession(
           readCommand,
           readUsage,
           dbPath: getPipelineDbPath(),
+          startedAt,
           componentKey: keys.get(component.component_id)!,
           componentReferences: references,
           replies,
