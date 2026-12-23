@@ -24,7 +24,7 @@ import { StagedTextDigest } from './staged-text.js';
 import { SOURCE_UNIT_BYTES } from './types.js';
 import { countPreparation, preparationOperation } from '../../../../../profiling/preparation-counters.js';
 
-export const SOURCE_LOOKUP_VERSION = 8;
+export const SOURCE_LOOKUP_VERSION = 9;
 const MIGRATION_LOCK_FILE = '.lookup-migration.sqlite';
 export const lookupKey = (value: string): string => JSON.stringify(value);
 export const lookupString = (value: unknown): string => JSON.parse(String(value)) as string;
@@ -94,7 +94,7 @@ export function writeSourceLookup(db: DatabaseSync, source: CapturedSourceParts)
     CREATE TABLE contexts (ordinal INTEGER PRIMARY KEY, context_id TEXT, record_id TEXT);
     CREATE TABLE configs (context_id TEXT, file_id TEXT);
     CREATE TABLE evidence (ordinal INTEGER PRIMARY KEY, kind TEXT NOT NULL, owner TEXT, file_ref INTEGER,
-      location_ref INTEGER, payload_json TEXT);
+      location_ref INTEGER, payload_json TEXT, reference_kind TEXT);
     CREATE INDEX evidence_owner ON evidence(kind,owner,ordinal);
     CREATE INDEX evidence_file ON evidence(kind,file_ref);
     CREATE TABLE unreachable_records (id TEXT PRIMARY KEY) WITHOUT ROWID;`);
@@ -409,20 +409,22 @@ function writeMetadata(
     }
   });
   const insertEvidence = db.prepare(
-    'INSERT INTO evidence VALUES(?,?,?,(SELECT min(ordinal) FROM files WHERE canonical_path=?),NULL,?)',
+    'INSERT INTO evidence VALUES(?,?,?,(SELECT min(ordinal) FROM files WHERE canonical_path=?),NULL,?,?)',
   );
   let ordinal = 0;
   profileImportWork('source.lookup.references', () => {
     for (const index of referenceIndexes ?? storedReferenceIndexes(codec, observations)) {
       countImportWork('referenceCount', index.references.length);
       for (const reference of index.references)
-        insertEvidence.run(
-          ordinal++,
-          'usage',
-          lookupKey(index.componentId),
-          reference.location.canonicalPath ? lookupKey(reference.location.canonicalPath) : null,
-          JSON.stringify(reference.location),
-        );
+        if (reference.targets.length)
+          insertEvidence.run(
+            ordinal++,
+            'usage',
+            lookupKey(index.componentId),
+            reference.location.canonicalPath ? lookupKey(reference.location.canonicalPath) : null,
+            JSON.stringify(reference.location),
+            reference.kind,
+          );
     }
   });
   profileImportWork('source.lookup.evidence', () => {
@@ -449,6 +451,7 @@ function writeMetadata(
           owner,
           path(file),
           JSON.stringify({ entry: 'story', ...source(file), ...story }),
+          null,
         );
       for (const { file, ...usage } of evidence.usages)
         insertEvidence.run(
@@ -457,6 +460,7 @@ function writeMetadata(
           owner,
           path(file),
           JSON.stringify({ entry: 'usage', ...source(file), ...usage }),
+          null,
         );
       countImportWork('rowsWritten', evidence.stories.length + evidence.usages.length);
     }
