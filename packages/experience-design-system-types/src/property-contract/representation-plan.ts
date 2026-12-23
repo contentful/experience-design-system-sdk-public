@@ -924,6 +924,34 @@ export function deriveEditableRepresentationPlans(
   return plans;
 }
 
+export function modelPlanSelection(plan: Pick<RepresentationPlan, 'models'>): {
+  edits: Record<string, CDFComponentEntry>;
+  renames: Record<string, string>;
+} {
+  const edits: Record<string, CDFComponentEntry> = Object.create(null);
+  const renames: Record<string, string> = Object.create(null);
+  const originalKeys = new Map(plan.models.map((generated) => [generated.key, generated.originalKey]));
+  for (const generated of plan.models) {
+    if (
+      !generated ||
+      typeof generated.key !== 'string' ||
+      typeof generated.originalKey !== 'string' ||
+      own(edits, generated.originalKey) ||
+      originalKeys.size !== plan.models.length
+    )
+      throw new Error('Duplicate or invalid generated model identity');
+    renames[generated.originalKey] = generated.key;
+    edits[generated.originalKey] = cloneJson(generated.entry);
+    delete edits[generated.originalKey]!.$model;
+    for (const slot of Object.values(edits[generated.originalKey]!.$slots ?? {})) {
+      if (slot.$modelBinding) slot.$modelBinding.planId = '';
+      if (slot.$allowedComponents)
+        slot.$allowedComponents = slot.$allowedComponents.map((key) => originalKeys.get(key) ?? key);
+    }
+  }
+  return { edits, renames };
+}
+
 export function validateRepresentationPlan(input: unknown, model: PropertyModel, context?: JsonValue): PropertyIssue[] {
   const unsafe = jsonValueIssue(input);
   if (unsafe || !input || typeof input !== 'object' || Array.isArray(input))
@@ -939,27 +967,7 @@ export function validateRepresentationPlan(input: unknown, model: PropertyModel,
       !['native', 'component-model'].includes(plan.kind)
     )
       throw new Error('Malformed representation plan');
-    const edits: Record<string, CDFComponentEntry> = Object.create(null);
-    const renames: Record<string, string> = Object.create(null);
-    const originalKeys = new Map(plan.models.map((generated) => [generated.key, generated.originalKey]));
-    for (const generated of plan.models) {
-      if (
-        !generated ||
-        typeof generated.key !== 'string' ||
-        typeof generated.originalKey !== 'string' ||
-        own(edits, generated.originalKey) ||
-        originalKeys.size !== plan.models.length
-      )
-        throw new Error('Duplicate or invalid generated model identity');
-      renames[generated.originalKey] = generated.key;
-      edits[generated.originalKey] = cloneJson(generated.entry);
-      delete edits[generated.originalKey]!.$model;
-      for (const slot of Object.values(edits[generated.originalKey]!.$slots ?? {})) {
-        if (slot.$modelBinding) slot.$modelBinding.planId = '';
-        if (slot.$allowedComponents)
-          slot.$allowedComponents = slot.$allowedComponents.map((key) => originalKeys.get(key) ?? key);
-      }
-    }
+    const { edits, renames } = modelPlanSelection(plan);
     const expected = deriveEditableRepresentationPlans(model, {
       context,
       modelEdits: edits,
