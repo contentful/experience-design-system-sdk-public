@@ -20,7 +20,6 @@ vi.mock('../../../src/agents/index.js', async (importOriginal) => {
 });
 
 import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
-import { runSelectionService } from '../../../src/steps/selection/src/services/run-selection-service.js';
 import { runCdfGenerationService } from '../../../src/steps/generation/src/services/run-cdf-generation-service.js';
 import {
   getOrCreateSession,
@@ -60,15 +59,6 @@ describe('component evidence in prompts', () => {
   it('extracts a component that carries facts and candidates', () => {
     expect(withEvidence.componentFacts).toBeDefined();
     expect(withEvidence.sourceCandidates?.length).toBeGreaterThan(0);
-  });
-
-  it('builds the same selection prompt with or without component evidence', async () => {
-    await runSelectionService({ components: [withEvidence], agent: 'claude' });
-    await runSelectionService({ components: [withoutEvidence], agent: 'claude' });
-    expect(prompts).toHaveLength(2);
-    expect(prompts[0]).toBe(prompts[1]);
-    expect(prompts[0]).not.toContain('componentFacts');
-    expect(prompts[0]).not.toContain('sourceCandidates');
   });
 
   it('builds the same generation prompt with or without component evidence', async () => {

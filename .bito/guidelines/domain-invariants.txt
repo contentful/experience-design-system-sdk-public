@@ -80,8 +80,11 @@ violations of these rules in any PR.
 
 - The generate command invokes coding agents as subprocesses only. Do not
   introduce SDK or HTTP-API calls into this path — it is a firm constraint.
-- Raw components are passed inline as a JSON block in the prompt, not via a
-  file path. PromptOptions.rawComponentsInline is the carrier.
+- Generation receives raw components inline as a JSON block in the prompt,
+  not via a file path. PromptOptions.rawComponentsInline is the carrier.
+- Selection receives only component keys (id, export key, definition file)
+  via PromptOptions.componentKeysInline and reads evidence itself with the
+  session read command, the only command its agent is granted.
 - The generate components / generate tokens output protocol emits one JSON
   tool-call object per line to stdout, parsed by parseToolCallLines() in
   agent-runner.ts (no sentinel markers). The analyze select-agent protocol

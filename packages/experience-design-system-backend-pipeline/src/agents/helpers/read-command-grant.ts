@@ -7,6 +7,7 @@ export interface AgentCommandGrant {
 
 const WORD = '[A-Za-z0-9._/@+][A-Za-z0-9._/@+-]*';
 const SAFE_COMMAND = new RegExp(`^${WORD}( ${WORD})* ${WORD}\\.m?js$`);
+export const GRANTABLE_COMMAND_WORD = new RegExp(`^${WORD}$`);
 
 const OPENCODE_DENIED_TOOLS = [
   'read',

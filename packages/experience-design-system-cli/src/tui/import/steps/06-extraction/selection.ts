@@ -6,18 +6,38 @@ import {
   buildPrompt,
   createLocalCliAgentInvoker,
   invokeAgentWithOutput,
+  getPipelineDbPath,
   ISOLATED_AGENT_ENV,
-  loadRawComponents,
+  loadComponentKeys,
   openAgentReplyStore,
   openPipelineDb,
   parseSelectToolCalls,
   runAgentCall,
-  toPromptComponent,
+  sessionReadCommand,
+  sessionReadUsage,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
 import type { SelectionStats } from './types.js';
 
 const SELECT_SKILL_PATH = findSkillPath('select-components.md');
+
+const SELECTION_READS = [
+  'component',
+  'signals',
+  'tree',
+  'files',
+  'file',
+  'read',
+  'list',
+  'source',
+  'component_stories',
+  'prop_evidence',
+  'read_location',
+  'find_symbol',
+  'imports',
+  'importers',
+  'component_usages',
+] as const;
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.EDS_AGENT_TIMEOUT_MS ?? 5 * 60 * 1000);
 
@@ -49,7 +69,7 @@ async function selectAndStore(
   db: ReturnType<typeof openPipelineDb>,
   options: SelectionOptions,
 ): Promise<SelectionStats> {
-  const components = loadRawComponents(db, options.sessionId);
+  const components = loadComponentKeys(db, options.sessionId);
 
   const stats: SelectionStats = {
     components: components.length,
@@ -64,10 +84,13 @@ async function selectAndStore(
   if (components.length === 0) return stats;
 
   const invoker = createLocalCliAgentInvoker({});
+  const readCommand = sessionReadCommand();
   const prompt = await buildPrompt({
     skill: 'select',
     mode: 'autonomous',
-    rawComponentsInline: JSON.stringify(components.map(toPromptComponent)),
+    componentKeysInline: JSON.stringify(components),
+    readToolCommand: readCommand,
+    readToolUsageInline: sessionReadUsage('READ', SELECTION_READS),
     outDir: process.cwd(),
     ...(options.promptText !== undefined
       ? { skillContentOverride: options.promptText }
@@ -86,7 +109,8 @@ async function selectAndStore(
     maxAttempts: 1,
     record: agentCallRecorder(db, scope),
     reuse: replies?.reuse(scope),
-    invoke: async (attemptPrompt) =>
+    callEnv: { sessionId: options.sessionId, agent: scope.agent, dbPath: getPipelineDbPath() },
+    invoke: async (attemptPrompt, _attempt, callEnv) =>
       (
         await invokeAgentWithOutput(
           invoker,
@@ -95,7 +119,8 @@ async function selectAndStore(
             model: options.model,
             prompt: attemptPrompt,
             timeoutMs: DEFAULT_TIMEOUT_MS,
-            env: ISOLATED_AGENT_ENV,
+            env: { ...ISOLATED_AGENT_ENV, ...callEnv },
+            readCommand,
             purpose: 'selection',
           },
           false,
@@ -117,7 +142,14 @@ async function selectAndStore(
   stats.stderr_chars = result.stderr.length;
   stats.tool_calls = parsed.calls.length;
   stats.warnings = parsed.warnings.slice(0, 3).map((warning) => warning.slice(0, 160));
-  const byName = new Map(parsed.calls.map((call) => [call.name, call]));
+  const listed = new Set(components.map((component) => component.id));
+  const unlisted = parsed.calls.filter((call) => !call.id || !listed.has(call.id)).length;
+  if (unlisted) {
+    const warning = `skipped ${unlisted} decision(s) without a listed component id`;
+    process.stderr.write(`Warning: selection agent: ${warning}\n`);
+    stats.warnings.push(warning);
+  }
+  const byId = new Map(parsed.calls.map((call) => [call.id, call]));
 
   try {
     db.exec('BEGIN');
@@ -125,14 +157,14 @@ async function selectAndStore(
       `UPDATE raw_components SET status = ?, reject_reason = ? WHERE session_id = ? AND component_id = ?`,
     );
     for (const component of components) {
-      const call = byName.get(component.name);
+      const call = byId.get(component.id);
       if (!call) continue;
       const rejected = call.tool === 'reject_component';
       update.run(
         rejected ? 'rejected' : 'accepted',
         rejected ? (call.reason ?? null) : null,
         options.sessionId,
-        component.component_id,
+        component.id,
       );
     }
     db.exec('COMMIT');
