@@ -52,7 +52,13 @@ function runSessionReader(
     operation === 'batch'
       ? SESSION_READ_REGISTRY.validateBatch(JSON.parse(readInput()) as unknown)
       : SESSION_READ_REGISTRY.validate(SESSION_READ_REGISTRY.parseArguments(operation, values));
-  const reader = SessionEvidenceReader.open(dbPath, sessionId, process.env.EDS_GENERATION_STARTED_AT || undefined);
+  const referenceIds = process.env.EDS_GENERATION_REFERENCE_IDS;
+  const reader = SessionEvidenceReader.open(
+    dbPath,
+    sessionId,
+    process.env.EDS_GENERATION_STARTED_AT || undefined,
+    referenceIds ? (JSON.parse(referenceIds) as string[]) : undefined,
+  );
   try {
     return {
       request,
@@ -79,6 +85,12 @@ function answer(run: () => unknown): ReadCommandOutput {
   }
 }
 
+function draftSize(key: string, value: unknown): unknown {
+  return key === 'draft' && typeof value === 'string'
+    ? { lines: value ? value.split('\n').length : 0, bytes: Buffer.byteLength(value) }
+    : value;
+}
+
 export function readCommand(
   args: readonly string[],
   { write, readInput = () => readFileSync(0, 'utf8') }: ReadCommandIo = {},
@@ -94,7 +106,10 @@ export function readCommand(
     return output;
   }
   const started = performance.now();
-  let request: unknown = { op: args[0], args: args.slice(1) };
+  let request: unknown =
+    args[0] === 'validate'
+      ? { op: args[0], args: args.slice(1, 2), draft: args.slice(2).join('\n') }
+      : { op: args[0], args: args.slice(1) };
   const output = answer(() => {
     const run = runSessionReader(sessionId, dbPath, args, readInput);
     request = run.request;
@@ -108,7 +123,7 @@ export function readCommand(
       sessionId,
       callId: process.env.EDS_AGENT_CALL_ID || null,
       op: String(args[0] ?? ''),
-      args: request,
+      args: JSON.parse(JSON.stringify(request, draftSize)) as unknown,
       bytes: Buffer.byteLength(output.stdout || output.stderr),
       ms,
     });

@@ -109,7 +109,7 @@ it('validates each of two same-name components against its own generated entry',
   const legacyResult = await run(legacy);
 
   expect(legacyResult).toMatchObject({ failed: true, failureKind: 'preflight', reviewRequired: true });
-  const [legacyEntry] = loadCDFComponents(db, sessionId, [legacy.component_id]);
+  const [legacyEntry] = loadCDFComponents(db, sessionId, [legacy.component_id], { includeHeld: true });
   expect(Object.keys(legacyEntry!.entry.$properties)).toEqual(['label']);
   expect(loadCDFComponents(db, sessionId, [primary.component_id])[0]!.entry.$properties).toEqual({
     label: { $type: 'string', $category: 'content' },

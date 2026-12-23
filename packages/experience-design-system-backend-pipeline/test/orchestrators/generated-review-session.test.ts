@@ -1,6 +1,6 @@
 import { newSession, statuses } from '../helpers/pipeline-db.js';
 import { temporaryEnvironment } from '../../../../tools/test/temporary-environment.js';
-import { storeGenerationReviewDraft } from '../../src/persistence/src/session/repositories/generation-review-drafts.js';
+import { holdComponent } from '../../src/persistence/src/session/repositories/held-components.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
 import {
@@ -25,6 +25,15 @@ const entry: CDFComponentEntry = { $type: 'component', $properties: {} };
 const idOf = (name: string) => deriveComponentId(name, `src/${name}.tsx`);
 const ref = (key: string) => ({ componentId: idOf(key), key });
 const review = (key: string, status: CdfReviewEntry['status']): CdfReviewEntry => ({ ...ref(key), entry, status });
+const holdDraft = (
+  db: ReturnType<typeof openPipelineDb>,
+  sessionId: string,
+  key: string,
+  draft: CDFComponentEntry,
+  error: string,
+): void => {
+  holdComponent(db, sessionId, idOf(key), { draft, reason: error, callId: `components:${idOf(key)}:2` });
+};
 
 describe('the review session and the pipeline database', () => {
   const seed = (sessionId: string, names: string[]): void => {
@@ -196,7 +205,7 @@ describe('the review session and the pipeline database', () => {
       expect(statuses(other)).toEqual({ Button: 'generated' });
     });
 
-    it('counts without touching the database when everything is accepted', () => {
+    it('counts when everything is accepted', () => {
       const counts = finalizeReviewSession('no-such-session', [review('A', 'accepted'), review('B', 'accepted')]);
 
       expect(counts).toEqual({ accepted: 2, rejected: 0, unresolved: 0 });
@@ -213,14 +222,7 @@ describe('the review session and the pipeline database', () => {
     };
     const db = openPipelineDb();
     try {
-      const row = db.prepare('SELECT component_id FROM raw_components WHERE session_id = ?').get(sessionId) as {
-        component_id: string;
-      };
-      storeGenerationReviewDraft(db, sessionId, row.component_id, {
-        entry: draft,
-        error: 'Empty finite values',
-        agentOutput: 'example output',
-      });
+      holdDraft(db, sessionId, 'Button', draft, 'Empty finite values');
     } finally {
       db.close();
     }
@@ -241,14 +243,7 @@ describe('the review session and the pipeline database', () => {
     seed(sessionId, ['Button']);
     const db = openPipelineDb();
     try {
-      const row = db.prepare('SELECT component_id FROM raw_components WHERE session_id = ?').get(sessionId) as {
-        component_id: string;
-      };
-      storeGenerationReviewDraft(db, sessionId, row.component_id, {
-        entry: { ...entry, $slots: { invented: {} } },
-        error: 'Unknown slot',
-        agentOutput: '',
-      });
+      holdDraft(db, sessionId, 'Button', { ...entry, $slots: { invented: {} } }, 'Unknown slot');
     } finally {
       db.close();
     }
@@ -272,11 +267,9 @@ describe('the review session and the pipeline database', () => {
   });
 
   it.each([
-    ['Rejected', false, ['Button', 'External']],
-    ['External', true, ['Button', 'External']],
-    ['Rejected', false, undefined],
-    ['Button', true, undefined],
-  ])('revalidates references to %s against the generation allowlist', (reference, allowed, allowedNames) => {
+    ['Rejected', false],
+    ['Button', true],
+  ])('revalidates references to %s against the generation allowlist', (reference, allowed) => {
     const sessionId = newSession();
     const db = openPipelineDb();
     try {
@@ -288,15 +281,13 @@ describe('the review session and the pipeline database', () => {
         sessionId,
         'Rejected',
       );
-      const row = db
-        .prepare('SELECT component_id FROM raw_components WHERE session_id = ? AND name = ?')
-        .get(sessionId, 'Button') as { component_id: string };
-      storeGenerationReviewDraft(db, sessionId, row.component_id, {
-        entry: { ...entry, $slots: { children: { $allowedComponents: [reference] } } },
-        error: 'Original validation error',
-        agentOutput: '',
-        ...(allowedNames ? { allowedComponentNames: allowedNames } : {}),
-      });
+      holdDraft(
+        db,
+        sessionId,
+        'Button',
+        { ...entry, $slots: { children: { $allowedComponents: [reference] } } },
+        'Original validation error',
+      );
     } finally {
       db.close();
     }

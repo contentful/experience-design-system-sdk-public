@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { expectValidCdf, expectValidTokens } from './cdf.js';
 import { startFakeAgent, type FakeAgent } from './fake-agent.js';
 import { startFakeContentful, type FakeContentful, type FakeSpace } from './fake-contentful.js';
+import { setEnv } from './env.js';
 import { startImport, type ImportSession } from './harness.js';
 import {
   acceptEverythingInReview,
@@ -101,7 +102,32 @@ describe('import scenarios', () => {
     await expectValidCdf(world.outDir);
   }, 90_000);
 
-  it('components with a connected space: the space is stored as rows, no entities or inventory file is written, and generation reads through the read tool', async () => {
+  it('a component that still fails after its retries is held in review with its reason, and its siblings generate', async () => {
+    const restore = setEnv({ FAKE_AGENT_FAIL: 'Button' });
+    try {
+      await chooseWhatToImport(app, 'components');
+      await enterProjectPath(app, world.projectDir);
+      await confirmScan(app);
+      await enterCredentials(app, contentful);
+      await acceptEverythingInScopeGate(app, 6);
+
+      await app.waitForText('FIELD EDITOR');
+      await app.waitForText('Generation needs attention: 1 component could not pass validation after retries.');
+      await app.press('down');
+      await app.waitForText(
+        'Button: Generation preflight failed: Slot "ghost" does not exist in the extracted component.',
+      );
+      expect((await agent.calls()).filter((call) => call.startsWith('validate'))).toEqual([
+        'validate invalid',
+        'validate invalid',
+      ]);
+      expect((await agent.calls()).filter((call) => call === 'generate-components')).toHaveLength(7);
+    } finally {
+      restore();
+    }
+  }, 90_000);
+
+  it('components with a connected space:the space is stored as rows, no entities or inventory file is written, and generation reads through the read tool', async () => {
     await contentful.stop();
     const space = JSON.parse(await readFile(new URL('./fixtures/space.json', import.meta.url), 'utf8')) as FakeSpace;
     contentful = await startFakeContentful(space);

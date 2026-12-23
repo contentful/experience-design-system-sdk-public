@@ -110,6 +110,7 @@ export type SessionReadOperation =
   | { op: 'importers'; componentId: string; offset?: number; limit?: number }
   | Extract<EvidenceReadOperation, { op: 'read_location' | 'find_symbol' }>
   | { op: 'component'; componentId: string }
+  | { op: 'validate'; componentId: string; draft: string }
   | { op: 'signals'; componentId: string; category?: string; offset?: number; limit?: number }
   | { op: 'tree'; componentId: string; direction?: TreeDirection; depth?: number }
   | { op: 'findings'; componentId: string }
