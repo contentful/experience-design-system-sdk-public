@@ -133,6 +133,27 @@ describe('validating a generation draft through the read command', () => {
     expect(validate(cardId, ...drafts.valid.split('\n'))).toEqual(writeTime(drafts.valid));
   });
 
+  it("checks references against the run's components when the runner names them", () => {
+    vi.stubEnv('EDS_GENERATION_REFERENCE_IDS', JSON.stringify([cardId]));
+    expect(validate(cardId, drafts.valid).errors).toMatch(/unknown component "Badge"/);
+  });
+
+  it('logs the size of the draft, not its text', () => {
+    validate(cardId, ...drafts.valid.split('\n'));
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT args_json FROM agent_reads WHERE op = 'validate' ORDER BY read_id DESC").get() as {
+        args_json: string;
+      };
+      expect(JSON.parse(row.args_json)).toMatchObject({
+        draft: { lines: 3, bytes: Buffer.byteLength(drafts.valid) },
+      });
+      expect(row.args_json).not.toContain('classify_prop');
+    } finally {
+      db.close();
+    }
+  });
+
   it('rejects an unknown component and a missing draft', () => {
     expect(validate('nope', drafts.valid).error).toMatch(/Unknown local component id: nope/);
     expect(validate(cardId).error).toMatch(/Expected draft tool-call lines/);

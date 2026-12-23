@@ -157,7 +157,12 @@ export async function runOneGenerateComponent(
         timeoutMs: DEFAULT_TIMEOUT_MS,
         readCommand,
         strictMcpConfig: true,
-        env: { ...ISOLATED_AGENT_ENV, ...callEnv, EDS_GENERATION_STARTED_AT: startedAt },
+        env: {
+          ...ISOLATED_AGENT_ENV,
+          ...callEnv,
+          EDS_GENERATION_STARTED_AT: startedAt,
+          EDS_GENERATION_REFERENCE_IDS: JSON.stringify([...new Set([...componentReferences.values()].flat())]),
+        },
       };
       let result = await call({ ...callOptions, prompt: attemptPrompt });
       attempts.push(summarizeAttempt(attempt, result));

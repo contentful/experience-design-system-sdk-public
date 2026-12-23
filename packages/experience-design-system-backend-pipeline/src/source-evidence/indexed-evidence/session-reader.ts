@@ -91,14 +91,20 @@ export class SessionEvidenceReader {
     private readonly dbPath: string,
     readonly sessionId: string,
     private readonly generatedSince: string | null,
+    private readonly referenceIds: readonly string[] | undefined,
   ) {}
 
-  static open(dbPath: string, sessionId: string, generatedSince?: string): SessionEvidenceReader {
+  static open(
+    dbPath: string,
+    sessionId: string,
+    generatedSince?: string,
+    referenceIds?: readonly string[],
+  ): SessionEvidenceReader {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       if (!db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId))
         throw new Error(`Unknown session: ${sessionId}`);
-      return new SessionEvidenceReader(db, dbPath, sessionId, generatedSince ?? null);
+      return new SessionEvidenceReader(db, dbPath, sessionId, generatedSince ?? null, referenceIds);
     } catch (error) {
       db.close();
       throw error;
@@ -177,7 +183,7 @@ export class SessionEvidenceReader {
     try {
       db.exec('PRAGMA busy_timeout = 5000');
       db.exec('PRAGMA foreign_keys = ON');
-      return checkGenerationDraft(db, this.sessionId, id, draft);
+      return checkGenerationDraft(db, this.sessionId, id, draft, this.referenceIds);
     } finally {
       db.close();
     }

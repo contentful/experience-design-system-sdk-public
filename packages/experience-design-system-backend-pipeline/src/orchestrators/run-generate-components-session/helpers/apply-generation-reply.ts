@@ -89,6 +89,7 @@ export function checkGenerationDraft(
   sessionId: string,
   componentId: string,
   draft: string,
+  referenceIds?: readonly string[],
 ): GenerationDraftCheck {
   const component = db
     .prepare('SELECT name FROM raw_components WHERE session_id = ? AND component_id = ?')
@@ -98,19 +99,19 @@ export function checkGenerationDraft(
     db
       .prepare(`SELECT name FROM ${table} WHERE session_id = ? AND component_id = ? ORDER BY position`)
       .all(sessionId, componentId) as Array<{ name: string }>;
-  const generating = db
-    .prepare("SELECT component_id FROM raw_components WHERE session_id = ? AND status IN ('generated', 'held')")
-    .all(sessionId) as Array<{ component_id: string }>;
+  const references =
+    referenceIds ??
+    (
+      db
+        .prepare("SELECT component_id FROM raw_components WHERE session_id = ? AND status IN ('generated', 'held')")
+        .all(sessionId) as Array<{ component_id: string }>
+    ).map((row) => row.component_id);
   const check = applyGenerationReply(
     db,
     sessionId,
     { componentId, name: component.name, props: names('raw_props'), slots: names('raw_slots') },
     parseGenerationReply(draft),
-    sessionComponentReferences(
-      db,
-      sessionId,
-      generating.map((row) => row.component_id),
-    ),
+    sessionComponentReferences(db, sessionId, references),
     { dryRun: true },
   );
   return check.ok ? { valid: true, warnings: check.value.warnings } : { valid: false, errors: check.feedback };
