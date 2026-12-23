@@ -1,9 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCDF } from '@contentful/experience-design-system-types';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
 import {
+  deriveGenerationModels,
   deriveModelPlan,
+  loadModelInputs,
   saveModelSelection,
 } from '../../src/persistence/src/session/repositories/model-selections.js';
 import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
@@ -45,11 +47,11 @@ const savedDbPath = process.env.EDS_PIPELINE_DB_PATH;
 
 const READ_ENV = ['EDS_SESSION_ID', 'EDS_PIPELINE_DB_PATH', 'EDS_AGENT_CALL_ID'] as const;
 
-function read(env: Record<string, string>, args: string[]): Record<string, unknown> {
+function readRaw(env: Record<string, string>, args: string[]) {
   const saved = READ_ENV.map((name) => process.env[name]);
   for (const name of READ_ENV) process.env[name] = env[name] ?? '';
   try {
-    return JSON.parse(readCommand(args).stdout) as Record<string, unknown>;
+    return readCommand(args);
   } finally {
     READ_ENV.forEach((name, index) => {
       if (saved[index] === undefined) delete process.env[name];
@@ -57,6 +59,10 @@ function read(env: Record<string, string>, args: string[]): Record<string, unkno
     });
   }
 }
+
+const read = (env: Record<string, string>, args: string[]) =>
+  JSON.parse(readRaw(env, args).stdout) as Record<string, unknown>;
+const readEnv = () => ({ EDS_SESSION_ID: project.sessionId, EDS_PIPELINE_DB_PATH: project.dbPath });
 
 const component = (description: string) => ({
   tool: 'classify_component',
@@ -122,7 +128,7 @@ const modelLinks = () =>
 
 const document = () => withDb((db) => buildCDF(session.loadCDFComponents(db, project.sessionId), []));
 
-beforeAll(async () => {
+async function namedModelProject(): Promise<ModelProject> {
   project = await createModelProject('generation-models-');
   process.env.EDS_PIPELINE_DB_PATH = project.dbPath;
   withDb((db, files) => {
@@ -142,17 +148,21 @@ beforeAll(async () => {
       rejected: [project.id('Banner')],
     });
   });
-}, 60000);
+  return project;
+}
+
 afterAll(() => {
   if (savedDbPath === undefined) delete process.env.EDS_PIPELINE_DB_PATH;
   else process.env.EDS_PIPELINE_DB_PATH = savedDbPath;
-  project.remove();
-});
-afterEach(() => {
-  agent.prompts.length = 0;
 });
 
 describe('generation with named models', () => {
+  beforeEach(namedModelProject, 60000);
+  afterEach(() => {
+    agent.prompts.length = 0;
+    project.remove();
+  });
+
   it('turns a selected model prop into a slot, emits its model components and links them', async () => {
     agent.reply = modelReply;
     const result = await generate(['Hero', 'Card', 'Media']);
@@ -175,10 +185,13 @@ describe('generation with named models', () => {
     expect(links.filter((link) => link.parent_id === project.id('Hero'))).toEqual([
       { parent_id: project.id('Hero'), slot_name: 'cta', child_id: expect.stringMatching(/^Model_/) },
     ]);
+    expect(links).toHaveLength(3);
     const heroModel = links.find((link) => link.parent_id === project.id('Hero'))!.child_id;
-    expect(links.filter((link) => link.parent_id === heroModel)).toEqual([
-      { parent_id: heroModel, slot_name: 'link', child_id: expect.stringMatching(/^Model_/) },
-    ]);
+    expect(read(readEnv(), ['tree', project.id('Hero')]).down).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'model', slot: 'cta', child: heroModel })]),
+    );
+    for (const op of ['component', 'source'])
+      expect(readRaw(readEnv(), [op, heroModel]).stderr).toContain(`Unknown component id: ${heroModel}`);
   });
 
   it('generates a prop whose model was not named as before, with a warning, without blocking the owner', async () => {
@@ -233,6 +246,69 @@ describe('generation with named models', () => {
     expect((await generate(['Hero'])).allOk).toBe(true);
   });
 
+  it.each([
+    ['Media', 'state'],
+    ['Hero', 'design'],
+  ])('sends back a %s model selected in the %s category without failing the run', async (name, category) => {
+    agent.reply = (current, attempt, env) =>
+      modelReply(current, attempt, env).map((call) =>
+        current === name && 'representation_selection' in call ? { ...call, cdf_category: category } : call,
+      );
+    const result = await generate(['Hero', 'Media']);
+    const owner = result.results.find((entry) => entry.componentName === name)!;
+    expect(owner).toMatchObject({ failed: true, reviewRequired: true });
+    expect(owner.error).toContain('a model selection is a content slot; use cdf_category "content".');
+    expect(result.results.find((entry) => entry.componentName !== name)).toMatchObject({ failed: false });
+  });
+
+  it('holds the owner for review when its model cannot be attached at commit', async () => {
+    let candidateId = '';
+    agent.reply = (name, attempt, env) => {
+      if (name !== 'Hero') return modelReply(name, attempt, env);
+      if (attempt === 1) {
+        const model = read(env, ['model', project.id('Hero'), 'cta']) as {
+          candidateId: string;
+          models: Array<{ originalKey: string }>;
+        };
+        candidateId = model.candidateId;
+        withDb((db) =>
+          db.prepare('UPDATE model_selections SET edits_json = ? WHERE session_id = ? AND component_id = ?').run(
+            JSON.stringify({
+              [model.models[0]!.originalKey]: {
+                $type: 'component',
+                $properties: { label: { $type: 'boolean', $category: 'content' } },
+              },
+            }),
+            project.sessionId,
+            project.id('Hero'),
+          ),
+        );
+      }
+      return [component('Hero banner.'), text('title'), select('cta', candidateId)];
+    };
+    const result = await generate(['Hero', 'Media']);
+    const hero = result.results.find((entry) => entry.componentName === 'Hero')!;
+    expect(hero).toMatchObject({ failed: true, reviewRequired: true });
+    expect(hero.error).toContain("Model for 'cta' cannot be attached");
+    expect(result.results.find((entry) => entry.componentName === 'Media')).toMatchObject({ failed: false });
+  });
+
+  it('sends back a model selection for a prop whose model was not named', async () => {
+    agent.reply = (name, attempt, env) =>
+      attempt === 1
+        ? [
+            component('Card.'),
+            select('promo', (read(env, ['model', project.id('Card'), 'promo']) as { candidateId: string }).candidateId),
+            select('author', 'any'),
+          ]
+        : modelReply(name, attempt, env);
+    const result = await generate(['Card']);
+    expect(result.allOk).toBe(true);
+    expect(agent.prompts[1]).toContain(
+      'Property "author": it has no named model to select; classify it with a cdf_type instead.',
+    );
+  });
+
   it('keeps the model slot out of the stored slots when a reviewed entry is saved back', async () => {
     agent.reply = modelReply;
     await generate(['Hero']);
@@ -246,5 +322,87 @@ describe('generation with named models', () => {
       expect(slots).toEqual([]);
     });
     expect(JSON.stringify(document())).toBe(before);
+  });
+});
+
+describe('generation model derivation', () => {
+  beforeEach(async () => {
+    project = await createModelProject('generation-model-derive-', {
+      Action: ['  action: { label: string; run: () => void };'],
+    });
+  }, 60000);
+  afterEach(() => project.remove());
+
+  const derived = (owner: string, files?: { unavailable: string }) =>
+    withDb(
+      (db, bound) =>
+        deriveGenerationModels(db, project.sessionId, files ?? bound, loadModelInputs(db, project.sessionId)).get(
+          project.id(owner),
+        )!,
+    );
+  const name = (owner: string, prop: string) =>
+    withDb((db, files) => {
+      const { candidateId } = deriveModelPlan(db, project.sessionId, files, project.id(owner), prop);
+      saveModelSelection(db, project.sessionId, files, project.id(owner), prop, { candidateId });
+    });
+  const update = (sql: string, ...values: string[]) =>
+    withDb((db) => db.prepare(sql).run(...values, project.sessionId, project.id('Hero')));
+
+  it('derives the plan of a named model', () => {
+    name('Hero', 'cta');
+    expect(derived('Hero')).toMatchObject({ warnings: [] });
+    expect(derived('Hero').plans.get('cta')!.plan.sdkValid).toBe(true);
+  });
+
+  it('holds a model whose stored candidates also offer native', () => {
+    name('Hero', 'cta');
+    const stored = withDb(
+      (db) =>
+        db
+          .prepare(
+            "SELECT representation_candidates_json AS json FROM raw_props WHERE session_id = ? AND component_id = ? AND name = 'cta'",
+          )
+          .get(project.sessionId, project.id('Hero')) as { json: string },
+    );
+    const candidates = JSON.parse(stored.json) as { candidates: object[] };
+    candidates.candidates.push({ strategy: 'native' });
+    update(
+      "UPDATE raw_props SET representation_candidates_json = ? WHERE session_id = ? AND component_id = ? AND name = 'cta'",
+      JSON.stringify(candidates),
+    );
+    expect(derived('Hero')).toEqual({
+      plans: new Map(),
+      warnings: ["model for 'cta' not used: Stored candidates offer native beside a model; re-run extraction"],
+    });
+  });
+
+  it('holds a named model when the captured source is unavailable', () => {
+    name('Hero', 'cta');
+    expect(derived('Hero', { unavailable: 'source is gone' })).toEqual({
+      plans: new Map(),
+      warnings: ["model for 'cta' not used: captured source unavailable (source is gone)"],
+    });
+  });
+
+  it('holds a named model whose plan is not valid', () => {
+    name('Action', 'action');
+    const models = derived('Action');
+    expect(models.plans.size).toBe(0);
+    expect(models.warnings).toEqual([expect.stringContaining("model for 'action' not used: /source/")]);
+    expect(models.warnings[0]).toContain('Source kind has no proven editable field representation');
+  });
+
+  it('holds a named model whose saved selection no longer matches its input', () => {
+    name('Hero', 'cta');
+    update(
+      "UPDATE model_selections SET candidate_id = ? WHERE session_id = ? AND component_id = ? AND prop_name = 'cta'",
+      'old',
+    );
+    expect(derived('Hero')).toEqual({
+      plans: new Map(),
+      warnings: [
+        "model for 'cta' not used: Saved model selection names a candidate this input no longer offers; select again",
+      ],
+    });
   });
 });

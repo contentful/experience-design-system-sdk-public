@@ -26,7 +26,10 @@ export interface ModelProject {
   remove(): void;
 }
 
-export async function createModelProject(prefix: string): Promise<ModelProject> {
+export async function createModelProject(
+  prefix: string,
+  extraComponents: Record<string, string[]> = {},
+): Promise<ModelProject> {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   const file = (name: string) => join(root, 'src', name);
   mkdirSync(join(root, 'src'));
@@ -41,7 +44,8 @@ export async function createModelProject(prefix: string): Promise<ModelProject> 
     file('shapes.ts'),
     'export interface Cta { label: string; link: { href: string; tracking: { campaign: string } } }\n',
   );
-  for (const [name, props] of Object.entries(COMPONENTS))
+  const components = { ...COMPONENTS, ...extraComponents };
+  for (const [name, props] of Object.entries(components))
     writeFileSync(
       file(`${name}.tsx`),
       [
@@ -54,27 +58,26 @@ export async function createModelProject(prefix: string): Promise<ModelProject> 
         '}',
       ].join('\n'),
     );
-  const filePaths = [...Object.keys(COMPONENTS).map((name) => file(`${name}.tsx`)), file('shapes.ts')];
+  const filePaths = [...Object.keys(components).map((name) => file(`${name}.tsx`)), file('shapes.ts')];
   const extraction = await extractReactComponents(filePaths, undefined, { projectRoot: root });
   mkdirSync(join(root, 'home'));
   const dbPath = join(root, 'home', 'pipeline.db');
   const db = session.openPipelineDb(dbPath);
   const sessionId = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
   const stepId = session.createStep(db, sessionId, 'analyze extract', {});
-  const { components } = extraction;
-  session.storeRawComponents(db, sessionId, components);
+  session.storeRawComponents(db, sessionId, extraction.components);
   await captureComposeAndPublishExtractionSource(
     db,
     {
       sessionId,
       stepId,
-      components,
+      components: extraction.components,
       captureRequest: {
         projectRoot: root,
         filePaths,
         inventory: extraction.sourceInventory,
         compilerSources: extraction.compilerSources,
-        components: components.map((component) => ({
+        components: extraction.components.map((component) => ({
           componentId: deriveComponentId(component.name, component.source),
           name: component.name,
           sourcePath: component.sourcePath,
