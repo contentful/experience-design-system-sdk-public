@@ -81,6 +81,7 @@ it('prints what the read binary prints, for a result and for an error', async ()
   for (const args of [
     ['tree', ids.Card!, '--both'],
     ['component', 'unknown-id'],
+    ['tree', ids.Card!, '--up', '+', 'component', 'unknown-id'],
   ]) {
     const cli = await runCli([...args, '--session', sessionId]);
     const binaryRun = runBinary(args);
