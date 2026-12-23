@@ -39,6 +39,14 @@ export type GenerateComponentsProgress =
       error: string;
     }
   | {
+      kind: 'component:waiting';
+      index: number;
+      total: number;
+      name: string;
+      childId: string;
+      state: 'suspended' | 'resumed' | 'cycle' | 'limit';
+    }
+  | {
       kind: 'component:slot-renamed';
       componentName: string;
       oldName: string;

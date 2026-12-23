@@ -75,7 +75,7 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 
 Always read `component`, then `source`, before classifying: how the component uses a prop (rendered as HTML, passed to a style, forwarded) decides its type and category, and the declared type alone does not. Reads are bounded and paged: follow `nextOffset` or `nextStart` rather than assuming the end. A read that fails or returns nothing leaves the fact unknown; it does not prove a prop is unused or an alternative absent.
 
-Children are generated before their parents. When the component has children in `links` or `tree`, read each child's `findings` before classifying the slot that holds it or a prop it forwards to the child, and keep consistent with them: they are applied decisions, not hints. `findings: false` means the child has no decisions yet (it failed, is held for review, or shares a cycle with this component); use its `component` and `source` instead.
+Components are generated at the same time, so a child can still be pending. When the component has children in `links` or `tree`, read each child's `findings` before classifying the slot that holds it or a prop it forwards to the child, and keep consistent with them: they are applied decisions, not hints. `pending: true` means the child is still being generated: when its decisions change yours and the read gives a `next` line, end your turn with only the `wait` line it names, and you are resumed with the child's findings; otherwise decide from its `component` and `source`. `findings: false` without `pending` means the child has no decisions (it failed, is held for review, or shares a cycle with this component); use its `component` and `source` instead.
 
 ## Categories
 
