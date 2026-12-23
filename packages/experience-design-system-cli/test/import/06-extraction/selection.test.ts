@@ -13,7 +13,7 @@ import {
 
 // The agent itself is scripted: it prints the tool calls a real agent would, and records the prompt it was given.
 const agent = vi.hoisted(() => ({
-  invocations: [] as Array<{ prompt: string }>,
+  invocations: [] as Array<{ prompt: string; readCommand?: string; env?: Record<string, string> }>,
   result: { stdout: '', stderr: '', exitCode: 0, timedOut: false } as {
     stdout: string;
     stderr: string;
@@ -27,8 +27,8 @@ vi.mock('@contentful/experience-design-system-backend-pipeline', async (importOr
   return {
     ...actual,
     createLocalCliAgentInvoker: () => ({
-      invoke: async (options: { prompt: string }) => {
-        agent.invocations.push({ prompt: options.prompt });
+      invoke: async (options: { prompt: string; readCommand?: string; env?: Record<string, string> }) => {
+        agent.invocations.push({ prompt: options.prompt, readCommand: options.readCommand, env: options.env });
         return agent.result;
       },
     }),
@@ -153,10 +153,26 @@ describe('runSelection', () => {
 
     const prompt = agent.invocations[0]?.prompt ?? '';
     expect(prompt).toContain(`{"id":"${ids.Card}","key":"Card","file":"src/Card.tsx"}`);
-    expect(prompt).toMatch(/READ stands for: '[^']+' '[^']+read\.mjs'/);
+    expect(prompt).toMatch(/READ stands for: \S+ \S+read\.mjs\n/);
     expect(prompt).toContain('READ component COMPONENT_ID');
     expect(prompt).not.toMatch(/READ (remote|tokens|candidates|batch)/);
     expect(prompt).not.toContain('"props"');
+  });
+
+  it('grants only the read command and names the session and call for its log', async () => {
+    seed(['Card']);
+
+    await runSelection(options());
+
+    const [call] = agent.invocations;
+    expect(call?.readCommand).toMatch(/^\S+ \S+\/dist\/tools\/read\.mjs$/);
+    expect(call?.prompt).toContain(`READ stands for: ${call?.readCommand}\n`);
+    expect(call?.env).toMatchObject({
+      EDS_SESSION_ID: sessionId,
+      EDS_PIPELINE_DB_PATH: join(dir, 'pipeline.db'),
+      EDS_AGENT_CALL_ID: 'select:selection:1',
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+    });
   });
 
   it('applies each decision to the component with that id', async () => {

@@ -6,6 +6,7 @@ import {
   buildPrompt,
   createLocalCliAgentInvoker,
   invokeAgentWithOutput,
+  getPipelineDbPath,
   ISOLATED_AGENT_ENV,
   loadComponentKeys,
   openAgentReplyStore,
@@ -82,11 +83,12 @@ async function selectAndStore(
   if (components.length === 0) return stats;
 
   const invoker = createLocalCliAgentInvoker({});
+  const readCommand = sessionReadCommand();
   const prompt = await buildPrompt({
     skill: 'select',
     mode: 'autonomous',
     componentKeysInline: JSON.stringify(components),
-    readToolCommand: sessionReadCommand(),
+    readToolCommand: readCommand,
     readToolUsageInline: sessionReadUsage('READ', SELECTION_READS),
     outDir: process.cwd(),
     ...(options.promptText !== undefined
@@ -106,7 +108,8 @@ async function selectAndStore(
     maxAttempts: 1,
     record: agentCallRecorder(db, scope),
     reuse: replies?.reuse(scope),
-    invoke: async (attemptPrompt) =>
+    callEnv: { sessionId: options.sessionId, agent: scope.agent, dbPath: getPipelineDbPath() },
+    invoke: async (attemptPrompt, _attempt, callEnv) =>
       (
         await invokeAgentWithOutput(
           invoker,
@@ -115,7 +118,8 @@ async function selectAndStore(
             model: options.model,
             prompt: attemptPrompt,
             timeoutMs: DEFAULT_TIMEOUT_MS,
-            env: ISOLATED_AGENT_ENV,
+            env: { ...ISOLATED_AGENT_ENV, ...callEnv },
+            readCommand,
             purpose: 'selection',
           },
           false,

@@ -13,7 +13,7 @@ const selectionPrompt = () =>
     mode: 'autonomous',
     outDir: '/tmp/out',
     componentKeysInline: JSON.stringify(keys),
-    readToolCommand: "'node' 'read.mjs'",
+    readToolCommand: 'node read.mjs',
     readToolUsageInline: sessionReadUsage('READ', ['component', 'source', 'importers']),
   });
 
@@ -39,7 +39,7 @@ describe('selection prompt', () => {
     expect(prompt).not.toContain('Raw component data');
     expect(prompt).not.toContain('"props"');
     expect(prompt).not.toContain('"slots"');
-    expect(prompt).toContain("READ stands for: 'node' 'read.mjs'");
+    expect(prompt).toContain('READ stands for: node read.mjs');
     expect(prompt).toContain('READ component COMPONENT_ID');
   });
 });

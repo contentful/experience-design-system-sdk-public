@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startFakeAgent, type FakeAgent } from './fake-agent.js';
 import { startFakeContentful, type FakeContentful } from './fake-contentful.js';
@@ -60,6 +61,15 @@ describe('agent prompts', () => {
       return normalize(found[0]!.prompt);
     };
     await expect(only('selectComponents')).toMatchFileSnapshot('__snapshots__/prompts/selection.txt');
+    const db = new DatabaseSync(world.pipelineDb, { readOnly: true });
+    try {
+      const reads = db.prepare('SELECT call_id, op FROM agent_reads ORDER BY read_id').all();
+      expect(reads.map((row) => ({ ...row }))).toEqual(
+        Array.from({ length: 6 }, () => ({ call_id: 'select:selection:1', op: 'component' })),
+      );
+    } finally {
+      db.close();
+    }
     await expect(only('generateComponents', '"name":"Button","source"')).toMatchFileSnapshot(
       '__snapshots__/prompts/generate-button.txt',
     );
