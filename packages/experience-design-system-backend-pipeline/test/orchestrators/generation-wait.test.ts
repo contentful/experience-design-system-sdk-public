@@ -12,6 +12,7 @@ import {
 import type { WaitTurn } from '../../src/orchestrators/run-generate-components-session/helpers/run-generation-pool.js';
 import type { GenerateComponentsProgress } from '../../src/orchestrators/run-generate-components-session/types.js';
 import type { AgentInvoker, InvokeAgentOptions } from '../../src/agents/types/invoker.js';
+import { generatePrompt } from '../helpers/generate-prompt.js';
 
 const invoke = vi.hoisted(() => vi.fn<AgentInvoker['invoke']>());
 vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
@@ -25,7 +26,7 @@ vi.mock('../../src/orchestrators/run-generate-components-session/helpers/compone
   openSourceRevisions: () => (revisions.on ? { revision: () => 'unchanged source', close: () => {} } : undefined),
 }));
 vi.mock('../../src/agents/prompts/build-prompt.js', () => ({
-  buildPrompt: async (options: { componentName: string }) => `Generate ${options.componentName}`,
+  buildPrompt: async () => 'Generate a component',
 }));
 
 const conversation = { agent: 'claude' as const, id: '00000000-0000-4000-8000-000000000001' };
@@ -186,17 +187,11 @@ describe('limits on waiting', () => {
         invoker: { invoke, checkAuth: async () => 'ok' },
         agent: 'claude',
         model: undefined,
-        tokensInline: undefined,
-        tokenMapInline: undefined,
         verbose: false,
-        skillPathOverride: undefined,
-        skillContentOverride: undefined,
-        space: null,
+        prompt: generatePrompt('Generate Card'),
         readCommand: 'node /eds/read.mjs',
-        readUsage: 'READ findings COMPONENT_ID',
         dbPath: '/eds/pipeline.db',
         startedAt: '9999-01-01T00:00:00.000Z',
-        componentKey: { id: card.component_id, key: 'Card', file: card.source },
         componentReferences: new Map(),
         replies: undefined,
         onProgress: undefined,

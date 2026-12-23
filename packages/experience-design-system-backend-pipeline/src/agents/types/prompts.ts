@@ -72,7 +72,6 @@ export interface PromptOptions {
   /** For debate-select: the serialized disagreement under review. */
   disagreementInline?: string;
   rawComponentsInline?: string;
-  componentKeysInline?: string;
   readToolCommand?: string;
   readToolUsageInline?: string;
   /** Scoped plain compiler/source-candidate evidence, separate from authoring props. */

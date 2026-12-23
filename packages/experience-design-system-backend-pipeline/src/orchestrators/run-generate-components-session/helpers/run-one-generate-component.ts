@@ -3,16 +3,11 @@ import type { AgentReplyStore } from '../../../persistence/src/agent-replies/age
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentName } from '../../../agents/types/agent-name.js';
 import type { AgentInvoker, InvokeAgentOptions } from '../../../agents/types/invoker.js';
-import { buildPrompt } from '../../../agents/prompts/build-prompt.js';
 import { ISOLATED_AGENT_ENV } from '../../../agents/constants/isolated-agent-env.js';
 import { describeAgentFailure } from '../../../agents/helpers/metadata/describe-agent-failure.js';
 import { invokeAgentWithOutput } from '../../../agents/services/invoke-agent-with-output.js';
 import { agentCallId, runAgentCall } from '../../../agents/services/run-agent-call.js';
-import {
-  renameEmptySlots,
-  type ComponentKey,
-  type RawComponentWithId,
-} from '../../../persistence/src/session/repositories/db.js';
+import { renameEmptySlots, type RawComponentWithId } from '../../../persistence/src/session/repositories/db.js';
 import type {
   AgentAttemptSummary,
   ComponentDiagnostics,
@@ -22,7 +17,7 @@ import type {
 } from '../types.js';
 import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import type { ComponentReferences } from '../../../persistence/src/session/repositories/component-links.js';
-import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
+import { measureGeneratePrompt, summarizeAttempt, type GeneratePrompt } from './measure-generate-prompt.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
 import {
   applyGenerationReply,
@@ -47,17 +42,11 @@ export interface RunOneGenerateComponentOptions {
   invoker: AgentInvoker;
   agent: AgentName;
   model: string | undefined;
-  tokensInline: string | undefined;
-  tokenMapInline: string | undefined;
   verbose: boolean;
-  skillPathOverride: string | undefined;
-  skillContentOverride: string | undefined;
-  space: { components: number; tokens: number } | null;
+  prompt: GeneratePrompt;
   readCommand: string;
-  readUsage: string;
   dbPath: string;
   startedAt: string;
-  componentKey: ComponentKey;
   componentReferences: ComponentReferences;
   replies: AgentReplyStore | undefined;
   sourceRevision?: string;
@@ -77,17 +66,11 @@ export async function runOneGenerateComponent(
     invoker,
     agent,
     model,
-    tokensInline,
-    tokenMapInline,
     verbose,
-    skillPathOverride,
-    skillContentOverride,
-    space,
+    prompt: { text: prompt, inputs: promptInputs },
     readCommand,
-    readUsage,
     dbPath,
     startedAt,
-    componentKey,
     componentReferences,
     replies,
     sourceRevision,
@@ -110,33 +93,11 @@ export async function runOneGenerateComponent(
     }
   }
 
-  const componentKeysInline = JSON.stringify([componentKey]);
-  const componentAllowlistInline = JSON.stringify([...componentReferences.keys()].sort());
-  const prompt = await buildPrompt({
-    skill: 'components',
-    mode: 'autonomous',
-    tokensInline,
-    tokenMapInline,
-    outDir: process.cwd(),
-    componentName: componentKey.key,
-    skillPathOverride,
-    skillContentOverride,
-    componentKeysInline,
-    readToolCommand: readCommand,
-    readToolUsageInline: readUsage,
-    componentAllowlistInline,
-    ...(space ? { space } : {}),
-  });
   const promptSizes = measureGeneratePrompt({
     prompt,
-    componentKeysInline,
-    readToolUsageInline: readUsage,
+    ...promptInputs,
     props: component.props,
     slotCount: effectiveSlots.length,
-    componentAllowlistInline,
-    tokensInline,
-    tokenMapInline,
-    space,
   });
   const attempts: AgentAttemptSummary[] = [];
   let contextProbe: ContextProbe | undefined;

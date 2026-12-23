@@ -1,7 +1,7 @@
 import { alignComponentIds, bindRemoteComponents } from '../../persistence/src/session/services/component-identity.js';
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
-import { loadComponentKeys, loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
+import { loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
 import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
 import { sessionReadCommand, sessionReadUsage } from '../../source-evidence/indexed-evidence/read-command.js';
 import type { SessionReadOperation } from '../../source-evidence/indexed-evidence/types.js';
@@ -19,6 +19,8 @@ import { resolveGeneratePrompt } from './helpers/resolve-generate-prompt.js';
 import { runOneGenerateComponent } from './helpers/run-one-generate-component.js';
 import { linkGroups, runGenerationPool } from './helpers/run-generation-pool.js';
 import { bindAnalyticsSessionId } from '../../analytics/index.js';
+import { buildPrompt } from '../../agents/prompts/build-prompt.js';
+import type { GeneratePrompt } from './helpers/measure-generate-prompt.js';
 import type { RunGenerateComponentsSessionRequest, RunGenerateComponentsSessionResponse } from './types.js';
 
 export type {
@@ -53,8 +55,8 @@ const DEFAULT_COMPONENT_CONCURRENCY = Number(process.env['EDS_GENERATE_CONCURREN
 export async function runGenerateComponentsSession(
   request: RunGenerateComponentsSessionRequest,
 ): Promise<RunGenerateComponentsSessionResponse> {
-  const prompt = await resolveGeneratePrompt(request.promptOverrides);
-  const effectiveSkillPath = prompt.path ?? request.skillPath;
+  const skill = await resolveGeneratePrompt(request.promptOverrides);
+  const effectiveSkillPath = skill.path ?? request.skillPath;
   const agent = request.agent as AgentName;
 
   await bindAnalyticsSessionId(request.sessionId);
@@ -85,12 +87,37 @@ export async function runGenerateComponentsSession(
     components = filtered;
 
     const duplicateNames = collectDuplicateNames(components);
-    const keys = new Map(loadComponentKeys(db, request.sessionId).map((key) => [key.id, key]));
     const space = existingEntities
       ? { components: existingEntities.components.length, tokens: existingEntities.tokens.length }
       : null;
     const readCommand = sessionReadCommand();
-    const readUsage = sessionReadUsage('READ', space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS, true);
+    const inputs = {
+      readToolUsageInline: sessionReadUsage(
+        'READ',
+        space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS,
+        true,
+      ),
+      componentAllowlistInline: JSON.stringify([...references.keys()].sort()),
+      tokensInline: request.tokensInline,
+      tokenMapInline: request.tokenMapInline,
+      space,
+    };
+    const prompt: GeneratePrompt = {
+      text: await buildPrompt({
+        skill: 'components',
+        mode: 'autonomous',
+        outDir: process.cwd(),
+        skillPathOverride: effectiveSkillPath,
+        skillContentOverride: skill.text,
+        readToolCommand: readCommand,
+        readToolUsageInline: inputs.readToolUsageInline,
+        componentAllowlistInline: inputs.componentAllowlistInline,
+        tokensInline: inputs.tokensInline,
+        tokenMapInline: inputs.tokenMapInline,
+        ...(space ? { space } : {}),
+      }),
+      inputs,
+    };
     const invoker = createLocalCliAgentInvoker({});
     const concurrency = Math.max(1, Math.min(DEFAULT_COMPONENT_CONCURRENCY, components.length));
     const startedAt = new Date().toISOString();
@@ -106,17 +133,11 @@ export async function runGenerateComponentsSession(
           invoker,
           agent,
           model: request.agentModel,
-          tokensInline: request.tokensInline,
-          tokenMapInline: request.tokenMapInline,
           verbose: request.verbose ?? false,
-          skillPathOverride: effectiveSkillPath,
-          skillContentOverride: prompt.text,
-          space,
+          prompt,
           readCommand,
-          readUsage,
           dbPath: getPipelineDbPath(),
           startedAt,
-          componentKey: keys.get(component.component_id)!,
           componentReferences: references,
           replies,
           sourceRevision: revisions?.revision(component.component_id),
