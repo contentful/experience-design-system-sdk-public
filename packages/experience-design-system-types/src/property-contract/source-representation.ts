@@ -11,19 +11,6 @@ export function isFullBooleanDomain(values: readonly JsonValue[]): boolean {
   return values.length === 2 && values.includes(false) && values.includes(true);
 }
 
-export function textNumberUnion(
-  node: { kind: string; alternatives?: readonly string[] },
-  nodes: ReadonlyMap<string, { kind: string }>,
-): boolean {
-  if (node.kind !== 'union') return false;
-  const kinds = new Set(
-    (node.alternatives ?? [])
-      .map((id) => nodes.get(id)?.kind)
-      .filter((kind) => !['null', 'undefined', 'never'].includes(kind ?? '')),
-  );
-  return kinds.size === 2 && kinds.has('string') && kinds.has('number');
-}
-
 export function finiteSourceValueDomain(graph: PropertySourceGraph, nodeId = graph.rootId): JsonValue[] | undefined {
   return finiteDomain(graph, nodeId, false);
 }

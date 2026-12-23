@@ -3,15 +3,7 @@ import {
   SAME_SPACE_RESOURCE_SOURCE,
   targetDefinitionMetadataJsonProperties,
 } from './resource-link-schema.js';
-import {
-  childPath,
-  cloneJson,
-  jsonEqual,
-  jsonValueIssue,
-  own,
-  type JsonValue,
-  type PropertyIssue,
-} from './json-value.js';
+import { childPath, jsonEqual, jsonValueIssue, own, type JsonValue, type PropertyIssue } from './json-value.js';
 import { isDateTimeValue } from './date-time-value.js';
 import { discriminatedUnionIssues, matchingDiscriminatedUnionMember } from './discriminated-union.js';
 
@@ -241,26 +233,3 @@ export const targetDefinitionJsonSchema = {
     },
   },
 } as const;
-
-export function textDefault(target: TargetDefinition, value: JsonValue): JsonValue {
-  if (target.type === 'String' && typeof value === 'number') return String(value);
-  if (target.type === 'Array' && target.items && Array.isArray(value))
-    return value.map((item) => textDefault(target.items!, item));
-  if (target.type === 'Record' && target.fields && value && typeof value === 'object' && !Array.isArray(value)) {
-    const result = cloneJson(value);
-    for (const [key, field] of Object.entries(target.fields))
-      if (own(result, key))
-        Object.defineProperty(result, key, {
-          value: textDefault(field, result[key]!),
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-    return result;
-  }
-  if (target.type === 'DiscriminatedUnion' && value && typeof value === 'object' && !Array.isArray(value)) {
-    const member = matchingDiscriminatedUnionMember(target as unknown as Record<string, unknown>, value, 'target');
-    if (member) return textDefault(member as unknown as TargetDefinition, value);
-  }
-  return value;
-}

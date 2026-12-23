@@ -1,5 +1,6 @@
 import { discriminatedUnionTag } from './discriminated-union.js';
-import { textDefault, validateTargetDefinition, type TargetDefinition } from './target-definition.js';
+import { validateTargetDefinition, type TargetDefinition } from './target-definition.js';
+import { textDefault, textNumberUnion } from './text-number.js';
 import { childPath, jsonEqual, own, type JsonValue, type PropertyIssue } from './json-value.js';
 import {
   validateSourceGraph,
@@ -7,7 +8,7 @@ import {
   type PropertySourceGraph,
   type SourceGraphNode,
 } from './property-model.js';
-import { finiteSourceValueDomain, textNumberUnion } from './source-representation.js';
+import { finiteSourceValueDomain } from './source-representation.js';
 import { authoringPresence, sourceAllowsNull } from './authoring-presence.js';
 import { reconstructAuthoringValue } from './authoring-default.js';
 
@@ -143,7 +144,7 @@ export function validateDiscriminatedUnionSourceDefinition(
           id,
         ),
       );
-    if (desired.type === 'String' && textNumberUnion(node, nodes)) return;
+    if (desired.type === 'String' && !desired.values?.length && textNumberUnion(node, nodes)) return;
     if (node.kind === 'reference' && node.alternatives?.length === 1) {
       match(desired, node.alternatives[0]!, path, next, expectedRequired);
       return;

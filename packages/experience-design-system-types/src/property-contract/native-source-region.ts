@@ -3,7 +3,8 @@ import { cloneJson } from './json-value.js';
 import type { LogicalSourceNode } from './logical-source-graph.js';
 import { sourceDiscriminatedUnion } from './discriminated-union-source.js';
 import { authoringPresence, sourceAllowsNull } from './authoring-presence.js';
-import { isFullBooleanDomain, textNumberUnion } from './source-representation.js';
+import { isFullBooleanDomain } from './source-representation.js';
+import { textNumberUnion } from './text-number.js';
 
 export function scalarUnionVariants(
   node: LogicalSourceNode,

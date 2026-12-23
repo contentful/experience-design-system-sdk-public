@@ -13,13 +13,13 @@ import {
 import {
   TARGET_PROPERTY_TYPES,
   containsTargetDefinitionType,
-  textDefault,
   validateTargetDefinition,
   validateTargetValue,
   type TargetDefinition,
   type TargetPropertyType,
 } from './target-definition.js';
-import { finiteSourceValueDomain, isSourceBoundRepresentation, textNumberUnion } from './source-representation.js';
+import { finiteSourceValueDomain, isSourceBoundRepresentation } from './source-representation.js';
+import { textDefault, textNumberUnion } from './text-number.js';
 import { authoringPresence, sourceAllowsNull } from './authoring-presence.js';
 import { projectSourceDefault, reconstructAuthoringValue } from './authoring-default.js';
 import { validateRepresentationProposal, type RepresentationProposalDraft } from './representation-proposal.js';
@@ -663,7 +663,7 @@ export function validateSourceDomain(
     const sourceValues = omitNull
       ? node.domain.declaredValues.filter((value) => value !== null)
       : node.domain.declaredValues;
-    if (target.type === 'String' && textNumberUnion(node, nodes)) {
+    if (target.type === 'String' && !target.values?.length && textNumberUnion(node, nodes)) {
       if (target.required !== undefined && expectedRequired !== target.required)
         issues.push({ path, message: 'Representation does not preserve authoring requiredness' });
       return;

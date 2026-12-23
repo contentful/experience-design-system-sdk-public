@@ -2,7 +2,9 @@ import { expect, it } from 'vitest';
 import { Project } from 'ts-morph';
 import {
   deriveEditableRepresentationPlans,
+  LOCAL_NATIVE_PROPERTY_PROFILE,
   prepareAnalysisRepresentationCandidates,
+  projectProperty,
   type JsonValue,
   type PropertyModel,
 } from '@contentful/experience-design-system-types';
@@ -65,6 +67,23 @@ it.each([
   expect(strategies(typeText)).toEqual(['native']);
   expect(nativePlan(typeText).nativeDefinition).toMatchObject({ $type: 'string' });
   expect(nativePlan(typeText).nativeDefinition).not.toHaveProperty('$values');
+});
+
+it.each([
+  ['string | number', ['x']],
+  ["'auto' | 0", ['auto']],
+])('rejects a text field that narrows %s to fixed values', (typeText, values) => {
+  const project = (representation: Record<string, unknown>) =>
+    projectProperty(
+      {
+        ...model(typeText),
+        representation: { $category: 'content', $required: true, ...representation },
+      } as PropertyModel,
+      LOCAL_NATIVE_PROPERTY_PROFILE,
+      { capabilities: { ':mapper': 'enabled', ':default': 'enabled' } },
+    ).outcome;
+  expect(project({ $type: 'string' })).toBe('supported');
+  expect(project({ $type: 'string', $values: values })).toBe('unsupported');
 });
 
 it.each(['string | boolean', 'number | boolean'])('does not widen %s to text', (typeText) => {
