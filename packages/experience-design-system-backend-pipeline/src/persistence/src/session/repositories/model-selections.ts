@@ -156,6 +156,18 @@ export function loadModelInputs(db: DatabaseSync, sessionId: string): ModelInput
   });
 }
 
+export function countSavedModelInputs(db: DatabaseSync, sessionId: string, inputs: readonly ModelInput[]): number {
+  const saved = new Set(
+    (
+      db.prepare('SELECT component_id, prop_name FROM model_selections WHERE session_id = ?').all(sessionId) as Array<{
+        component_id: string;
+        prop_name: string;
+      }>
+    ).map((row) => `${row.component_id}\u0000${row.prop_name}`),
+  );
+  return inputs.filter((input) => saved.has(`${input.componentId}\u0000${input.name}`)).length;
+}
+
 export function loadTakenComponentNames(db: DatabaseSync, sessionId: string): Set<string> {
   const keys = db
     .prepare(`SELECT ${exportKeySql('r')} AS key FROM raw_components r WHERE r.session_id = ?`)

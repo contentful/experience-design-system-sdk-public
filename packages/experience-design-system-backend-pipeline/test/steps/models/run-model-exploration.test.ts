@@ -19,6 +19,7 @@ import {
   type ModelExplorationRequest,
 } from '../../../src/steps/models/src/services/run-model-exploration.js';
 import type { InvokeAgentOptions } from '../../../src/agents/types/invoker.js';
+import { exploreModels } from '../../../src/orchestrators/run-import-generation/helpers/explore-models.js';
 
 let root: string;
 let dbPath: string;
@@ -335,6 +336,42 @@ describe('model exploration after scope', () => {
       expect(agent.prompts).toEqual([]);
     } finally {
       run.close();
+    }
+  });
+
+  it('holds only unsaved inputs when captured source is unavailable', async () => {
+    const first = await explore(['Hero'], stubAgent().invoker);
+    first.close();
+    const db = session.openPipelineDb(dbPath);
+    const step = db
+      .prepare(
+        "SELECT id, status FROM steps WHERE session_id = ? AND command = 'analyze extract' ORDER BY id DESC LIMIT 1",
+      )
+      .get(sessionId) as { id: number; status: string };
+    db.prepare("UPDATE steps SET status = 'running' WHERE id = ?").run(step.id);
+    db.close();
+    const saved = process.env.EDS_PIPELINE_DB_PATH;
+    process.env.EDS_PIPELINE_DB_PATH = dbPath;
+    try {
+      const result = await exploreModels(
+        {
+          sessionId,
+          decisions: { accepted: ['Hero', 'Card'].map(id), rejected: [] },
+          tokensPath: '',
+          tokenSessionId: null,
+          agent: 'claude',
+          promptOverrides: [],
+        },
+        () => {},
+      );
+      expect(result).toMatchObject({ explored: 0, saved: 1, held: 2 });
+      expect(result.warnings).toEqual([expect.stringContaining('captured source unavailable')]);
+    } finally {
+      if (saved === undefined) delete process.env.EDS_PIPELINE_DB_PATH;
+      else process.env.EDS_PIPELINE_DB_PATH = saved;
+      const restore = session.openPipelineDb(dbPath);
+      restore.prepare('UPDATE steps SET status = ? WHERE id = ?').run(step.status, step.id);
+      restore.close();
     }
   });
 });

@@ -2,6 +2,7 @@ import { createLocalCliAgentInvoker } from '../../../agents/invoker/create-local
 import type { AgentName } from '../../../agents/types/agent-name.js';
 import { openAgentReplyStore } from '../../../persistence/src/agent-replies/agent-reply-store.js';
 import { openPipelineDb } from '../../../persistence/src/session/repositories/db.js';
+import { countSavedModelInputs } from '../../../persistence/src/session/repositories/model-selections.js';
 import { getPipelineDbPath } from '../../../persistence/src/session/helpers/pipeline-db-path.js';
 import { openCapturedSource } from '../../../persistence/src/session/repositories/source-evidence-store/reader.js';
 import { sessionReadCommand } from '../../../source-evidence/indexed-evidence/read-command.js';
@@ -24,12 +25,16 @@ export async function exploreModels(
     const work = acceptedModelWork(db, input.sessionId, input.decisions.accepted);
     if (work.length === 0) return empty;
     const opened = openCapturedSource(db, input.sessionId);
-    if (opened.readiness !== 'ready')
+    if (opened.readiness !== 'ready') {
+      const inputs = work.flatMap((component) => component.inputs);
+      const saved = countSavedModelInputs(db, input.sessionId, inputs);
       return {
         ...empty,
-        held: work.reduce((count, component) => count + component.inputs.length, 0),
+        saved,
+        held: inputs.length - saved,
         warnings: [`Models not named: captured source unavailable (${opened.reason})`],
       };
+    }
     const replies = input.agentReplies && openAgentReplyStore(input.agentReplies);
     try {
       return await runModelExploration({
