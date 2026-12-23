@@ -14,6 +14,7 @@ export function buildCopilotArgs(
   model: string | undefined,
   promptArg: string[],
   conversation?: { id?: string; newSession?: boolean },
+  grant?: readonly string[],
 ): string[] {
   const copilotModel = resolveAgentModel('copilot', model);
   const copilotModelArg = !copilotModel || copilotModel === 'Auto' ? [] : ['--model', copilotModel];
@@ -21,7 +22,7 @@ export function buildCopilotArgs(
     '-p',
     ...promptArg,
     ...copilotModelArg,
-    '--allow-all-tools',
+    ...(grant ?? ['--allow-all-tools']),
     ...(conversation ? ['--silent'] : []),
     ...(conversation?.id
       ? conversation.newSession
