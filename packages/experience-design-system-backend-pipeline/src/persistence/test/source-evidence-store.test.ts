@@ -807,17 +807,38 @@ describe('captured source record authority', () => {
         componentId,
       ).index;
     const buttonUses = [at(files[1]!, 4), at(files[1]!, 8), at(files[0]!, 6)];
+    const stories = { includeStories: true };
     const fixture = publish(capture(files), {
       referenceIndexes: [
         index('button', at(files[0]!, 0), buttonUses, ['jsx', 'value', 'call'], [at(files[0]!, 10), at(files[0]!, 12)]),
         index('card', at(files[1]!, 0), [at(files[0]!, 2)]),
+      ],
+      storyEvidence: [
+        {
+          componentId: 'card',
+          schemaVersion: 1,
+          kind: 'story',
+          files: [
+            {
+              path: files[1]!.canonicalPath,
+              textHash: files[1]!.textHash,
+              title: 'Card',
+              args: {},
+              decorators: 0,
+              meta: true,
+            },
+          ],
+          stories: [{ file: 0, exportName: 'Primary', args: {} }],
+          usages: [],
+          omissions: [],
+        },
       ],
     });
     const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
     let queries: string[];
     let renders: ReturnType<typeof fixture.authority.componentUsages>;
     try {
-      const first = fixture.authority.componentUsages('button', 0, 2);
+      const first = fixture.authority.componentUsages('button', 0, 2, stories);
       expect(first).toMatchObject({ offset: 0, total: 3, nextOffset: 2 });
       expect(first.entries).toEqual(
         buttonUses.slice(0, 2).map((location, ordinal) => ({
@@ -827,30 +848,32 @@ describe('captured source record authority', () => {
           referenceKind: ['jsx', 'value'][ordinal],
         })),
       );
-      expect(fixture.authority.componentUsages('button', 2, 2)).toMatchObject({
+      expect(fixture.authority.componentUsages('button', 2, 2, stories)).toMatchObject({
         entries: [{ ...buttonUses[2], evidenceKind: 'usage', evidenceOrdinal: 2, referenceKind: 'call' }],
         nextOffset: null,
       });
-      expect(fixture.authority.componentUsages('card').entries.map((entry) => entry.startOffset)).toEqual([2]);
+      expect(
+        fixture.authority.componentUsages('card', 0, 20, stories).entries.map((entry) => entry.startOffset),
+      ).toEqual([2]);
       expect(fixture.authority.componentUsages('missing')).toEqual({
         entries: [],
         offset: 0,
         total: 0,
         nextOffset: null,
       });
-      renders = fixture.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] });
+      renders = fixture.authority.componentUsages('button', 0, 1, { ...stories, kinds: ['jsx', 'call'] });
       expect(renders).toMatchObject({ total: 2, nextOffset: 1 });
       expect(renders.entries).toEqual([
         { ...buttonUses[0], evidenceKind: 'usage', evidenceOrdinal: 0, referenceKind: 'jsx' },
       ]);
       expect(
         fixture.authority
-          .componentUsages('button', 1, 1, { kinds: ['jsx', 'call'] })
+          .componentUsages('button', 1, 1, { ...stories, kinds: ['jsx', 'call'] })
           .entries.map((entry) => entry.evidenceOrdinal),
       ).toEqual([2]);
       expect(
         fixture.authority
-          .componentUsages('button', 0, 20, { kinds: ['jsx', 'call'] })
+          .componentUsages('button', 0, 20, { ...stories, kinds: ['jsx', 'call'] })
           .entries.map((entry) => entry.startOffset),
       ).toEqual([4, 6]);
       expect(
@@ -858,11 +881,20 @@ describe('captured source record authority', () => {
           fixture.authority.readObservationPage('referenceIndexes').entries[0]!.value,
         ),
       ).toMatchObject({ references: { length: 5 } });
-      expect(fixture.authority.componentUsages('button', 0, 20, { kinds: ['import'] })).toMatchObject({
+      expect(fixture.authority.componentUsages('button', 0, 20, { ...stories, kinds: ['import'] })).toMatchObject({
         entries: [],
         total: 0,
       });
       expect(fixture.authority.componentStories('button')).toMatchObject({ entries: [], total: 0 });
+      const withoutStories = fixture.authority.componentUsages('button');
+      expect(withoutStories).toMatchObject({ total: 1, nextOffset: null });
+      expect(withoutStories.entries).toEqual([
+        { ...buttonUses[2], evidenceKind: 'usage', evidenceOrdinal: 2, referenceKind: 'call' },
+      ]);
+      expect(
+        fixture.authority.componentUsages('button', 0, 20, { kinds: ['jsx'], includeStories: false }),
+      ).toMatchObject({ entries: [], total: 0 });
+      expect(fixture.authority.componentUsages('card', 0, 20, { includeStories: false }).total).toBe(1);
       expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(2);
       queries = [
         ...new Set(
@@ -873,19 +905,21 @@ describe('captured source record authority', () => {
       prepared.mockRestore();
       fixture.authority.close();
     }
-    expect(queries).toHaveLength(6);
+    expect(queries).toHaveLength(10);
     const lookup = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
     try {
       expect(lookup.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
       for (const sql of queries) {
         const filtered = sql.includes('json_each');
+        const stories = sql.includes('NOT EXISTS');
         const plan = lookup
           .prepare(`EXPLAIN QUERY PLAN ${sql}`)
           .all(...['"button"', ...(filtered ? ['["jsx"]'] : []), ...(sql.includes('LIMIT') ? [20, 0] : [])])
           .map((row) => String(row.detail));
         expect(plan[0]).toMatch(/^SEARCH evidence USING (COVERING )?INDEX evidence_owner \(kind=\? AND owner=\?\)$/);
         expect(plan.filter((detail) => /TEMP B-TREE|^SCAN evidence/.test(detail))).toEqual([]);
-        if (!filtered) expect(plan).toHaveLength(1);
+        if (stories) expect(plan).toContain('SEARCH s USING COVERING INDEX evidence_file (kind=? AND file_ref=?)');
+        if (!filtered && !stories) expect(plan).toHaveLength(1);
       }
     } finally {
       lookup.close();
@@ -901,8 +935,10 @@ describe('captured source record authority', () => {
     const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
     if (reopened.readiness !== 'ready') throw new Error(reopened.reason);
     try {
-      expect(reopened.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] })).toEqual(renders);
-      expect(reopened.authority.componentUsages('button')).toMatchObject({ total: 3 });
+      expect(reopened.authority.componentUsages('button', 0, 1, { ...stories, kinds: ['jsx', 'call'] })).toEqual(
+        renders,
+      );
+      expect(reopened.authority.componentUsages('button', 0, 20, stories)).toMatchObject({ total: 3 });
     } finally {
       reopened.authority.close();
     }
