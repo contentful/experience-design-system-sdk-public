@@ -22,6 +22,8 @@ import type {
 } from '../types.js';
 import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import type { ComponentReferences } from '../../../persistence/src/session/repositories/component-links.js';
+import type { ComponentModels } from '../../../persistence/src/session/repositories/model-selections.js';
+import type { SourceTypeGraphFiles } from '../../../persistence/src/session/repositories/source-type-graphs.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
 import { applyGenerationReply, holdGenerationReply, parseGenerationReply } from './apply-generation-reply.js';
@@ -47,6 +49,8 @@ export interface RunOneGenerateComponentOptions {
   startedAt: string;
   componentKey: ComponentKey;
   componentReferences: ComponentReferences;
+  models?: ComponentModels;
+  files?: SourceTypeGraphFiles;
   replies: AgentReplyStore | undefined;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
 }
@@ -75,6 +79,8 @@ export async function runOneGenerateComponent(
     startedAt,
     componentKey,
     componentReferences,
+    models,
+    files,
     replies,
     onProgress,
   } = options;
@@ -190,7 +196,7 @@ export async function runOneGenerateComponent(
       return result;
     },
     parse: parseGenerationReply,
-    validate: (reply) => applyGenerationReply(db, sessionId, target, reply, componentReferences),
+    validate: (reply) => applyGenerationReply(db, sessionId, target, reply, componentReferences, { models, files }),
     retryPrompt: (feedback) =>
       `${prompt}\n\n${feedback}\nRegenerate the complete component tool calls, correcting these errors. Use only the properties and slots the component read returns and component names from the allowlist.`,
     onRejected: (feedback, attempt) =>
@@ -236,10 +242,14 @@ export async function runOneGenerateComponent(
       : outcome.status === 'timed-out'
         ? `timed out after ${DEFAULT_TIMEOUT_MS / 60000} minutes`
         : `${describeAgentFailure(outcome.last.result)} (initial task: ${outcome.last.prompt.length} characters)`;
-  holdGenerationReply(db, sessionId, target, outcome.status === 'rejected' ? outcome.last.result.stdout : undefined, {
-    reason,
-    callId: agentCallId(scope.agent, component.component_id, outcome.last.attempt),
-  });
+  holdGenerationReply(
+    db,
+    sessionId,
+    target,
+    outcome.status === 'rejected' ? outcome.last.result.stdout : undefined,
+    { reason, callId: agentCallId(scope.agent, component.component_id, outcome.last.attempt) },
+    files,
+  );
   onProgress?.({ kind: 'component:review-required', index, total, name: component.name, error: reason });
   return {
     ...buildFailedComponentResult(component.name, reason, renames.length),

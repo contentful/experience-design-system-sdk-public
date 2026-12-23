@@ -30,6 +30,7 @@ Rules:
 - Every prop the component read returns must have exactly one call: either classify_prop or exclude_prop.
 - Every slot it returns must have exactly one classify_slot call.
 - Valid cdf_type values: string, richtext, token, boolean, record, array
+- A prop whose `model` read is `selected` carries `"representation_selection":{"strategy":"component-model","candidateId":"<candidateId>"}` instead of `cdf_type`; see the skill's model section.
 - There is no media or link type: an image, video or asset URL is a content `string`, and an object such as `{ url, alt }` is a `record`.
 - `richtext` is only a content property; formatted text in another category is `string`.
 - `record` (content only) carries `"fields"`: a non-empty object mapping each source field name to `{"$type":"string"|"boolean","$required":<bool>}`, optionally with `"$values"` for a closed set of string choices. `array` (content only) carries `"items":{"$type":"record","$fields":{...}}` with the same field rules. Use them only when every field fits those rules; see the skill's nested object section otherwise.
@@ -69,6 +70,7 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 | An imported helper, type or lookup table | `imports`, then `read` or `list` on its `@` pointer, or `find_symbol` and `read_location` |
 | Whether a prop is never an editor field | `omissions`: the stored proof and each use, with lines to pass to `source` |
 | The representation alternatives stored for an input | `candidates` |
+| The model named for a prop that `component` marks `model: true` | `model` |
 | What callers pass, which children a slot receives | `component_usages` (render sites), `tree` (children and parents), `importers` |
 | What a child component decided | `findings` on the child id |
 | What is unresolved about the component | `signals`; follow an `@` pointer with `read` or `list` |
@@ -182,7 +184,7 @@ Open domains and falsy defaults stay as declared:
 ## Before emitting, check
 
 1. Each prop has exactly one `classify_prop` or `exclude_prop`; each slot one `classify_slot`; `classify_component` once, with its description and all three rationale fields. Even with zero props left, emit `classify_component`.
-2. Only the six types; `richtext`, `record` and `array` only in `content`; `required` is a JSON boolean.
+2. Only the six types, or a `representation_selection` for a selected model; `richtext`, `record` and `array` only in `content`; `required` is a JSON boolean.
 3. Every `values` array is non-empty and copied from evidence of the complete set; no open union was narrowed; no prop was dropped for lack of values.
 4. Every `token` prop cites the expression that consumes a resolved token value, has `token_kind` (or the warning) and no `values`; every friendly-name prop is `string` with `values`.
 5. Every `exclude_prop` is for a prop with an `omissionProof`; every other prop, DOM and accessibility props included, is classified.
@@ -221,7 +223,18 @@ A named type (`link?: LabeledLink`) hides its fields in the `type` text. When th
 {"tool":"classify_prop","prop":"link","cdf_type":"record","cdf_category":"content","required":false,"fields":{"url":{"$type":"string","$required":true},"openInNewTab":{"$type":"boolean","$required":false},"label":{"$type":"string","$required":true}},"description":"Call-to-action link","reason":"sourceShape resolves LabeledLink to string and boolean fields, so it is a record."}
 ```
 
-An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`; resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is kept as `string`, with `"opaque nested type"` in `reason`.
+An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`. When `component` marks the prop `model: true`, follow Model props; otherwise resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is kept as `string`, with `"opaque nested type"` in `reason`.
+
+## Model props
+
+A prop that `component` marks `model: true` (its stored candidates offer `component-model`) holds data a `record` cannot carry, such as a record inside a record. Read `model COMPONENT_ID PROP`:
+
+- `selected: true` with `plan.sdkValid: true`: its model components were named after scope. Select the model: the prop becomes a slot holding them, and their fields are already decided. Copy `candidateId` exactly and use `cdf_category` `content`: the slot holds editor data. Emit no `cdf_type`, `fields`, `items`, `values`, `required` or `default`; `description` describes the slot.
+- Otherwise no model was named. Classify the prop with the complex-type rules, and say in `reason` that no model was named.
+
+```
+{"tool":"classify_prop","prop":"cta","cdf_category":"content","representation_selection":{"strategy":"component-model","candidateId":"<candidateId from model>"},"description":"Call to action","reason":"The model read is selected: the cta link nests a tracking record."}
+```
 
 ## Slots
 

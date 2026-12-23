@@ -175,7 +175,7 @@ export class SessionEvidenceReader {
         `SELECT c.component_id AS id, COALESCE(rc.name, r.name) AS name FROM components c
         LEFT JOIN raw_components rc ON rc.session_id = c.session_id AND rc.component_id = c.component_id
         LEFT JOIN remote_components r ON r.session_id = c.session_id AND r.component_id = c.component_id
-        WHERE c.session_id = ?`,
+        WHERE c.session_id = ? AND (c.origin = 'remote' OR rc.component_id IS NOT NULL)`,
       )
       .all(this.sessionId) as Array<{ id: string; name: string | null }>;
     const candidates = rows.map((row) => ({ key: row.id, label: row.name ? `${row.id} (${row.name})` : row.id }));
@@ -187,7 +187,14 @@ export class SessionEvidenceReader {
   }
 
   private assertComponent(id: string): void {
-    if (!this.db.prepare('SELECT 1 FROM components WHERE session_id = ? AND component_id = ?').get(this.sessionId, id))
+    if (
+      !this.db
+        .prepare(
+          `SELECT 1 FROM components c WHERE c.session_id = ? AND c.component_id = ? AND (c.origin = 'remote'
+           OR EXISTS (SELECT 1 FROM raw_components r WHERE r.session_id = c.session_id AND r.component_id = c.component_id))`,
+        )
+        .get(this.sessionId, id)
+    )
       throw this.unknownComponent(id);
   }
 

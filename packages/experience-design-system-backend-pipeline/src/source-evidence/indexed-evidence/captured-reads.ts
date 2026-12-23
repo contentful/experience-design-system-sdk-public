@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { CapturedSourceReader } from '../../persistence/src/session/repositories/source-evidence-store/reader.js';
-import type { SourceTypeGraphFiles } from '../../persistence/src/session/repositories/source-type-graphs.js';
+import { boundGraphFiles } from '../../persistence/src/session/repositories/source-type-graphs.js';
 import {
   expandRepresentationCandidates,
   loadStoredPropSource,
@@ -10,11 +10,6 @@ import { deriveModelPlan } from '../../persistence/src/session/repositories/mode
 const SNIPPET_LINES = 40;
 const SNIPPET_CODE_UNITS = 16384;
 
-const graphFiles = (reader: CapturedSourceReader): SourceTypeGraphFiles => ({
-  fileById: (fileId) => reader.fileById(fileId),
-  bindLocation: (location) => reader.bindLocation(location),
-});
-
 export function readPropCandidates(
   db: DatabaseSync,
   sessionId: string,
@@ -22,7 +17,7 @@ export function readPropCandidates(
   componentId: string,
   name: string,
 ): Candidates {
-  const { stored, defaults, graph } = loadStoredPropSource(db, sessionId, graphFiles(reader), componentId, name);
+  const { stored, defaults, graph } = loadStoredPropSource(db, sessionId, boundGraphFiles(reader), componentId, name);
   return expandRepresentationCandidates(stored, defaults, componentId, name, graph);
 }
 
@@ -33,7 +28,7 @@ export function readPropModel(
   componentId: string,
   name: string,
 ): unknown {
-  const { candidateId, selected, plan } = deriveModelPlan(db, sessionId, graphFiles(reader), componentId, name);
+  const { candidateId, selected, plan } = deriveModelPlan(db, sessionId, boundGraphFiles(reader), componentId, name);
   return {
     id: componentId,
     name,

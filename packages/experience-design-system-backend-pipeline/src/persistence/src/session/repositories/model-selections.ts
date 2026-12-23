@@ -1,8 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  attachComponentModelPlan,
   deriveEditableRepresentationPlans,
   jsonValueIssue,
   type CDFComponentEntry,
+  type PropertyModel,
   type RepresentationPlan,
 } from '@contentful/experience-design-system-types';
 import {
@@ -13,7 +15,8 @@ import {
   type StoredRepresentationCandidates,
 } from './representation-candidates.js';
 import { exportKeySql } from './remote-bindings.js';
-import type { SourceTypeGraphFiles } from './source-type-graphs.js';
+import { boundGraphFiles, type SourceTypeGraphFiles } from './source-type-graphs.js';
+import { openCapturedSource } from './source-evidence-store/reader.js';
 
 export const MODEL_SELECTIONS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS model_selections (
@@ -33,6 +36,8 @@ export interface ModelSelection {
   edits?: Record<string, CDFComponentEntry>;
   renames?: Record<string, string>;
 }
+
+export type ModelDecision = Pick<PropertyModel, 'category' | 'description'>;
 
 export interface DerivedModelPlan {
   candidateId: string;
@@ -59,11 +64,15 @@ function derive(
   componentId: string,
   name: string,
   selection: ModelSelection | undefined,
+  decision: ModelDecision = {},
 ): RepresentationPlan {
-  const plan = deriveEditableRepresentationPlans(storedPropertyModel(source, componentId, name), {
-    ...(selection?.edits ? { modelEdits: selection.edits } : {}),
-    ...(selection?.renames ? { modelRenames: selection.renames } : {}),
-  }).find((candidate) => candidate.kind === 'component-model');
+  const plan = deriveEditableRepresentationPlans(
+    { ...storedPropertyModel(source, componentId, name), ...decision },
+    {
+      ...(selection?.edits ? { modelEdits: selection.edits } : {}),
+      ...(selection?.renames ? { modelRenames: selection.renames } : {}),
+    },
+  ).find((candidate) => candidate.kind === 'component-model');
   if (!plan) throw new Error('Model plan unavailable for this input');
   return plan;
 }
@@ -95,13 +104,14 @@ export function deriveModelPlan(
   files: SourceTypeGraphFiles,
   componentId: string,
   name: string,
+  decision?: ModelDecision,
 ): DerivedModelPlan {
   const source = loadStoredPropSource(db, sessionId, files, componentId, name);
   const candidateId = modelCandidateId(source);
   const selection = loadModelSelection(db, sessionId, componentId, name);
   if (selection && selection.candidateId !== candidateId)
     throw new Error('Saved model selection names a candidate this input no longer offers; select again');
-  return { candidateId, selected: !!selection, plan: derive(source, componentId, name, selection) };
+  return { candidateId, selected: !!selection, plan: derive(source, componentId, name, selection, decision) };
 }
 
 export function saveModelSelection(
@@ -156,16 +166,54 @@ export function loadModelInputs(db: DatabaseSync, sessionId: string): ModelInput
   });
 }
 
-export function countSavedModelInputs(db: DatabaseSync, sessionId: string, inputs: readonly ModelInput[]): number {
-  const saved = new Set(
+const inputKey = (componentId: string, name: string): string => `${componentId}\u0000${name}`;
+
+function savedModelInputs(db: DatabaseSync, sessionId: string): Set<string> {
+  return new Set(
     (
       db.prepare('SELECT component_id, prop_name FROM model_selections WHERE session_id = ?').all(sessionId) as Array<{
         component_id: string;
         prop_name: string;
       }>
-    ).map((row) => `${row.component_id}\u0000${row.prop_name}`),
+    ).map((row) => inputKey(row.component_id, row.prop_name)),
   );
-  return inputs.filter((input) => saved.has(`${input.componentId}\u0000${input.name}`)).length;
+}
+
+export function countSavedModelInputs(db: DatabaseSync, sessionId: string, inputs: readonly ModelInput[]): number {
+  const saved = savedModelInputs(db, sessionId);
+  return inputs.filter((input) => saved.has(inputKey(input.componentId, input.name))).length;
+}
+
+export interface ComponentModels {
+  plans: Map<string, DerivedModelPlan>;
+  warnings: string[];
+}
+
+export function deriveGenerationModels(
+  db: DatabaseSync,
+  sessionId: string,
+  files: SourceTypeGraphFiles | { unavailable: string },
+  inputs: readonly ModelInput[],
+): Map<string, ComponentModels> {
+  const saved = savedModelInputs(db, sessionId);
+  const byComponent = new Map<string, ComponentModels>();
+  for (const input of inputs) {
+    let models = byComponent.get(input.componentId);
+    if (!models) byComponent.set(input.componentId, (models = { plans: new Map(), warnings: [] }));
+    const held = (reason: string) => models.warnings.push(`model for '${input.name}' not used: ${reason}`);
+    if (input.stale) held('Stored candidates offer native beside a model; re-run extraction');
+    else if (!saved.has(inputKey(input.componentId, input.name))) held('it was not named');
+    else if ('unavailable' in files) held(`captured source unavailable (${files.unavailable})`);
+    else
+      try {
+        const derived = deriveModelPlan(db, sessionId, files, input.componentId, input.name);
+        if (derived.plan.sdkValid) models.plans.set(input.name, derived);
+        else held(derived.plan.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; '));
+      } catch (error) {
+        held(error instanceof Error ? error.message : String(error));
+      }
+  }
+  return byComponent;
 }
 
 export function loadTakenComponentNames(db: DatabaseSync, sessionId: string): Set<string> {
@@ -179,4 +227,62 @@ export function loadTakenComponentNames(db: DatabaseSync, sessionId: string): Se
     ...keys.map((row) => row.key),
     ...renames.flatMap((row) => Object.values(JSON.parse(row.renames_json) as Record<string, string>)),
   ]);
+}
+
+export function modelSlotNames(entry: CDFComponentEntry): Set<string> {
+  return new Set(Object.values(entry.$representationPlans ?? {}).flatMap((plan) => plan.attachment?.slot ?? []));
+}
+
+export class ModelAttachError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ModelAttachError';
+  }
+}
+
+export function attachGeneratedModels<T extends { componentId: string; entry: CDFComponentEntry }>(
+  db: DatabaseSync,
+  sessionId: string,
+  components: readonly T[],
+  files?: SourceTypeGraphFiles,
+): void {
+  if (!components.length) return;
+  const owners = new Map(components.map((component) => [component.componentId, component]));
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT l.parent_id, l.slot_name, p.cdf_category, p.description, p.position
+       FROM component_links l
+       JOIN raw_props p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.name = l.slot_name
+       WHERE l.session_id = ? AND l.kind = 'model' AND l.parent_id IN (SELECT value FROM json_each(?))
+       ORDER BY l.parent_id, p.position`,
+    )
+    .all(sessionId, JSON.stringify([...owners.keys()])) as Array<{
+    parent_id: string;
+    slot_name: string;
+    cdf_category: ModelDecision['category'] | null;
+    description: string | null;
+  }>;
+  if (!rows.length) return;
+  const opened = files ? undefined : openCapturedSource(db, sessionId);
+  if (opened && opened.readiness !== 'ready')
+    throw new Error(`Generated models need the captured source, which is unavailable (${opened.reason})`);
+  const graphFiles = files ?? boundGraphFiles(opened!.authority);
+  try {
+    for (const row of rows) {
+      const owner = owners.get(row.parent_id)!;
+      try {
+        const { plan } = deriveModelPlan(db, sessionId, graphFiles, row.parent_id, row.slot_name, {
+          ...(row.cdf_category === null ? {} : { category: row.cdf_category }),
+          ...(row.description === null ? {} : { description: row.description }),
+        });
+        owner.entry = attachComponentModelPlan(owner.entry, plan);
+      } catch (error) {
+        throw new ModelAttachError(
+          `Model for '${row.slot_name}' cannot be attached: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  } finally {
+    if (opened?.readiness === 'ready') opened.authority.close();
+  }
 }

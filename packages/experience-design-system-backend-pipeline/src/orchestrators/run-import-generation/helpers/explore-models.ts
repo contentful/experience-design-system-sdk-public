@@ -4,6 +4,7 @@ import { openAgentReplyStore } from '../../../persistence/src/agent-replies/agen
 import { openPipelineDb } from '../../../persistence/src/session/repositories/db.js';
 import { countSavedModelInputs } from '../../../persistence/src/session/repositories/model-selections.js';
 import { getPipelineDbPath } from '../../../persistence/src/session/helpers/pipeline-db-path.js';
+import { boundGraphFiles } from '../../../persistence/src/session/repositories/source-type-graphs.js';
 import { openCapturedSource } from '../../../persistence/src/session/repositories/source-evidence-store/reader.js';
 import { sessionReadCommand } from '../../../source-evidence/indexed-evidence/read-command.js';
 import {
@@ -42,10 +43,7 @@ export async function exploreModels(
         dbPath,
         sessionId: input.sessionId,
         work,
-        files: {
-          fileById: (fileId) => opened.authority.fileById(fileId),
-          bindLocation: (location) => opened.authority.bindLocation(location),
-        },
+        files: boundGraphFiles(opened.authority),
         invoker: createLocalCliAgentInvoker({}),
         agent: input.agent as AgentName,
         ...(input.agentModel ? { model: input.agentModel } : {}),

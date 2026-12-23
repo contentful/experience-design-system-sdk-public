@@ -12,6 +12,17 @@ import {
   type ApplyToolCallsResult,
 } from '../../../persistence/src/session/repositories/db.js';
 import { holdComponent } from '../../../persistence/src/session/repositories/held-components.js';
+import {
+  deriveGenerationModels,
+  loadModelInputs,
+  ModelAttachError,
+  type ComponentModels,
+} from '../../../persistence/src/session/repositories/model-selections.js';
+import { openCapturedSource } from '../../../persistence/src/session/repositories/source-evidence-store/reader.js';
+import {
+  boundGraphFiles,
+  type SourceTypeGraphFiles,
+} from '../../../persistence/src/session/repositories/source-type-graphs.js';
 import { withTransaction } from '../../../persistence/src/session/repositories/shared/with-transaction.js';
 import type { RawPropDefinition } from '../../../steps/extraction/src/types/component.js';
 import { buildGenerationReviewDraft } from './build-generation-review-draft.js';
@@ -46,20 +57,37 @@ export function applyGenerationReply(
   target: GenerationTarget,
   reply: GenerationReply,
   componentReferences: ComponentReferences,
-  { dryRun = false }: { dryRun?: boolean } = {},
+  { dryRun = false, models, files }: { dryRun?: boolean; models?: ComponentModels; files?: SourceTypeGraphFiles } = {},
 ): AgentReplyCheck<ApplyToolCallsResult> {
+  const modelPlans = new Map([...(models?.plans ?? [])].map(([name, derived]) => [name, derived.plan]));
+  const modelWarnings = (models?.warnings ?? []).map((warning) => `${target.name}: ${warning}`);
   try {
-    validateGenerationCalls(target, reply.calls, componentReferences, reply.invalidCalls);
+    validateGenerationCalls(target, reply.calls, componentReferences, reply.invalidCalls, models?.plans);
     if (reply.calls.length === 0) throw new GenerationPreflightError(['No valid generation tool calls were produced.']);
-    const applied = applyToolCalls(db, sessionId, target.componentId, target.name, reply.calls, reply.warnings, {
-      componentReferences,
-      dryRun,
-      beforeCommit: () => {
-        const [generated] = loadCDFComponents(db, sessionId, [target.componentId]);
-        if (!generated) throw new Error(`Generated component "${target.name}" was not found.`);
-        validateGeneratedCDF(generated);
+    const applied = applyToolCalls(
+      db,
+      sessionId,
+      target.componentId,
+      target.name,
+      reply.calls,
+      [...modelWarnings, ...reply.warnings],
+      {
+        componentReferences,
+        modelPlans,
+        dryRun,
+        beforeCommit: () => {
+          let generated;
+          try {
+            [generated] = loadCDFComponents(db, sessionId, [target.componentId], { files });
+          } catch (error) {
+            if (error instanceof ModelAttachError) throw new GenerationPreflightError([error.message]);
+            throw error;
+          }
+          if (!generated) throw new Error(`Generated component "${target.name}" was not found.`);
+          validateGeneratedCDF(generated);
+        },
       },
-    });
+    );
     return { ok: true, value: applied };
   } catch (error) {
     if (!(error instanceof GenerationPreflightError)) throw error;
@@ -73,8 +101,9 @@ export function holdGenerationReply(
   target: GenerationTarget & { props: readonly RawPropDefinition[] },
   stdout: string | undefined,
   hold: { reason: string; callId: string },
+  files?: SourceTypeGraphFiles,
 ): void {
-  const base = loadCDFComponents(db, sessionId, [target.componentId], { includeHeld: true })[0]?.entry ?? {
+  const base = loadCDFComponents(db, sessionId, [target.componentId], { includeHeld: true, files })[0]?.entry ?? {
     $type: 'component' as const,
     $properties: {},
   };
@@ -106,13 +135,26 @@ export function checkGenerationDraft(
         .prepare("SELECT component_id FROM raw_components WHERE session_id = ? AND status IN ('generated', 'held')")
         .all(sessionId) as Array<{ component_id: string }>
     ).map((row) => row.component_id);
-  const check = applyGenerationReply(
-    db,
-    sessionId,
-    { componentId, name: component.name, props: names('raw_props'), slots: names('raw_slots') },
-    parseGenerationReply(draft),
-    sessionComponentReferences(db, sessionId, references),
-    { dryRun: true },
-  );
-  return check.ok ? { valid: true, warnings: check.value.warnings } : { valid: false, errors: check.feedback };
+  const inputs = loadModelInputs(db, sessionId).filter((input) => input.componentId === componentId);
+  const captured = inputs.length ? openCapturedSource(db, sessionId) : undefined;
+  try {
+    const files = captured?.readiness === 'ready' ? boundGraphFiles(captured.authority) : undefined;
+    const models = deriveGenerationModels(
+      db,
+      sessionId,
+      files ?? { unavailable: captured?.readiness === 'unavailable' ? captured.reason : 'not opened' },
+      inputs,
+    ).get(componentId);
+    const check = applyGenerationReply(
+      db,
+      sessionId,
+      { componentId, name: component.name, props: names('raw_props'), slots: names('raw_slots') },
+      parseGenerationReply(draft),
+      sessionComponentReferences(db, sessionId, references),
+      { dryRun: true, models, files },
+    );
+    return check.ok ? { valid: true, warnings: check.value.warnings } : { valid: false, errors: check.feedback };
+  } finally {
+    if (captured?.readiness === 'ready') captured.authority.close();
+  }
 }

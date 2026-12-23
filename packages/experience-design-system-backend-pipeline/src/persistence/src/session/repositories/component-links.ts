@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { RepresentationPlan } from '@contentful/experience-design-system-types';
 import { isRemoteComponentId, remoteSysId, remoteSysIdSql } from './components.js';
 import { exportKeySql } from './remote-bindings.js';
 
@@ -116,6 +117,33 @@ export function prepareSlotLinkWrite(
     if (isRemoteComponentId(childId)) ensureRemote.run(sessionId, childId);
     insert.run(sessionId, parentId, slotName, childId, decidedBy);
   };
+}
+
+export function replaceModelLinks(
+  db: DatabaseSync,
+  sessionId: string,
+  ownerId: string,
+  plans: Iterable<Pick<RepresentationPlan, 'models' | 'attachment'>>,
+): void {
+  db.prepare(
+    `DELETE FROM components WHERE session_id = ? AND component_id IN (
+       SELECT child_id FROM component_links WHERE session_id = ? AND parent_id = ? AND kind = 'model')`,
+  ).run(sessionId, sessionId, ownerId);
+  const ensure = db.prepare('INSERT OR IGNORE INTO components (session_id, component_id) VALUES (?, ?)');
+  const link = db.prepare(
+    `INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+     VALUES (?, ?, 'model', ?, ?, 'generate')`,
+  );
+  for (const { models, attachment } of plans) {
+    if (!attachment) continue;
+    const ids = new Map(models.map((model) => [model.key, model.originalKey]));
+    for (const key of attachment.definition.$allowedComponents ?? []) {
+      const rootId = ids.get(key);
+      if (!rootId) continue;
+      ensure.run(sessionId, rootId);
+      link.run(sessionId, ownerId, attachment.slot, rootId);
+    }
+  }
 }
 
 export function deleteSlotLinks(db: DatabaseSync, sessionId: string, parentId: string, slotName?: string): void {

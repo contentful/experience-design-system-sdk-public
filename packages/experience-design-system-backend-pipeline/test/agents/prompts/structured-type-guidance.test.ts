@@ -58,6 +58,27 @@ describe('generation type guidance', () => {
   });
 });
 
+describe('model guidance in the generation prompt', () => {
+  it('tells the agent to read the model and select it, with an example the parser accepts', async () => {
+    const prompt = await buildPrompt({ skill: 'components', mode: 'autonomous', outDir: '', componentName: 'Hero' });
+
+    expect(prompt).toContain('## Model props');
+    expect(prompt).toContain('Read `model COMPONENT_ID PROP`');
+    expect(prompt).toContain('carries `"representation_selection"');
+    const example = prompt
+      .split('\n')
+      .find((line) => line.includes('"representation_selection"') && line.startsWith('{'));
+    const parsed = parseToolCalls(example!);
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.calls).toEqual([
+      expect.objectContaining({
+        prop: 'cta',
+        representation_selection: { strategy: 'component-model', candidateId: '<candidateId from model>' },
+      }),
+    ]);
+  });
+});
+
 describe('source shapes in the generation prompt', () => {
   it('saves the resolved shape of a named type with its prop and hands it to generation', () => {
     const shape = { $type: 'record', $required: false, $fields: { url: { $type: 'string', $required: true } } };
