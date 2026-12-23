@@ -75,6 +75,10 @@ function applyProgressEvent(
       waits: (previous?.waits ?? 0) + 1,
     };
   }
+  if (event.kind === 'component:review-cleared') {
+    if (!previous) return previous;
+    return { ...previous, needsReview: Math.max(0, (previous.needsReview ?? 0) - 1) };
+  }
   if (event.kind === 'component:forward-mismatch') {
     const counter = event.state === 'rerun' ? 'forwardReruns' : 'forwardWarnings';
     return {

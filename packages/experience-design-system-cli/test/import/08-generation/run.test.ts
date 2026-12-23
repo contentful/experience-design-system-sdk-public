@@ -94,4 +94,20 @@ describe('generation UI adapter', () => {
 
     expect(seen.at(-1)?.components).toMatchObject({ forwardReruns: 2, forwardWarnings: 1 });
   });
+
+  it('stops counting a held parent as needing review once its rerun is accepted', async () => {
+    const seen: GenerationProgress[] = [];
+    backend.runImportGeneration.mockImplementation(async (_request, onProgress) => {
+      onProgress({
+        kind: 'components',
+        event: { kind: 'component:review-required', index: 0, total: 1, name: 'Alert', error: 'x' },
+      });
+      onProgress({ kind: 'components', event: { kind: 'component:review-cleared', name: 'Alert' } });
+      return success;
+    });
+
+    await runGeneration(input, (progress) => seen.push(progress));
+
+    expect(seen.at(-1)?.components).toMatchObject({ done: 1, needsReview: 0 });
+  });
 });
