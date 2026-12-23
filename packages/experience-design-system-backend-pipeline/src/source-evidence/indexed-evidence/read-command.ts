@@ -10,9 +10,6 @@ import {
   READ_SEPARATOR,
   SESSION_READ_REGISTRY,
   sessionOperationUsageLines,
-  WORK_BUNDLES,
-  workBundle,
-  type WorkPlan,
 } from './session-operations.js';
 import { SessionEvidenceReader } from './session-reader.js';
 
@@ -26,6 +23,20 @@ type ReadLog = Pick<AgentRead, 'op' | 'args' | 'bytes' | 'ms'>;
 
 const line = (value: unknown): string => JSON.stringify(value) + '\n';
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+interface WorkPlan {
+  assignment: unknown;
+  reads: string[][];
+}
+
+const WORK_BUNDLES: Record<string, (reader: SessionEvidenceReader, subjectId: string) => WorkPlan> = {
+  components: (reader, id) => {
+    const { omissions, ...assignment } = reader.assignment(id);
+    return { assignment, reads: [['component', id], ['source', id], ...(omissions ? [['omissions', id]] : [])] };
+  },
+};
+
+const workBundle = (agent: string) => (Object.hasOwn(WORK_BUNDLES, agent) ? WORK_BUNDLES[agent] : undefined);
 
 const runnerCall = () => parseAgentCallId(process.env.EDS_AGENT_CALL_ID ?? '');
 
@@ -127,11 +138,13 @@ function runSessionReader(
   const [operation, ...values] = args;
   if (operation === 'help') {
     if (values.length) throw new Error('Unexpected trailing arguments; help takes no arguments');
+    const call = runnerCall();
+    const work = call !== undefined && workBundle(call.agent) !== undefined;
     const command = [process.execPath, process.argv[1] ?? 'read.mjs'].map(shellArgument).join(' ');
     return {
       request: { op: 'help' },
       result: {
-        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command, runnerCall()?.agent)],
+        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command, work)],
       },
     };
   }
