@@ -45,13 +45,34 @@ describe('cleared values and defaults in retained proposals', () => {
     expect(draft.$properties.tone).toEqual({ $type: 'string', $category: 'design' });
   });
 
-  it('keeps the base values and default when the call leaves them out', () => {
+  it('keeps the extracted values and default, not the base ones, when the call leaves them out', () => {
     const withTone = {
       ...base,
-      $properties: { tone: { $type: 'string' as const, $category: 'design' as const, $values: ['a'], $default: 'a' } },
+      $properties: {
+        tone: { $type: 'string' as const, $category: 'design' as const, $values: ['guess'], $default: 'guess' },
+      },
     };
-    const stdout = JSON.stringify({ tool: 'classify_prop', prop: 'tone', cdf_type: 'string', cdf_category: 'content' });
-    const draft = buildGenerationReviewDraft(stdout, withTone, [{ name: 'tone', type: 'string', required: false }]);
-    expect(draft.$properties.tone).toEqual({ $type: 'string', $category: 'content', $values: ['a'], $default: 'a' });
+    const stdout = JSON.stringify({ tool: 'classify_prop', prop: 'tone', cdf_type: 'string', cdf_category: 'design' });
+    const draft = buildGenerationReviewDraft(stdout, withTone, [
+      { name: 'tone', type: 'string', required: false, allowedValues: ['a', 'b'], defaultValue: 'a' },
+    ]);
+    expect(draft.$properties.tone).toEqual({
+      $type: 'string',
+      $category: 'design',
+      $values: ['a', 'b'],
+      $default: 'a',
+    });
+  });
+
+  it('takes a token default from the resolved base, with no values', () => {
+    const withGap = {
+      ...base,
+      $properties: { gap: { $type: 'token' as const, $category: 'design' as const, $default: 'spacing.small' } },
+    };
+    const stdout = JSON.stringify({ tool: 'classify_prop', prop: 'gap', cdf_type: 'token', cdf_category: 'design' });
+    const draft = buildGenerationReviewDraft(stdout, withGap, [
+      { name: 'gap', type: 'string', required: false, allowedValues: ['sm'], defaultValue: 'sm' },
+    ]);
+    expect(draft.$properties.gap).toEqual({ $type: 'token', $category: 'design', $default: 'spacing.small' });
   });
 });

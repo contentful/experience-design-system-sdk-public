@@ -18,16 +18,17 @@ function keptFields(
   extracted: RawPropDefinition | undefined,
   cdfType: unknown,
 ): Record<string, unknown> {
-  if (base) return { $values: base.$values, $default: base.$default };
   const source = extracted?.defaultValue;
   return {
     $values: extracted?.allowedValues?.length ? extracted.allowedValues : undefined,
     $default:
-      source === undefined || isEmptySourceDefault(source)
-        ? undefined
-        : cdfType === 'boolean'
-          ? source === 'true'
-          : source,
+      cdfType === 'token'
+        ? base?.$default
+        : source === undefined || isEmptySourceDefault(source)
+          ? undefined
+          : cdfType === 'boolean'
+            ? source === 'true'
+            : source,
   };
 }
 
