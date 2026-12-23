@@ -177,7 +177,7 @@ export function normalizeClassificationCalls(values: readonly unknown[]): Normal
             throw new Error('Invalid representation type');
           if (own(rec, 'token_kind') && rec.cdf_type !== 'token')
             throw new Error('Token kind requires token representation');
-          if (own(rec, 'values') && rec.cdf_type === 'token')
+          if (own(rec, 'values') && rec.values !== null && rec.cdf_type === 'token')
             throw new Error('Token options require a token mapping decision');
           const issues = parseClassificationMetadata(rec, call);
           if (issues.length) throw new Error(issues.join('; '));

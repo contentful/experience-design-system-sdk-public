@@ -94,6 +94,19 @@ const drafts = {
     line({ tool: 'classify_prop', prop: 'label', cdf_type: 'string', cdf_category: 'content', reason: "it's text" }),
     line({ tool: 'classify_slot', slot: 'children', allowed_components: ['Badge'] }),
   ].join('\n'),
+  clearing: [
+    line({ tool: 'classify_component', description: 'A card' }),
+    line({
+      tool: 'classify_prop',
+      prop: 'label',
+      cdf_type: 'string',
+      cdf_category: 'content',
+      values: null,
+      default: null,
+      reason: 'Open text.',
+    }),
+    line({ tool: 'classify_slot', slot: 'children', allowed_components: ['Badge'] }),
+  ].join('\n'),
   invalidCalls: [
     line({ tool: 'classify_prop', prop: 'label', cdf_type: 'enum', cdf_category: 'design' }),
     line({ tool: 'classify_prop', prop: 'missing', cdf_type: 'string', cdf_category: 'content' }),
@@ -118,7 +131,7 @@ describe('validating a generation draft through the read command', () => {
 
       expect(generationState()).toEqual(before);
       expect(result).toEqual(writeTime(drafts[name]));
-      expect(result.valid).toBe(name === 'valid');
+      expect(result.valid).toBe(name === 'valid' || name === 'clearing');
     },
   );
 

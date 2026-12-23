@@ -30,3 +30,18 @@ describe('excluded properties in retained proposals', () => {
     });
   });
 });
+
+describe('cleared values and defaults in retained proposals', () => {
+  it('leaves a cleared values list and default out of the draft', () => {
+    const stdout = JSON.stringify({
+      tool: 'classify_prop',
+      prop: 'tone',
+      cdf_type: 'string',
+      cdf_category: 'design',
+      values: null,
+      default: null,
+    });
+    const draft = buildGenerationReviewDraft(stdout, base, [{ name: 'tone', type: 'string', required: false }]);
+    expect(draft.$properties.tone).toEqual({ $type: 'string', $category: 'design' });
+  });
+});

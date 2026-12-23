@@ -848,13 +848,12 @@ export function applyToolCalls(
           }
         } else {
           deleteTokenPaths.run(sessionId, componentId, call.prop);
-          if (call.values && call.values.length > 0) {
-            deleteAllowedValues.run(sessionId, componentId, call.prop);
-            call.values.forEach((v, i) => insertAllowedValue.run(sessionId, componentId, call.prop, String(v), i));
-          }
+          if (call.values === null || call.values?.length) deleteAllowedValues.run(sessionId, componentId, call.prop);
+          call.values?.forEach((v, i) => insertAllowedValue.run(sessionId, componentId, call.prop, String(v), i));
         }
         if (call.default !== undefined) {
-          const storedDefault = typeof call.default === 'string' ? call.default : JSON.stringify(call.default);
+          const storedDefault =
+            call.default === null || typeof call.default === 'string' ? call.default : JSON.stringify(call.default);
           db.prepare(
             `UPDATE raw_props SET default_value = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
           ).run(storedDefault, sessionId, componentId, call.prop);

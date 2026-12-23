@@ -25,7 +25,8 @@ export function buildGenerationReviewDraft(
         default: '$default',
       };
       for (const [source, target] of Object.entries(fields)) {
-        if (Object.hasOwn(call, source)) property[target] = call[source];
+        if (Object.hasOwn(call, source) && !(call[source] === null && (source === 'values' || source === 'default')))
+          property[target] = call[source];
       }
       properties.set(call.prop, property);
     } else if (call.tool === 'exclude_prop' && typeof call.prop === 'string' && call.prop) {
