@@ -135,7 +135,7 @@ A complex type is never excluded for its type; only an `omissionProof` allows ex
 |---|---|
 | named finite type (`HeadingSize`, `ButtonVariant`), `variant` | `string` with values copied from the declaration shown, `design`; without the declaration, `string` without `values` |
 | `Section[]` or custom item arrays | items whose fields are all strings or booleans (title, label, href) → `array` of `record`; items referenced only by ID or key → `string`; rich objects with no flat form → `string`, limitation in `reason` |
-| deep generics, callbacks, refs, state setters | `string`, `state`, with the consumer and the missing representation in `reason` |
+| deep generics, callbacks, refs, state setters | as decision rule 9: `string` in its consumer's category, limitation in `reason` |
 | `ReactNode` as a region (`children`, `icon`, `footer`) | a slot when it is an injectable area, `richtext` when it is inline markup |
 <!-- end when -->
 
