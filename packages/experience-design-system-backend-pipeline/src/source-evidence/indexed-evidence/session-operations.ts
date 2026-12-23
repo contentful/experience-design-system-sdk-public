@@ -124,6 +124,12 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     doc: 'read the representation alternatives stored at extraction for one input of one component.',
     run: (session, request) => session.candidates(request.componentId, request.name),
   },
+  model: {
+    params: { componentId, name: sourceInputName },
+    argv: ['componentId', 'name'],
+    doc: 'read the model plan of one input of one component whose stored candidates offer a component model (a record with a field a native record cannot hold): the plan id and root slot, each model component with its fields and slots (one per owner, never shared), and where each source node lands. A saved selection applies its renames and edits. An input that native holds has no model.',
+    run: (session, request) => session.model(request.componentId, request.name),
+  },
   component_stories: {
     params: { componentId, includeStories, ...page },
     argv: ['componentId', 'includeStories', 'offset', 'limit'],

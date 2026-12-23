@@ -96,6 +96,7 @@ export type SessionReadOperation =
   | { op: 'omissions'; componentId: string; offset?: number; limit?: number }
   | { op: 'source'; componentId: string; start?: number; end?: number; column?: number }
   | { op: 'candidates'; componentId: string; name: string }
+  | { op: 'model'; componentId: string; name: string }
   | { op: 'component_stories'; componentId: string; includeStories?: boolean; offset?: number; limit?: number }
   | {
       op: 'prop_evidence';
