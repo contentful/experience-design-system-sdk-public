@@ -3,7 +3,12 @@ import { assertCapturedSourceReadable } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
-import type { StoredPropCandidates } from './representation-candidates.js';
+import {
+  offersModel,
+  type StoredPropCandidates,
+  type StoredRepresentationCandidates,
+} from './representation-candidates.js';
+import { modelLabel } from '@contentful/experience-design-system-types';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
@@ -2068,17 +2073,20 @@ export type ScopeComponentRow = {
   aiReason: string | null;
   needsReview: boolean;
   slots: Array<{ name: string; allowedComponentIds: string[] }>;
+  models: Array<{ property: string; name: string }>;
 };
 
 export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeComponentRow[] {
   const rows = db
     .prepare(
-      `SELECT name, component_id, source, status, reject_reason, review_reasons, needs_review FROM raw_components
-       WHERE session_id = ? AND status IN ('extracted', 'accepted', 'rejected')
-       ORDER BY name, component_id`,
+      `SELECT c.name, ${exportKeySql('c')} AS key, c.component_id, c.source, c.status, c.reject_reason, c.review_reasons, c.needs_review
+       FROM raw_components c
+       WHERE c.session_id = ? AND c.status IN ('extracted', 'accepted', 'rejected')
+       ORDER BY c.name, c.component_id`,
     )
     .all(sessionId) as Array<{
     name: string;
+    key: string;
     component_id: string;
     source: string;
     status: string;
@@ -2109,7 +2117,17 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
       .all(sessionId) as Array<{ parent_id: string; slot_name: string; child_id: string }>
   ).filter((link) => scoped.has(link.child_id));
 
+  const modelRows = (
+    db
+      .prepare(
+        `SELECT component_id, name, representation_candidates_json FROM raw_props
+         WHERE session_id = ? AND representation_candidates_json LIKE '%"component-model"%' ORDER BY component_id, position`,
+      )
+      .all(sessionId) as Array<{ component_id: string; name: string; representation_candidates_json: string }>
+  ).filter((row) => offersModel(JSON.parse(row.representation_candidates_json) as StoredRepresentationCandidates));
+
   const slotsByComponent = indexRowsByKey(slotRows, (s) => s.component_id);
+  const modelsByComponent = indexRowsByKey(modelRows, (m) => m.component_id);
   const allowedBySlot = indexRowsByKey(allowedRows, (a) => `${a.parent_id}::${a.slot_name}`);
 
   return rows.map((r) => {
@@ -2126,6 +2144,10 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
       slots: (slotsByComponent.get(r.component_id) ?? []).map((s) => ({
         name: s.name,
         allowedComponentIds: (allowedBySlot.get(`${r.component_id}::${s.name}`) ?? []).map((a) => a.child_id),
+      })),
+      models: (modelsByComponent.get(r.component_id) ?? []).map((m) => ({
+        property: m.name,
+        name: modelLabel(r.key, m.name),
       })),
     };
   });

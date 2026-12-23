@@ -251,6 +251,11 @@ export interface StoredRepresentationCandidates {
   invalid?: string[];
 }
 
+export function offersModel(stored: StoredRepresentationCandidates): boolean {
+  const strategies = stored.candidates.map((candidate) => candidate.strategy);
+  return strategies.includes('component-model') && !strategies.includes('native');
+}
+
 function storedRepresentationCandidates(
   prepared: AnalysisRepresentationCandidates,
   model: PropertyModel,
