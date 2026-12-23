@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   acceptReply,
+  parseAgentCallId,
   runAgentCall,
   type AgentCallReply,
   type AgentReplyCheck,
@@ -407,5 +408,22 @@ describe('runAgentCall', () => {
     expect(record.mock.calls.map(([recorded]) => [recorded.status, recorded.reused])).toEqual([
       ['accepted', undefined],
     ]);
+  });
+});
+
+describe('parseAgentCallId', () => {
+  it('splits agent, subject and attempt, keeping colons inside the subject', () => {
+    expect(parseAgentCallId('components:abc:2')).toEqual({ agent: 'components', subjectId: 'abc', attempt: 2 });
+    expect(parseAgentCallId('components:remote:btn:1')).toMatchObject({ subjectId: 'remote:btn', attempt: 1 });
+    for (const bad of [
+      '',
+      'components',
+      'components:abc',
+      'components::1',
+      ':abc:1',
+      'components:abc:0',
+      'components:abc:x',
+    ])
+      expect(parseAgentCallId(bad)).toBeUndefined();
   });
 });
