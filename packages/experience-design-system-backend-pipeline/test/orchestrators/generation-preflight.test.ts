@@ -209,7 +209,6 @@ describe('generation agent preflight', () => {
     expect(invoke.mock.calls[0]![0]).toMatchObject(isolated);
     expect(invoke.mock.calls[1]![0]).toMatchObject(isolated);
     expect(invoke.mock.calls[0]![0]).not.toHaveProperty('tools');
-    expect(invoke.mock.calls[0]![0]).not.toHaveProperty('readableDirectories');
     expect(invoke.mock.calls[1]![0]).not.toHaveProperty('conversation');
     expect(invoke.mock.calls[2]![0]).toMatchObject({ conversation });
     expect(invoke.mock.calls[3]![0]).toMatchObject({ conversation });

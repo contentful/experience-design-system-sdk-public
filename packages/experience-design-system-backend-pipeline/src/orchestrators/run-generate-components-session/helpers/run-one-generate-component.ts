@@ -100,11 +100,6 @@ export async function runOneGenerateComponent(
       });
     }
   }
-  effectiveSlots = effectiveSlots.map((slot) =>
-    slot.allowedComponents
-      ? { ...slot, allowedComponents: slot.allowedComponents.filter((name) => componentReferences.has(name)) }
-      : slot,
-  );
 
   const componentKeysInline = JSON.stringify([componentKey]);
   const componentAllowlistInline = JSON.stringify([...componentReferences.keys()].sort());

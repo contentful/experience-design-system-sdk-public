@@ -221,10 +221,6 @@ export type {
 } from './steps/generation/src/controller/existing-entities/fetch-existing-entities.js';
 export { fetchExistingContentfulEntitiesFromContentful } from './steps/generation/src/helpers/existing-entities/fetch-from-contentful.js';
 export { summarizeForSelect } from './steps/generation/src/controller/existing-entities/summarize-for-select.js';
-export {
-  summarizeForGenerate,
-  summarizeForGenerateAgent,
-} from './steps/generation/src/controller/existing-entities/summarize-for-generate.js';
 export { summarizeForMapTokens } from './steps/generation/src/controller/existing-entities/summarize-for-map-tokens.js';
 export type {
   ExistingComponent,
@@ -232,11 +228,7 @@ export type {
   ExistingToken,
   FetchedContentfulEntities,
 } from './steps/generation/src/types/existing-entities.js';
-export type {
-  SelectAgentSummary,
-  GenerateAgentSummary,
-  MapTokensSummary,
-} from './steps/generation/src/types/summaries.js';
+export type { SelectAgentSummary, MapTokensSummary } from './steps/generation/src/types/summaries.js';
 export { resolveTokenDefaults } from './steps/generation/src/controller/token-defaults/resolve-token-defaults.js';
 export type {
   RawDesignTokenDefault,
