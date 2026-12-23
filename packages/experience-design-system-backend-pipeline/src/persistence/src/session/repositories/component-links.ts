@@ -60,6 +60,13 @@ export function remoteComponentReferences(
   ]);
 }
 
+export function componentLinkPairs(db: DatabaseSync, sessionId: string): Array<[parent: string, child: string]> {
+  const rows = db
+    .prepare('SELECT DISTINCT parent_id, child_id FROM component_links WHERE session_id = ?')
+    .all(sessionId) as Array<{ parent_id: string; child_id: string }>;
+  return rows.map((row) => [row.parent_id, row.child_id]);
+}
+
 export function sessionComponentReferences(
   db: DatabaseSync,
   sessionId: string,

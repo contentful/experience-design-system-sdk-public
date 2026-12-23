@@ -85,6 +85,7 @@ function setup(
         readCommand: 'node /eds/read.mjs',
         readUsage: 'READ component COMPONENT_ID: read one component by id.',
         dbPath: '/eds/pipeline.db',
+        startedAt: '2026-01-01T00:00:00.000Z',
         componentKey: { id: component.component_id, key: component.name, file: component.source },
         componentReferences: new Map([['Card', [component.component_id]]]),
         replies,

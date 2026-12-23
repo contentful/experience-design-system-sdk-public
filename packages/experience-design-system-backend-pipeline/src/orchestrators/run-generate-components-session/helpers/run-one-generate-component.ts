@@ -44,6 +44,7 @@ export interface RunOneGenerateComponentOptions {
   readCommand: string;
   readUsage: string;
   dbPath: string;
+  startedAt: string;
   componentKey: ComponentKey;
   componentReferences: ComponentReferences;
   replies: AgentReplyStore | undefined;
@@ -71,6 +72,7 @@ export async function runOneGenerateComponent(
     readCommand,
     readUsage,
     dbPath,
+    startedAt,
     componentKey,
     componentReferences,
     replies,
@@ -155,7 +157,7 @@ export async function runOneGenerateComponent(
         timeoutMs: DEFAULT_TIMEOUT_MS,
         readCommand,
         strictMcpConfig: true,
-        env: { ...ISOLATED_AGENT_ENV, ...callEnv },
+        env: { ...ISOLATED_AGENT_ENV, ...callEnv, EDS_GENERATION_STARTED_AT: startedAt },
       };
       let result = await call({ ...callOptions, prompt: attemptPrompt });
       attempts.push(summarizeAttempt(attempt, result));

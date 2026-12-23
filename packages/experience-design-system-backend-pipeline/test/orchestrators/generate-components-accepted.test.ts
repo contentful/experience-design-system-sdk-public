@@ -10,6 +10,7 @@ import {
   storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
 import { replaceRemoteEntities } from '../../src/persistence/src/session/repositories/remote-entities.js';
+import { prepareSlotLinkWrite } from '../../src/persistence/src/session/repositories/component-links.js';
 import { spaceWithComponents } from '../helpers/space-entities.js';
 import { runGenerateComponentsSession } from '../../src/orchestrators/run-generate-components-session/run-generate-components-session.js';
 
@@ -85,6 +86,15 @@ describe('which components generation runs for', () => {
     const response = await generate([idOf('Button'), idOf('legacy/Button')]);
     expect(generated.sort()).toEqual(['Button:Button', 'Button:legacy/Button']);
     expect(response.results.map((result) => result.componentName).sort()).toEqual(['Button', 'LegacyButton']);
+  });
+
+  it('generates the children of a component before it', async () => {
+    const link = prepareSlotLinkWrite(db);
+    link(sessionId, idOf('Card'), 'children', idOf('Button'), 'host');
+    link(sessionId, idOf('Button'), 'icon', idOf('Helper'), 'host');
+    const response = await generate([idOf('Card'), idOf('Button'), idOf('Helper')]);
+    expect(generated).toEqual(['Helper:Helper', 'Button:Button', 'Card:Card']);
+    expect(response.results.map((result) => result.componentName)).toEqual(['Button', 'Card', 'Helper']);
   });
 
   it('generates nothing when nothing was accepted', async () => {

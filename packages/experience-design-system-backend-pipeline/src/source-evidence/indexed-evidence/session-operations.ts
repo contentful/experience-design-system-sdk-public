@@ -17,7 +17,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
   component: {
     params: { componentId },
     argv: ['componentId'],
-    doc: 'read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.',
+    doc: 'read one component by id: its extracted row, the remote: id of the space component it is bound to, props with allowed values, slots, child links and the pointer to its definition file.',
     run: (session, request) => session.component(request.componentId),
   },
   validate: {
@@ -48,8 +48,14 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     check: ({ depth }) => {
       if (depth === 0) throw new Error('Depth must be positive');
     },
-    doc: 'read the lineage of one component in one call: children down, parents up, cycles marked, open signal counts per node.',
+    doc: 'read the lineage of one component in one call: children down, parents up, cycles marked, and per node the open signal count and whether its findings exist.',
     run: (session, request) => session.tree(request.componentId, request.direction!, request.depth),
+  },
+  findings: {
+    params: { componentId },
+    argv: ['componentId'],
+    doc: "read what generation decided for one component once it is generated: its description, each prop's CDF type, category, token kind, structure, required and values, each slot's required and description, the reasons, and the slot links it chose. findings is false until the component is generated, and stays false when it failed or is held for review.",
+    run: (session, request) => session.findings(request.componentId),
   },
   files: {
     params: { componentId, ...page },
