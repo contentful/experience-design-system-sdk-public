@@ -1,16 +1,28 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
 import { shellArgument } from '../../helpers/shell-argument.js';
 import { recordAgentRead } from '../../persistence/src/session/repositories/agent-reads.js';
 import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
 import { runEvidenceReader } from './read.js';
 import { SESSION_READ_REGISTRY } from './session-operations.js';
 import { SessionEvidenceReader } from './session-reader.js';
+import type { SessionReadOperation } from './types.js';
 
 export interface ReadCommandOutput {
   stdout: string;
   stderr: string;
   exitCode: 0 | 1;
+}
+
+export const sessionReadCommand = (): string =>
+  [process.execPath, fileURLToPath(new URL('../../../tools/read.mjs', import.meta.url))].map(shellArgument).join(' ');
+
+export function sessionReadUsage(command: string, operations: ReadonlyArray<SessionReadOperation['op']>): string {
+  const docs = SESSION_READ_REGISTRY.docs();
+  return SESSION_READ_REGISTRY.names
+    .flatMap((name, index) => (operations.includes(name) ? [`${command} ${docs[index]}`] : []))
+    .join('\n');
 }
 
 const line = (value: unknown): string => JSON.stringify(value) + '\n';
