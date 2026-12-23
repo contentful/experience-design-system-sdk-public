@@ -22,6 +22,9 @@ describe('selection prompt', () => {
     const prompt = await selectionPrompt();
     expect(prompt.match(/^READ \w+/gm)).toEqual(['READ component', 'READ source', 'READ importers']);
     expect(prompt).not.toContain('batch');
+    expect(prompt).toContain(
+      'shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied',
+    );
   });
 
   it('gives the agent component keys and the read operations', async () => {
