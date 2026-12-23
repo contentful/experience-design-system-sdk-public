@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { shellArgument } from '../../helpers/shell-argument.js';
+import { GRANTABLE_COMMAND_WORD } from '../../agents/helpers/read-command-grant.js';
 import { recordAgentRead } from '../../persistence/src/session/repositories/agent-reads.js';
 import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
 import { runEvidenceReader } from './read.js';
@@ -15,8 +15,17 @@ export interface ReadCommandOutput {
   exitCode: 0 | 1;
 }
 
-export const sessionReadCommand = (): string =>
-  `${process.execPath} ${fileURLToPath(new URL('../../../tools/read.mjs', import.meta.url))}`;
+export function sessionReadCommand(
+  node = process.execPath,
+  script = fileURLToPath(new URL('../../../tools/read.mjs', import.meta.url)),
+): string {
+  for (const path of [node, script])
+    if (!GRANTABLE_COMMAND_WORD.test(path))
+      throw new Error(
+        `Cannot grant the read command to agents: ${path} must use only letters, digits and . _ / @ + - (no spaces, backslashes or colons)`,
+      );
+  return `${node} ${script}`;
+}
 
 export function sessionReadUsage(command: string, operations: ReadonlyArray<SessionReadOperation['op']>): string {
   const docs = SESSION_READ_REGISTRY.docs();
@@ -40,9 +49,7 @@ function runSessionReader(
     return {
       request: { op: 'help' },
       result: {
-        usage: SESSION_READ_REGISTRY.usage(
-          [process.execPath, process.argv[1] ?? 'read.mjs'].map(shellArgument).join(' '),
-        ),
+        usage: SESSION_READ_REGISTRY.usage(sessionReadCommand()),
       },
     };
   }
