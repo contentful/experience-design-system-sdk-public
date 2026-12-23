@@ -14,7 +14,7 @@ const selectionPrompt = () =>
     outDir: '/tmp/out',
     componentKeysInline: JSON.stringify(keys),
     readToolCommand: 'node read.mjs',
-    readToolUsageInline: sessionReadUsage('READ', ['component', 'source', 'importers']),
+    readToolUsageInline: sessionReadUsage('READ', ['component', 'source', 'importers'], false),
   });
 
 describe('selection prompt', () => {
@@ -24,7 +24,6 @@ describe('selection prompt', () => {
       'READ component',
       'READ source',
       'READ importers',
-      'READ work',
       'READ OP',
     ]);
     expect(prompt).not.toContain('batch');

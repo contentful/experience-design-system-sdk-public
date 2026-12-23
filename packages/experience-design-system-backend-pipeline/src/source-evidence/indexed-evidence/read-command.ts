@@ -33,13 +33,17 @@ export function sessionReadCommand(
   return `${node} ${script}`;
 }
 
-export function sessionReadUsage(command: string, operations: ReadonlyArray<SessionReadOperation['op']>): string {
+export function sessionReadUsage(
+  command: string,
+  operations: ReadonlyArray<SessionReadOperation['op']>,
+  work: boolean,
+): string {
   const docs = SESSION_READ_REGISTRY.docs();
   return [
     ...SESSION_READ_REGISTRY.names.flatMap((name, index) =>
       operations.includes(name) ? [`${command} ${docs[index]}`] : [],
     ),
-    ...sessionOperationUsageLines(command),
+    ...sessionOperationUsageLines(command, work),
   ].join('\n');
 }
 
@@ -60,11 +64,15 @@ const WORK_BUNDLES: Record<string, (reader: SessionEvidenceReader, subjectId: st
   },
 };
 
+const workBundle = (agent: string) => (Object.hasOwn(WORK_BUNDLES, agent) ? WORK_BUNDLES[agent] : undefined);
+
+const runnerCall = () => parseAgentCallId(process.env.EDS_AGENT_CALL_ID ?? '');
+
 function planWork(reader: SessionEvidenceReader, values: readonly string[]): WorkPlan {
   if (values.length) throw new Error('Unexpected trailing arguments; work takes no arguments');
-  const call = parseAgentCallId(process.env.EDS_AGENT_CALL_ID ?? '');
+  const call = runnerCall();
   if (!call) throw new Error('work needs a runner call');
-  const bundle = WORK_BUNDLES[call.agent];
+  const bundle = workBundle(call.agent);
   if (!bundle)
     throw new Error(
       `No work bundle for agent ${call.agent}; bundles exist for ${Object.keys(WORK_BUNDLES).join(', ')}`,
@@ -158,11 +166,13 @@ function runSessionReader(
   const [operation, ...values] = args;
   if (operation === 'help') {
     if (values.length) throw new Error('Unexpected trailing arguments; help takes no arguments');
+    const call = runnerCall();
+    const work = call !== undefined && workBundle(call.agent) !== undefined;
     const command = sessionReadCommand();
     return {
       request: { op: 'help' },
       result: {
-        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command)],
+        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command, work)],
       },
     };
   }
