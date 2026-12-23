@@ -133,6 +133,16 @@ describe('which components generation runs for', () => {
     expect(connected!.readUsage).toContain('READ remote_diff');
   });
 
+  it('leaves out the space reads for a connected space with no components or tokens', async () => {
+    contexts.length = 0;
+    replaceRemoteEntities(db, sessionId, spaceWithComponents([]));
+    await runGenerateComponentsSession({ sessionId, acceptedIds: [idOf('Card')], agent: 'codex', promptOverrides: [] });
+
+    expect(contexts[0]!.space).toBeNull();
+    expect(contexts[0]!.readUsage).not.toContain('READ remote_similar');
+    expect(contexts[0]!.readUsage).not.toContain('READ tokens');
+  });
+
   it('writes no space inventory for a connected space', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'generation-cwd-'));
     const cwd = process.cwd();
