@@ -491,7 +491,7 @@ export class CapturedSourceReader {
     limit = 20,
     {
       kinds,
-      includeStories = true,
+      includeStories = false,
     }: { kinds?: readonly SourceCompilerReference['kind'][]; includeStories?: boolean } = {},
   ) {
     return this.pageRows(
