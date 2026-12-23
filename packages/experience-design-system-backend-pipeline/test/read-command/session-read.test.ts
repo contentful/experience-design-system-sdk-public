@@ -12,6 +12,7 @@ import { deriveComponentId } from '../../src/persistence/src/session/helpers/com
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { readCommand } from '../../src/source-evidence/indexed-evidence/read-command.js';
 import { openComponentTreeReader } from '../../src/source-evidence/indexed-evidence/session-reader.js';
+import type { ToolCall } from '../../src/agents/types/tool-calls.js';
 
 const packageRoot = fileURLToPath(new URL('../../', import.meta.url));
 let root: string;
@@ -145,6 +146,8 @@ describe('reading a component by id', () => {
     expect(json.props.map((prop: { name: string }) => prop.name)).toContain('tone');
     expect(Object.keys(json)).not.toEqual(expect.arrayContaining(['cdfSchema']));
     expect(json).not.toHaveProperty('extractedAt');
+    expect(json.slots.length).toBeGreaterThan(0);
+    for (const slot of json.slots) expect(slot).not.toHaveProperty('required');
     expect(json.links).toEqual([
       { kind: 'slot', slotName: 'children', childId: id('Item'), decidedBy: 'host', childName: 'Item' },
     ]);
@@ -166,7 +169,7 @@ describe('reading a component by id', () => {
 
   it('names the valid operations for an unknown operation', () => {
     expect(read(['components', id('Card')]).json.error).toBe(
-      'Expected component, signals, tree, files, file, remote_names, remote_similar, remote, remote_diff, tokens, read, exact, list, source, candidates, model, component_stories, prop_evidence, read_location, find_symbol, imports, importers, component_usages or omissions',
+      'Expected component, signals, tree, findings, files, file, remote_names, remote_similar, remote, remote_diff, tokens, read, exact, list, source, candidates, model, component_stories, prop_evidence, read_location, find_symbol, imports, importers, component_usages or omissions',
     );
   });
 });
@@ -359,6 +362,68 @@ describe('tree', () => {
         { depth: 3, parent: id('Page'), kind: 'slot', slot: 'children', child: id('Card'), cycle: true },
       ]),
     );
+  });
+});
+
+describe('findings', () => {
+  it('reports no findings for a component that was not generated, and none on its tree node', () => {
+    expect(read(['findings', id('Item')]).json).toEqual({ id: id('Item'), status: 'extracted', findings: false });
+    expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ findings: false });
+    expect(read(['findings', 'nope']).json.error).toContain('Unknown component id: nope');
+  });
+
+  it('returns the applied decisions of a generated component and marks its tree node', () => {
+    const db = session.openPipelineDb(dbPath);
+    try {
+      const item: ToolCall[] = [
+        { tool: 'classify_component', description: 'A list item', rationale: { props: 'Label is copy' } },
+        {
+          tool: 'classify_prop',
+          prop: 'label',
+          cdf_type: 'string',
+          cdf_category: 'content',
+          required: true,
+          values: ['a', 'b'],
+          reason: 'Rendered as text',
+        },
+      ];
+      session.applyToolCalls(db, sessionId, id('Item'), 'Item', item, []);
+      const card: ToolCall = { tool: 'classify_slot', slot: 'children', required: false, allowed_components: ['Item'] };
+      session.applyToolCalls(db, sessionId, id('Card'), 'Card', [{ ...card, rationale: 'Items' }], []);
+    } finally {
+      db.close();
+    }
+    expect(read(['findings', id('Item')]).json).toEqual({
+      id: id('Item'),
+      status: 'generated',
+      findings: true,
+      description: 'A list item',
+      rationale: { props: 'Label is copy' },
+      props: [
+        {
+          name: 'label',
+          cdfType: 'string',
+          cdfCategory: 'content',
+          required: true,
+          rationale: 'Rendered as text',
+          values: ['a', 'b'],
+        },
+      ],
+      slots: [],
+      links: [],
+    });
+    const card = read(['findings', id('Card')]).json;
+    expect(card.slots).toEqual([{ name: 'children', required: false, rationale: 'Items' }]);
+    expect(card.links).toEqual([{ kind: 'slot', slotName: 'children', childId: id('Item'), childName: 'Item' }]);
+    expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ name: 'Item', findings: true });
+  });
+
+  it('reports no findings for a component last generated before the current generation run started', () => {
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '9999-01-01T00:00:00.000Z');
+    expect(read(['findings', id('Item')]).json).toEqual({ id: id('Item'), status: 'generated', findings: false });
+    expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ findings: false });
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '2000-01-01T00:00:00.000Z');
+    expect(read(['findings', id('Item')]).json).toMatchObject({ findings: true });
   });
 });
 

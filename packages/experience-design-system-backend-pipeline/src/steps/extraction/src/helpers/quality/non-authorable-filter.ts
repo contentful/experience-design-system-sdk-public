@@ -1,5 +1,14 @@
 import type { RawComponentDefinition, RawPropDefinition, RawSlotDefinition } from '../../types/component.js';
-import { isHandlerOrRefProp } from '../prop-exclusion.js';
+
+const HANDLER_TYPE_PATTERN = /=>|EventHandler|Dispatch<|SetStateAction/;
+const REF_TYPE_PATTERN = /Ref<|RefObject<|MutableRefObject/;
+
+function isHandlerOrRefProp(prop: RawPropDefinition): boolean {
+  if (HANDLER_TYPE_PATTERN.test(prop.type)) return true;
+  if (REF_TYPE_PATTERN.test(prop.type)) return true;
+  if (/^on[A-Z]/.test(prop.name) || /^set[A-Z]/.test(prop.name)) return true;
+  return prop.name === 'ref' || prop.name === 'innerRef';
+}
 
 export interface AuthoringSurfaceCheck {
   skip: boolean;
@@ -32,7 +41,7 @@ export function isSingleDataPropContextWrapper(
   props: RawPropDefinition[],
   usesCreateContext: boolean | undefined,
 ): boolean {
-  return !!usesCreateContext && props.length === 1 && !isHandlerOrRefProp(props[0]!);
+  return !!usesCreateContext && props.filter((prop) => !isHandlerOrRefProp(prop)).length === 1;
 }
 
 /** Rule 5: every prop is an event handler or ref — pure plumbing with no authoring surface (e.g. OsanoCookiePlaceholder({ onBannerLoaded })). */

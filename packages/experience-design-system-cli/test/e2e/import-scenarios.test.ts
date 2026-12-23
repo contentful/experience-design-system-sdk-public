@@ -101,7 +101,7 @@ describe('import scenarios', () => {
     await expectValidCdf(world.outDir);
   }, 90_000);
 
-  it('components with a connected space: the space is stored as rows, no entities file is written, and generation reads the inventory', async () => {
+  it('components with a connected space: the space is stored as rows, no entities or inventory file is written, and generation reads through the read tool', async () => {
     await contentful.stop();
     const space = JSON.parse(await readFile(new URL('./fixtures/space.json', import.meta.url), 'utf8')) as FakeSpace;
     contentful = await startFakeContentful(space);
@@ -118,12 +118,9 @@ describe('import scenarios', () => {
       2,
     );
     const written = await readdir(world.outDir, { recursive: true });
-    expect(written.filter((file) => file.endsWith('.existing-entities.json'))).toEqual([]);
-    const inventory = written.find((file) => file.includes('space-inventory') && file.endsWith('components.jsonl'));
-    expect(inventory, 'no space inventory was written').toBeDefined();
-    expect(await readFile(join(world.outDir, inventory!), 'utf8')).toBe(
-      '{"id":"spaceButton","name":"Button"}\n{"id":"spaceCard","name":"Card"}\n',
-    );
+    expect(
+      written.filter((file) => file.endsWith('.existing-entities.json') || file.includes('space-inventory')),
+    ).toEqual([]);
     const db = new DatabaseSync(world.pipelineDb, { readOnly: true });
     try {
       expect(db.prepare('SELECT component_id, name FROM remote_components ORDER BY position').all()).toEqual([
@@ -134,6 +131,11 @@ describe('import scenarios', () => {
         { token_id: 'remote:brandPrimary' },
         { token_id: 'remote:spacingMd' },
       ]);
+      expect(
+        db
+          .prepare("SELECT count(*) AS n FROM agent_reads WHERE op = 'component' AND call_id LIKE 'components:%'")
+          .get(),
+      ).toEqual({ n: 6 });
     } finally {
       db.close();
     }

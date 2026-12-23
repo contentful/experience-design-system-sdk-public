@@ -1,9 +1,5 @@
 import type { SourceCapture } from '../steps/extraction/index.js';
-import type {
-  SharedSource,
-  SharedSourceFile,
-  ExplorationSourceInput,
-} from '@contentful/experience-design-system-types';
+import type { SharedSource, SharedSourceFile } from '@contentful/experience-design-system-types';
 
 function capturedRanges(
   file: SourceCapture['files'][number],
@@ -41,19 +37,6 @@ export function projectCapturedFile(file: SourceCapture['files'][number]): Share
           : 'unavailable',
     roles: [...file.roles],
     componentRefs: file.componentRefs.map((ref) => ({ ...ref, roles: [...ref.roles] })),
-  };
-}
-
-export function sharedSourceFromExploration(source: ExplorationSourceInput): SharedSource {
-  return {
-    ...source,
-    components: source.components ?? [],
-    files: source.files.map((file) => ({
-      ...file,
-      canonicalPath: file.path,
-      partial: file.coverage !== 'complete-within-declared-bound',
-      ...projectSourceRanges(file.ranges),
-    })),
   };
 }
 

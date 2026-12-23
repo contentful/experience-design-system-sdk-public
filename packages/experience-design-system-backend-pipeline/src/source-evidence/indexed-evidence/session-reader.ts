@@ -20,8 +20,9 @@ const TREE_EDGE_CAP = 1000;
 const STORE_PAGE = 100;
 export const SOURCE_PAGE_CODE_UNITS = 32768;
 const OWN_FILE_ROLES = ['definition', 'supplied-source'];
-const COMPONENT_COLUMNS =
-  'name, source, framework, status, description, extraction_confidence, needs_review, reject_reason';
+const COMPONENT_COLUMNS = `name, source, framework, status, description, extraction_confidence, needs_review, reject_reason,
+  (SELECT b.remote_component_id FROM remote_bindings b
+    WHERE b.session_id = raw_components.session_id AND b.component_id = raw_components.component_id) AS remote`;
 
 const readablePointer = (pointer: unknown): unknown =>
   typeof pointer === 'string' && /^[a-f0-9]{64}$/.test(pointer) ? `@${pointer}` : pointer;
@@ -32,6 +33,9 @@ const fileEntry = (file: CapturedFileHandle) => ({
   pointer: `@${file.recordId}`,
   coverage: file.kind,
 });
+
+const FINDINGS_SQL = (alias: string) =>
+  `(${alias}.status = 'generated' AND ${alias}.cdf_schema IS NULL AND (:since IS NULL OR ${alias}.extracted_at >= :since))`;
 
 const TREE_SQL = `
 WITH RECURSIVE
@@ -49,16 +53,17 @@ nodes(node) AS (SELECT :id UNION SELECT node FROM down UNION SELECT node FROM up
 SELECT 'node' AS direction, n.node, NULL AS parent_id, NULL AS kind, NULL AS slot_name, NULL AS child_id,
   c.component_id IS NOT NULL AS known, COALESCE(rc.name, r.name) AS name,
   (SELECT count(*) FROM component_signals s
-    WHERE s.session_id = :session AND s.component_id = n.node AND s.resolved_by IS NULL) AS open_signals
+    WHERE s.session_id = :session AND s.component_id = n.node AND s.resolved_by IS NULL) AS open_signals,
+  ${FINDINGS_SQL('rc')} AS findings
 FROM nodes n
 LEFT JOIN components c ON c.session_id = :session AND c.component_id = n.node
 LEFT JOIN raw_components rc ON rc.session_id = :session AND rc.component_id = n.node
 LEFT JOIN remote_components r ON r.session_id = :session AND r.component_id = n.node
 UNION ALL
-SELECT 'down', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL FROM component_links
+SELECT 'down', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL, NULL FROM component_links
 WHERE session_id = :session AND parent_id IN (SELECT node FROM down)
 UNION ALL
-SELECT 'up', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL FROM component_links
+SELECT 'up', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL, NULL FROM component_links
 WHERE session_id = :session AND child_id IN (SELECT node FROM up)`;
 
 const SIGNALS_FROM = `
@@ -80,14 +85,15 @@ export class SessionEvidenceReader {
   private constructor(
     private readonly db: DatabaseSync,
     readonly sessionId: string,
+    private readonly generatedSince: string | null,
   ) {}
 
-  static open(dbPath: string, sessionId: string): SessionEvidenceReader {
+  static open(dbPath: string, sessionId: string, generatedSince?: string): SessionEvidenceReader {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       if (!db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId))
         throw new Error(`Unknown session: ${sessionId}`);
-      return new SessionEvidenceReader(db, sessionId);
+      return new SessionEvidenceReader(db, sessionId, generatedSince ?? null);
     } catch (error) {
       db.close();
       throw error;
@@ -189,7 +195,7 @@ export class SessionEvidenceReader {
       this.db
         .prepare('SELECT * FROM raw_slots WHERE session_id = ? AND component_id = ? ORDER BY position')
         .all(sessionId, id) as Row[]
-    ).map((slot) => compact(slot));
+    ).map((slot) => compact(slot, ['session_id', 'component_id', 'position', 'required']));
     const store = this.captured();
     const definition = store?.ownerFile(id, String(row.source));
     return {
@@ -237,6 +243,7 @@ export class SessionEvidenceReader {
       id,
       down: direction === 'up' ? 0 : 1,
       up: direction === 'down' ? 0 : 1,
+      since: this.generatedSince,
     }) as Row[];
     const nodeRows = rows.filter((row) => row.direction === 'node');
     if (!nodeRows.find((row) => row.node === id)?.known) throw this.unknownComponent(id);
@@ -260,7 +267,11 @@ export class SessionEvidenceReader {
         .sort((a, b) => String(a.node).localeCompare(String(b.node)))
         .map((row) => [
           String(row.node),
-          { ...(row.name === null ? {} : { name: String(row.name) }), openSignals: Number(row.open_signals) },
+          {
+            ...(row.name === null ? {} : { name: String(row.name) }),
+            openSignals: Number(row.open_signals),
+            ...(row.findings === null ? {} : { findings: Number(row.findings) === 1 }),
+          },
         ]),
     );
     const truncated = walks.some(([, walk]) => walk.edges.length > TREE_EDGE_CAP);
@@ -269,6 +280,60 @@ export class SessionEvidenceReader {
       nodes,
       ...Object.fromEntries(walks.map(([side, walk]) => [side, walk.edges.slice(0, TREE_EDGE_CAP)])),
       ...(truncated ? { truncated: true } : {}),
+    };
+  }
+
+  findings(id: string): unknown {
+    const { sessionId } = this;
+    const row = this.db
+      .prepare(
+        `SELECT status, ${FINDINGS_SQL('c')} AS findings, description,
+          component_description_rationale AS description_rationale, props_rationale, slots_rationale
+        FROM raw_components c WHERE session_id = :session AND component_id = :id`,
+      )
+      .get({ session: sessionId, id, since: this.generatedSince }) as Row | undefined;
+    if (!row) {
+      this.assertComponent(id);
+      return { id, findings: false };
+    }
+    if (row.findings !== 1) return { id, status: row.status, findings: false };
+    const values = allowedValuesByProp(this.db, sessionId, id);
+    const props = (
+      this.db
+        .prepare(
+          `SELECT name, cdf_type, cdf_category, cdf_token_kind, cdf_structure AS cdf_structure_json, required, description,
+            rationale FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position`,
+        )
+        .all(sessionId, id) as Row[]
+    ).map((prop) => ({
+      ...compact(prop),
+      required: prop.required === 1,
+      ...(values.has(String(prop.name)) ? { values: values.get(String(prop.name)) } : {}),
+    }));
+    const slots = (
+      this.db
+        .prepare(
+          'SELECT name, required, description, rationale FROM raw_slots WHERE session_id = ? AND component_id = ? ORDER BY position',
+        )
+        .all(sessionId, id) as Row[]
+    ).map((slot) => ({ ...compact(slot), required: slot.required === 1 }));
+    const links = componentLinks(this.db, sessionId, id)
+      .filter((link) => link.decided_by === 'generate')
+      .map(({ decided_by: _decidedBy, ...link }) => compact({ ...link, slot_name: link.slot_name || null }));
+    const rationale = compact({
+      description: row.description_rationale,
+      props: row.props_rationale,
+      slots: row.slots_rationale,
+    });
+    return {
+      id,
+      status: row.status,
+      findings: true,
+      ...(row.description === null ? {} : { description: row.description }),
+      ...(Object.keys(rationale).length ? { rationale } : {}),
+      props,
+      slots,
+      links,
     };
   }
 

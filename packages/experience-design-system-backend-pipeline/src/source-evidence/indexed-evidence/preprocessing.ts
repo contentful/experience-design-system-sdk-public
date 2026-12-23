@@ -51,7 +51,6 @@ export class EvidencePreprocessing {
   private readonly db: DatabaseSync;
   private readonly insert: StatementSync;
   private readonly lookup: StatementSync;
-  private readonly matching: StatementSync;
   private readonly insertTree: StatementSync;
   private readonly readTree: StatementSync;
   private readonly treeCache = new BoundedResidentCache<string>({
@@ -67,15 +66,11 @@ export class EvidencePreprocessing {
     closeSync(openSync(this.path, 'wx', 0o600));
     this.db = new DatabaseSync(this.path);
     this.db.exec(`PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA temp_store=FILE;
-      CREATE TABLE derived (name TEXT, ordinal INTEGER, payload TEXT, selector TEXT, PRIMARY KEY(name,ordinal)) WITHOUT ROWID;
-      CREATE INDEX derived_selector ON derived(name,selector,ordinal);
+      CREATE TABLE derived (name TEXT, ordinal INTEGER, payload TEXT, PRIMARY KEY(name,ordinal)) WITHOUT ROWID;
       CREATE TABLE trees (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);
       BEGIN;`);
-    this.insert = this.db.prepare('INSERT INTO derived VALUES (?,?,?,?)');
+    this.insert = this.db.prepare('INSERT INTO derived VALUES (?,?,?)');
     this.lookup = this.db.prepare('SELECT payload FROM derived WHERE name=? AND ordinal=?');
-    this.matching = this.db.prepare(
-      'SELECT payload FROM derived WHERE name=? AND selector IS ? ORDER BY ordinal LIMIT 2',
-    );
     this.insertTree = this.db.prepare('INSERT INTO trees(payload) VALUES (?)');
     this.readTree = this.db.prepare('SELECT payload FROM trees WHERE id=?');
   }
@@ -169,7 +164,7 @@ export class EvidencePreprocessing {
       });
     return result;
   }
-  append(name: string, ordinal: number, value: unknown, selector?: string): void {
+  append(name: string, ordinal: number, value: unknown): void {
     this.signal?.throwIfAborted();
     checkEvidenceTraversal(value, this.signal, PREPROCESSING_BYTES);
     const payload = JSON.stringify(value);
@@ -184,11 +179,7 @@ export class EvidencePreprocessing {
       })
     )
       throw new Error('Derived evidence exceeds bounded serialization; use smaller inputs');
-    this.insert.run(name, ordinal, payload, selector ?? null);
-  }
-  matchingFiles(name: string, selector: string | null | undefined): unknown[] {
-    this.signal?.throwIfAborted();
-    return this.matching.all(name, selector ?? null).map((row) => JSON.parse(String(row.payload)) as unknown);
+    this.insert.run(name, ordinal, payload);
   }
   array(name: string, length: number): unknown[] {
     const array: unknown[] = [];

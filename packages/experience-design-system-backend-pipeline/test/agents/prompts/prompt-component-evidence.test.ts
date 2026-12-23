@@ -1,26 +1,10 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RawComponentDefinition } from '../../../src/steps/extraction/src/types/component.js';
 
-const prompts = vi.hoisted(() => [] as string[]);
-
-vi.mock('../../../src/agents/index.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/agents/index.js')>();
-  return {
-    ...actual,
-    createLocalCliAgentInvoker: () => ({
-      invoke: async ({ prompt }: { prompt: string }) => {
-        prompts.push(prompt);
-        return { stdout: '', stderr: '', exitCode: 0, timedOut: false };
-      },
-    }),
-  };
-});
-
 import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
-import { runCdfGenerationService } from '../../../src/steps/generation/src/services/run-cdf-generation-service.js';
 import {
   getOrCreateSession,
   loadRawComponents,
@@ -53,7 +37,6 @@ beforeAll(async () => {
 });
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-beforeEach(() => prompts.splice(0));
 
 describe('component evidence in prompts', () => {
   it('extracts a component that carries facts and candidates', () => {
@@ -61,14 +44,7 @@ describe('component evidence in prompts', () => {
     expect(withEvidence.sourceCandidates?.length).toBeGreaterThan(0);
   });
 
-  it('builds the same generation prompt with or without component evidence', async () => {
-    await runCdfGenerationService({ components: [withEvidence], agent: 'claude' });
-    await runCdfGenerationService({ components: [withoutEvidence], agent: 'claude' });
-    expect(prompts).toHaveLength(2);
-    expect(prompts[0]).toBe(prompts[1]);
-  });
-
-  it('builds the same generation prompt for reloaded components with or without extracted evidence', async () => {
+  it('reloads the same component with or without extracted evidence', async () => {
     const db = openPipelineDb(join(root, 'pipeline.db'));
     const reloaded: RawComponentDefinition[] = [];
     try {
@@ -82,8 +58,5 @@ describe('component evidence in prompts', () => {
     }
     expect(reloaded[0]).toEqual(reloaded[1]);
     expect(reloaded[0]).not.toHaveProperty('sourceCandidates');
-    for (const component of reloaded) await runCdfGenerationService({ components: [component], agent: 'claude' });
-    expect(prompts).toHaveLength(2);
-    expect(prompts[0]).toBe(prompts[1]);
   });
 });

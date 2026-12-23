@@ -10,7 +10,6 @@ export interface ImportGenerationInput {
   tokensPath: string;
   /** The token session extraction recorded, or null when an existing tokens.json was reused. */
   tokenSessionId: string | null;
-  spaceInventoryRoot?: string;
   agent: string;
   agentModel?: string;
   promptOverrides: string[];

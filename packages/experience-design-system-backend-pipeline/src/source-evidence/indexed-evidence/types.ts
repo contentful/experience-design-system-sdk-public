@@ -113,6 +113,7 @@ export type SessionReadOperation =
   | { op: 'component'; componentId: string }
   | { op: 'signals'; componentId: string; category?: string; offset?: number; limit?: number }
   | { op: 'tree'; componentId: string; direction?: TreeDirection; depth?: number }
+  | { op: 'findings'; componentId: string }
   | { op: 'files'; componentId: string; offset?: number; limit?: number }
   | { op: 'file'; path: string; offset?: number; limit?: number }
   | { op: 'remote_names'; offset?: number; limit?: number }

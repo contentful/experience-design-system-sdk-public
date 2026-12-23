@@ -17,7 +17,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
   component: {
     params: { componentId },
     argv: ['componentId'],
-    doc: 'read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.',
+    doc: 'read one component by id: its extracted row, the remote: id of the space component it is bound to, props with allowed values, slots, child links and the pointer to its definition file.',
     run: (session, request) => session.component(request.componentId),
   },
   signals: {
@@ -41,8 +41,14 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     check: ({ depth }) => {
       if (depth === 0) throw new Error('Depth must be positive');
     },
-    doc: 'read the lineage of one component in one call: children down, parents up, cycles marked, open signal counts per node.',
+    doc: 'read the lineage of one component in one call: children down, parents up, cycles marked, and per node the open signal count and whether its findings exist.',
     run: (session, request) => session.tree(request.componentId, request.direction!, request.depth),
+  },
+  findings: {
+    params: { componentId },
+    argv: ['componentId'],
+    doc: "read what generation decided for one component once it is generated: its description, each prop's CDF type, category, token kind, structure, required and values, each slot's required and description, the reasons, and the slot links it chose. findings is false until the component is generated, and stays false when it failed or is held for review.",
+    run: (session, request) => session.findings(request.componentId),
   },
   files: {
     params: { componentId, ...page },
@@ -189,7 +195,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     params: { componentId, ...page },
     argv: ['componentId', 'offset', 'limit'],
     check: positivePage,
-    doc: 'page the props of one component that extraction proved are not editor fields: the proof kind and each call with its file, code-unit offsets and startLine/endLine to pass to source. A call whose file is not in the capture shows file status not-captured and has no lines. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.',
+    doc: 'page the props of one component that extraction proved are not editor fields: the proof kind and each use (a guarded call or a hand-off to an intrinsic handler) with its file, code-unit offsets and startLine/endLine to pass to source. A use whose file is not in the capture shows file status not-captured and has no lines. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.',
     run: (session, request) => session.omissions(request.componentId, request.offset!, request.limit!),
   },
 };

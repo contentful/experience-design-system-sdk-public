@@ -38,7 +38,6 @@ export interface RunAgentOptions {
   signal?: AbortSignal;
   preserveConversation?: boolean;
   conversation?: AgentConversation;
-  readableDirectories?: readonly string[];
   tools?: readonly string[];
   strictMcpConfig?: boolean;
   env?: Readonly<Record<string, string>>;
@@ -78,7 +77,6 @@ export async function runAgent(options: RunAgentOptions): Promise<AgentRunResult
       useStdin,
       bedrock,
       conversational ? { id: conversation?.id, newSession: agent === 'copilot' && !options.conversation } : undefined,
-      options.readableDirectories,
       options.tools,
       options.strictMcpConfig,
       grant?.args,

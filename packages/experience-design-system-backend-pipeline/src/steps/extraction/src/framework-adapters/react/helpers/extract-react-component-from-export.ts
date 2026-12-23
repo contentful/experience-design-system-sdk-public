@@ -170,7 +170,12 @@ export function extractReactComponentFromExport(
     ? undefined
     : profileImportSync(
         'compiler.react.omission-proofs',
-        () => collectOmissionProofs(funcNode.compilerNode, firstParamType.compilerType),
+        () =>
+          collectOmissionProofs(
+            funcNode.compilerNode,
+            firstParamType.compilerType,
+            funcNode.getProject().getTypeChecker().compilerObject,
+          ),
         { component: name },
       );
   const { props: annotatedProps, slots } = guessReactSlots(

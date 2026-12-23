@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { summarizeForSelect } from '../../src/controller/existing-entities/summarize-for-select.js';
-import { summarizeForGenerate } from '../../src/controller/existing-entities/summarize-for-generate.js';
 import { summarizeForMapTokens } from '../../src/controller/existing-entities/summarize-for-map-tokens.js';
 import { findNearlyMatchingComponent } from '../../src/helpers/existing-entities/find-nearly-matching-component.js';
 import type { ExistingContentfulEntities } from '../../src/types/existing-entities.js';
@@ -37,19 +36,6 @@ describe('summarizeForSelect', () => {
     const r = summarizeForSelect({ entities });
     expect(r.components).toHaveLength(2);
     expect(r.tokens).toEqual({ count: 2, kinds: ['color', 'dimension'] });
-  });
-});
-
-describe('summarizeForGenerate', () => {
-  it('picks the likely-matching component by fuzzy name (within 2-edit budget)', () => {
-    const r = summarizeForGenerate({ entities, codebaseComponentName: 'Buttons' });
-    expect(r.likelyMatch?.name).toBe('Button');
-    expect(r.otherComponents).toHaveLength(1);
-  });
-  it('returns undefined likelyMatch when no component is within the edit budget', () => {
-    const r = summarizeForGenerate({ entities, codebaseComponentName: 'Nothing' });
-    expect(r.likelyMatch).toBeUndefined();
-    expect(r.otherComponents).toHaveLength(2);
   });
 });
 

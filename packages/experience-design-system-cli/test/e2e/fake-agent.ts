@@ -88,8 +88,6 @@ function mapTokens() {
   note('map-tokens');
 }
 
-// Generation: one component per call, with its props and slots in the prompt. Each prop is classified from its own data:
-// a fixed set of values is a string with values, colour and size props are design tokens, the rest are plain strings.
 function generateComponents(prompt) {
   note('generate-components');
   const blocks = [...prompt.matchAll(/\x60\x60\x60json\n([\s\S]*?)\n\x60\x60\x60/g)].map((match) => {
@@ -99,8 +97,12 @@ function generateComponents(prompt) {
       return null;
     }
   });
-  const components = blocks.find((block) => Array.isArray(block) && block.length > 0 && Array.isArray(block[0].props)) || [];
-  for (const component of components) {
+  const keys = blocks.find((block) => Array.isArray(block) && block.length > 0 && block[0].id && block[0].key) || [];
+  const read = prompt.match(/READ stands for: (.*)\n/);
+  if (!read || !args.includes('--allowedTools=Bash(' + read[1] + ':*)')) return;
+  const [runner, ...script] = read[1].split(' ');
+  for (const key of keys) {
+    const component = JSON.parse(execFileSync(runner, [...script, 'component', key.id], { encoding: 'utf8' }));
     say({ tool: 'classify_component', description: 'The ' + component.name + ' component.', rationale: { description: 'Renders visible UI.', props: 'Every prop is classified.', slots: 'Every slot is classified.' } });
     for (const prop of component.props) say(classifyProp(prop));
     for (const slot of component.slots || []) say({ tool: 'classify_slot', slot: slot.name, required: false, allowed_components: [], description: 'What goes inside ' + component.name + '.', rationale: 'Kept so editors can compose it.' });

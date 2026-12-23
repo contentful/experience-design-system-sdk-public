@@ -72,7 +72,7 @@ describe('agent prompts', () => {
     } finally {
       db.close();
     }
-    await expect(only('generateComponents', '"name":"Button","source"')).toMatchFileSnapshot(
+    await expect(only('generateComponents', '"key":"Button"')).toMatchFileSnapshot(
       '__snapshots__/prompts/generate-button.txt',
     );
     await expect(only('generateTokens')).toMatchFileSnapshot('__snapshots__/prompts/tokens.txt');

@@ -109,9 +109,9 @@ Runtime context:
 Read tool. In each command below, READ stands for: <READ>
 Run one operation per command, typing the command out in full each time; each prints one JSON line. Only that exact form is allowed: shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied. If a read is denied, fix its form and run it again. COMPONENT_ID is an id from the list:
 ```
-READ component COMPONENT_ID: read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.
+READ component COMPONENT_ID: read one component by id: its extracted row, the remote: id of the space component it is bound to, props with allowed values, slots, child links and the pointer to its definition file.
 READ signals COMPONENT_ID OFFSET LIMIT [--category CATEGORY]: page the open and resolved signals of one component and of the files it defines or supplies. Pass an @ pointer to read; module-* file signals carry [fromPath, specifier] instead, because module outcomes have no stored record yet, and reference signals carry null.
-READ tree COMPONENT_ID [--down|--up|--both] [--depth DEPTH]: read the lineage of one component in one call: children down, parents up, cycles marked, open signal counts per node.
+READ tree COMPONENT_ID [--down|--up|--both] [--depth DEPTH]: read the lineage of one component in one call: children down, parents up, cycles marked, and per node the open signal count and whether its findings exist.
 READ files COMPONENT_ID OFFSET LIMIT: page the captured files of one component with its roles in each file.
 READ file PATH OFFSET LIMIT: page the components in one file, with that file and its signals.
 READ read POINTER DEPTH: inspect structure; default depth 1. Unexpanded records return evidenceId, kind, count and unread:true, never absence.
@@ -123,7 +123,7 @@ READ read_location ORDINAL: resolve one evidenceOrdinal to path, lines and a bou
 READ find_symbol NAME OFFSET LIMIT: page components declared or referenced under one exact name, with their role and captured file.
 READ imports COMPONENT_ID OFFSET LIMIT: page the imports of the definition file of one component: outcome, the @ pointer to the import record and the imported file.
 READ importers COMPONENT_ID OFFSET LIMIT: page the files that import the definition file of one component, with the @ pointer to each import record.
-READ component_usages COMPONENT_ID OFFSET LIMIT [--renders|--all]: page the render sites of one component in the captured source, story files included: one row per JSX element or direct call. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path, code-unit offsets and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.
+READ component_usages COMPONENT_ID OFFSET LIMIT [--renders|--all] [--include-stories INCLUDE_STORIES]: page the render sites of one component in the captured source: one row per JSX element or direct call. Usages in story files are left out; request them with --include-stories true. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path, code-unit offsets and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.
 ```
 
 Components (JSON: id, export key, definition file):
