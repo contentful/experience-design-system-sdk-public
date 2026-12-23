@@ -90,7 +90,7 @@ async function selectAndStore(
     mode: 'autonomous',
     componentKeysInline: JSON.stringify(components),
     readToolCommand: readCommand,
-    readToolUsageInline: sessionReadUsage('READ', SELECTION_READS),
+    readToolUsageInline: sessionReadUsage('READ', SELECTION_READS, false),
     outDir: process.cwd(),
     ...(options.promptText !== undefined
       ? { skillContentOverride: options.promptText }

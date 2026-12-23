@@ -264,7 +264,7 @@ Tag.variant has allowedValues ["primary","secondary","warning","negative"]; its 
 Runtime context:
 
 Read tool. In each command below, READ stands for: node /eds/read.mjs
-Run one operation per command, typing the command out in full each time; each prints one JSON line. Only that exact form is allowed: shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied. If a read is denied, fix its form and run it again. COMPONENT_ID is an id from the list:
+Type each command out in full, and join several operations in one command as READ OP ARGS + OP ARGS; each operation prints one JSON line. Only that exact form is allowed: shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied. If a read is denied, fix its form and run it again. COMPONENT_ID is an id from the list:
 ```
 READ component COMPONENT_ID: read one component by id.
 ```

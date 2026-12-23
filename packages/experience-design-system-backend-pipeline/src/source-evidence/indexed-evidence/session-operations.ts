@@ -218,7 +218,11 @@ export const SESSION_READ_REGISTRY = readOperationRegistry(SESSION_OPERATIONS, {
   several: `join operations with ${READ_SEPARATOR}`,
 });
 
-export const sessionOperationUsageLines = (command: string): string[] => [
-  `${command} work: your assignment and the reads every call needs (component, source page 1, and omissions when a prop has a proof).`,
-  `${command} OP ARGS ${READ_SEPARATOR} OP ARGS: run up to ${MAX_READ_OPERATIONS} operations in one command (work counts its reads), with ${READ_SEPARATOR} as a word of its own between them. Prints one JSON line per operation: {"op","args","result"} or {"op","args","error"}. Single-quote an argument with spaces or JSON, and write ' inside it as \\u0027.`,
+export const sessionOperationUsageLines = (command: string, work: boolean): string[] => [
+  ...(work
+    ? [
+        `${command} work: your assignment and the reads every call needs (component, source page 1, and omissions when a prop has a proof).`,
+      ]
+    : []),
+  `${command} OP ARGS ${READ_SEPARATOR} OP ARGS: run up to ${MAX_READ_OPERATIONS} operations in one command${work ? ' (work counts its reads)' : ''}, with ${READ_SEPARATOR} as a word of its own between them. Prints one JSON line per operation: {"op","args","result"} or {"op","args","error"}. Single-quote an argument with spaces or JSON, and write ' inside it as \\u0027.`,
 ];

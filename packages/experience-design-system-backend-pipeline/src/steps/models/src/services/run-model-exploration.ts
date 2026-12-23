@@ -190,7 +190,7 @@ async function exploreComponent(
       })),
     }),
     readToolCommand: request.readCommand,
-    readToolUsageInline: sessionReadUsage('READ', MODEL_READS),
+    readToolUsageInline: sessionReadUsage('READ', MODEL_READS, false),
   });
   result.promptChars.push(prompt.length);
   const outcome = await runAgentCall({
