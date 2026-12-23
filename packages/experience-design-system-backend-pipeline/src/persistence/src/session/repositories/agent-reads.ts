@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { withTransaction } from './shared/with-transaction.js';
 
 export const AGENT_READS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS agent_reads (
@@ -21,18 +22,18 @@ export interface AgentRead {
   ms: number;
 }
 
-export function recordAgentRead(dbPath: string, read: AgentRead): void {
+export function recordAgentReads(dbPath: string, reads: readonly AgentRead[]): void {
+  if (!reads.length) return;
   const db = new DatabaseSync(dbPath);
   try {
     db.exec('PRAGMA busy_timeout = 5000');
-    db.prepare('INSERT INTO agent_reads (session_id, call_id, op, args_json, bytes, ms) VALUES (?, ?, ?, ?, ?, ?)').run(
-      read.sessionId,
-      read.callId,
-      read.op,
-      JSON.stringify(read.args),
-      read.bytes,
-      read.ms,
+    const insert = db.prepare(
+      'INSERT INTO agent_reads (session_id, call_id, op, args_json, bytes, ms) VALUES (?, ?, ?, ?, ?, ?)',
     );
+    withTransaction(db, () => {
+      for (const read of reads)
+        insert.run(read.sessionId, read.callId, read.op, JSON.stringify(read.args), read.bytes, read.ms);
+    });
   } finally {
     db.close();
   }

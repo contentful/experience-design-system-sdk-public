@@ -126,7 +126,6 @@ describe('remote reads', () => {
   it('pages space component names in fetch order', () => {
     expect(read(['remote_names', '1', '2'])).toEqual({
       total: 5,
-      offset: 1,
       nextOffset: 3,
       entries: [
         { id: 'remote:lnk', name: 'Link' },
@@ -137,8 +136,6 @@ describe('remote reads', () => {
 
   it('ranks likely matches, then shared words, then edits', () => {
     expect(read(['remote_similar', 'button', '3'])).toEqual({
-      name: 'button',
-      nameKey: 'button',
       entries: [
         { id: 'remote:btn', name: 'Button', edits: 0, sharedWords: 1 },
         { id: 'remote:btns', name: 'Buttons', edits: 0, sharedWords: 0 },
@@ -173,7 +170,6 @@ describe('remote reads', () => {
       id: 'remote:btn',
       name: 'Button',
       description: 'A button',
-      version: 3,
       props: [
         { category: 'content', id: 'label', name: 'Label', type: 'Symbol', required: true },
         { category: 'content', id: 'size', name: 'Size', type: 'Symbol', required: false, allowedValues: ['sm', 'md'] },
@@ -214,8 +210,6 @@ describe('remote reads', () => {
 
   it('diffs a discovered component against a space component', () => {
     expect(read(['remote_diff', ids.Button!, 'remote:btn'])).toEqual({
-      componentId: ids.Button,
-      remoteId: 'remote:btn',
       props: {
         added: [{ key: 'icon', type: 'ReactNode', category: 'content', required: false }],
         removed: [{ key: 'href', type: 'Symbol', category: 'content', required: false }],
@@ -283,7 +277,6 @@ describe('remote reads', () => {
   it('pages tokens deduped by name across both sides', () => {
     expect(read(['tokens'])).toEqual({
       total: 3,
-      offset: 0,
       nextOffset: null,
       entries: [
         {

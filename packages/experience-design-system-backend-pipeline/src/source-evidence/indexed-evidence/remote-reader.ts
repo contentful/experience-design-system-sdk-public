@@ -11,7 +11,7 @@ import { loadRemoteComponent } from '../../persistence/src/session/repositories/
 import { rankComponentsByName } from '../../orchestrators/run-generate-components-session/helpers/recommend-space-candidates.js';
 import { simplifyNameForComparison } from '../../steps/generation/src/helpers/existing-entities/simplify-name-for-comparison.js';
 import type { ExistingComponent } from '../../steps/generation/src/types/existing-entities.js';
-import { allowedValuesByProp, closest, compact, componentLinks, type Row } from './session-rows.js';
+import { allowedValuesByProp, closest, compact, componentLinks, sqlPage, type Row } from './session-rows.js';
 
 type SpaceProperty = (ComponentTypeContentProperty | ComponentTypeDesignProperty) & {
   values?: unknown[];
@@ -95,13 +95,11 @@ export class RemoteReader {
         'SELECT component_id AS id, name FROM remote_components WHERE session_id = ? ORDER BY position LIMIT ? OFFSET ?',
       )
       .all(this.sessionId, limit, offset);
-    return { total, offset, nextOffset: offset + entries.length < total ? offset + entries.length : null, entries };
+    return sqlPage(total, offset, entries);
   }
 
   similar(name: string, limit: number): unknown {
     return {
-      name,
-      nameKey: simplifyNameForComparison(name),
       entries: rankComponentsByName(this.nameRows(), name)
         .slice(0, limit)
         .map(({ component, edits, sharedWords }) => ({ id: component.id, name: component.name, edits, sharedWords })),
@@ -116,7 +114,6 @@ export class RemoteReader {
       id,
       name: component.name,
       description: component.description,
-      version: component.sys.version,
       props: spaceProps(component).map(({ category, property }) => {
         const { values, allowedResources: _resources, ...rest } = property;
         return {
@@ -145,8 +142,6 @@ export class RemoteReader {
       ...unrestrictedAgainstListed(this.proposed(componentId, row.status === 'generated', current), current),
     );
     return {
-      componentId,
-      remoteId,
       props: {
         ...differences.props,
         matched: differences.props.matched.map((prop) =>
@@ -190,7 +185,7 @@ export class RemoteReader {
       const remote = (row.remote ? JSON.parse(row.remote) : []) as Row[];
       return compact({ name: row.name, discovered: discovered[0], remote: remote.length ? remote : undefined });
     });
-    return { total, offset, nextOffset: offset + entries.length < total ? offset + entries.length : null, entries };
+    return sqlPage(total, offset, entries);
   }
 
   private current(remoteId: string, space: ExistingComponent): ComparedComponent {

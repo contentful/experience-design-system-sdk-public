@@ -7,12 +7,13 @@ import type {
   CapturedFileHandle,
   CapturedPage,
 } from '../../persistence/src/session/repositories/source-evidence-store/types.js';
+import { exportKeySql } from '../../persistence/src/session/repositories/remote-bindings.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readOmissionProof } from '../../steps/extraction/src/types/omission-proof.js';
-import { readEvidenceLocation, readPropCandidates, readStoryPropEvidence } from './captured-reads.js';
+import { readEvidenceLocation, readPropCandidates, readStoryPropEvidence, slimCandidates } from './captured-reads.js';
 import { IndexedEvidenceReader } from './read.js';
 import { RemoteReader } from './remote-reader.js';
-import { allowedValuesByProp, closest, compact, componentLinks, type Row } from './session-rows.js';
+import { allowedValuesByProp, closest, compact, componentLinks, paged, sqlPage, type Row } from './session-rows.js';
 import { walkLineage, type LineageLink } from './lineage.js';
 import type { TreeDirection } from './types.js';
 
@@ -20,18 +21,35 @@ const TREE_EDGE_CAP = 1000;
 const STORE_PAGE = 100;
 export const SOURCE_PAGE_CODE_UNITS = 32768;
 const OWN_FILE_ROLES = ['definition', 'supplied-source'];
-const COMPONENT_COLUMNS =
-  'name, source, framework, status, description, extraction_confidence, needs_review, reject_reason';
+const COMPONENT_COLUMNS = 'name, source, framework, description, extraction_confidence, needs_review, reject_reason';
+const PROP_COLUMNS = `name, type, required, category, default_value, description, token_reference, source_shape,
+  omission_proof_json, source_start_line, source_end_line, source_file_id,
+  EXISTS (SELECT 1 FROM json_each(representation_candidates_json, '$.candidates')
+    WHERE json_extract(value, '$.strategy') = 'component-model') AS model,
+  json_extract(source_defaults_json, '$.state') AS default_state,
+  json_extract(source_defaults_json, '$.reason') AS default_reason`;
+const OMISSIONS_FROM = 'FROM raw_props WHERE session_id = ? AND component_id = ? AND omission_proof_json IS NOT NULL';
 
 const readablePointer = (pointer: unknown): unknown =>
   typeof pointer === 'string' && /^[a-f0-9]{64}$/.test(pointer) ? `@${pointer}` : pointer;
 
 const fileEntry = (file: CapturedFileHandle) => ({
   path: file.canonicalPath,
-  fileId: file.fileId,
   pointer: `@${file.recordId}`,
-  coverage: file.kind,
+  ...(file.kind === 'full' ? {} : { coverage: file.kind }),
 });
+
+interface PropRow {
+  source_shape: string | null;
+  omission_proof_json: string | null;
+  source_start_line: number | null;
+  source_end_line: number | null;
+  source_file_id: string | null;
+  model: number;
+  default_state: string | null;
+  default_reason: string | null;
+  [column: string]: unknown;
+}
 
 const TREE_SQL = `
 WITH RECURSIVE
@@ -166,9 +184,9 @@ export class SessionEvidenceReader {
     const row = this.db
       .prepare(`SELECT ${COMPONENT_COLUMNS} FROM raw_components WHERE session_id = ? AND component_id = ?`)
       .get(sessionId, id);
-    const links = componentLinks(this.db, sessionId, id).map((link) =>
-      compact({ ...link, slot_name: link.slot_name || null } as Row),
-    );
+    const links = componentLinks(this.db, sessionId, id)
+      .filter((link) => link.decided_by !== 'generate')
+      .map(({ decided_by: _decidedBy, ...link }) => compact({ ...link, slot_name: link.slot_name || null } as Row));
     if (!row) {
       const remote = this.db
         .prepare('SELECT name, description FROM remote_components WHERE session_id = ? AND component_id = ?')
@@ -176,26 +194,51 @@ export class SessionEvidenceReader {
       if (!remote) throw this.unknownComponent(id);
       return { id, origin: 'remote', ...compact(remote), links };
     }
+    const { source, ...fields } = row as Row;
+    const store = this.captured();
+    const definition = store?.ownerFile(id, String(source));
     const allowed = allowedValuesByProp(this.db, sessionId, id);
     const props = (
       this.db
-        .prepare('SELECT * FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position')
-        .all(sessionId, id) as Row[]
-    ).map((prop) => ({
-      ...compact(prop, ['session_id', 'component_id', 'position', 'rationale']),
-      ...(allowed.has(String(prop.name)) ? { allowedValues: allowed.get(String(prop.name)) } : {}),
-    }));
+        .prepare(`SELECT ${PROP_COLUMNS} FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position`)
+        .all(sessionId, id) as PropRow[]
+    ).map(
+      ({
+        source_shape,
+        omission_proof_json,
+        source_start_line,
+        source_end_line,
+        source_file_id,
+        model,
+        default_state,
+        default_reason,
+        ...prop
+      }) => ({
+        ...compact(prop),
+        ...(source_shape === null ? {} : { sourceShape: JSON.parse(source_shape) as unknown }),
+        ...(omission_proof_json === null
+          ? {}
+          : { omissionProof: readOmissionProof(omission_proof_json)?.kind ?? 'invalid' }),
+        ...(definition && source_file_id === definition.fileId && source_start_line !== null
+          ? { sourceStartLine: source_start_line, sourceEndLine: source_end_line }
+          : {}),
+        ...(default_state === null || default_state === 'value'
+          ? {}
+          : { sourceDefaults: compact({ state: default_state, reason: default_reason }) }),
+        ...(model ? { model: true } : {}),
+        ...(allowed.has(String(prop.name)) ? { allowedValues: allowed.get(String(prop.name)) } : {}),
+      }),
+    );
     const slots = (
       this.db
-        .prepare('SELECT * FROM raw_slots WHERE session_id = ? AND component_id = ? ORDER BY position')
+        .prepare(
+          'SELECT name, is_default, description FROM raw_slots WHERE session_id = ? AND component_id = ? ORDER BY position',
+        )
         .all(sessionId, id) as Row[]
     ).map((slot) => compact(slot));
-    const store = this.captured();
-    const definition = store?.ownerFile(id, String(row.source));
     return {
       id,
-      origin: 'local',
-      ...compact(row),
+      ...compact(fields),
       definition: definition
         ? fileEntry(definition)
         : { status: store ? 'not-captured' : 'unavailable', ...(store ? {} : { reason: this.storeUnavailable }) },
@@ -203,6 +246,18 @@ export class SessionEvidenceReader {
       slots,
       links,
     };
+  }
+
+  assignment(id: string): { id: string; key: string; file: string; omissions: boolean } {
+    const row = this.db
+      .prepare(
+        `SELECT ${exportKeySql('c')} AS key, c.source AS file,
+          EXISTS (SELECT 1 ${OMISSIONS_FROM}) AS omissions
+        FROM raw_components c WHERE c.session_id = ? AND c.component_id = ?`,
+      )
+      .get(this.sessionId, id, this.sessionId, id) as { key: string; file: string; omissions: number } | undefined;
+    if (!row) throw this.unknownComponent(id);
+    return { id, key: row.key, file: row.file, omissions: row.omissions === 1 };
   }
 
   signals(id: string, category: string | undefined, offset: number, limit: number): unknown {
@@ -218,13 +273,12 @@ export class SessionEvidenceReader {
       this.db
         .prepare(`SELECT * ${SIGNALS_FROM} ORDER BY scope, path, signal_id LIMIT :limit OFFSET :offset`)
         .all({ ...parameters, limit, offset }) as Row[]
-    ).map(({ scope: _scope, pointer, ...signal }) => ({ ...compact(signal, []), pointer: readablePointer(pointer) }));
+    ).map(({ scope: _scope, pointer, ...signal }) => ({
+      ...compact(signal, ['signal_id']),
+      pointer: readablePointer(pointer),
+    }));
     return {
-      id,
-      total,
-      offset,
-      nextOffset: offset + entries.length < total ? offset + entries.length : null,
-      entries,
+      ...sqlPage(total, offset, entries),
       ...(this.storeUnavailable !== undefined
         ? { fileSignals: { status: 'unavailable', reason: this.storeUnavailable } }
         : {}),
@@ -265,7 +319,6 @@ export class SessionEvidenceReader {
     );
     const truncated = walks.some(([, walk]) => walk.edges.length > TREE_EDGE_CAP);
     return {
-      root: id,
       nodes,
       ...Object.fromEntries(walks.map(([side, walk]) => [side, walk.edges.slice(0, TREE_EDGE_CAP)])),
       ...(truncated ? { truncated: true } : {}),
@@ -275,13 +328,11 @@ export class SessionEvidenceReader {
   files(id: string, offset: number, limit: number): unknown {
     this.assertComponent(id);
     const page = this.requiredStore().ownerFiles(id, { offset, limit });
-    return {
-      id,
-      total: page.total,
-      offset: page.offset,
-      nextOffset: page.nextOffset,
-      entries: page.entries.map(({ file, roles }) => ({ ...fileEntry(file), roles })),
-    };
+    return paged(
+      page.total,
+      page.nextOffset,
+      page.entries.map(({ file, roles }) => ({ ...fileEntry(file), roles })),
+    );
   }
 
   file(path: string, offset: number, limit: number): unknown {
@@ -291,16 +342,14 @@ export class SessionEvidenceReader {
     const owners = store.pathOwners(path, { offset, limit });
     const signals = (
       this.db
-        .prepare(
-          'SELECT signal_id, category, pointer FROM file_signals WHERE session_id = ? AND path = ? ORDER BY signal_id',
-        )
+        .prepare('SELECT category, pointer FROM file_signals WHERE session_id = ? AND path = ? ORDER BY signal_id')
         .all(this.sessionId, canonical) as Row[]
     ).map(({ pointer, ...signal }) => ({ ...compact(signal, []), pointer: readablePointer(pointer) }));
     if (!file && owners.total === 0 && signals.length === 0) throw this.unknownPath(store, canonical);
     return {
       path: canonical,
       file: file ? fileEntry(file) : null,
-      owners: { total: owners.total, offset: owners.offset, nextOffset: owners.nextOffset, entries: owners.entries },
+      owners: paged(owners.total, owners.nextOffset, owners.entries),
       signals,
     };
   }
@@ -336,7 +385,6 @@ export class SessionEvidenceReader {
     const lines = store.readLines(file, start, end, SOURCE_PAGE_CODE_UNITS, column);
     const bounds = store.fullFileBounds(file);
     return {
-      id,
       file: fileEntry(file),
       ...(bounds.full ? { lines: bounds.lines } : {}),
       ranges: lines.ranges,
@@ -346,7 +394,7 @@ export class SessionEvidenceReader {
   }
 
   candidates(id: string, name: string): unknown {
-    return readPropCandidates(this.db, this.sessionId, this.componentStore(id), id, name);
+    return slimCandidates(readPropCandidates(this.db, this.sessionId, this.componentStore(id), id, name));
   }
 
   componentUsages(
@@ -360,24 +408,18 @@ export class SessionEvidenceReader {
       ...(references === 'all' ? {} : { kinds: ['jsx', 'call'] }),
       includeStories,
     });
-    return {
-      id,
-      total: page.total,
-      offset: page.offset,
-      nextOffset: page.nextOffset,
-      entries: page.entries.map(
-        ({ evidenceOrdinal, referenceKind, canonicalPath, startOffset, endOffset, startLine, endLine, binding }) => ({
-          evidenceOrdinal,
-          kind: referenceKind,
-          path: canonicalPath,
-          startOffset,
-          endOffset,
-          startLine,
-          endLine,
-          ...(binding === 'verified' ? {} : { binding }),
-        }),
-      ),
-    };
+    return paged(
+      page.total,
+      page.nextOffset,
+      page.entries.map(({ evidenceOrdinal, referenceKind, canonicalPath, startLine, endLine, binding }) => ({
+        evidenceOrdinal,
+        kind: referenceKind,
+        path: canonicalPath,
+        startLine,
+        endLine,
+        ...(binding === 'verified' ? {} : { binding }),
+      })),
+    );
   }
 
   componentStories(id: string, offset: number, limit: number): unknown {
@@ -394,73 +436,66 @@ export class SessionEvidenceReader {
 
   findSymbol(name: string, offset: number, limit: number): unknown {
     const page = this.requiredStore().findSymbol(name, offset, limit);
-    return {
-      ...page,
-      entries: page.entries.map(({ componentId, role, file }) => ({ componentId, role, file: fileEntry(file) })),
-    };
+    return paged(
+      page.total,
+      page.nextOffset,
+      page.entries.map(({ componentId, role, file }) => ({ componentId, role, file: fileEntry(file) })),
+    );
   }
 
   imports(id: string, offset: number, limit: number): unknown {
     const { store, file } = this.definitionFile(id);
-    return this.edges(id, store, file, store.outgoing(file.fileId, offset, limit), (edge) => edge.targetFileId);
+    return this.edges(store, store.outgoing(file.fileId, offset, limit), (edge) => edge.targetFileId);
   }
 
   importers(id: string, offset: number, limit: number): unknown {
     const { store, file } = this.definitionFile(id);
-    return this.edges(id, store, file, store.importers(file.fileId, offset, limit), (edge) => edge.fromFileId);
+    return this.edges(store, store.importers(file.fileId, offset, limit), (edge) => edge.fromFileId);
   }
 
   omissions(id: string, offset: number, limit: number): unknown {
     this.assertComponent(id);
-    const where = 'FROM raw_props WHERE session_id = ? AND component_id = ? AND omission_proof_json IS NOT NULL';
-    const total = Number((this.db.prepare(`SELECT count(*) AS n ${where}`).get(this.sessionId, id) as Row).n);
+    const total = Number((this.db.prepare(`SELECT count(*) AS n ${OMISSIONS_FROM}`).get(this.sessionId, id) as Row).n);
     const rows = this.db
-      .prepare(`SELECT name, omission_proof_json ${where} ORDER BY position LIMIT ? OFFSET ?`)
+      .prepare(`SELECT name, omission_proof_json ${OMISSIONS_FROM} ORDER BY position LIMIT ? OFFSET ?`)
       .all(this.sessionId, id, limit, offset) as Array<{ name: string; omission_proof_json: string }>;
     const proofs = rows.map((row) => ({ name: row.name, proof: readOmissionProof(row.omission_proof_json) }));
     const fileIds = proofs.flatMap(({ proof }) => proof?.calls.map((call) => call.fileId) ?? []);
     const store = fileIds.length ? this.requiredStore() : undefined;
     const files = store?.filesById(fileIds) ?? new Map<string, CapturedFileHandle>();
-    return {
-      id,
+    return sqlPage(
       total,
       offset,
-      nextOffset: offset + rows.length < total ? offset + rows.length : null,
-      entries: proofs.map(({ name, proof }) =>
+      proofs.map(({ name, proof }) =>
         proof
           ? {
               name,
               kind: proof.kind,
               calls: proof.calls.map(({ fileId, start, end }) => {
                 const file = files.get(fileId);
-                if (!file) return { start, end, file: { fileId, status: 'not-captured' } };
-                return { start, end, ...store!.lineRange(file, start, end), file: fileEntry(file) };
+                if (!file) return { file: { status: 'not-captured' } };
+                return { ...store!.lineRange(file, start, end), file: fileEntry(file) };
               }),
             }
           : { name, status: 'invalid' },
       ),
-    };
+    );
   }
 
   private edges<E extends { recordId: string; outcome: string }>(
-    id: string,
     store: CapturedSourceReader,
-    file: CapturedFileHandle,
     page: CapturedPage<E>,
     other: (edge: E) => string | null,
   ): unknown {
     const files = store.filesById(page.entries.flatMap((edge) => other(edge) ?? []));
-    return {
-      id,
-      file: fileEntry(file),
-      total: page.total,
-      offset: page.offset,
-      nextOffset: page.nextOffset,
-      entries: page.entries.map((edge) => {
+    return paged(
+      page.total,
+      page.nextOffset,
+      page.entries.map((edge) => {
         const target = other(edge);
         const found = target === null ? undefined : files.get(target);
         return { pointer: `@${edge.recordId}`, outcome: edge.outcome, file: found ? fileEntry(found) : null };
       }),
-    };
+    );
   }
 }

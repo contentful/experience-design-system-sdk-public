@@ -50,6 +50,20 @@ beforeAll(async () => {
     ].join('\n'),
   );
   writeFileSync(file('Wide.tsx'), WIDE_TEXT);
+  writeFileSync(join(root, 'src', 'Shared.ts'), 'export interface Shared {\n  hint?: string;\n}\n');
+  writeFileSync(
+    file('Panel.tsx'),
+    [
+      "import type { Shared } from './Shared';",
+      'export interface PanelProps extends Shared {',
+      '  meta?: { inner: { text: string } };',
+      '  image?: { src: string; alt: string };',
+      '}',
+      'export function Panel(props: PanelProps) {',
+      '  return <section title={props.hint}>{props.meta?.inner.text}<img src={props.image?.src} /></section>;',
+      '}',
+    ].join('\n'),
+  );
   writeFileSync(
     file('Long.tsx'),
     [
@@ -68,7 +82,10 @@ beforeAll(async () => {
       'export const Inline = { render: () => <Button label="Inline" /> };',
     ].join('\n'),
   );
-  const filePaths = ['Button.tsx', 'Card.tsx', 'Long.tsx', 'Wide.tsx'].map(file);
+  const filePaths = [
+    ...['Button.tsx', 'Card.tsx', 'Long.tsx', 'Wide.tsx', 'Panel.tsx'].map(file),
+    join(root, 'src', 'Shared.ts'),
+  ];
   const extraction = await extractReactComponents(filePaths, undefined, { projectRoot: root });
   mkdirSync(join(root, 'home'));
   dbPath = join(root, 'home', 'pipeline.db');
@@ -114,10 +131,10 @@ describe('source by component id', () => {
   it('reads the whole definition file by default', () => {
     const { json, exitCode } = read(['source', id('Button')]);
     expect(exitCode).toBe(0);
-    expect(json).toMatchObject({
-      id: id('Button'),
-      file: { path: file('Button.tsx'), pointer: expect.stringMatching(/^@[a-f0-9]{64}$/), coverage: 'full' },
+    expect(json).toEqual({
+      file: { path: file('Button.tsx'), pointer: expect.stringMatching(/^@[a-f0-9]{64}$/) },
       lines: 7,
+      ranges: expect.any(Array),
       nextStart: null,
     });
     expect(json).not.toHaveProperty('nextColumn');
@@ -186,7 +203,32 @@ describe('candidates by component id', () => {
   it('returns the stored representation candidates of one input', () => {
     const { json, exitCode } = read(['candidates', id('Button'), 'tone']);
     expect(exitCode).toBe(0);
-    expect(json).toMatchObject({ candidateSetHash: expect.any(String), candidates: expect.any(Array) });
+    expect(Object.keys(json).sort()).toEqual(['candidates', 'logicalGraph', 'selectedCandidateId']);
+    expect(json.candidates).toEqual([{ strategy: 'native' }]);
+    const root = json.logicalGraph.nodes.find((node: { id: string }) => node.id === json.logicalGraph.rootId);
+    expect(root).toMatchObject({
+      kind: expect.any(String),
+      typeText: expect.any(String),
+      required: false,
+      readonly: false,
+      nullability: expect.objectContaining({ compilerMode: expect.any(String) }),
+      domain: { openness: 'closed', declaredValues: expect.arrayContaining(['loud', 'quiet']) },
+      path: [{ kind: 'field', key: 'tone' }],
+    });
+    for (const node of json.logicalGraph.nodes) {
+      for (const key of [
+        'compilerIdentity',
+        'sourceNodeId',
+        'nullabilityProvenance',
+        'occurrenceReadonly',
+        'intrinsicReadonly',
+        'keyPath',
+      ])
+        expect(node).not.toHaveProperty(key);
+      expect(node.domain).not.toHaveProperty('provenance');
+      for (const declaration of node.declarations ?? [])
+        expect(Object.keys(declaration).sort()).toEqual(['binding', 'canonicalPath', 'endLine', 'startLine']);
+    }
     expect(read(['candidates', id('Button'), 'missing']).json.error).toBe('Expected one exact source input');
     expect(read(['candidates', 'nope', 'tone']).json.error).toContain('Unknown component id: nope');
   });
@@ -229,16 +271,18 @@ describe('symbols, imports and importers', () => {
     expect(read(['find_symbol', 'Nothing']).json).toMatchObject({ total: 0, entries: [] });
     const first = read(['find_symbol', 'Button', '0', '1']).json;
     expect(first.total).toBeGreaterThan(1);
-    expect(first).toMatchObject({ offset: 0, nextOffset: 1 });
+    expect(Object.keys(first).sort()).toEqual(['entries', 'nextOffset', 'total']);
+    expect(first).toMatchObject({ nextOffset: 1 });
     expect(first.entries).toHaveLength(1);
     const second = read(['find_symbol', 'Button', '1', '1']).json;
-    expect(second).toMatchObject({ offset: 1, entries: [expect.anything()] });
+    expect(second).toMatchObject({ entries: [expect.anything()] });
     expect(second.entries[0]).not.toEqual(first.entries[0]);
   });
 
   it('pages the imports of the definition file and the files that import it', () => {
     const imports = read(['imports', id('Card'), '0', '1']).json;
-    expect(imports).toMatchObject({ id: id('Card'), file: { path: file('Card.tsx') }, total: 2, nextOffset: 1 });
+    expect(Object.keys(imports).sort()).toEqual(['entries', 'nextOffset', 'total']);
+    expect(imports).toMatchObject({ total: 2, nextOffset: 1 });
     expect(imports.entries).toEqual([
       {
         pointer: expect.stringMatching(/^@[a-f0-9]{64}$/),
@@ -247,7 +291,6 @@ describe('symbols, imports and importers', () => {
       },
     ]);
     expect(read(['imports', id('Card'), '1', '1']).json).toMatchObject({
-      offset: 1,
       nextOffset: null,
       entries: [{ outcome: 'resolved', file: { path: file('Long.tsx') } }],
     });
@@ -276,31 +319,37 @@ describe('omission proofs by component id', () => {
 
   it('pages the stored proofs of the excluded props, with the file of each call', () => {
     const button = read(['source', id('Button')]).json.file;
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    const { fileId } = db
+      .prepare(
+        "SELECT source_file_id AS fileId FROM raw_props WHERE session_id = ? AND component_id = ? AND name = 'label'",
+      )
+      .get(sessionId, id('Button')) as { fileId: string };
+    db.close();
     const proof = JSON.stringify({
       kind: 'runtime-callback',
       calls: [
-        { fileId: button.fileId, start: 120, end: 140 },
+        { fileId, start: 120, end: 140 },
         { fileId: 'missing', start: 1, end: 2 },
       ],
     });
     withProofs({ label: proof, tone: '{"kind":"unknown"}' }, () => {
       const first = read(['omissions', id('Button'), '0', '1']).json;
       expect(first).toEqual({
-        id: id('Button'),
         total: 2,
-        offset: 0,
         nextOffset: 1,
         entries: [
           {
             name: 'label',
             kind: 'runtime-callback',
-            calls: [
-              { start: 120, end: 140, startLine: 5, endLine: 6, file: button },
-              { start: 1, end: 2, file: { fileId: 'missing', status: 'not-captured' } },
-            ],
+            calls: [{ startLine: 5, endLine: 6, file: button }, { file: { status: 'not-captured' } }],
           },
         ],
       });
+      expect(read(['component', id('Button')]).json.props).toEqual([
+        expect.objectContaining({ name: 'label', omissionProof: 'runtime-callback' }),
+        expect.objectContaining({ name: 'tone', omissionProof: 'invalid' }),
+      ]);
       expect(read(['source', id('Button'), '5', '6']).json.ranges[0].text).toContain('export function Button');
       expect(read(['omissions', id('Button'), '1', '1']).json).toMatchObject({
         nextOffset: null,
@@ -320,7 +369,7 @@ describe('omission proofs by component id', () => {
 describe('usages by component id', () => {
   it('leaves story files out by default and includes them with --include-stories true', () => {
     const renders = read(['component_usages', id('Button')]).json;
-    expect(renders).toMatchObject({ id: id('Button'), total: 1, nextOffset: null });
+    expect(renders).toEqual({ total: 1, nextOffset: null, entries: expect.any(Array) });
     expect(renders.entries.map(({ path }: { path: string }) => path)).toEqual([file('Card.tsx')]);
     const withStories = read(['component_usages', id('Button'), '--include-stories', 'true']).json;
     expect(withStories.total).toBe(2);
@@ -342,7 +391,7 @@ describe('usages by component id', () => {
   it('pages the render sites of one component, each resolvable with read_location', () => {
     const stories = ['--include-stories', 'true'];
     const renders = read(['component_usages', id('Button'), ...stories]).json;
-    expect(renders).toMatchObject({ id: id('Button'), offset: 0, nextOffset: null });
+    expect(renders).toMatchObject({ nextOffset: null });
     expect(renders.total).toBe(2);
     const card = renders.entries.find(
       (entry: { path: string; startLine: number }) => entry.path === file('Card.tsx') && entry.startLine === 4,
@@ -351,8 +400,6 @@ describe('usages by component id', () => {
       evidenceOrdinal: expect.any(Number),
       kind: 'jsx',
       path: file('Card.tsx'),
-      startOffset: expect.any(Number),
-      endOffset: expect.any(Number),
       startLine: 4,
       endLine: 4,
     });
@@ -395,5 +442,48 @@ describe('usages by component id', () => {
     expect(read(['component_usages', id('Button'), '--references', '']).json.error).toBe('Expected renders, all');
     expect(read(['component_usages', 'nope']).json.error).toContain('Unknown component id: nope');
     expect(read(['component_usages', id('Button'), '0', '0']).json.error).toBe('Page size must be positive');
+  });
+});
+
+describe('component fields', () => {
+  it('flags a model candidate, parses the source shape and gives lines only for props declared in the definition file', () => {
+    const shape = { $type: 'record', $required: false, $fields: { src: { $type: 'string', $required: true } } };
+    const db = new DatabaseSync(dbPath);
+    const setShape = db.prepare(
+      "UPDATE raw_props SET source_shape = ? WHERE session_id = ? AND component_id = ? AND name = 'image'",
+    );
+    setShape.run(JSON.stringify(shape), sessionId, id('Panel'));
+    const { json } = read(['component', id('Panel')]);
+    setShape.run(null, sessionId, id('Panel'));
+    db.close();
+    const props = Object.fromEntries(json.props.map((prop: { name: string }) => [prop.name, prop]));
+    expect(props.meta).toMatchObject({ model: true, sourceStartLine: 3, sourceEndLine: 3 });
+    expect(props.image).toMatchObject({ sourceStartLine: 4, sourceShape: shape });
+    expect(props.hint).not.toHaveProperty('sourceStartLine');
+    expect(props.hint).not.toHaveProperty('model');
+    for (const prop of json.props)
+      for (const key of [
+        'sourceRootId',
+        'sourceFileId',
+        'sourceStartOffset',
+        'sourceEndOffset',
+        'sourceRequired',
+        'sourceLocation',
+        'sourceReuses',
+        'representationCandidates',
+        'sourceDefaults',
+      ])
+        expect(prop).not.toHaveProperty(key);
+    const button = read(['component', id('Button')]).json;
+    expect(button.props.find((prop: { name: string }) => prop.name === 'tone')).toMatchObject({
+      sourceStartLine: 3,
+      allowedValues: ['loud', 'quiet'],
+    });
+  });
+
+  it('keeps the nullability detail on candidate graph nodes', () => {
+    const { json } = read(['candidates', id('Panel'), 'meta']);
+    expect(json.candidates).toEqual(expect.arrayContaining([{ strategy: 'component-model' }]));
+    expect(json.logicalGraph.nodes.every((node: { nullability?: unknown }) => node.nullability)).toBe(true);
   });
 });
