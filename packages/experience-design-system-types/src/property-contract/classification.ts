@@ -12,7 +12,7 @@ export interface ClassifiedPropertyCall {
   prop: string;
   cdf_type?: string;
   cdf_category: 'content' | 'design' | 'state';
-  values?: JsonValue[];
+  values?: JsonValue[] | null;
   token_kind?: string;
   required?: boolean;
   description?: string;
@@ -58,17 +58,22 @@ export function classificationDefinition(call: ClassifiedPropertyCall): CDFPrope
   if (call.allowedResources) definition.allowedResources = cloneJson(call.allowedResources);
   if (call.values?.length && call.cdf_type !== 'token') definition.$values = cloneJson(call.values);
   if (call.token_kind && call.cdf_type === 'token') definition['$token.kind'] = call.token_kind;
-  if (own(call, 'default')) definition.$default = cloneJson(call.default!);
-  if (call.default_intent?.action === 'set') definition.$default = cloneJson(call.default_intent.value);
-  if (call.default_intent?.action === 'clear') delete definition.$default;
+  const intent = classificationDefaultIntent(call);
+  if (intent.action === 'set') definition.$default = cloneJson(intent.value);
   return definition;
+}
+export function classificationDefaultIntent(
+  call: Pick<ClassifiedPropertyCall, 'default' | 'default_intent'>,
+): DefaultIntent {
+  if (call.default_intent) return call.default_intent;
+  return own(call, 'default') ? { action: 'set', value: call.default! } : { action: 'absent' };
 }
 export function parseClassificationMetadata(rec: Record<string, unknown>, call: ClassifiedPropertyCall): string[] {
   const issues = parseClassificationDefaultMetadata(rec, call);
   if (own(rec, 'items')) call.items = cloneJson(rec.items as CDFFieldDefinition);
   if (own(rec, 'fields')) call.fields = cloneJson(rec.fields as Record<string, CDFFieldDefinition>);
-  if (own(rec, 'values')) {
-    if (!Array.isArray(rec.values)) issues.push('values must be an array');
+  if (own(rec, 'values') && rec.values !== null) {
+    if (!Array.isArray(rec.values)) issues.push('values must be an array or null');
     else call.values = cloneJson(rec.values as JsonValue[]);
   }
   if (typeof rec.source_revision === 'string') call.source_revision = rec.source_revision;

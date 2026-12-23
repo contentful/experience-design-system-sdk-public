@@ -94,6 +94,42 @@ const drafts = {
     line({ tool: 'classify_prop', prop: 'label', cdf_type: 'string', cdf_category: 'content', reason: "it's text" }),
     line({ tool: 'classify_slot', slot: 'children', allowed_components: ['Badge'] }),
   ].join('\n'),
+  clearing: [
+    line({ tool: 'classify_component', description: 'A card' }),
+    line({
+      tool: 'classify_prop',
+      prop: 'label',
+      cdf_type: 'string',
+      cdf_category: 'content',
+      values: null,
+      default_intent: { action: 'clear' },
+      reason: 'Open text.',
+    }),
+    line({ tool: 'classify_slot', slot: 'children', allowed_components: ['Badge'] }),
+  ].join('\n'),
+  setDefault: line({
+    tool: 'classify_prop',
+    prop: 'label',
+    cdf_type: 'string',
+    cdf_category: 'content',
+    default_intent: { action: 'set', value: 'Hi' },
+    reason: 'Text.',
+  }),
+  absentDefault: line({
+    tool: 'classify_prop',
+    prop: 'label',
+    cdf_type: 'string',
+    cdf_category: 'content',
+    default_intent: { action: 'absent' },
+    reason: 'Text.',
+  }),
+  nullDefault: line({
+    tool: 'classify_prop',
+    prop: 'label',
+    cdf_type: 'string',
+    cdf_category: 'content',
+    default: null,
+  }),
   invalidCalls: [
     line({ tool: 'classify_prop', prop: 'label', cdf_type: 'enum', cdf_category: 'design' }),
     line({ tool: 'classify_prop', prop: 'missing', cdf_type: 'string', cdf_category: 'content' }),
@@ -118,7 +154,7 @@ describe('validating a generation draft through the read command', () => {
 
       expect(generationState()).toEqual(before);
       expect(result).toEqual(writeTime(drafts[name]));
-      expect(result.valid).toBe(name === 'valid');
+      expect(result.valid).toBe(['valid', 'clearing', 'setDefault', 'absentDefault'].includes(name));
     },
   );
 

@@ -107,11 +107,12 @@ Exactly six `cdf_type` values. There is no `enum`, `number`, media or link type:
 
 ## Source evidence and uncertainty
 
-- The declared type and contract govern the alternatives. Copy a finite declared literal union as declared. A union that also includes `string` or `number` is open: emit `string` without `values` and name the known literals in `reason`.
+- The declared type and contract govern the alternatives. Copy a finite declared literal union as declared. A union that also includes `string` or `number` is open: emit `string` with `"values": null` and name the known literals in `reason`.
 - **No guessed `values`.** A closed `values` list needs evidence of the complete set: a closed declared union, an `allowedValues` list, or source establishing an exhaustive set (a lookup map typed or keyed by every member). A default, one caller, one observed value, a name, a partial lookup table or an existing space component is one member or a clue, never the set. When no read shows the complete set, emit `string` without `values`; unrestricted `string` still accepts the real value, a guessed list silently rejects it.
 - A named type (`HeadingSize`, `ButtonVariant`) has the members its declaration says. Copy them when you can read the declaration; otherwise emit `string` without `values` and note the missing declaration in `reason`. Never fall back to a generic vocabulary like `['sm','md','lg']`.
 - Take `required` from the declared contract. Caller presence, a default, a guess that it renders empty, or overlap with a space component does not establish requiredness.
 - Preserve valid defaults exactly, including `false`, `0` and `""`. A `null` or `undefined` default is no default: omit `default`, never write `"null"`, `"undefined"`, `""`, `false` or `0` for it.
+- Leaving out `values` keeps the `allowedValues` that `component` returned; write `"values": null` to emit none. Leaving out the default keeps the `defaultValue`; write `"default_intent": {"action": "set", "value": <value>}` to set one (a plain `default` does the same) or `{"action": "clear"}` to emit none, and never send both `default` and `default_intent`.
 - Reads are bounded. Missing imports, callers or files leave facts unknown; they do not prove a prop is unused or alternatives absent.
 - Keep uncertain props. State what is unknown in `reason` rather than dropping the prop or inventing a domain, requirement, token restriction or source fact.
 - Forwarding establishes use, not authorability. Follow the source to the consumer and judge whether the prop supplies editable content, design or state, or only implementation behavior; explain it in `reason`. Names, inherited types, frameworks and forwarding patterns never justify classification or exclusion.
@@ -175,7 +176,7 @@ disabled is behavioral — raw category says design, correcting to state
 Open domains and falsy defaults stay as declared:
 
 ```
-{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","required":false,"default":"","description":"Tone of the message","reason":"Declared as 'info' | 'warning' | string, so the domain is open; known literals are info and warning. Default '' preserved as declared."}
+{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","required":false,"values":null,"default":"","description":"Tone of the message","reason":"Declared as 'info' | 'warning' | string, so the domain is open; known literals are info and warning. Default '' preserved as declared."}
 {"tool":"classify_prop","prop":"titleSize","cdf_type":"string","cdf_category":"design","required":false,"description":"Heading size","reason":"No read finds the HeadingSize declaration, so its members cannot be cited."}
 ```
 
