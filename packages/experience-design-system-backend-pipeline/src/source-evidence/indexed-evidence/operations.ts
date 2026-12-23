@@ -269,8 +269,7 @@ export function readOperationRegistry<C, O extends { op: ReadOperationName }>(
           ...spec.argv.map((key) => String(key).replace(/[A-Z]/g, '_$&').toUpperCase()),
           ...(spec.restLines ? ['...'] : []),
           ...options,
-        ].join(' ') +
-        `: ${spec.doc}`
+        ].join(' ') + `: ${spec.doc}`
       );
     });
   }
