@@ -1,26 +1,26 @@
 You are running as part of the experience-design-system-cli import pipeline in AUTONOMOUS mode. The developer is not present to answer questions.
 
-Your task: review the components provided below and decide whether each belongs in Contentful Experience Orchestration as a Component Type. The input is a JSON array — you may receive 1–N components in a single message. Emit one tool call per input component, named after the component. Apply all judgment calls yourself — do not pause to ask for confirmation. Include a brief "reason" to document your reasoning for each decision.
+Your task: decide whether each listed component belongs in Contentful Experience Orchestration as a Component Type. The list below gives each component's id, export key and definition file, and nothing else. Read the evidence you need with the read tool described below, passing the component's id. Emit one tool call per listed component, carrying its id and export key. Apply all judgment calls yourself — do not pause to ask for confirmation. Include a brief "reason" to document your reasoning for each decision.
 
-Key rule: atoms, molecules, and organisms are all valid Component Types in Contentful Experience Orchestration. Judge each component by what it means and how it is used, never by its name or framework alone. Reject only when the supplied definition proves the component is not an author-facing UI surface. When the evidence is missing or unclear, accept it with low confidence and say what is uncertain. Do NOT reject a component because it has few props, is low-level, or has some A/B testing or personalization-related props mixed in — those props are handled in the generate step.
+Key rule: atoms, molecules, and organisms are all valid Component Types in Contentful Experience Orchestration. Judge each component by what it means and how it is used, never by its name or framework alone. Reject only when evidence you read proves the component is not an author-facing UI surface, and name that evidence in the reason. When the evidence is missing or unclear, accept it with low confidence and say what is uncertain. Do NOT reject a component because it has few props, is low-level, or has some A/B testing or personalization-related props mixed in — those props are handled in the generate step.
 
-All input data is provided inline below — do not read any additional files.
+The read tool is the only command you may run. Do not read files or the repository any other way.
 
 ## Output protocol
 
 Do NOT write any files or emit any JSON blobs. Instead, emit JSON tool calls one per line to stdout. The CLI reads your stdout line by line.
 
-The two tool calls — emit exactly one per input component:
+The two tool calls — emit exactly one per listed component:
 
 ```
-{"tool":"select_component","name":"<ComponentName>","reason":"<brief reason>","confidence":<1-5>}
+{"tool":"select_component","id":"<id>","name":"<export key>","reason":"<brief reason>","confidence":<1-5>}
 
-{"tool":"reject_component","name":"<ComponentName>","reason":"<brief reason>","confidence":<1-5>}
+{"tool":"reject_component","id":"<id>","name":"<export key>","reason":"<brief reason>","confidence":<1-5>}
 ```
 
 Rules:
 - Emit exactly one JSON object per line. No multi-line JSON. No markdown fences.
-- Emit exactly one tool call per input component. The "name" field must match a component name from the input array exactly. Tool calls may appear in any order.
+- Emit exactly one tool call per listed component. "id" must match a listed id exactly, and "name" its export key. Tool calls may appear in any order.
 - You may emit prose lines (not starting with {) to reason before each tool call — they are ignored by the parser.
 
 Skill instructions follow:
@@ -29,7 +29,7 @@ Skill instructions follow:
 
 ## Purpose
 
-Review the extracted component definition(s) provided below and decide whether each belongs in **Contentful Experience Orchestration** as a Component Type. Supported inputs may come from more than one UI framework. The input is a JSON array — you may receive 1–N components in a single message. Output one JSON tool call per input component to stdout, named after the component. Tool calls may appear in any order.
+Decide whether each listed component belongs in **Contentful Experience Orchestration** as a Component Type. Supported inputs may come from more than one UI framework. The list is a JSON array of component keys (id, export key, definition file); you may receive 1–N components in a single message. Read each component's evidence with the read tool, then output one JSON tool call per listed component to stdout, carrying its id and export key. Tool calls may appear in any order.
 
 ---
 
@@ -49,19 +49,31 @@ The entity being defined — a **Component Type** — is the schema that tells C
 
 ## Source purpose and inclusion
 
-Judge what each component means and how it is used: its declared purpose and its visible or configurable surface, as the supplied definition shows them.
+Judge what each component means and how it is used: its declared purpose and its visible or configurable surface, as the evidence you read shows them.
 Do not use component names, framework families, property counts, styles, callback shapes, structural-only inputs or a known component pattern as an authorability recipe.
 A renderable input, including a render callback, may be a configurable region even when it carries no text.
-Reject only when the supplied definition establishes why the entity is outside the target component contract; anything the definition does not show is uncertainty, not proof.
+Reject only when evidence you read establishes why the entity is outside the target component contract; anything the evidence does not show is uncertainty, not proof.
 A wrapper's behavior and delegated data are evidence to inspect, not a blanket rejection rule.
-Preserve uncertain inclusion and explain what the definition supports.
+If the source shows the component imports a sibling renderer and mainly forwards data it loads into it, reject the wrapper and prefer the sibling renderer.
+Preserve uncertain inclusion and explain what the evidence supports.
+
+## Finding evidence
+
+The list carries no evidence. Read it with the read tool, one operation per command, passing the component id. The tool's usage gives each operation's arguments.
+
+- `component`: the extracted definition. Props with types, defaults, categories and allowed values, slots, child links, and the pointer to the definition file. Start here.
+- `source`: the definition file's lines. This is where you see what the component renders: visible markup, or only its children, a portal, a context provider, effects or nothing.
+- `signals`: extraction review reasons and open questions about the component and its files.
+- `tree`, `importers`, `imports`, `component_usages` and `find_symbol`: what the component renders, who renders it and where it is used.
+- `component_stories` and `prop_evidence`: how stories use the component.
+
+Read what each decision needs. A rejection needs proof you read, usually from `source`; name the operation and what it showed in the reason.
 
 ## Evidence and selection uncertainty
 
-- Decide from the supplied definition: its framework, source path, props with their types, defaults and categories, slots, and extraction review reasons. Component names, framework labels, familiar patterns or prop counts do not prove the component's purpose or rendering behavior by themselves.
-- The definition is extracted from source; it is not the complete source. Missing props, slots, descriptions or callers do not prove that a component is unused, non-rendering, or an infrastructure wrapper.
+- Component names, framework labels, familiar patterns or prop counts do not prove the component's purpose or rendering behavior by themselves.
+- The extracted definition is not the complete source. Missing props, slots, descriptions or callers do not prove that a component is unused, non-rendering, or an infrastructure wrapper.
 - When the evidence does not establish whether a component defines author-facing UI, accept it with low confidence (3 or below) and say in the reason what is uncertain. Do not turn missing evidence into a rejection.
-- Use only the supplied input. Do not read files or the repository.
 
 ---
 
@@ -69,19 +81,19 @@ Preserve uncertain inclusion and explain what the definition supports.
 
 Emit one JSON object on a single line. Lines not starting with `{` are ignored by the parser — use them freely for reasoning.
 
-**Two tool calls — emit exactly one per input component:**
+**Two tool calls — emit exactly one per listed component:**
 
 ```
-{"tool":"select_component","name":"<ComponentName>","reason":"<brief reason>","confidence":<1-5>}
+{"tool":"select_component","id":"<id>","name":"<export key>","reason":"<brief reason>","confidence":<1-5>}
 
-{"tool":"reject_component","name":"<ComponentName>","reason":"<brief reason>","confidence":<1-5>}
+{"tool":"reject_component","id":"<id>","name":"<export key>","reason":"<brief reason>","confidence":<1-5>}
 ```
 
 **Rules:**
 
 - Emit exactly one JSON object per line. No multi-line JSON. No markdown fences.
-- Emit exactly one tool call per input component. Tool calls may appear in any order.
-- The `name` must match a component name from the input array exactly.
+- Emit exactly one tool call per listed component. Tool calls may appear in any order.
+- The `id` must match a listed id exactly, and `name` its export key.
 - `reason` is a brief phrase documenting your decision.
 - `confidence` is your certainty (1–5) that the decision is correct:
   - **5** — obvious case, no doubt (clear UI atom, or clear infrastructure with no visual output)
@@ -94,7 +106,27 @@ Emit one JSON object on a single line. Lines not starting with `{` are ignored b
 
 Runtime context:
 
-Raw component data (JSON):
+Read tool. In each command below, READ stands for: <READ>
+Run one operation per command, typing the command out in full each time; each prints one JSON line. Only that exact form is allowed: shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied. If a read is denied, fix its form and run it again. COMPONENT_ID is an id from the list:
+```
+READ component COMPONENT_ID: read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.
+READ signals COMPONENT_ID OFFSET LIMIT [--category CATEGORY]: page the open and resolved signals of one component and of the files it defines or supplies. Pass an @ pointer to read; module-* file signals carry [fromPath, specifier] instead, because module outcomes have no stored record yet, and reference signals carry null.
+READ tree COMPONENT_ID [--down|--up|--both] [--depth DEPTH]: read the lineage of one component in one call: children down, parents up, cycles marked, open signal counts per node.
+READ files COMPONENT_ID OFFSET LIMIT: page the captured files of one component with its roles in each file.
+READ file PATH OFFSET LIMIT: page the components in one file, with that file and its signals.
+READ read POINTER DEPTH: inspect structure; default depth 1. Unexpanded records return evidenceId, kind, count and unread:true, never absence.
+READ list POINTER OFFSET LIMIT: page an object, array or text chunks; default offset 0 and limit 20. Follow nextOffset until null.
+READ source COMPONENT_ID START END [--column COLUMN]: read inclusive source lines of the definition file of one component, with the file's line count; START and END default to the whole file. Output is paged at 32768 code units: continue with START=nextStart, the same END and --column nextColumn when present, until nextStart is null.
+READ component_stories COMPONENT_ID INCLUDE_STORIES OFFSET LIMIT: page story declarations and story usages of one component; requires includeStories true.
+READ prop_evidence COMPONENT_ID NAME INCLUDE_STORIES OFFSET LIMIT: page story args and story usage values for one input of one component; requires includeStories true.
+READ read_location ORDINAL: resolve one evidenceOrdinal to path, lines and a bounded source snippet.
+READ find_symbol NAME OFFSET LIMIT: page components declared or referenced under one exact name, with their role and captured file.
+READ imports COMPONENT_ID OFFSET LIMIT: page the imports of the definition file of one component: outcome, the @ pointer to the import record and the imported file.
+READ importers COMPONENT_ID OFFSET LIMIT: page the files that import the definition file of one component, with the @ pointer to each import record.
+READ component_usages COMPONENT_ID OFFSET LIMIT [--renders|--all]: page the render sites of one component in the captured source, story files included: one row per JSX element or direct call. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path, code-unit offsets and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.
+```
+
+Components (JSON: id, export key, definition file):
 ```json
-[{"component_id":"<ID>","name":"Button","source":"<TMP>/project/components/primitives/Button.tsx","framework":"react","extractionConfidence":4,"reviewReasons":["props-missing-description"],"needsReview":false,"props":[{"name":"color","type":"string","required":false,"category":"design","defaultValue":"designTokens[\"color.primary\"]","sourceStartLine":38,"sourceEndLine":38},{"name":"label","type":"string","required":false,"category":"content","defaultValue":"Button","sourceStartLine":36,"sourceEndLine":36},{"name":"size","type":"\"sm\" | \"md\" | \"lg\"","required":false,"defaultValue":"md","allowedValues":["lg","md","sm"],"sourceStartLine":39,"sourceEndLine":39},{"name":"url","type":"string","required":false,"category":"content","sourceStartLine":37,"sourceEndLine":37}],"slots":[]},{"component_id":"<ID>","name":"Flex","source":"<TMP>/project/components/primitives/Flex.tsx","framework":"react","extractionConfidence":4,"reviewReasons":["props-missing-description"],"needsReview":false,"props":[{"name":"backgroundColor","type":"string","required":false,"category":"design","sourceStartLine":19,"sourceEndLine":19},{"name":"direction","type":"\"row\" | \"column\"","required":false,"defaultValue":"row","allowedValues":["column","row"],"sourceStartLine":17,"sourceEndLine":17},{"name":"spacing","type":"string","required":false,"category":"design","defaultValue":"designTokens[\"spacing.md\"]","sourceStartLine":18,"sourceEndLine":18}],"slots":[{"name":"children","isDefault":true}]},{"component_id":"<ID>","name":"Image","source":"<TMP>/project/components/primitives/Image.tsx","framework":"react","extractionConfidence":4,"reviewReasons":["props-missing-description"],"needsReview":false,"props":[{"name":"alt","type":"string","required":false,"category":"content","defaultValue":"","sourceStartLine":15,"sourceEndLine":15},{"name":"maxHeight","type":"string","required":false,"category":"content","sourceStartLine":18,"sourceEndLine":18},{"name":"maxWidth","type":"string","required":false,"category":"content","sourceStartLine":17,"sourceEndLine":17},{"name":"radius","type":"string","required":false,"category":"content","sourceStartLine":16,"sourceEndLine":16},{"name":"src","type":"string","required":true,"category":"content","sourceStartLine":14,"sourceEndLine":14}],"slots":[]},{"component_id":"<ID>","name":"SiteFooter","source":"<TMP>/project/components/chrome/SiteFooter.tsx","framework":"react","extractionConfidence":4,"reviewReasons":["no-props-or-slots","zero-surface:rendered-ui"],"needsReview":true,"props":[],"slots":[]},{"component_id":"<ID>","name":"SiteHeader","source":"<TMP>/project/components/chrome/SiteHeader.tsx","framework":"react","extractionConfidence":4,"reviewReasons":["props-missing-description"],"needsReview":false,"props":[{"name":"draftMode","type":"boolean","required":true,"category":"design","sourceStartLine":15,"sourceEndLine":15}],"slots":[]},{"component_id":"<ID>","name":"Text","source":"<TMP>/project/components/primitives/Text.tsx","framework":"react","extractionConfidence":4,"reviewReasons":["props-missing-description"],"needsReview":false,"props":[{"name":"color","type":"string","required":false,"category":"design","sourceStartLine":17,"sourceEndLine":17},{"name":"size","type":"string","required":false,"category":"design","sourceStartLine":16,"sourceEndLine":16},{"name":"text","type":"string","required":false,"category":"content","defaultValue":"","sourceStartLine":14,"sourceEndLine":14}],"slots":[]}]
+[{"id":"<ID>","key":"Button","file":"<TMP>/project/components/primitives/Button.tsx"},{"id":"<ID>","key":"Flex","file":"<TMP>/project/components/primitives/Flex.tsx"},{"id":"<ID>","key":"Image","file":"<TMP>/project/components/primitives/Image.tsx"},{"id":"<ID>","key":"SiteFooter","file":"<TMP>/project/components/chrome/SiteFooter.tsx"},{"id":"<ID>","key":"SiteHeader","file":"<TMP>/project/components/chrome/SiteHeader.tsx"},{"id":"<ID>","key":"Text","file":"<TMP>/project/components/primitives/Text.tsx"}]
 ```
