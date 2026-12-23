@@ -62,11 +62,15 @@ export interface RunAgentCallOptions<P, V> {
   callEnv?: AgentCallEnvScope;
 }
 
+export function agentCallId(agent: Skill, subjectId: string, attempt: number): string {
+  return `${agent}:${subjectId}:${attempt}`;
+}
+
 function agentCallEnv(scope: AgentCallEnvScope, subjectId: string, attempt: number): Record<string, string> {
   return {
     EDS_SESSION_ID: scope.sessionId,
     EDS_PIPELINE_DB_PATH: scope.dbPath,
-    EDS_AGENT_CALL_ID: `${scope.agent}:${subjectId}:${attempt}`,
+    EDS_AGENT_CALL_ID: agentCallId(scope.agent, subjectId, attempt),
   };
 }
 
@@ -150,4 +154,15 @@ function reuseStoredReply<P, V>(options: RunAgentCallOptions<P, V>): AgentCallOu
   };
   record?.({ ...last, subjectId, callPrompt: prompt, status: 'accepted', reused: true });
   return { subjectId, last, status: 'accepted', value: check.value, reused: true };
+}
+
+export interface AgentCallId {
+  agent: string;
+  subjectId: string;
+  attempt: number;
+}
+
+export function parseAgentCallId(callId: string): AgentCallId | undefined {
+  const match = /^([^:]+):(.+):([1-9]\d*)$/.exec(callId);
+  return match ? { agent: match[1]!, subjectId: match[2]!, attempt: Number(match[3]) } : undefined;
 }

@@ -179,7 +179,7 @@ it('writes a kept space component back as the definition apply already has', asy
       readCommand: 'node /eds/read.mjs',
       readUsage: 'READ component COMPONENT_ID: read one component by id.',
       dbPath,
-      startedAt: '2026-01-01T00:00:00.000Z',
+      startedAt: new Date(0).toISOString(),
       componentKey: { id: button!.component_id, key: exportKeys.get(button!.component_id)!, file: button!.source },
       componentReferences: new Map(),
       replies: undefined,

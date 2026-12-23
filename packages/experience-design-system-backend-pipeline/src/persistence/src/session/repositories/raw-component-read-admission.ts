@@ -18,7 +18,12 @@ export const RAW_COMPONENT_OWNER_BYTES = 100 * 1024 * 1024;
 const DECODE_EXPANSION = 8;
 const ROW_OVERHEAD_BYTES = 256;
 const RAW_COLUMNS = [
-  ['raw_components', 'component_id name source framework review_reasons', 1],
+  ['raw_components', 'component_id name source framework', 1],
+  [
+    "(SELECT session_id, component_id, reason FROM component_signals WHERE category = 'review')",
+    'component_id reason',
+    0,
+  ],
   ['raw_props', 'component_id name type category default_value description token_reference rationale', 5],
   ['raw_prop_allowed_values', 'component_id prop_name value', 1],
   ['raw_slots', 'component_id name description', 2],

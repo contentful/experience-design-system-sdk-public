@@ -2,7 +2,8 @@ import { profileImportSync } from '../../../../profiling/import-profile.js';
 import { assertCapturedSourceReadable } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
-import { readGenerationReviewDraft } from './generation-review-drafts.js';
+import { clearHoldSignal, holdComponent, prepareReviewSignalWrite, readHeldDraft } from './held-components.js';
+import { agentCallId } from '../../../../agents/services/run-agent-call.js';
 import type { StoredPropCandidates } from './representation-candidates.js';
 import { modelLabel, type RepresentationPlan } from '@contentful/experience-design-system-types';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
@@ -112,7 +113,6 @@ CREATE TABLE IF NOT EXISTS ${table} (
   cdf_schema                       TEXT,
   description                      TEXT,
   extraction_confidence            INTEGER,
-  review_reasons                   TEXT NOT NULL DEFAULT '[]',
   needs_review                     INTEGER NOT NULL DEFAULT 0,
   reject_reason                    TEXT,
   component_description_rationale  TEXT,
@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS ${table} (
 `;
 
 const RAW_COMPONENTS_COLUMNS =
-  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, review_reasons, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale, name_qualifier';
+  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale, name_qualifier';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -307,6 +307,53 @@ export function openPipelineDb(dbPath?: string): DatabaseSync {
   }
 }
 
+function moveReviewStateToSignals(db: DatabaseSync, columns: ReadonlySet<string>): void {
+  if (!columns.has('review_reasons')) return;
+  withTransaction(db, () => {
+    db.exec(
+      'INSERT OR IGNORE INTO components (session_id, component_id) SELECT session_id, component_id FROM raw_components',
+    );
+    const writeReviewSignal = prepareReviewSignalWrite(db);
+    const rows = db
+      .prepare("SELECT session_id, component_id, review_reasons FROM raw_components WHERE review_reasons <> '[]'")
+      .all() as Array<{ session_id: string; component_id: string; review_reasons: string }>;
+    for (const row of rows)
+      for (const reason of parseReviewReasons(row.review_reasons))
+        writeReviewSignal(row.session_id, row.component_id, reason);
+    db.exec('ALTER TABLE raw_components DROP COLUMN review_reasons');
+    holdLegacyReviewDrafts(db);
+  });
+}
+
+function holdLegacyReviewDrafts(db: DatabaseSync): void {
+  const rows = db
+    .prepare(
+      `SELECT c.session_id, c.component_id, c.cdf_schema,
+         (SELECT MAX(a.attempt) FROM agent_calls a
+          WHERE a.session_id = c.session_id AND a.agent = 'components' AND a.subject_id = c.component_id) AS attempt
+       FROM raw_components c WHERE c.cdf_schema IS NOT NULL`,
+    )
+    .all() as Array<{ session_id: string; component_id: string; cdf_schema: string; attempt: number | null }>;
+  for (const row of rows) {
+    const legacy = legacyReviewDraft(row.cdf_schema);
+    if (legacy)
+      holdComponent(db, row.session_id, row.component_id, {
+        draft: legacy.entry,
+        reason: legacy.error,
+        callId: row.attempt === null ? null : agentCallId('components', row.component_id, row.attempt),
+      });
+  }
+}
+
+function legacyReviewDraft(serialized: string): { entry: CDFComponentEntry; error: string } | undefined {
+  try {
+    const { entry, error } = JSON.parse(serialized) as { entry?: CDFComponentEntry; error?: unknown };
+    return entry && typeof error === 'string' ? { entry, error } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function applyDbMigrations(db: DatabaseSync): void {
   const agentCallCols = db.prepare('PRAGMA table_info(agent_calls)').all() as Array<{ name: string }>;
   if (!agentCallCols.some((c) => c.name === 'reused')) {
@@ -324,9 +371,6 @@ function applyDbMigrations(db: DatabaseSync): void {
   const rawCompColNames = new Set(rawCompCols.map((c) => c.name));
   if (!rawCompColNames.has('extraction_confidence')) {
     db.exec('ALTER TABLE raw_components ADD COLUMN extraction_confidence INTEGER');
-  }
-  if (!rawCompColNames.has('review_reasons')) {
-    db.exec("ALTER TABLE raw_components ADD COLUMN review_reasons TEXT NOT NULL DEFAULT '[]'");
   }
   if (!rawCompColNames.has('needs_review')) {
     db.exec('ALTER TABLE raw_components ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0');
@@ -450,6 +494,7 @@ function applyDbMigrations(db: DatabaseSync): void {
   if (!rawCompColNames.has('name_qualifier')) {
     db.exec('ALTER TABLE raw_components ADD COLUMN name_qualifier TEXT');
   }
+  moveReviewStateToSignals(db, rawCompColNames);
   const rawComponentsDdl = db
     .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'raw_components'`)
     .get() as { sql: string };
@@ -559,7 +604,8 @@ export interface ApplyToolCallsResult {
 export interface ApplyToolCallsOptions {
   componentReferences?: ComponentReferences;
   modelPlans?: ReadonlyMap<string, RepresentationPlan>;
-  validateBeforeCommit?: () => void;
+  beforeCommit?: () => void;
+  dryRun?: boolean;
 }
 
 export interface ComponentReviewMetadata {
@@ -877,9 +923,10 @@ export function applyToolCalls(
     db.prepare(
       `UPDATE raw_components SET status = 'generated', cdf_schema = NULL, extracted_at = ? WHERE session_id = ? AND component_id = ?`,
     ).run(now, sessionId, componentId);
+    clearHoldSignal(db, sessionId, componentId);
     db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
-    options.validateBeforeCommit?.();
-    db.exec('COMMIT');
+    options.beforeCommit?.();
+    db.exec(options.dryRun ? 'ROLLBACK' : 'COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;
@@ -961,10 +1008,11 @@ export function storeRawComponents(
   const now = new Date().toISOString();
 
   const insertComp = db.prepare(
-    `INSERT INTO raw_components (session_id, component_id, name, source, framework, extracted_at, extraction_confidence, review_reasons, needs_review)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO raw_components (session_id, component_id, name, source, framework, extracted_at, extraction_confidence, needs_review)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertIdentity = prepareComponentInsert(db);
+  const writeReviewSignal = prepareReviewSignalWrite(db);
   const insertProp = db.prepare(
     `INSERT INTO raw_props
        (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, omission_proof_json, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, representation_candidates_json, source_defaults_json)
@@ -1062,9 +1110,9 @@ export function storeRawComponents(
         comp.framework,
         now,
         comp.extractionConfidence ?? null,
-        JSON.stringify(comp.reviewReasons ?? []),
         comp.needsReview ? 1 : 0,
       );
+      for (const reason of comp.reviewReasons ?? []) writeReviewSignal(sessionId, componentId, reason);
 
       const sourceGraphs = options?.sourceTypeGraphs?.props.get(componentId);
       const candidates = options?.representationCandidates?.get(componentId);
@@ -1254,11 +1302,14 @@ function loadRawComponentsCore(
       source: string;
       framework: string;
       extraction_confidence: number | null;
-      review_reasons: string;
       needs_review: number;
     }>(
-      `SELECT component_id, name, source, framework, extraction_confidence, review_reasons, needs_review
+      `SELECT component_id, name, source, framework, extraction_confidence, needs_review
      FROM raw_components WHERE ${admission.where} ORDER BY rowid`,
+    );
+    const reviewReasons = rows<{ component_id: string; reason: string }>(
+      `SELECT component_id, reason FROM component_signals
+     WHERE category = 'review' AND ${admission.where} ORDER BY component_id, reason`,
     );
     const props = rows<{
       component_id: string;
@@ -1316,6 +1367,7 @@ function loadRawComponentsCore(
     const allowedValuesByProp = indexRowsByKey(allowedValues, (av) => `${av.component_id}::${av.prop_name}`);
     const slotsByComponent = indexRowsByKey(slots, (s) => s.component_id);
     const allowedComponentsBySlot = indexRowsByKey(allowedComponents, (ac) => `${ac.component_id}::${ac.slot_name}`);
+    const reviewReasonsByComponent = indexRowsByKey(reviewReasons, (r) => r.component_id);
 
     return profileImportSync('raw-components.assemble', () =>
       components.map((c): RawComponentWithId => {
@@ -1326,7 +1378,7 @@ function loadRawComponentsCore(
           source: c.source,
           framework: c.framework as RawComponentDefinition['framework'],
           extractionConfidence: c.extraction_confidence ?? null,
-          reviewReasons: parseReviewReasons(c.review_reasons),
+          reviewReasons: (reviewReasonsByComponent.get(c.component_id) ?? []).map((r) => r.reason),
           needsReview: Boolean(c.needs_review),
           componentEvidenceReadStatus: 'unknown-legacy',
           sourceEvidenceReadStatus: 'unknown-legacy',
@@ -1730,7 +1782,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
   );
   const insertIdentity = prepareComponentInsert(db);
   const updateProp = db.prepare(
-    `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
+    `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ?, description = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
   const deleteAllowedValues = db.prepare(
     `DELETE FROM raw_prop_allowed_values WHERE session_id = ? AND component_id = ? AND prop_name = ?`,
@@ -1738,6 +1790,9 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, value, position)
      VALUES (?, ?, ?, ?, ?)`,
+  );
+  const updateDefault = db.prepare(
+    `UPDATE raw_props SET default_value = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
   const writeSlotLink = prepareSlotLinkWrite(db);
   const writeReferenceSignal = prepareReferenceSignalWrite(db);
@@ -1776,26 +1831,22 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
     `INSERT INTO raw_slots (session_id, component_id, name, is_default, required, description, position)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  const readStoredSchema = db.prepare(
-    'SELECT cdf_schema FROM raw_components WHERE session_id = ? AND component_id = ?',
+  const readStored = db.prepare('SELECT status FROM raw_components WHERE session_id = ? AND component_id = ?');
+  const updateHeldDraft = db.prepare(
+    'UPDATE raw_components SET cdf_schema = ? WHERE session_id = ? AND component_id = ?',
   );
 
-  db.exec('BEGIN');
+  const ownsTransaction = !db.isTransaction;
+  if (ownsTransaction) db.exec('BEGIN');
   try {
     for (const { componentId, key, entry } of components) {
-      const stored = readStoredSchema.get(sessionId, componentId) as { cdf_schema: string | null } | undefined;
-
+      const stored = readStored.get(sessionId, componentId) as { status: string } | undefined;
+      if (stored?.status === 'held') {
+        updateHeldDraft.run(JSON.stringify(entry), sessionId, componentId);
+        continue;
+      }
       if (stored) {
         updateComp.run(entry.$description ?? null, sessionId, componentId);
-        const draft = readGenerationReviewDraft(stored.cdf_schema);
-        if (draft) {
-          db.prepare('UPDATE raw_components SET cdf_schema = ? WHERE session_id = ? AND component_id = ?').run(
-            JSON.stringify({ ...draft, entry }),
-            sessionId,
-            componentId,
-          );
-          continue;
-        }
 
         for (const [propName, prop] of Object.entries(entry.$properties)) {
           updateProp.run(
@@ -1804,15 +1855,24 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
             prop['$token.kind'] ?? null,
             serializeCdfStructure(prop),
             prop.$required ? 1 : 0,
+            prop.$description ?? null,
             sessionId,
             componentId,
             propName,
           );
-          if (prop.$values && prop.$values.length > 0) {
+          const isTokenProp = prop.$type === 'token' && prop.$category === 'design';
+          if (!isTokenProp) {
             deleteAllowedValues.run(sessionId, componentId, propName);
-            insertStringAllowedValues(componentId, propName, prop.$values);
+            insertStringAllowedValues(componentId, propName, prop.$values ?? []);
           }
-          if (prop.$type === 'token' && prop.$category === 'design') {
+          if (prop.$default !== undefined && !isTokenProp)
+            updateDefault.run(
+              typeof prop.$default === 'string' ? prop.$default : JSON.stringify(prop.$default),
+              sessionId,
+              componentId,
+              propName,
+            );
+          if (isTokenProp) {
             // Reconcile the persisted mapping even when the property omits
             // the field: omission is the dismiss/unrestricted state.
             writeTokenPaths(componentId, propName, prop['$token.allowed'] ?? []);
@@ -1914,9 +1974,9 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
       }
 
     db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(now, sessionId);
-    db.exec('COMMIT');
+    if (ownsTransaction) db.exec('COMMIT');
   } catch (e) {
-    db.exec('ROLLBACK');
+    if (ownsTransaction) db.exec('ROLLBACK');
     throw e;
   }
 }
@@ -1931,19 +1991,21 @@ export function loadCDFComponents(
   db: DatabaseSync,
   sessionId: string,
   componentIds?: readonly string[],
-  files?: SourceTypeGraphFiles,
+  { includeHeld = false, files }: { includeHeld?: boolean; files?: SourceTypeGraphFiles } = {},
 ): Array<SavedCDFComponent> {
   const only = componentIds ? `AND component_id IN (${componentIds.map(() => '?').join(',')})` : '';
   const ids = componentIds ?? [];
+  const statuses = includeHeld ? "'generated', 'held'" : "'generated'";
   const components = db
     .prepare(
-      `SELECT c.component_id, ${exportKeySql('c')} AS key, c.description, c.cdf_schema FROM raw_components c
-       WHERE c.session_id = ? AND c.status = 'generated' ${only} ORDER BY c.rowid`,
+      `SELECT c.component_id, ${exportKeySql('c')} AS key, c.description, c.status, c.cdf_schema FROM raw_components c
+       WHERE c.session_id = ? AND c.status IN (${statuses}) ${only} ORDER BY c.rowid`,
     )
     .all(sessionId, ...ids) as Array<{
     component_id: string;
     key: string;
     description: string | null;
+    status: string;
     cdf_schema: string | null;
   }>;
 
@@ -2038,9 +2100,9 @@ export function loadCDFComponents(
     rows === undefined ? undefined : rows.map((r) => r.path);
 
   const generated: SavedCDFComponent[] = [];
-  const loaded = components.map(({ component_id, key, description, cdf_schema }) => {
-    const draft = readGenerationReviewDraft(cdf_schema);
-    if (draft) return { componentId: component_id, key, entry: draft.entry };
+  const loaded = components.map(({ component_id, key, description, status, cdf_schema }) => {
+    if (status === 'held' && cdf_schema !== null)
+      return { componentId: component_id, key, entry: readHeldDraft(cdf_schema) };
     const compProps = propsByComponent.get(component_id) ?? [];
 
     const $properties: CDFComponentEntry['$properties'] = {};
@@ -2116,10 +2178,15 @@ export type ScopeComponentRow = {
   models: Array<{ property: string; name: string }>;
 };
 
+const NON_AUTHORABLE = 'non-authorable:';
+
 export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeComponentRow[] {
   const rows = db
     .prepare(
-      `SELECT c.name, ${exportKeySql('c')} AS key, c.component_id, c.source, c.status, c.reject_reason, c.review_reasons, c.needs_review
+      `SELECT c.name, ${exportKeySql('c')} AS key, c.component_id, c.source, c.status, c.reject_reason, c.needs_review,
+         (SELECT substr(min(s.reason), length('${NON_AUTHORABLE}') + 1) FROM component_signals s
+          WHERE s.session_id = c.session_id AND s.component_id = c.component_id AND s.category = 'review'
+            AND s.reason LIKE '${NON_AUTHORABLE}%') AS non_authorable
        FROM raw_components c
        WHERE c.session_id = ? AND c.status IN ('extracted', 'accepted', 'rejected')
        ORDER BY c.name, c.component_id`,
@@ -2131,8 +2198,8 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
     source: string;
     status: string;
     reject_reason: string | null;
-    review_reasons: string;
     needs_review: number;
+    non_authorable: string | null;
   }>;
 
   if (rows.length === 0) return [];
@@ -2164,15 +2231,12 @@ export function loadScopeComponents(db: DatabaseSync, sessionId: string): ScopeC
   const allowedBySlot = indexRowsByKey(allowedRows, (a) => `${a.parent_id}::${a.slot_name}`);
 
   return rows.map((r) => {
-    const reviewReasons = parseReviewReasons(r.review_reasons);
-    const nonAuthorableReason = reviewReasons.find((reason) => reason.startsWith('non-authorable:'));
-
     return {
       name: r.name,
       componentId: r.component_id,
       source: r.source,
       aiDecision: r.status === 'accepted' ? 'accepted' : r.status === 'rejected' ? 'rejected' : null,
-      aiReason: r.reject_reason ?? nonAuthorableReason?.slice('non-authorable:'.length) ?? null,
+      aiReason: r.reject_reason ?? r.non_authorable,
       needsReview: Boolean(r.needs_review),
       slots: (slotsByComponent.get(r.component_id) ?? []).map((s) => ({
         name: s.name,

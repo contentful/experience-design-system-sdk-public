@@ -16,7 +16,7 @@ export function readPropCandidates(
   reader: CapturedSourceReader,
   componentId: string,
   name: string,
-): unknown {
+): Candidates {
   const { stored, defaults, graph } = loadStoredPropSource(db, sessionId, boundGraphFiles(reader), componentId, name);
   return expandRepresentationCandidates(stored, defaults, componentId, name, graph);
 }
@@ -81,6 +81,46 @@ export function readPropModel(
         ...(branchConditions === undefined ? {} : { branchConditions }),
       }),
     ),
+  };
+}
+
+type Candidates = ReturnType<typeof expandRepresentationCandidates>;
+type GraphNode = NonNullable<Candidates['logicalGraph']>['nodes'][number];
+type Declaration = NonNullable<GraphNode['declarations']>[number];
+
+const declarationEntry = ({
+  fileId: _fileId,
+  textHash: _textHash,
+  startOffset: _startOffset,
+  endOffset: _endOffset,
+  ...declaration
+}: Declaration) => declaration;
+
+function slimNode({
+  compilerIdentity: _compilerIdentity,
+  sourceNodeId: _sourceNodeId,
+  nullabilityProvenance: _nullabilityProvenance,
+  occurrenceReadonly: _occurrenceReadonly,
+  intrinsicReadonly: _intrinsicReadonly,
+  keyPath: _keyPath,
+  declarations,
+  fields,
+  domain: { provenance: _provenance, ...domain },
+  ...node
+}: GraphNode) {
+  return {
+    ...node,
+    domain,
+    ...(fields ? { fields: fields.map(({ declarations: _declarations, ...field }) => field) } : {}),
+    ...(declarations ? { declarations: declarations.map(declarationEntry) } : {}),
+  };
+}
+
+export function slimCandidates({ candidates, logicalGraph, diagnostics }: Candidates): unknown {
+  return {
+    candidates: candidates.map(({ strategy }) => ({ strategy })),
+    ...(logicalGraph ? { logicalGraph: { ...logicalGraph, nodes: logicalGraph.nodes.map(slimNode) } } : {}),
+    ...(diagnostics.length ? { diagnostics } : {}),
   };
 }
 

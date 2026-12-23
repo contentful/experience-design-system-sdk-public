@@ -70,7 +70,7 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 | An imported helper, type or lookup table | `imports`, then `read` or `list` on its `@` pointer, or `find_symbol` and `read_location` |
 | Whether a prop is never an editor field | `omissions`: the stored proof and each use, with lines to pass to `source` |
 | The representation alternatives stored for an input | `candidates` |
-| The model named for an input whose candidates offer `component-model` | `model` |
+| The model named for a prop that `component` marks `model: true` | `model` |
 | What callers pass, which children a slot receives | `component_usages` (render sites), `tree` (children and parents), `importers` |
 | What a child component decided | `findings` on the child id |
 | What is unresolved about the component | `signals`; follow an `@` pointer with `read` or `list` |
@@ -190,6 +190,7 @@ Open domains and falsy defaults stay as declared:
 5. Every `exclude_prop` is for a prop with an `omissionProof`; every other prop, DOM and accessibility props included, is classified.
 6. Defaults are preserved exactly, `null`/`undefined` defaults omitted, and no `required` was inferred.
 7. Uncertain props are present, with the unknown stated in `reason`.
+8. `READ validate COMPONENT_ID 'LINE' 'LINE' ...` passes, with each tool-call line you are about to emit as its own argument. It runs the same check the CLI runs when it saves them, and saves nothing. Fix every error it lists and validate again, then emit exactly the lines that passed. A draft that still fails is held for review, not saved.
 
 Zero output is a failure. If every prop is uncertain, classify each as `{"tool":"classify_prop","prop":"<name>","cdf_type":"string","cdf_category":"content","required":false,"description":"Uncertain classification — review recommended"}`. That licenses classifying instead of dropping, never inventing `values`: the uncertain answer is `string`.
 
@@ -222,11 +223,11 @@ A named type (`link?: LabeledLink`) hides its fields in the `type` text. When th
 {"tool":"classify_prop","prop":"link","cdf_type":"record","cdf_category":"content","required":false,"fields":{"url":{"$type":"string","$required":true},"openInNewTab":{"$type":"boolean","$required":false},"label":{"$type":"string","$required":true}},"description":"Call-to-action link","reason":"sourceShape resolves LabeledLink to string and boolean fields, so it is a record."}
 ```
 
-An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`. When its `representationCandidates` offer `component-model`, follow Model props; otherwise resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is kept as `string`, with `"opaque nested type"` in `reason`.
+An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`. When `component` marks the prop `model: true`, follow Model props; otherwise resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is kept as `string`, with `"opaque nested type"` in `reason`.
 
 ## Model props
 
-A prop whose `representationCandidates` offer `component-model` holds data a `record` cannot carry, such as a record inside a record. Read `model COMPONENT_ID PROP`:
+A prop that `component` marks `model: true` (its stored candidates offer `component-model`) holds data a `record` cannot carry, such as a record inside a record. Read `model COMPONENT_ID PROP`:
 
 - `selected: true` with `plan.sdkValid: true`: its model components were named after scope. Select the model: the prop becomes a slot holding them, and their fields are already decided. Copy `candidateId` exactly and use `cdf_category` `content`: the slot holds editor data. Emit no `cdf_type`, `fields`, `items`, `values`, `required` or `default`; `description` describes the slot.
 - Otherwise no model was named. Classify the prop with the complex-type rules, and say in `reason` that no model was named.
@@ -271,6 +272,7 @@ Read tool. In each command below, READ stands for: <READ>
 Run one operation per command, typing the command out in full each time; each prints one JSON line. Only that exact form is allowed: shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied. If a read is denied, fix its form and run it again. COMPONENT_ID is an id from the list:
 ```
 READ component COMPONENT_ID: read one component by id: its extracted row, the remote: id of the space component it is bound to, props with allowed values, slots, child links and the pointer to its definition file.
+READ validate COMPONENT_ID DRAFT ...: run the host's write-time check on a draft without saving it. Pass each tool-call line of the draft as its own single-quoted argument (write ' as '\''). Prints valid with the warnings the host would log, or the errors it would send back.
 READ signals COMPONENT_ID OFFSET LIMIT [--category CATEGORY]: page the open and resolved signals of one component and of the files it defines or supplies. Pass an @ pointer to read; module-* file signals carry [fromPath, specifier] instead, because module outcomes have no stored record yet, and reference signals carry null.
 READ tree COMPONENT_ID [--down|--up|--both] [--depth DEPTH]: read the lineage of one component in one call: children down, parents up, cycles marked, and per node the open signal count and whether its findings exist.
 READ findings COMPONENT_ID: read what generation decided for one component once it is generated: its description, each prop's CDF type, category, token kind, structure, required and values, each slot's required and description, the reasons, and the slot links it chose. findings is false until the component is generated, and stays false when it failed or is held for review.
@@ -283,8 +285,10 @@ READ read_location ORDINAL: resolve one evidenceOrdinal to path, lines and a bou
 READ find_symbol NAME OFFSET LIMIT: page components declared or referenced under one exact name, with their role and captured file.
 READ imports COMPONENT_ID OFFSET LIMIT: page the imports of the definition file of one component: outcome, the @ pointer to the import record and the imported file.
 READ importers COMPONENT_ID OFFSET LIMIT: page the files that import the definition file of one component, with the @ pointer to each import record.
-READ component_usages COMPONENT_ID OFFSET LIMIT [--renders|--all] [--include-stories INCLUDE_STORIES]: page the render sites of one component in the captured source: one row per JSX element or direct call. Usages in story files are left out; request them with --include-stories true. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path, code-unit offsets and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.
-READ omissions COMPONENT_ID OFFSET LIMIT: page the props of one component that extraction proved are not editor fields: the proof kind and each use (a guarded call or a hand-off to an intrinsic handler) with its file, code-unit offsets and startLine/endLine to pass to source. A use whose file is not in the capture shows file status not-captured and has no lines. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.
+READ component_usages COMPONENT_ID OFFSET LIMIT [--renders|--all] [--include-stories INCLUDE_STORIES]: page the render sites of one component in the captured source: one row per JSX element or direct call. Usages in story files are left out; request them with --include-stories true. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.
+READ omissions COMPONENT_ID OFFSET LIMIT: page the props of one component that extraction proved are not editor fields: the proof kind and each use (a guarded call or a hand-off to an intrinsic handler) with its file and startLine/endLine to pass to source. A use whose file is not in the capture shows file status not-captured and has no lines. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.
+READ work: your assignment and the reads every call needs (component, source page 1, and omissions when a prop has a proof).
+READ OP ARGS + OP ARGS: run up to 8 operations in one command (work counts its reads), with + as a word of its own between them. Prints one JSON line per operation: {"op","args","result"} or {"op","args","error"}. Single-quote an argument with spaces or JSON, and write ' inside it as \u0027.
 ```
 
 Components (JSON: id, export key, definition file):

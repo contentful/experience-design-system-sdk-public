@@ -1,7 +1,5 @@
-import { storeGenerationReviewDraft } from '../../../persistence/src/session/repositories/generation-review-drafts.js';
 import { agentCallRecorder, type AgentCallScope } from '../../../persistence/src/session/repositories/agent-calls.js';
 import type { AgentReplyStore } from '../../../persistence/src/agent-replies/agent-reply-store.js';
-import { buildGenerationReviewDraft } from './build-generation-review-draft.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentName } from '../../../agents/types/agent-name.js';
 import type { AgentInvoker, InvokeAgentOptions } from '../../../agents/types/invoker.js';
@@ -9,11 +7,8 @@ import { buildPrompt } from '../../../agents/prompts/build-prompt.js';
 import { ISOLATED_AGENT_ENV } from '../../../agents/constants/isolated-agent-env.js';
 import { describeAgentFailure } from '../../../agents/helpers/metadata/describe-agent-failure.js';
 import { invokeAgentWithOutput } from '../../../agents/services/invoke-agent-with-output.js';
-import { runAgentCall } from '../../../agents/services/run-agent-call.js';
-import { parseToolCalls } from '../../../agents/parsers/parse-tool-calls.js';
+import { agentCallId, runAgentCall } from '../../../agents/services/run-agent-call.js';
 import {
-  applyToolCalls,
-  loadCDFComponents,
   renameEmptySlots,
   type ComponentKey,
   type RawComponentWithId,
@@ -27,18 +22,11 @@ import type {
 } from '../types.js';
 import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import type { ComponentReferences } from '../../../persistence/src/session/repositories/component-links.js';
-import {
-  ModelAttachError,
-  type ComponentModels,
-} from '../../../persistence/src/session/repositories/model-selections.js';
+import type { ComponentModels } from '../../../persistence/src/session/repositories/model-selections.js';
 import type { SourceTypeGraphFiles } from '../../../persistence/src/session/repositories/source-type-graphs.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
-import {
-  GenerationPreflightError,
-  validateGeneratedCDF,
-  validateGenerationCalls,
-} from './validate-generation-preflight.js';
+import { applyGenerationReply, holdGenerationReply, parseGenerationReply } from './apply-generation-reply.js';
 
 const DEFAULT_TIMEOUT_MS = Number(process.env['EDS_AGENT_TIMEOUT_MS'] ?? 5 * 60 * 1000);
 const RETRY_BACKOFF_MS = Number(process.env['EDS_RETRY_BACKOFF_MS'] ?? 5_000);
@@ -96,8 +84,6 @@ export async function runOneGenerateComponent(
     replies,
     onProgress,
   } = options;
-  const modelPlans = new Map([...(models?.plans ?? [])].map(([name, derived]) => [name, derived.plan]));
-  const modelWarnings = (models?.warnings ?? []).map((warning) => `${component.name}: ${warning}`);
 
   const { renames } = renameEmptySlots(db, sessionId, component.component_id, component.name, component.slots.length);
   let effectiveSlots = component.slots;
@@ -150,6 +136,12 @@ export async function runOneGenerateComponent(
     ...(contextProbe ? { context_probe: contextProbe } : {}),
   });
   const maxAttempts = 2;
+  const target = {
+    componentId: component.component_id,
+    name: component.name,
+    props: component.props,
+    slots: effectiveSlots,
+  };
   const scope: AgentCallScope = { sessionId, agent: 'components', runtime: agent, model };
   const call = async (options: Omit<InvokeAgentOptions, 'onOutput'>) =>
     (await invokeAgentWithOutput(invoker, options, verbose)).result;
@@ -171,7 +163,12 @@ export async function runOneGenerateComponent(
         timeoutMs: DEFAULT_TIMEOUT_MS,
         readCommand,
         strictMcpConfig: true,
-        env: { ...ISOLATED_AGENT_ENV, ...callEnv, EDS_GENERATION_STARTED_AT: startedAt },
+        env: {
+          ...ISOLATED_AGENT_ENV,
+          ...callEnv,
+          EDS_GENERATION_STARTED_AT: startedAt,
+          EDS_GENERATION_REFERENCE_IDS: JSON.stringify([...new Set([...componentReferences.values()].flat())]),
+        },
       };
       let result = await call({ ...callOptions, prompt: attemptPrompt });
       attempts.push(summarizeAttempt(attempt, result));
@@ -198,50 +195,8 @@ export async function runOneGenerateComponent(
       }
       return result;
     },
-    parse: (stdout) => {
-      const invalidCalls: string[] = [];
-      const { calls, warnings } = parseToolCalls(stdout, (message) => invalidCalls.push(message));
-      return { calls, warnings, invalidCalls };
-    },
-    validate: ({ calls, warnings, invalidCalls }) => {
-      try {
-        validateGenerationCalls(
-          { props: component.props, slots: effectiveSlots },
-          calls,
-          componentReferences,
-          invalidCalls,
-          models?.plans,
-        );
-        if (calls.length === 0) throw new GenerationPreflightError(['No valid generation tool calls were produced.']);
-        const applied = applyToolCalls(
-          db,
-          sessionId,
-          component.component_id,
-          component.name,
-          calls,
-          [...modelWarnings, ...warnings],
-          {
-            componentReferences,
-            modelPlans,
-            validateBeforeCommit: () => {
-              let generated;
-              try {
-                [generated] = loadCDFComponents(db, sessionId, [component.component_id], files);
-              } catch (error) {
-                if (error instanceof ModelAttachError) throw new GenerationPreflightError([error.message]);
-                throw error;
-              }
-              if (!generated) throw new Error(`Generated component "${component.name}" was not found.`);
-              validateGeneratedCDF(generated);
-            },
-          },
-        );
-        return { ok: true, value: applied };
-      } catch (error) {
-        if (!(error instanceof GenerationPreflightError)) throw error;
-        return { ok: false, feedback: error.message };
-      }
-    },
+    parse: parseGenerationReply,
+    validate: (reply) => applyGenerationReply(db, sessionId, target, reply, componentReferences, { models, files }),
     retryPrompt: (feedback) =>
       `${prompt}\n\n${feedback}\nRegenerate the complete component tool calls, correcting these errors. Use only the properties and slots the component read returns and component names from the allowlist.`,
     onRejected: (feedback, attempt) =>
@@ -255,12 +210,6 @@ export async function runOneGenerateComponent(
         error: feedback,
       }),
   });
-
-  if (outcome.status === 'timed-out') {
-    const error = `timed out after ${DEFAULT_TIMEOUT_MS / 60000} minutes`;
-    onProgress?.({ kind: 'component:failed', index, total, name: component.name, error });
-    return { ...buildFailedComponentResult(component.name, error, renames.length), diagnostics: diagnostics() };
-  }
 
   if (outcome.status === 'accepted') {
     const applied = outcome.value;
@@ -287,27 +236,25 @@ export async function runOneGenerateComponent(
     };
   }
 
-  if (outcome.status === 'rejected') {
-    const base = loadCDFComponents(db, sessionId, [component.component_id], files)[0]?.entry ?? {
-      $type: 'component' as const,
-      $properties: {},
-    };
-    storeGenerationReviewDraft(db, sessionId, component.component_id, {
-      entry: buildGenerationReviewDraft(outcome.last.result.stdout, base, component.props),
-      error: outcome.feedback,
-      agentOutput: outcome.last.result.stdout,
-      allowedComponentNames: [...componentReferences.keys()],
-    });
-    onProgress?.({ kind: 'component:review-required', index, total, name: component.name, error: outcome.feedback });
-    return {
-      ...buildFailedComponentResult(component.name, outcome.feedback, renames.length),
-      failureKind: 'preflight',
-      reviewRequired: true,
-      diagnostics: diagnostics(),
-    };
-  }
-
-  const lastError = `${describeAgentFailure(outcome.last.result)} (initial task: ${outcome.last.prompt.length} characters)`;
-  onProgress?.({ kind: 'component:failed', index, total, name: component.name, error: lastError });
-  return { ...buildFailedComponentResult(component.name, lastError, renames.length), diagnostics: diagnostics() };
+  const reason =
+    outcome.status === 'rejected'
+      ? outcome.feedback
+      : outcome.status === 'timed-out'
+        ? `timed out after ${DEFAULT_TIMEOUT_MS / 60000} minutes`
+        : `${describeAgentFailure(outcome.last.result)} (initial task: ${outcome.last.prompt.length} characters)`;
+  holdGenerationReply(
+    db,
+    sessionId,
+    target,
+    outcome.status === 'rejected' ? outcome.last.result.stdout : undefined,
+    { reason, callId: agentCallId(scope.agent, component.component_id, outcome.last.attempt) },
+    files,
+  );
+  onProgress?.({ kind: 'component:review-required', index, total, name: component.name, error: reason });
+  return {
+    ...buildFailedComponentResult(component.name, reason, renames.length),
+    ...(outcome.status === 'rejected' ? { failureKind: 'preflight' as const } : {}),
+    reviewRequired: true,
+    diagnostics: diagnostics(),
+  };
 }

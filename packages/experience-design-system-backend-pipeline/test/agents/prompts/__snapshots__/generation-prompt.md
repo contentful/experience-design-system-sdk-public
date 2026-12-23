@@ -70,7 +70,7 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 | An imported helper, type or lookup table | `imports`, then `read` or `list` on its `@` pointer, or `find_symbol` and `read_location` |
 | Whether a prop is never an editor field | `omissions`: the stored proof and each use, with lines to pass to `source` |
 | The representation alternatives stored for an input | `candidates` |
-| The model named for an input whose candidates offer `component-model` | `model` |
+| The model named for a prop that `component` marks `model: true` | `model` |
 | What callers pass, which children a slot receives | `component_usages` (render sites), `tree` (children and parents), `importers` |
 | What a child component decided | `findings` on the child id |
 | What is unresolved about the component | `signals`; follow an `@` pointer with `read` or `list` |
@@ -190,6 +190,7 @@ Open domains and falsy defaults stay as declared:
 5. Every `exclude_prop` is for a prop with an `omissionProof`; every other prop, DOM and accessibility props included, is classified.
 6. Defaults are preserved exactly, `null`/`undefined` defaults omitted, and no `required` was inferred.
 7. Uncertain props are present, with the unknown stated in `reason`.
+8. `READ validate COMPONENT_ID 'LINE' 'LINE' ...` passes, with each tool-call line you are about to emit as its own argument. It runs the same check the CLI runs when it saves them, and saves nothing. Fix every error it lists and validate again, then emit exactly the lines that passed. A draft that still fails is held for review, not saved.
 
 Zero output is a failure. If every prop is uncertain, classify each as `{"tool":"classify_prop","prop":"<name>","cdf_type":"string","cdf_category":"content","required":false,"description":"Uncertain classification — review recommended"}`. That licenses classifying instead of dropping, never inventing `values`: the uncertain answer is `string`.
 
@@ -222,11 +223,11 @@ A named type (`link?: LabeledLink`) hides its fields in the `type` text. When th
 {"tool":"classify_prop","prop":"link","cdf_type":"record","cdf_category":"content","required":false,"fields":{"url":{"$type":"string","$required":true},"openInNewTab":{"$type":"boolean","$required":false},"label":{"$type":"string","$required":true}},"description":"Call-to-action link","reason":"sourceShape resolves LabeledLink to string and boolean fields, so it is a record."}
 ```
 
-An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`. When its `representationCandidates` offer `component-model`, follow Model props; otherwise resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is kept as `string`, with `"opaque nested type"` in `reason`.
+An object with any field that is not a string, number or boolean (a nested object or array, a function, a union of objects) is not a `record`. When `component` marks the prop `model: true`, follow Model props; otherwise resolve it with the complex-type rules. An object whose fields are visible neither in `type` nor in `sourceShape` (opaque generic, unresolved import) is kept as `string`, with `"opaque nested type"` in `reason`.
 
 ## Model props
 
-A prop whose `representationCandidates` offer `component-model` holds data a `record` cannot carry, such as a record inside a record. Read `model COMPONENT_ID PROP`:
+A prop that `component` marks `model: true` (its stored candidates offer `component-model`) holds data a `record` cannot carry, such as a record inside a record. Read `model COMPONENT_ID PROP`:
 
 - `selected: true` with `plan.sdkValid: true`: its model components were named after scope. Select the model: the prop becomes a slot holding them, and their fields are already decided. Copy `candidateId` exactly and use `cdf_category` `content`: the slot holds editor data. Emit no `cdf_type`, `fields`, `items`, `values`, `required` or `default`; `description` describes the slot.
 - Otherwise no model was named. Classify the prop with the complex-type rules, and say in `reason` that no model was named.

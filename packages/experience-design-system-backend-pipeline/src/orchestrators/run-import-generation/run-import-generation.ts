@@ -101,7 +101,7 @@ export async function runImportGeneration(
   if (!generated.allOk) {
     const failures = generated.results.filter((r) => r.failed && r.failureKind !== 'preflight');
     const [firstFailure] = failures;
-    if (firstFailure) {
+    if (firstFailure && failures.length === generated.results.length) {
       const diagnosed = failures
         .slice(0, MAX_DIAGNOSED_COMPONENTS)
         .flatMap((r) => (r.diagnostics ? [{ component: r.componentName, ...r.diagnostics }] : []));
@@ -147,10 +147,10 @@ export async function runImportGeneration(
       sessionId: input.sessionId,
       acceptedCount: accepted.length,
       generatedCount,
-      ...(generated.results.some((result) => result.failed && result.failureKind === 'preflight')
+      ...(generated.results.some((result) => result.reviewRequired)
         ? {
             generationIssues: generated.results
-              .filter((result) => result.failed && result.failureKind === 'preflight')
+              .filter((result) => result.reviewRequired)
               .map((result) => ({
                 componentName: result.componentName,
                 error: result.error ?? 'Generation preflight failed',

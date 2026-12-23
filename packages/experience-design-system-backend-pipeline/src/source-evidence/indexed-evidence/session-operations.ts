@@ -20,6 +20,13 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     doc: 'read one component by id: its extracted row, the remote: id of the space component it is bound to, props with allowed values, slots, child links and the pointer to its definition file.',
     run: (session, request) => session.component(request.componentId),
   },
+  validate: {
+    params: { componentId, draft: { type: 'string', nonEmpty: 'Expected draft tool-call lines' } },
+    argv: ['componentId', 'draft'],
+    restLines: true,
+    doc: "run the host's write-time check on a draft without saving it. Pass each tool-call line of the draft as its own single-quoted argument (write ' as '\\''). Prints valid with the warnings the host would log, or the errors it would send back.",
+    run: (session, request) => session.validate(request.componentId, request.draft),
+  },
   signals: {
     params: {
       componentId,
@@ -42,7 +49,10 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
       if (depth === 0) throw new Error('Depth must be positive');
     },
     doc: 'read the lineage of one component in one call: children down, parents up, cycles marked, and per node the open signal count and whether its findings exist.',
-    run: (session, request) => session.tree(request.componentId, request.direction!, request.depth),
+    run: (session, request) => {
+      const { root: _root, ...tree } = session.tree(request.componentId, request.direction!, request.depth);
+      return tree;
+    },
   },
   findings: {
     params: { componentId },
@@ -181,7 +191,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     },
     argv: ['componentId', 'offset', 'limit'],
     check: positivePage,
-    doc: 'page the render sites of one component in the captured source: one row per JSX element or direct call. Usages in story files are left out; request them with --include-stories true. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path, code-unit offsets and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.',
+    doc: 'page the render sites of one component in the captured source: one row per JSX element or direct call. Usages in story files are left out; request them with --include-stories true. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.',
     run: (session, request) =>
       session.componentUsages(
         request.componentId,
@@ -195,9 +205,20 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     params: { componentId, ...page },
     argv: ['componentId', 'offset', 'limit'],
     check: positivePage,
-    doc: 'page the props of one component that extraction proved are not editor fields: the proof kind and each use (a guarded call or a hand-off to an intrinsic handler) with its file, code-unit offsets and startLine/endLine to pass to source. A use whose file is not in the capture shows file status not-captured and has no lines. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.',
+    doc: 'page the props of one component that extraction proved are not editor fields: the proof kind and each use (a guarded call or a hand-off to an intrinsic handler) with its file and startLine/endLine to pass to source. A use whose file is not in the capture shows file status not-captured and has no lines. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.',
     run: (session, request) => session.omissions(request.componentId, request.offset!, request.limit!),
   },
 };
 
-export const SESSION_READ_REGISTRY = readOperationRegistry(SESSION_OPERATIONS, { unknownOperationNeedsPointer: false });
+export const MAX_READ_OPERATIONS = 8;
+export const READ_SEPARATOR = '+';
+
+export const SESSION_READ_REGISTRY = readOperationRegistry(SESSION_OPERATIONS, {
+  unknownOperationNeedsPointer: false,
+  several: `join operations with ${READ_SEPARATOR}`,
+});
+
+export const sessionOperationUsageLines = (command: string): string[] => [
+  `${command} work: your assignment and the reads every call needs (component, source page 1, and omissions when a prop has a proof).`,
+  `${command} OP ARGS ${READ_SEPARATOR} OP ARGS: run up to ${MAX_READ_OPERATIONS} operations in one command (work counts its reads), with ${READ_SEPARATOR} as a word of its own between them. Prints one JSON line per operation: {"op","args","result"} or {"op","args","error"}. Single-quote an argument with spaces or JSON, and write ' inside it as \\u0027.`,
+];

@@ -68,19 +68,26 @@ export function componentLinkPairs(db: DatabaseSync, sessionId: string): Array<[
   return rows.map((row) => [row.parent_id, row.child_id]);
 }
 
-export function sessionComponentReferences(db: DatabaseSync, sessionId: string): Map<string, string[]> {
+export function sessionComponentReferences(
+  db: DatabaseSync,
+  sessionId: string,
+  componentIds?: Iterable<string>,
+): Map<string, string[]> {
+  const selected = componentIds === undefined ? null : JSON.stringify([...componentIds]);
   const local = db
     .prepare(
       `SELECT name, component_id FROM (
-         SELECT name, component_id, rowid AS position, 0 AS bound FROM raw_components WHERE session_id = ?
+         SELECT name, component_id, rowid AS position, 0 AS bound FROM raw_components WHERE session_id = :session
          UNION ALL
          SELECT key, component_id, position, 1 FROM (
            SELECT ${exportKeySql('c')} AS key, c.name, c.component_id, c.rowid AS position
-           FROM raw_components c WHERE c.session_id = ?
+           FROM raw_components c WHERE c.session_id = :session
          ) WHERE key <> name
-       ) ORDER BY bound, position`,
+       )
+       WHERE :selected IS NULL OR component_id IN (SELECT value FROM json_each(:selected))
+       ORDER BY bound, position`,
     )
-    .all(sessionId, sessionId) as Array<{ name: string; component_id: string }>;
+    .all({ session: sessionId, selected }) as Array<{ name: string; component_id: string }>;
   return componentReferences(
     local.map((row) => [row.name, row.component_id]),
     remoteComponentReferences(db, sessionId),
@@ -91,7 +98,7 @@ export function sessionSlotTargetNames(db: DatabaseSync, sessionId: string): Set
   const rows = db
     .prepare(
       `SELECT ${exportKeySql('c')} AS name FROM raw_components c
-       WHERE c.session_id = ? AND c.status IN ('extracted', 'accepted', 'generated')
+       WHERE c.session_id = ? AND c.status IN ('extracted', 'accepted', 'generated', 'held')
        UNION SELECT ${remoteSysIdSql('component_id')} FROM components WHERE session_id = ? AND origin = 'remote'`,
     )
     .all(sessionId, sessionId) as Array<{ name: string }>;

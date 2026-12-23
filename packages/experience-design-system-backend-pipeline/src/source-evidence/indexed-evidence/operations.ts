@@ -18,6 +18,7 @@ type ReadParameter =
 export interface ReadOperationSpec<C, R extends { op: string }> {
   params: Partial<Record<Exclude<keyof R, 'op'>, ReadParameter>>;
   argv: ReadonlyArray<Exclude<keyof R, 'op'>>;
+  restLines?: true;
   check?: (request: R) => void;
   doc: string;
   run: (context: C, request: R) => unknown;
@@ -182,7 +183,7 @@ export interface ReadOperationRegistry<C, O extends { op: string }> {
 
 export function readOperationRegistry<C, O extends { op: ReadOperationName }>(
   specs: ReadOperationSpecs<C, O>,
-  { unknownOperationNeedsPointer }: { unknownOperationNeedsPointer: boolean },
+  { unknownOperationNeedsPointer, several }: { unknownOperationNeedsPointer: boolean; several: string },
 ): ReadOperationRegistry<C, O> {
   type Spec = ReadOperationSpec<C, O>;
   const names = Object.keys(specs) as Array<O['op']>;
@@ -240,8 +241,9 @@ export function readOperationRegistry<C, O extends { op: ReadOperationName }>(
       if (next === undefined) throw new Error(`Missing value for ${value}`);
       request[key] = typed(params[key]!.type, next);
     }
-    if (positional.length > (spec ? spec.argv.length : 3))
-      throw new Error('Unexpected trailing arguments; use one operation or explicit batch');
+    if (spec?.restLines && positional.length > spec.argv.length)
+      positional.splice(spec.argv.length - 1, Infinity, positional.slice(spec.argv.length - 1).join('\n'));
+    if (positional.length > (spec ? spec.argv.length : 3)) throw new Error(`Unexpected trailing arguments; ${several}`);
     spec?.argv.forEach((key, index) => {
       const value = positional[index];
       if (value === undefined) return;
@@ -261,8 +263,12 @@ export function readOperationRegistry<C, O extends { op: ReadOperationName }>(
             : `[--${flagName(key)} ${key.replace(/[A-Z]/g, '_$&').toUpperCase()}]`,
         );
       return (
-        [name, ...spec.argv.map((key) => String(key).replace(/[A-Z]/g, '_$&').toUpperCase()), ...options].join(' ') +
-        `: ${spec.doc}`
+        [
+          name,
+          ...spec.argv.map((key) => String(key).replace(/[A-Z]/g, '_$&').toUpperCase()),
+          ...(spec.restLines ? ['...'] : []),
+          ...options,
+        ].join(' ') + `: ${spec.doc}`
       );
     });
   }
@@ -296,12 +302,7 @@ export function readOperationRegistry<C, O extends { op: ReadOperationName }>(
     validate,
     parseArguments,
     docs,
-    usage: (command) => [
-      ...docs().map((line) => `${command} ${line}`),
-      `batch: one JSON envelope {"operations":[{"id":"...","op":"...",...}]} on stdin with at most ${MAX_EVIDENCE_BATCH_OPERATIONS} operations and unique nonempty IDs:`,
-      stdinCommand(`${command} batch`),
-      STDIN_COMMAND_RULES,
-    ],
+    usage: (command) => docs().map((line) => `${command} ${line}`),
     validateBatch,
     dispatch,
     dispatchBatch: (context, value) => ({
@@ -321,14 +322,22 @@ export function readOperationRegistry<C, O extends { op: ReadOperationName }>(
   };
 }
 
-const EVIDENCE_REGISTRY = readOperationRegistry(EVIDENCE_OPERATIONS, { unknownOperationNeedsPointer: true });
+const EVIDENCE_REGISTRY = readOperationRegistry(EVIDENCE_OPERATIONS, {
+  unknownOperationNeedsPointer: true,
+  several: 'use one operation or explicit batch',
+});
 
 export const validateEvidenceReadOperation = (value: unknown): EvidenceReadOperation =>
   EVIDENCE_REGISTRY.validate(value);
 export const parseEvidenceReadArguments = (operation: string | undefined, values: readonly string[]): unknown =>
   EVIDENCE_REGISTRY.parseArguments(operation, values);
 export const evidenceOperationDocs = (): string[] => EVIDENCE_REGISTRY.docs();
-export const evidenceReaderUsage = (command: string): string[] => EVIDENCE_REGISTRY.usage(command);
+export const evidenceReaderUsage = (command: string): string[] => [
+  ...EVIDENCE_REGISTRY.usage(command),
+  `batch: one JSON envelope {"operations":[{"id":"...","op":"...",...}]} on stdin with at most ${MAX_EVIDENCE_BATCH_OPERATIONS} operations and unique nonempty IDs:`,
+  stdinCommand(`${command} batch`),
+  STDIN_COMMAND_RULES,
+];
 export const validateEvidenceReadBatch = (value: unknown): EvidenceReadBatch => EVIDENCE_REGISTRY.validateBatch(value);
 export const dispatchEvidenceReadOperation = (reader: IndexedEvidenceReader, value: unknown): unknown =>
   EVIDENCE_REGISTRY.dispatch(reader, value);

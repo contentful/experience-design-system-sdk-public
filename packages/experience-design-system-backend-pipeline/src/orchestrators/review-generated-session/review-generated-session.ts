@@ -1,9 +1,10 @@
 import { rejectGeneratedComponents, type SavedCDFComponent } from '../../persistence/src/session/repositories/db.js';
 import {
-  loadGenerationReviewIssues,
-  readGenerationReviewDraft,
+  loadHeldComponentIssues,
+  releaseHeldComponents,
   type StoredGenerationIssue,
-} from '../../persistence/src/session/repositories/generation-review-drafts.js';
+} from '../../persistence/src/session/repositories/held-components.js';
+import { withTransaction } from '../../persistence/src/session/repositories/shared/with-transaction.js';
 import { deriveComponentId } from '../../persistence/src/session/helpers/components/derive-component-id.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ToolCall } from '../../agents/types/tool-calls.js';
@@ -57,7 +58,7 @@ export function loadReviewSessionState({
   let storedIssues: StoredGenerationIssue[] = [];
   try {
     const unresolved = loadUnresolvedSlotChildren(db, extractSessionId);
-    cdfComponents = loadCDFComponents(db, extractSessionId).map(
+    cdfComponents = loadCDFComponents(db, extractSessionId, undefined, { includeHeld: true }).map(
       (component) =>
         withUnresolvedSlotChildren(
           [component],
@@ -69,7 +70,7 @@ export function loadReviewSessionState({
       kind: token.$type,
     }));
     slotCycles = loadSlotCycles(db, extractSessionId);
-    storedIssues = loadGenerationReviewIssues(db, extractSessionId);
+    storedIssues = loadHeldComponentIssues(db, extractSessionId);
   } finally {
     db.close();
   }
@@ -135,15 +136,19 @@ function revalidateReviewWarnings(
   components: GeneratedReviewEntry[],
 ): GeneratedReviewEntry[] {
   const raw = new Map(loadRawComponents(db, sessionId).map((item) => [item.component_id, item]));
-  const rows = db
-    .prepare('SELECT component_id, cdf_schema FROM raw_components WHERE session_id = ?')
-    .all(sessionId) as Array<{ component_id: string; cdf_schema: string | null }>;
-  const drafts = new Map(rows.map((row) => [row.component_id, readGenerationReviewDraft(row.cdf_schema)]));
+  const held = new Set(
+    (
+      db
+        .prepare("SELECT component_id FROM raw_components WHERE session_id = ? AND status = 'held'")
+        .all(sessionId) as Array<{
+        component_id: string;
+      }>
+    ).map((row) => row.component_id),
+  );
   const knownNames = sessionSlotTargetNames(db, sessionId);
   return components.map((component) => {
-    const draft = drafts.get(component.componentId);
     const source = raw.get(component.componentId);
-    if (!draft) {
+    if (!held.has(component.componentId)) {
       if (component.generationError && !component.generationError.startsWith(UNRESOLVED_SLOT_REFERENCE))
         return component;
       const errors = validateSlotReferences([component], knownNames);
@@ -167,12 +172,7 @@ function revalidateReviewWarnings(
       for (const [slot, definition] of Object.entries(component.entry.$slots ?? {})) {
         calls.push({ tool: 'classify_slot', slot, allowed_components: definition.$allowedComponents });
       }
-      validateGenerationCalls(
-        source,
-        calls,
-        draft.allowedComponentNames ? new Set(draft.allowedComponentNames) : knownNames,
-        [],
-      );
+      validateGenerationCalls(source, calls, knownNames, []);
     } catch (error) {
       if (!(error instanceof GenerationPreflightError)) throw error;
       generationError = error.message;
@@ -193,14 +193,18 @@ export function finalizeReviewSession(
     .filter((component) => component.status === 'needs-review')
     .map((component) => component.componentId);
   const toReject = [...rejectedIds, ...unresolvedIds];
+  const acceptedIds = components
+    .filter((component) => component.status === 'accepted')
+    .map((component) => component.componentId);
 
-  if (toReject.length > 0) {
-    const db = openPipelineDb();
-    try {
+  const db = openPipelineDb();
+  try {
+    withTransaction(db, () => {
       rejectGeneratedComponents(db, extractSessionId, toReject);
-    } finally {
-      db.close();
-    }
+      storeCDFComponents(db, extractSessionId, releaseHeldComponents(db, extractSessionId, acceptedIds));
+    });
+  } finally {
+    db.close();
   }
 
   return {

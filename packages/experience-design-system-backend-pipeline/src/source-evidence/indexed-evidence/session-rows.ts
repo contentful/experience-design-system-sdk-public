@@ -17,6 +17,11 @@ export function compact(row: Row, omit: readonly string[] = ['session_id', 'comp
   return result;
 }
 
+export const paged = <E>(total: number, nextOffset: number | null, entries: E[]) => ({ total, nextOffset, entries });
+
+export const sqlPage = <E>(total: number, offset: number, entries: E[]) =>
+  paged(total, offset + entries.length < total ? offset + entries.length : null, entries);
+
 export function closest(target: string, candidates: ReadonlyArray<{ key: string; label: string }>): string {
   return candidates
     .map((candidate) => ({ ...candidate, edits: countCharacterEdits(target, candidate.key) }))

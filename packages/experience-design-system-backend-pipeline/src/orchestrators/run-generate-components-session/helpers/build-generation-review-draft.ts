@@ -33,6 +33,7 @@ export function buildGenerationReviewDraft(
       properties.set(call.prop, {
         $type: extracted?.type === 'boolean' ? 'boolean' : 'string',
         $category: 'unattached',
+        ...(extracted?.description ? { $description: extracted.description } : {}),
       });
     } else if (call.tool === 'classify_slot' && typeof call.slot === 'string' && call.slot) {
       const slot: Record<string, unknown> = {};
