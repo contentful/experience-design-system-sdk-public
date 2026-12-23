@@ -38,6 +38,7 @@ const GENERATION_READS: ReadonlyArray<SessionReadOperation['op']> = [
   'imports',
   'importers',
   'tree',
+  'findings',
   'signals',
   'find_symbol',
   'read_location',

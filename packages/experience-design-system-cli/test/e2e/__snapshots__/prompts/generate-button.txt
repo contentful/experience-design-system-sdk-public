@@ -70,9 +70,12 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 | Whether a prop is never an editor field | `omissions`: the stored proof and each use, with lines to pass to `source` |
 | The representation alternatives stored for an input | `candidates` |
 | What callers pass, which children a slot receives | `component_usages` (render sites), `tree` (children and parents), `importers` |
+| What a child component decided | `findings` on the child id |
 | What is unresolved about the component | `signals`; follow an `@` pointer with `read` or `list` |
 
 Always read `component`, then `source`, before classifying: how the component uses a prop (rendered as HTML, passed to a style, forwarded) decides its type and category, and the declared type alone does not. Reads are bounded and paged: follow `nextOffset` or `nextStart` rather than assuming the end. A read that fails or returns nothing leaves the fact unknown; it does not prove a prop is unused or an alternative absent.
+
+Children are generated before their parents. When the component has children in `links` or `tree`, read each child's `findings` before classifying the slot that holds it or a prop it forwards to the child, and keep consistent with them: they are applied decisions, not hints. `findings: false` means the child has no decisions yet (it failed, is held for review, or shares a cycle with this component); use its `component` and `source` instead.
 
 ## Categories
 
@@ -256,7 +259,8 @@ Run one operation per command, typing the command out in full each time; each pr
 ```
 READ component COMPONENT_ID: read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.
 READ signals COMPONENT_ID OFFSET LIMIT [--category CATEGORY]: page the open and resolved signals of one component and of the files it defines or supplies. Pass an @ pointer to read; module-* file signals carry [fromPath, specifier] instead, because module outcomes have no stored record yet, and reference signals carry null.
-READ tree COMPONENT_ID [--down|--up|--both] [--depth DEPTH]: read the lineage of one component in one call: children down, parents up, cycles marked, open signal counts per node.
+READ tree COMPONENT_ID [--down|--up|--both] [--depth DEPTH]: read the lineage of one component in one call: children down, parents up, cycles marked, and per node the open signal count and whether its findings exist.
+READ findings COMPONENT_ID: read what generation decided for one component once it is generated: its description, each prop's CDF type, category, token kind, structure, required and values, each slot's required and description, the reasons, and the slot links it chose. findings is false until the component is generated, and stays false when it failed or is held for review.
 READ read POINTER DEPTH: inspect structure; default depth 1. Unexpanded records return evidenceId, kind, count and unread:true, never absence.
 READ list POINTER OFFSET LIMIT: page an object, array or text chunks; default offset 0 and limit 20. Follow nextOffset until null.
 READ source COMPONENT_ID START END [--column COLUMN]: read inclusive source lines of the definition file of one component, with the file's line count; START and END default to the whole file. Output is paged at 32768 code units: continue with START=nextStart, the same END and --column nextColumn when present, until nextStart is null.
