@@ -108,6 +108,19 @@ it('component_usages pages usage locations of one component', () => {
   expect(page.entries[0]).toMatchObject({ evidenceKind: 'usage', canonicalPath: expect.any(String) });
 });
 
+it('component_usages leaves story files out unless includeStories is true', () => {
+  const paths = (includeStories?: boolean) =>
+    read({
+      op: 'component_usages',
+      pointer: button(),
+      limit: 50,
+      ...(includeStories === undefined ? {} : { includeStories }),
+    }).entries.map((entry: { canonicalPath: string }) => entry.canonicalPath.slice(root.length + 1));
+  expect([...new Set(paths())]).toEqual(['src/Button.tsx', 'src/Card.tsx']);
+  expect(paths(false)).toEqual(paths());
+  expect([...new Set(paths(true))]).toEqual(['src/Button.stories.tsx', 'src/Button.tsx', 'src/Card.tsx']);
+});
+
 it('component_stories requires explicit includeStories and pages story rows', () => {
   expect(() => read({ op: 'component_stories', pointer: button() })).toThrow('includeStories true');
   const page = read({ op: 'component_stories', pointer: button(), includeStories: true, limit: 1 });

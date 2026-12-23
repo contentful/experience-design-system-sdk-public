@@ -466,7 +466,7 @@ describe('detached extraction source completion', () => {
       const opened = openCapturedSource(db, sessionId, handle, { storageDirectory: directory });
       if (opened.readiness !== 'ready') throw new Error(opened.reason);
       try {
-        const totals = ids.map((id) => opened.authority.componentUsages(id).total);
+        const totals = ids.map((id) => opened.authority.componentUsages(id, 0, 20, { includeStories: true }).total);
         expect(totals[0]).toBeGreaterThan(0);
         expect(totals).toEqual(prepared.referenceIndexes.map((index) => index.references.length));
       } finally {
