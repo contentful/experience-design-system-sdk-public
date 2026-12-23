@@ -52,16 +52,25 @@ describe('runSelection', () => {
   let dir: string;
   let previousDbPath: string | undefined;
   let sessionId: string;
+  let ids: Record<string, string>;
 
   const seed = (names: string[]): void => {
     const db = openPipelineDb();
     try {
       sessionId = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
       storeRawComponents(db, sessionId, names.map(component));
+      ids = Object.fromEntries(loadRawComponents(db, sessionId).map((row) => [row.name, row.component_id]));
     } finally {
       db.close();
     }
   };
+
+  const decide = (tool: 'select_component' | 'reject_component', name: string, reason?: string) => ({
+    tool,
+    id: ids[name],
+    name,
+    ...(reason ? { reason } : {}),
+  });
 
   const statuses = (): Record<string, { status: string; reason: string | null }> => {
     const db = openPipelineDb();
@@ -98,8 +107,8 @@ describe('runSelection', () => {
   it('records what the agent accepted and rejected, with the reason for a rejection', async () => {
     seed(['Card', 'Hero']);
     agent.result.stdout = lines(
-      { tool: 'select_component', name: 'Card' },
-      { tool: 'reject_component', name: 'Hero', reason: 'internal layout helper' },
+      decide('select_component', 'Card'),
+      decide('reject_component', 'Hero', 'internal layout helper'),
     );
 
     await runSelection(options());
@@ -137,20 +146,70 @@ describe('runSelection', () => {
     expect(withFacts).toBe(withoutFacts);
   });
 
-  it('gives the agent the components as compact JSON', async () => {
+  it('gives the agent component keys and the read tool, not the extracted definitions', async () => {
     seed(['Card']);
 
     await runSelection(options());
 
     const prompt = agent.invocations[0]?.prompt ?? '';
-    expect(prompt).toContain('"name":"Card"');
-    expect(prompt).not.toContain('"name": "Card"');
+    expect(prompt).toContain(`{"id":"${ids.Card}","key":"Card","file":"src/Card.tsx"}`);
+    expect(prompt).toMatch(/READ stands for: '[^']+' '[^']+read\.mjs'/);
+    expect(prompt).toContain('READ component COMPONENT_ID');
+    expect(prompt).not.toContain('"props"');
+  });
+
+  it('applies each decision to the component with that id', async () => {
+    const db = openPipelineDb();
+    try {
+      sessionId = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
+      storeRawComponents(db, sessionId, [
+        { ...component('Button'), source: 'src/forms/Button.tsx' },
+        { ...component('Button'), source: 'src/nav/Button.tsx' },
+      ]);
+    } finally {
+      db.close();
+    }
+    const read = () => {
+      const handle = openPipelineDb();
+      try {
+        return handle
+          .prepare('SELECT component_id, source, status FROM raw_components WHERE session_id = ? ORDER BY source')
+          .all(sessionId) as Array<{ component_id: string; source: string; status: string }>;
+      } finally {
+        handle.close();
+      }
+    };
+    const [forms, nav] = read();
+    agent.result.stdout = lines(
+      { tool: 'reject_component', id: forms!.component_id, name: 'Button', reason: 'source renders nothing' },
+      { tool: 'select_component', id: nav!.component_id, name: 'Button' },
+    );
+
+    await runSelection(options());
+
+    expect(read().map((row) => [row.source, row.status])).toEqual([
+      ['src/forms/Button.tsx', 'rejected'],
+      ['src/nav/Button.tsx', 'accepted'],
+    ]);
+  });
+
+  it('ignores a decision that carries no listed id', async () => {
+    seed(['Card']);
+    const before = statuses();
+    agent.result.stdout = lines(
+      { tool: 'reject_component', name: 'Card' },
+      { tool: 'reject_component', id: 'x', name: 'Card' },
+    );
+
+    await runSelection(options());
+
+    expect(statuses()).toEqual(before);
   });
 
   it('leaves a component alone when the agent says nothing about it', async () => {
     seed(['Card', 'Hero']);
     const before = statuses();
-    agent.result.stdout = lines({ tool: 'select_component', name: 'Card' });
+    agent.result.stdout = lines(decide('select_component', 'Card'));
 
     await runSelection(options());
 
@@ -160,9 +219,9 @@ describe('runSelection', () => {
 
   it('asks the agent again on every run', async () => {
     seed(['Card']);
-    agent.result.stdout = lines({ tool: 'select_component', name: 'Card' });
+    agent.result.stdout = lines(decide('select_component', 'Card'));
     await runSelection(options());
-    agent.result.stdout = lines({ tool: 'reject_component', name: 'Card', reason: 'helper' });
+    agent.result.stdout = lines(decide('reject_component', 'Card', 'helper'));
 
     const stats = await runSelection(options());
 
@@ -183,7 +242,7 @@ describe('runSelection', () => {
 
   it('writes nothing when the update fails part way through', async () => {
     seed(['Card', 'Hero']);
-    agent.result.stdout = lines({ tool: 'select_component', name: 'Card' }, { tool: 'select_component', name: 'Hero' });
+    agent.result.stdout = lines(decide('select_component', 'Card'), decide('select_component', 'Hero'));
     const db = openPipelineDb();
     db.exec(
       `CREATE TRIGGER fail_on_hero BEFORE UPDATE ON raw_components WHEN NEW.name = 'Hero' BEGIN SELECT RAISE(ABORT, 'forced failure'); END`,

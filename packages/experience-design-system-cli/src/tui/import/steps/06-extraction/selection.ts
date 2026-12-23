@@ -7,12 +7,13 @@ import {
   createLocalCliAgentInvoker,
   invokeAgentWithOutput,
   ISOLATED_AGENT_ENV,
-  loadRawComponents,
+  loadComponentKeys,
   openAgentReplyStore,
   openPipelineDb,
   parseSelectToolCalls,
   runAgentCall,
-  toPromptComponent,
+  sessionReadCommand,
+  sessionReadUsage,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
 import type { SelectionStats } from './types.js';
@@ -49,7 +50,7 @@ async function selectAndStore(
   db: ReturnType<typeof openPipelineDb>,
   options: SelectionOptions,
 ): Promise<SelectionStats> {
-  const components = loadRawComponents(db, options.sessionId);
+  const components = loadComponentKeys(db, options.sessionId);
 
   const stats: SelectionStats = {
     components: components.length,
@@ -67,7 +68,9 @@ async function selectAndStore(
   const prompt = await buildPrompt({
     skill: 'select',
     mode: 'autonomous',
-    rawComponentsInline: JSON.stringify(components.map(toPromptComponent)),
+    componentKeysInline: JSON.stringify(components),
+    readToolCommand: sessionReadCommand(),
+    readToolUsageInline: sessionReadUsage('READ'),
     outDir: process.cwd(),
     ...(options.promptText !== undefined
       ? { skillContentOverride: options.promptText }
@@ -117,7 +120,7 @@ async function selectAndStore(
   stats.stderr_chars = result.stderr.length;
   stats.tool_calls = parsed.calls.length;
   stats.warnings = parsed.warnings.slice(0, 3).map((warning) => warning.slice(0, 160));
-  const byName = new Map(parsed.calls.map((call) => [call.name, call]));
+  const byId = new Map(parsed.calls.map((call) => [call.id, call]));
 
   try {
     db.exec('BEGIN');
@@ -125,14 +128,14 @@ async function selectAndStore(
       `UPDATE raw_components SET status = ?, reject_reason = ? WHERE session_id = ? AND component_id = ?`,
     );
     for (const component of components) {
-      const call = byName.get(component.name);
+      const call = byId.get(component.id);
       if (!call) continue;
       const rejected = call.tool === 'reject_component';
       update.run(
         rejected ? 'rejected' : 'accepted',
         rejected ? (call.reason ?? null) : null,
         options.sessionId,
-        component.component_id,
+        component.id,
       );
     }
     db.exec('COMMIT');

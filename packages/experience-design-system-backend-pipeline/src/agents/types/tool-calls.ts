@@ -29,6 +29,7 @@ export type ToolCall = ClassifiedPropertyCall | ExcludePropCall | ClassifyCompon
 
 export interface SelectComponentCall {
   tool: 'select_component';
+  id?: string;
   name: string;
   reason?: string;
   confidence?: number;
@@ -36,6 +37,7 @@ export interface SelectComponentCall {
 
 export interface RejectComponentCall {
   tool: 'reject_component';
+  id?: string;
   name: string;
   reason?: string;
   confidence?: number;

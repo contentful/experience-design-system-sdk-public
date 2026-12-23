@@ -297,12 +297,18 @@ export {
   storeRawComponents,
   loadRawComponents,
   loadComponentSourceRef,
+  loadComponentKeys,
   loadComponentSourceRefs,
   renameEmptySlots,
 } from './persistence/src/index.js';
-export type { RawComponentWithId } from './persistence/src/index.js';
+export type { ComponentKey, RawComponentWithId } from './persistence/src/index.js';
 export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
-export { readCommand, type ReadCommandOutput } from './source-evidence/indexed-evidence/read-command.js';
+export {
+  readCommand,
+  sessionReadCommand,
+  sessionReadUsage,
+  type ReadCommandOutput,
+} from './source-evidence/indexed-evidence/read-command.js';
 export {
   openComponentTreeReader,
   type ComponentTreeReader,

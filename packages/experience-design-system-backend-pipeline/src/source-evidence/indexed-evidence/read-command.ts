@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
 import { shellArgument } from '../../helpers/shell-argument.js';
 import { recordAgentRead } from '../../persistence/src/session/repositories/agent-reads.js';
 import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
@@ -12,6 +13,11 @@ export interface ReadCommandOutput {
   stderr: string;
   exitCode: 0 | 1;
 }
+
+export const sessionReadCommand = (): string =>
+  [process.execPath, fileURLToPath(new URL('../../../tools/read.mjs', import.meta.url))].map(shellArgument).join(' ');
+
+export const sessionReadUsage = (command: string): string => SESSION_READ_REGISTRY.usage(command).join('\n');
 
 const line = (value: unknown): string => JSON.stringify(value) + '\n';
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));

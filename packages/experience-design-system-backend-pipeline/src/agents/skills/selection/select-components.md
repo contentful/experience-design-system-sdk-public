@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Review the extracted component definition(s) provided below and decide whether each belongs in **Contentful Experience Orchestration** as a Component Type. Supported inputs may come from more than one UI framework. The input is a JSON array — you may receive 1–N components in a single message. Output one JSON tool call per input component to stdout, named after the component. Tool calls may appear in any order.
+Decide whether each listed component belongs in **Contentful Experience Orchestration** as a Component Type. Supported inputs may come from more than one UI framework. The list is a JSON array of component keys (id, export key, definition file); you may receive 1–N components in a single message. Read each component's evidence with the read tool, then output one JSON tool call per listed component to stdout, carrying its id and export key. Tool calls may appear in any order.
 
 ---
 
@@ -22,19 +22,32 @@ The entity being defined — a **Component Type** — is the schema that tells C
 
 ## Source purpose and inclusion
 
-Judge what each component means and how it is used: its declared purpose and its visible or configurable surface, as the supplied definition shows them.
+Judge what each component means and how it is used: its declared purpose and its visible or configurable surface, as the evidence you read shows them.
 Do not use component names, framework families, property counts, styles, callback shapes, structural-only inputs or a known component pattern as an authorability recipe.
 A renderable input, including a render callback, may be a configurable region even when it carries no text.
-Reject only when the supplied definition establishes why the entity is outside the target component contract; anything the definition does not show is uncertainty, not proof.
+Reject only when evidence you read establishes why the entity is outside the target component contract; anything the evidence does not show is uncertainty, not proof.
 A wrapper's behavior and delegated data are evidence to inspect, not a blanket rejection rule.
-Preserve uncertain inclusion and explain what the definition supports.
+If the source shows the component imports a sibling renderer and mainly forwards data it loads into it, reject the wrapper and prefer the sibling renderer.
+Preserve uncertain inclusion and explain what the evidence supports.
+
+## Finding evidence
+
+The list carries no evidence. Read it with the read tool, one operation per command, passing the component id. The tool's usage gives each operation's arguments.
+
+- `component`: the extracted definition. Props with types, defaults, categories and allowed values, slots, child links, and the pointer to the definition file. Start here.
+- `source`: the definition file's lines. This is where you see what the component renders: visible markup, or only its children, a portal, a context provider, effects or nothing.
+- `signals`: extraction review reasons and open questions about the component and its files.
+- `tree`, `importers`, `imports` and `find_symbol`: what the component renders and who renders it.
+- `component_stories` and `prop_evidence`: how stories use the component.
+
+Read what each decision needs. A rejection needs proof you read, usually from `source`; name the operation and what it showed in the reason.
 
 ## Evidence and selection uncertainty
 
-- Decide from the supplied definition: its framework, source path, props with their types, defaults and categories, slots, and extraction review reasons. Component names, framework labels, familiar patterns or prop counts do not prove the component's purpose or rendering behavior by themselves.
-- The definition is extracted from source; it is not the complete source. Missing props, slots, descriptions or callers do not prove that a component is unused, non-rendering, or an infrastructure wrapper.
+- Component names, framework labels, familiar patterns or prop counts do not prove the component's purpose or rendering behavior by themselves.
+- The extracted definition is not the complete source. Missing props, slots, descriptions or callers do not prove that a component is unused, non-rendering, or an infrastructure wrapper.
 - When the evidence does not establish whether a component defines author-facing UI, accept it with low confidence (3 or below) and say in the reason what is uncertain. Do not turn missing evidence into a rejection.
-- Use only the supplied input. Do not read files or the repository.
+- The read tool is the only command you may run. Do not read files or the repository any other way.
 
 ---
 
@@ -42,19 +55,19 @@ Preserve uncertain inclusion and explain what the definition supports.
 
 Emit one JSON object on a single line. Lines not starting with `{` are ignored by the parser — use them freely for reasoning.
 
-**Two tool calls — emit exactly one per input component:**
+**Two tool calls — emit exactly one per listed component:**
 
 ```
-{"tool":"select_component","name":"<ComponentName>","reason":"<brief reason>","confidence":<1-5>}
+{"tool":"select_component","id":"<id>","name":"<export key>","reason":"<brief reason>","confidence":<1-5>}
 
-{"tool":"reject_component","name":"<ComponentName>","reason":"<brief reason>","confidence":<1-5>}
+{"tool":"reject_component","id":"<id>","name":"<export key>","reason":"<brief reason>","confidence":<1-5>}
 ```
 
 **Rules:**
 
 - Emit exactly one JSON object per line. No multi-line JSON. No markdown fences.
-- Emit exactly one tool call per input component. Tool calls may appear in any order.
-- The `name` must match a component name from the input array exactly.
+- Emit exactly one tool call per listed component. Tool calls may appear in any order.
+- The `id` must match a listed id exactly, and `name` its export key.
 - `reason` is a brief phrase documenting your decision.
 - `confidence` is your certainty (1–5) that the decision is correct:
   - **5** — obvious case, no doubt (clear UI atom, or clear infrastructure with no visual output)

@@ -10,6 +10,9 @@ export function buildInputSections(options: PromptOptions): string[] {
   const {
     skill,
     rawComponentsInline,
+    componentKeysInline,
+    readToolCommand,
+    readToolUsageInline,
     compilerEvidenceInline,
     explorationJudgmentsInline,
     propBucketsInline,
@@ -59,6 +62,14 @@ export function buildInputSections(options: PromptOptions): string[] {
     sections.push(
       `Known component names for slot allowed_components (hard allowlist; never use any other name):\n\`\`\`json\n${componentAllowlistInline}\n\`\`\``,
     );
+  }
+  if (readToolCommand && readToolUsageInline) {
+    sections.push(
+      `Read tool. In each command below, READ stands for: ${readToolCommand}\nRun one operation per command; each prints one JSON line. COMPONENT_ID is an id from the list:\n\`\`\`\n${readToolUsageInline}\n\`\`\``,
+    );
+  }
+  if (componentKeysInline) {
+    sections.push(`Components (JSON: id, export key, definition file):\n\`\`\`json\n${componentKeysInline}\n\`\`\``);
   }
   if (rawComponentsInline) {
     sections.push(`Raw component data (JSON):\n\`\`\`json\n${rawComponentsInline}\n\`\`\``);
