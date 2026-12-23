@@ -215,10 +215,10 @@ Apply rewrites the space component when any field differs, so a needless differe
 
 Rules for keeping:
 
-- The evidence rules still apply. Keep a space `values` list only when it is the complete set the source accepts. Never keep a list that rejects a value the component accepts, or that offers one it does not handle. Keep slot children only when they are allowlist names the contract accepts.
+- The evidence rules still apply. Keep a space `values` list only when it is the complete set the source accepts, and write it in the space's order: a reordered list is an update. Never keep a list that rejects a value the component accepts, or that offers one it does not handle. Keep slot children only when they are allowlist names the contract accepts.
 - Keep the component's, each prop's and each slot's space description while it still describes what the source does. A reworded description is an update.
 - A prop you classify `state` is not imported, so its absence from the space is not a difference. A prop the space lacks may be such a prop: classify it from the source alone.
-- A field the tool calls cannot write back is a code fact. Examples: a default the source declares where the space has none, an extracted value list where the space prop is open, or a space type no `cdf_type` produces. Classify from the source and cite the difference.
+- A field the tool calls cannot write back is a code fact. Examples: a default the source declares where the space has none, a component description where the space has none, an extracted value list where the space prop is open, or a space type no `cdf_type` produces. Classify from the source and cite the difference.
 - Space types map as follows. Content `String` → `string`, `Boolean` → `boolean`, `RichText` → `richtext`, `Record` → `record`, `Array` → `array`. Design `String` → `string`, whose `validations` pattern `^(a|b)$` lists its values. Design `Boolean` → `boolean`, `DTCG.*` → `token`. A content default is `defaultValue`; a design default is `fallbackValue.value`.
 - Every classification influenced by a space component cites it in `reason`. Never realign silently, and cite only a space component you read.
 - For a `token` design prop, prefer an existing token found with `tokens`. Cite the token in `reason`. With no semantic match, propose a new token; the review diff shows it.
