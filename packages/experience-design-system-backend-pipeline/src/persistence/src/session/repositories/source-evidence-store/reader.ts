@@ -489,12 +489,19 @@ export class CapturedSourceReader {
     componentId: string,
     offset = 0,
     limit = 20,
-    { kinds }: { kinds?: readonly SourceCompilerReference['kind'][] } = {},
+    {
+      kinds,
+      includeStories = true,
+    }: { kinds?: readonly SourceCompilerReference['kind'][]; includeStories?: boolean } = {},
   ) {
     return this.pageRows(
-      kinds
-        ? "FROM evidence WHERE kind='usage' AND owner=? AND reference_kind IN (SELECT value FROM json_each(?))"
-        : "FROM evidence WHERE kind='usage' AND owner=?",
+      [
+        "FROM evidence WHERE kind='usage' AND owner=?",
+        ...(kinds ? ['AND reference_kind IN (SELECT value FROM json_each(?))'] : []),
+        ...(includeStories
+          ? []
+          : ["AND NOT EXISTS(SELECT 1 FROM evidence s WHERE s.kind='story' AND s.file_ref=evidence.file_ref)"]),
+      ].join(' '),
       kinds ? [lookupKey(componentId), JSON.stringify(kinds)] : [lookupKey(componentId)],
       'ordinal,kind,payload_json,reference_kind',
       offset,

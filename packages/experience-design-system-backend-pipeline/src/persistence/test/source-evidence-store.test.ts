@@ -812,6 +812,26 @@ describe('captured source record authority', () => {
         index('button', at(files[0]!, 0), buttonUses, ['jsx', 'value', 'call'], [at(files[0]!, 10), at(files[0]!, 12)]),
         index('card', at(files[1]!, 0), [at(files[0]!, 2)]),
       ],
+      storyEvidence: [
+        {
+          componentId: 'card',
+          schemaVersion: 1,
+          kind: 'story',
+          files: [
+            {
+              path: files[1]!.canonicalPath,
+              textHash: files[1]!.textHash,
+              title: 'Card',
+              args: {},
+              decorators: 0,
+              meta: true,
+            },
+          ],
+          stories: [{ file: 0, exportName: 'Primary', args: {} }],
+          usages: [],
+          omissions: [],
+        },
+      ],
     });
     const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
     let queries: string[];
@@ -863,6 +883,15 @@ describe('captured source record authority', () => {
         total: 0,
       });
       expect(fixture.authority.componentStories('button')).toMatchObject({ entries: [], total: 0 });
+      const withoutStories = fixture.authority.componentUsages('button', 0, 20, { includeStories: false });
+      expect(withoutStories).toMatchObject({ total: 1, nextOffset: null });
+      expect(withoutStories.entries).toEqual([
+        { ...buttonUses[2], evidenceKind: 'usage', evidenceOrdinal: 2, referenceKind: 'call' },
+      ]);
+      expect(
+        fixture.authority.componentUsages('button', 0, 20, { kinds: ['jsx'], includeStories: false }),
+      ).toMatchObject({ entries: [], total: 0 });
+      expect(fixture.authority.componentUsages('card', 0, 20, { includeStories: false }).total).toBe(1);
       expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(2);
       queries = [
         ...new Set(
@@ -873,19 +902,21 @@ describe('captured source record authority', () => {
       prepared.mockRestore();
       fixture.authority.close();
     }
-    expect(queries).toHaveLength(6);
+    expect(queries).toHaveLength(10);
     const lookup = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
     try {
       expect(lookup.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
       for (const sql of queries) {
         const filtered = sql.includes('json_each');
+        const stories = sql.includes('NOT EXISTS');
         const plan = lookup
           .prepare(`EXPLAIN QUERY PLAN ${sql}`)
           .all(...['"button"', ...(filtered ? ['["jsx"]'] : []), ...(sql.includes('LIMIT') ? [20, 0] : [])])
           .map((row) => String(row.detail));
         expect(plan[0]).toMatch(/^SEARCH evidence USING (COVERING )?INDEX evidence_owner \(kind=\? AND owner=\?\)$/);
         expect(plan.filter((detail) => /TEMP B-TREE|^SCAN evidence/.test(detail))).toEqual([]);
-        if (!filtered) expect(plan).toHaveLength(1);
+        if (stories) expect(plan).toContain('SEARCH s USING COVERING INDEX evidence_file (kind=? AND file_ref=?)');
+        if (!filtered && !stories) expect(plan).toHaveLength(1);
       }
     } finally {
       lookup.close();

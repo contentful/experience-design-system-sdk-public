@@ -603,12 +603,12 @@ export class IndexedEvidenceReader {
       throw new Error('Expected component identity');
     return deriveComponentId(fields.name, fields.source);
   }
-  componentUsages(pointer: string, offset = 0, limit = 20): unknown {
+  componentUsages(pointer: string, includeStories: boolean, offset = 0, limit = 20): unknown {
     const declaration = this.exact(`${pointer}/componentFacts/sourceObservations/componentDeclarationId`);
     if (typeof declaration !== 'string') throw new Error('Component declaration unavailable');
     return {
       componentDeclarationId: declaration,
-      ...this.capturedSource().componentUsages(this.componentIdentity(pointer), offset, limit),
+      ...this.capturedSource().componentUsages(this.componentIdentity(pointer), offset, limit, { includeStories }),
     };
   }
   componentStories(pointer: string, offset = 0, limit = 20): unknown {

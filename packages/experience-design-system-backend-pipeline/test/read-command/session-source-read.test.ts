@@ -318,8 +318,30 @@ describe('omission proofs by component id', () => {
 });
 
 describe('usages by component id', () => {
-  it('pages the render sites of one component by default, each resolvable with read_location', () => {
+  it('leaves story files out by default and includes them with --include-stories true', () => {
     const renders = read(['component_usages', id('Button')]).json;
+    expect(renders).toMatchObject({ id: id('Button'), total: 1, nextOffset: null });
+    expect(renders.entries.map(({ path }: { path: string }) => path)).toEqual([file('Card.tsx')]);
+    const withStories = read(['component_usages', id('Button'), '--include-stories', 'true']).json;
+    expect(withStories.total).toBe(2);
+    expect(withStories.entries.map(({ kind, path }: Record<string, unknown>) => [kind, path])).toEqual([
+      ['jsx', file('Button.stories.tsx')],
+      ['jsx', file('Card.tsx')],
+    ]);
+    const all = read(['component_usages', id('Button'), '--all', '0', '50']).json;
+    expect(all.entries.map(({ kind, path, startLine }: Record<string, unknown>) => [kind, path, startLine])).toEqual([
+      ['value', file('Button.tsx'), 5],
+      ['import', file('Card.tsx'), 1],
+      ['jsx', file('Card.tsx'), 4],
+      ['value', file('Card.tsx'), 4],
+    ]);
+    expect(all.total).toBe(4);
+    expect(read(['component_usages', id('Button'), '--include-stories', 'yes']).json.error).toBe('Expected boolean');
+  });
+
+  it('pages the render sites of one component, each resolvable with read_location', () => {
+    const stories = ['--include-stories', 'true'];
+    const renders = read(['component_usages', id('Button'), ...stories]).json;
     expect(renders).toMatchObject({ id: id('Button'), offset: 0, nextOffset: null });
     expect(renders.total).toBe(2);
     const card = renders.entries.find(
@@ -337,14 +359,15 @@ describe('usages by component id', () => {
     const location = read(['read_location', String(card.evidenceOrdinal)]).json;
     expect(location).toMatchObject({ evidenceKind: 'usage', startLine: 4 });
     expect(location.snippet.text).toContain('<Button label="Open"');
-    const first = read(['component_usages', id('Button'), '0', '1']).json;
+    const first = read(['component_usages', id('Button'), ...stories, '0', '1']).json;
     expect(first).toMatchObject({ total: renders.total, nextOffset: 1, entries: [renders.entries[0]] });
-    expect(read(['component_usages', id('Button'), '1', '1']).json.entries).toEqual([renders.entries[1]]);
+    expect(read(['component_usages', id('Button'), ...stories, '1', '1']).json.entries).toEqual([renders.entries[1]]);
   });
 
   it('adds every other reference with --all', () => {
-    const renders = read(['component_usages', id('Button'), '0', '50']).json.entries;
-    const all = read(['component_usages', id('Button'), '--all', '0', '50']).json;
+    const stories = ['--include-stories', 'true'];
+    const renders = read(['component_usages', id('Button'), ...stories, '0', '50']).json.entries;
+    const all = read(['component_usages', id('Button'), '--all', ...stories, '0', '50']).json;
     expect(all.total).toBe(9);
     expect(all.entries.map(({ kind, path, startLine }: Record<string, unknown>) => [kind, path, startLine])).toEqual([
       ['import', file('Button.stories.tsx'), 1],
