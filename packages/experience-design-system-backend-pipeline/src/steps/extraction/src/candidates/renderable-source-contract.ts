@@ -2,12 +2,13 @@ import { Node, type Type } from 'ts-morph';
 import { sourceLocation } from './source-location.js';
 import type { SourceFactLocation, SourceTypeNode } from './types.js';
 
+const MAX_VISITED_TYPES = 64;
 const REACT_TYPES_PATH = /\/node_modules\/(?:@types\/react|react)\//;
 
 export function reactElementDeclaration(type: Type): Node | undefined {
   const pending = [type];
   const seen = new Set<unknown>();
-  while (pending.length && seen.size < 64) {
+  while (pending.length && seen.size < MAX_VISITED_TYPES) {
     const current = pending.pop()!;
     if (seen.has(current.compilerType)) continue;
     seen.add(current.compilerType);
@@ -30,7 +31,7 @@ export function renderableSourceContract(
   const pending = syntax ? [syntax] : [];
   const seen = new Set<Node>();
   const declarations: SourceFactLocation[] = [];
-  while (pending.length && seen.size < 64) {
+  while (pending.length && seen.size < MAX_VISITED_TYPES) {
     const node = pending.pop()!;
     if (seen.has(node)) continue;
     seen.add(node);

@@ -80,3 +80,16 @@ it('records element types as renderable source nodes, not element records', asyn
     ),
   ).toEqual(['component-model']);
 });
+
+it('keeps a local ReactElement look-alike as a record prop', async () => {
+  const component = await extract(`
+interface ReactElement { type: string; props: { label: string }; key: string | null }
+type Chip = ReactElement;
+export function Example(props: { chip: Chip | Chip[] }) { return <div>{props.chip ? 'chip' : null}</div>; }
+`);
+  expect(component.slots).toEqual([]);
+  expect(component.props.map((prop) => prop.name)).toEqual(['chip']);
+  const nodes = component.sourceCandidates!.find((candidate) => candidate.name === 'chip')!.facts!.sourceGraph!.nodes;
+  expect(nodes.some((node) => node.kind === 'renderable')).toBe(false);
+  expect(nodes.some((node) => node.fields?.some((field) => field.key === 'props'))).toBe(true);
+});
