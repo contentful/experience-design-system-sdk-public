@@ -20,12 +20,7 @@ const selectionPrompt = () =>
 describe('selection prompt', () => {
   it('lists only the given read operations and no batch command', async () => {
     const prompt = await selectionPrompt();
-    expect(prompt.match(/^READ \w+/gm)).toEqual([
-      'READ component',
-      'READ source',
-      'READ importers',
-      'READ OP',
-    ]);
+    expect(prompt.match(/^READ \w+/gm)).toEqual(['READ component', 'READ source', 'READ importers', 'READ OP']);
     expect(prompt).not.toContain('batch');
     expect(prompt).toContain(
       'shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied',
