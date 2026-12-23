@@ -1,11 +1,17 @@
 import {
+  acceptReply,
+  agentCallRecorder,
   type AgentName,
+  type AgentReplyStoreLocation,
   buildPrompt,
   createLocalCliAgentInvoker,
   invokeAgentWithOutput,
+  ISOLATED_AGENT_ENV,
   loadRawComponents,
+  openAgentReplyStore,
   openPipelineDb,
   parseSelectToolCalls,
+  runAgentCall,
   toPromptComponent,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { findSkillPath } from './find-skill-path.js';
@@ -21,6 +27,7 @@ export interface SelectionOptions {
   model?: string;
   promptText?: string;
   promptPath?: string;
+  agentReplies?: AgentReplyStoreLocation;
 }
 
 /**
@@ -31,12 +38,18 @@ export interface SelectionOptions {
  */
 export async function runSelection(options: SelectionOptions): Promise<SelectionStats> {
   const db = openPipelineDb();
-  let components: ReturnType<typeof loadRawComponents>;
   try {
-    components = loadRawComponents(db, options.sessionId);
+    return await selectAndStore(db, options);
   } finally {
     db.close();
   }
+}
+
+async function selectAndStore(
+  db: ReturnType<typeof openPipelineDb>,
+  options: SelectionOptions,
+): Promise<SelectionStats> {
+  const components = loadRawComponents(db, options.sessionId);
 
   const stats: SelectionStats = {
     components: components.length,
@@ -60,15 +73,42 @@ export async function runSelection(options: SelectionOptions): Promise<Selection
       ? { skillContentOverride: options.promptText }
       : { skillPathOverride: options.promptPath ?? SELECT_SKILL_PATH }),
   });
-  const { result } = await invokeAgentWithOutput(
-    invoker,
-    { agent: options.agent, model: options.model, prompt, timeoutMs: DEFAULT_TIMEOUT_MS, purpose: 'selection' },
-    false,
-  );
-  if (result.timedOut) throw new Error('selection agent timed out');
-  if (result.exitCode !== 0) throw new Error(`selection agent exited with code ${result.exitCode}`);
+  const scope = {
+    sessionId: options.sessionId,
+    agent: 'select' as const,
+    runtime: options.agent,
+    model: options.model,
+  };
+  const replies = options.agentReplies && openAgentReplyStore(options.agentReplies);
+  const outcome = await runAgentCall({
+    subjectId: 'selection',
+    prompt,
+    maxAttempts: 1,
+    record: agentCallRecorder(db, scope),
+    reuse: replies?.reuse(scope),
+    invoke: async (attemptPrompt) =>
+      (
+        await invokeAgentWithOutput(
+          invoker,
+          {
+            agent: options.agent,
+            model: options.model,
+            prompt: attemptPrompt,
+            timeoutMs: DEFAULT_TIMEOUT_MS,
+            env: ISOLATED_AGENT_ENV,
+            purpose: 'selection',
+          },
+          false,
+        )
+      ).result,
+    parse: parseSelectToolCalls,
+    validate: acceptReply,
+  }).finally(() => replies?.close());
+  const { result } = outcome.last;
+  if (outcome.status === 'timed-out') throw new Error('selection agent timed out');
+  if (outcome.status !== 'accepted') throw new Error(`selection agent exited with code ${result.exitCode}`);
 
-  const parsed = parseSelectToolCalls(result.stdout);
+  const parsed = outcome.value;
   for (const warning of parsed.warnings) process.stderr.write(`Warning: selection agent: ${warning}\n`);
   stats.asked = components.length;
   stats.prompt_chars = prompt.length;
@@ -79,10 +119,9 @@ export async function runSelection(options: SelectionOptions): Promise<Selection
   stats.warnings = parsed.warnings.slice(0, 3).map((warning) => warning.slice(0, 160));
   const byName = new Map(parsed.calls.map((call) => [call.name, call]));
 
-  const writeDb = openPipelineDb();
   try {
-    writeDb.exec('BEGIN');
-    const update = writeDb.prepare(
+    db.exec('BEGIN');
+    const update = db.prepare(
       `UPDATE raw_components SET status = ?, reject_reason = ? WHERE session_id = ? AND component_id = ?`,
     );
     for (const component of components) {
@@ -96,12 +135,10 @@ export async function runSelection(options: SelectionOptions): Promise<Selection
         component.component_id,
       );
     }
-    writeDb.exec('COMMIT');
+    db.exec('COMMIT');
   } catch (error) {
-    writeDb.exec('ROLLBACK');
+    db.exec('ROLLBACK');
     throw error;
-  } finally {
-    writeDb.close();
   }
   return stats;
 }

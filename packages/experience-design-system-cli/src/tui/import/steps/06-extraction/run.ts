@@ -110,6 +110,7 @@ export async function runExtraction(
             ...(input.agentModel ? { agentModel: input.agentModel } : {}),
             promptOverrides: input.promptOverrides,
             skillPath: TOKENS_SKILL_PATH,
+            ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
           })
           .then((result): TokenGenerationResult => {
             update({ tokens: 'complete' });
@@ -157,6 +158,7 @@ export async function runExtraction(
         agent: input.agent as AgentName,
         model: input.agentModel,
         ...selectionPrompt,
+        ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
       });
       if (stats) selectionStats = stats;
     })()

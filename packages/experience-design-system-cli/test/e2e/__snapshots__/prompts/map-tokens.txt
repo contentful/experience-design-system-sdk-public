@@ -1,0 +1,415 @@
+You are running as part of the experience-design-system-cli generate pipeline in AUTONOMOUS mode. The developer is not present to answer questions.
+
+Context: The components below already have design-category, token-typed props (`$token.kind` set). Your task is to decide, from source evidence, whether to narrow each one to a restricted subset (`token_allowed`) of the tokens matching its `$token.kind`. Apply all judgment calls yourself — do not pause to ask for confirmation.
+
+All input data is provided inline below — do not read any additional files.
+
+## Output protocol
+
+Do NOT write any files or emit any JSON blobs. Instead, emit one JSON object per line to stdout for each prop you narrow. The CLI reads your stdout line by line and writes each decision directly to the pipeline database.
+
+The one tool call you may emit:
+
+```
+{"tool":"map_token_prop","component":"<ComponentName>","prop":"<propName>","token_allowed":["colors.brand.primary","colors.brand.secondary"]}
+```
+
+Rules:
+- Emit exactly one JSON object per line. No multi-line JSON. No markdown fences around the lines.
+- Only emit a call for a prop that appears in the "Generated CDF so far" section.
+- Each "Token path index" section below is already scoped to one `$token.kind` — a prop only draws candidates from the section matching its own `$token.kind` (or the "full tree" section, for a prop with no `$token.kind`). Never cross sections, never emit a group/prefix path, and never invent a path — every entry in `token_allowed` must exist verbatim in the matching section.
+- `token_allowed` is required and must be non-empty when the call is emitted.
+- For the judgment call of whether a prop should be narrowed at all, follow the decision tree in the map-tokens skill file: it explains defaults vs. restrictions, misclassified variant-name props, and when to emit nothing.
+- You may emit prose lines (not starting with `{`) anywhere — they are ignored by the parser and serve as your reasoning log.
+
+Skill instructions follow:
+---
+# Map Tokens — Token Restriction Narrowing Skill
+
+## Purpose
+
+For every design-category, token-typed prop already present in the generated CDF, decide whether there is concrete evidence to narrow it to a restricted subset (`$token.allowed`). Output one JSON tool call per line to stdout — the CLI reads it and writes each decision directly to the pipeline database. You do not write any files.
+
+This is a narrowing fallback, not a classification step: it does not re-classify props or touch anything that isn't already a design-category `token` prop. It also does not name a candidate universe — the universe is implicit, every token in the library whose type matches the prop's `$token.kind`. Your only job is to decide, from source evidence, whether that universe should be narrowed further.
+
+Default-path resolution is deterministic and happens in the CLI before this skill runs. A resolved `$default` is not model input for a mapping decision and never asks you to emit a mapping — a default alone does not restrict the allowed list.
+
+---
+
+## Input
+
+All input is embedded inline in the prompt before this file:
+
+- **Generated CDF so far** — design-category, token-typed props only, grouped by component. Every prop shown here already has `$type: "token"` and `$category: "design"`; you do not need to re-verify either.
+- **Token path index** — one or more sections, each a flat list of `path · type` lines (one leaf token per line, `$value` omitted). Every section is pre-scoped: a section titled with a `$token.kind` contains every leaf token of that type and no others; a prop with that `$token.kind` draws its candidates only from the matching section. The "full tree" section — present only when at least one prop has no `$token.kind` — lists every leaf token, unscoped. Never mix candidates across sections.
+- **Component source references** — the real file text for each component (bounded/truncated), rendered inline as a fenced code block, so you can look for an explicit restriction: a comment naming the valid tokens, or code that validates the prop against a fixed list of token paths. Content from files the component's own file imports (siblings) is inlined the same way, one hop deep — token-resolution logic often lives one file away from the component itself. When more sibling files were found than could be inlined, or a property has a use that fell outside the excerpt shown, the prompt says so explicitly; treat that as unknown evidence, not absence. **You have no filesystem access and no tools — a citation path is a label only, never something to open.** When a component's source couldn't be read (moved/deleted since extraction), there is no source evidence to narrow from — skip the prop.
+
+If no token path index is provided, there is nothing to narrow against — do not emit any tool calls.
+
+---
+
+## Decision tree
+
+For each design-category, token-typed prop shown in the "Generated CDF so far" section:
+
+1. **Prop type is a union of variant names** (e.g. `'primary' | 'secondary'`)? That prop should not be a `token` at all — the component receives a name and resolves it, which is a primitive with typed `values` in the classification step. Do not narrow it; narrowing cannot repair a wrong type. Emit nothing, and note in a prose line that it looks misclassified.
+2. **A default value or `tokenReference` is the prop's default, not a restriction.** `padding = tokens.spacingM` or a structured `tokenReference` tells you which token the prop *starts* on — it does not say the author may choose no other. Narrowing to that single path would leave the marketer one option, which is worse than no list. On its own, this evidence yields no tool call. If you narrow on other grounds (step 3), the default's path must be in the list.
+3. **Look for an explicit restriction** in the component source or its siblings: a comment naming the valid tokens, or code that validates/maps the prop against a fixed list of token paths (an allowlist array, a `satisfies` over specific token keys). If found, emit `$token.allowed` as the evidenced subset, scoped to tokens of the prop's `$token.kind`.
+4. **No explicit restriction?** Emit nothing. Omitting the list means "any token of this kind," which is correct and live — a guessed list is worse than none because it freezes the author's choices.
+5. **No plausible candidates at all** (no index entries of the prop's `$token.kind`)? Skip the prop.
+
+---
+
+## Output protocol
+
+Emit one JSON object per line. The CLI parses lines starting with `{`; anything else is prose, ignored by the parser — use it freely for reasoning.
+
+```
+{"tool":"map_token_prop","component":"<ComponentName>","prop":"<propName>","token_allowed":["colors.brand.primary","colors.brand.secondary"]}
+```
+
+Rules:
+
+- Emit exactly one JSON object per line. No multi-line JSON.
+- Only emit a call for a prop that appears in the "Generated CDF so far" section.
+- `token_allowed` is required and must be non-empty. If there's nothing to narrow to, emit no call at all.
+- Every path in `token_allowed` must be an individual **leaf** path that exists verbatim in the token path index section matching the prop's `$token.kind` (or the "full tree" section, for a prop with no `$token.kind`). Never emit a group/prefix path (e.g. `colors.brand`) — the index has no entry for groups, only leaves. Never invent a path, and never substitute a variant/enum name for a real token path; if you can't find a matching path, omit that entry.
+- No `$value` is provided in this step — reason from paths and `$type` only.
+
+---
+
+## Examples
+
+### Explicit restriction — narrow
+
+```ts
+interface ButtonProps {
+  /** Accepts only the brand colour tokens: colors.brand.primary or colors.brand.secondary. */
+  accentColor?: string;
+}
+const ACCENT_TOKENS = ['colors.brand.primary', 'colors.brand.secondary'] as const;
+```
+
+```
+accentColor is restricted to two named tokens by the doc comment and the ACCENT_TOKENS allowlist
+{"tool":"map_token_prop","component":"Button","prop":"accentColor","token_allowed":["colors.brand.primary","colors.brand.secondary"]}
+```
+
+### No restriction evidence — emit nothing
+
+`bgColor` is interpolated generically, with no comment or allowlist naming specific tokens, and no default. Any color token remains valid:
+
+```
+bgColor has no restriction evidence in source — any color token remains valid, so no tool call
+```
+
+---
+
+## Checklist
+
+Before emitting any tool calls, verify:
+
+1. Every `map_token_prop` call targets a prop that appears in the "Generated CDF so far" section.
+2. Every path in `token_allowed` is a leaf path that exists verbatim in the token path index, and matches the prop's `$token.kind` — no group/prefix paths, no variant names, nothing invented.
+3. `token_allowed` is never empty.
+4. Every emitted list includes the prop's own default token when it has one.
+5. No list was emitted on the strength of a default alone, and none targets a prop whose type is a union of variant names.
+
+---
+
+## Existing entities in the target space
+
+The preamble may include an "Existing design tokens in the target Contentful space" JSON block listing tokens already present in the target space (by name + DTCG type).
+
+Prefer restricting to existing tokens over proposing new ones:
+
+1. When the source has restriction evidence AND a candidate maps semantically to an existing token by name/type, favor the existing token in the emitted `token_allowed` list.
+2. Never emit a `token_allowed` entry that contradicts the "path exists verbatim" rule above — the existing-tokens block is guidance, not a substitute for the token path index. If a token appears in the existing-entities list but not in the token path index, do not use it.
+3. If none of the existing tokens fit and the source's evidence is specific, proceed as usual — the diff will surface the new proposal.
+
+
+Runtime context:
+
+Generated CDF so far — design-category token props only (JSON):
+```json
+{"Button":{"$type":"component","$properties":{"color":{"$type":"token","$category":"design","$default":"designTokens[\"color.primary\"]","$description":"The color.","$token.kind":"color"}},"$description":"The Button component."},"Flex":{"$type":"component","$properties":{"backgroundColor":{"$type":"token","$category":"design","$description":"The backgroundColor.","$token.kind":"color"},"spacing":{"$type":"token","$category":"design","$default":"designTokens[\"spacing.md\"]","$description":"The spacing.","$token.kind":"dimension"}},"$description":"The Flex component.","$slots":{"children":{"$description":"What goes inside Flex."}}},"Image":{"$type":"component","$properties":{"radius":{"$type":"token","$category":"design","$description":"The radius.","$token.kind":"dimension"}},"$description":"The Image component."},"Text":{"$type":"component","$properties":{"color":{"$type":"token","$category":"design","$description":"The color.","$token.kind":"color"},"size":{"$type":"token","$category":"design","$description":"The size.","$token.kind":"dimension"}},"$description":"The Text component."}}
+```
+
+Token path index — color candidates only, one leaf token per line as `path · type`, no `$value`:
+color.background · color
+color.border · color
+color.foreground · color
+color.muted · color
+color.primary · color
+color.primaryForeground · color
+color.secondary · color
+color.secondaryForeground · color
+color.tertiary · color
+color.tertiaryForeground · color
+
+Token path index — dimension candidates only, one leaf token per line as `path · type`, no `$value`:
+radius.lg · dimension
+radius.md · dimension
+radius.sm · dimension
+spacing.lg · dimension
+spacing.md · dimension
+spacing.sm · dimension
+spacing.xl · dimension
+spacing.xs · dimension
+text.lg · dimension
+text.md · dimension
+text.sm · dimension
+text.xl · dimension
+
+### Component source references
+
+#### Button (`<TMP>/project/components/primitives/Button.tsx`)
+```tsx
+import { designTokens, foregroundForBackground } from "@/lib/design-tokens";
+
+/**
+ * Canonical example of the pattern every primitive in this folder follows:
+ * take a handful of props, resolve each one through a `design-tokens.ts`
+ * helper (or, here, a per-size preset built from `designTokens`), and apply
+ * the result as a plain inline `style` object. There's deliberately no
+ * generic `style`/`className` prop — an Experience can only set the specific
+ * props a component declares, so it can't push arbitrary CSS through a
+ * component that wasn't designed for it.
+ */
+const SIZES = {
+  sm: {
+    radius: designTokens["radius.sm"],
+    spacing: designTokens["spacing.xs"],
+    text: designTokens["text.sm"],
+  },
+  md: {
+    radius: designTokens["radius.md"],
+    spacing: designTokens["spacing.sm"],
+    text: designTokens["text.md"],
+  },
+  lg: {
+    radius: designTokens["radius.lg"],
+    spacing: designTokens["spacing.lg"],
+    text: designTokens["text.lg"],
+  },
+} as const;
+
+export function Button({
+  label = "Button",
+  url,
+  color = designTokens["color.primary"],
+  size = "md",
+}: {
+  label?: string;
+  url?: string;
+  color?: string;
+  size?: keyof typeof SIZES;
+}) {
+  const className = "inline-flex items-center justify-center font-medium";
+  const preset = SIZES[size];
+  const style = {
+    backgroundColor: color,
+    // Auto-picks a readable foreground for whatever background color was set,
+    // instead of taking a separate text-color prop — see FOREGROUND_BY_BACKGROUND.
+    color: foregroundForBackground(color),
+    borderRadius: preset.radius,
+    padding: preset.spacing,
+    fontSize: preset.text,
+  };
+
+  // Same className/style either way — an <a> when there's a destination, a
+  // plain <button> otherwise, so this one component covers both link and
+  // action buttons in an Experience.
+  return url ? (
+    <a href={url} className={className} style={style}>
+      {label}
+    </a>
+  ) : (
+    <button type="button" className={className} style={style} text="Actual text we parse">
+      Content could belong here // But DSI ignores this
+    </button>
+  );
+}
+
+```
+
+#### Flex (`<TMP>/project/components/primitives/Flex.tsx`)
+```tsx
+import type { ReactNode } from "react";
+import {
+  designTokens,
+  foregroundForBackground,
+  resolveColor,
+  spacing,
+} from "@/lib/design-tokens";
+
+// Same prop → design-tokens.ts helper → style pattern as Button.tsx.
+export function Flex({
+  direction = "row",
+  // Renamed on destructure so the prop doesn't shadow the imported `spacing()` helper below.
+  spacing: spacingProp = designTokens["spacing.md"],
+  backgroundColor,
+  children,
+}: {
+  direction?: "row" | "column";
+  spacing?: string;
+  backgroundColor?: string;
+  children?: ReactNode;
+}) {
+  const space = spacing(spacingProp);
+  const bg = backgroundColor ? resolveColor(backgroundColor) : undefined;
+
+  return (
+    <div
+      // Row: equal-width children that can shrink (min-w-0). Column: stack only.
+      className={
+        direction === "row"
+          ? "flex min-w-0 *:min-w-0 *:flex-1"
+          : "flex min-w-0"
+      }
+      style={{
+        flexDirection: direction,
+        gap: space,
+        padding: space,
+        backgroundColor: bg,
+        color: bg ? foregroundForBackground(backgroundColor!) : undefined,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+```
+
+#### Image (`<TMP>/project/components/primitives/Image.tsx`)
+```tsx
+import { borderRadius } from "@/lib/design-tokens";
+
+// Same prop → design-tokens.ts helper → style pattern as Button.tsx, except
+// `radius` is the only prop on the design system's token scale here —
+// `maxWidth`/`maxHeight` are free-form CSS lengths (not a fixed set of sizes
+// like radius/spacing/text), so they're passed straight through as raw CSS.
+export function Image({
+  src,
+  alt = "",
+  radius,
+  maxWidth,
+  maxHeight,
+}: {
+  src: string;
+  alt?: string;
+  radius?: string;
+  maxWidth?: string;
+  maxHeight?: string;
+}) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className="block h-auto min-w-0 max-w-full"
+      style={{
+        borderRadius: borderRadius(radius),
+        maxWidth,
+        maxHeight,
+      }}
+    />
+  );
+}
+
+```
+
+#### SiteFooter (`<TMP>/project/components/chrome/SiteFooter.tsx`)
+```tsx
+import { Text } from "@/components/primitives/Text";
+
+// Deliberately hardcoded, non-CMS-driven chrome — see SiteHeader.tsx.
+export function SiteFooter() {
+  return (
+    <footer
+      className="border-t px-4 py-6"
+      style={{ borderColor: "var(--color-border)" }}
+    >
+      <Text text={`© ${new Date().getFullYear()} Contentful`} as="span" />
+    </footer>
+  );
+}
+
+```
+
+#### SiteHeader (`<TMP>/project/components/chrome/SiteHeader.tsx`)
+```tsx
+import { Flex } from "@/components/primitives/Flex";
+import { Image } from "@/components/primitives/Image";
+import { Text } from "@/components/primitives/Text";
+import { Button } from "@/components/primitives/Button";
+
+// Deliberately hardcoded, non-CMS-driven chrome — unlike the primitives in
+// components/primitives, this isn't registered with the Experience Builder,
+// so it doesn't need to go through design-tokens.ts helpers and can reach
+// for the raw `var(--color-*)` custom properties from globals.css directly.
+export function SiteHeader({
+  // Set in app/[locale]/[id]/layout.tsx via next/headers `draftMode()` and
+  // passed down, rather than read here.
+  draftMode,
+}: {
+  draftMode: boolean;
+}) {
+  return (
+    <header className="border-b" style={{ borderColor: "var(--color-border)" }}>
+      {draftMode && (
+        <div
+          className="flex items-center justify-center gap-4 px-4 py-2"
+          style={{ background: "var(--color-muted)" }}
+        >
+          <Text text="⚠️ Draft Mode is on" />
+          <Button label="Exit draft mode" size="sm" url="/api/draft/disable" />
+        </div>
+      )}
+      <div className="flex items-center justify-between px-4 py-3">
+        <Image src="/contentful-logo.svg" alt="Contentful" maxHeight="2rem" />
+        <Flex direction="row" spacing="spacing.xs">
+          <Button size="sm" label="Home" url="/" />
+          <Button size="sm" label="About" url="/about" />
+        </Flex>
+      </div>
+    </header>
+  );
+}
+
+```
+
+#### Text (`<TMP>/project/components/primitives/Text.tsx`)
+```tsx
+import { resolveColor, textSize } from "@/lib/design-tokens";
+
+// Same prop → design-tokens.ts helper → style pattern as Button.tsx.
+type Tag = "p" | "span" | "h1" | "h2" | "h3";
+
+export function Text({
+  text = "",
+  // Destructured and capitalized so `as` can be used directly as a dynamic
+  // JSX tag below — JSX requires component/tag names to start uppercase.
+  as: Tag = "p",
+  size,
+  color,
+}: {
+  text?: string;
+  as?: Tag;
+  size?: string;
+  color?: string;
+}) {
+  return (
+    <Tag
+      style={{
+        fontSize: textSize(size),
+        color: resolveColor(color),
+      }}
+    >
+      {text}
+    </Tag>
+  );
+}
+
+```

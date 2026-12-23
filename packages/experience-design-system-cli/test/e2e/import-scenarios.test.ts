@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { expectValidCdf, expectValidTokens } from './cdf.js';
 import { startFakeAgent, type FakeAgent } from './fake-agent.js';
@@ -40,7 +42,7 @@ describe('import scenarios', () => {
     agent = await startFakeAgent();
     contentful = await startFakeContentful();
     app = await startImport();
-  });
+  }, 60_000);
 
   afterEach(async () => {
     await app.stop();
@@ -127,6 +129,7 @@ describe('import scenarios', () => {
       'select',
       'generate-components',
     ]);
+    expect(existsSync(join(world.outDir, '.contentful', 'agent-replies.sqlite'))).toBe(false);
   }, 120_000);
 
   it('accepting nothing at the scope gate generates nothing and says no components were selected', async () => {

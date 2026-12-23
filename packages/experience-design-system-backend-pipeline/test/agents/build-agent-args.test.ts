@@ -26,6 +26,26 @@ describe('buildArgs', () => {
     expect(args.at(-1)).toBe('Generate Card');
   });
 
+  it('replaces the Claude tool list with the read command grant when one is given', () => {
+    const grant = ['--tools=Bash', '--allowedTools=Bash(eds read:*)', '--permission-mode', 'dontAsk'];
+    const args = buildArgs('claude', 'Generate Card', undefined, false, false, undefined, [], ['Read'], true, grant);
+
+    expect(args.slice(0, 6)).toEqual(['--print', ...grant, '--strict-mcp-config']);
+    expect(args).not.toContain('--tools=Read');
+  });
+
+  it('replaces Copilot allow-all-tools with the read command grant when one is given', () => {
+    const grant = ['--allow-tool=shell(eds read)'];
+    const args = buildArgs('copilot', 'Generate Card', undefined, false, false, undefined, [], undefined, false, grant);
+
+    expect(args).toContain('--allow-tool=shell(eds read)');
+    expect(args).not.toContain('--allow-all-tools');
+  });
+
+  it('keeps Copilot allow-all-tools without a grant', () => {
+    expect(buildArgs('copilot', 'Generate Card')).toContain('--allow-all-tools');
+  });
+
   it('starts Codex without its optional features or the project AGENTS.md, as config overrides', () => {
     const args = buildArgs('codex', 'Generate Card', 'gpt-6-luna', false, false, { id: undefined });
 
