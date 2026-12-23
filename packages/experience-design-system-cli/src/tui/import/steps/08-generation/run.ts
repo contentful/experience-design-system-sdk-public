@@ -23,12 +23,14 @@ export async function runGeneration(
     },
     (event) => {
       progress =
-        event.kind === 'components'
-          ? {
-              ...progress,
-              components: applyProgressEvent(event.event, progress.components, input.decisions.accepted.length),
-            }
-          : { ...progress, mapTokens: event.state, mapTokensEligible: event.eligible };
+        event.kind === 'models'
+          ? { ...progress, models: applyModelsEvent(event.event, progress.models) }
+          : event.kind === 'components'
+            ? {
+                ...progress,
+                components: applyProgressEvent(event.event, progress.components, input.decisions.accepted.length),
+              }
+            : { ...progress, mapTokens: event.state, mapTokensEligible: event.eligible };
       onProgress(progress);
     },
   );
@@ -36,6 +38,30 @@ export async function runGeneration(
     return { ok: false, step: result.step, message: agentAuthMessage(input.agent, result.authStatus) };
   }
   return result;
+}
+
+type ModelsEvent = Extract<Parameters<Parameters<typeof runImportGeneration>[1]>[0], { kind: 'models' }>['event'];
+
+function applyModelsEvent(event: ModelsEvent, previous: GenerationProgress['models']): GenerationProgress['models'] {
+  if (event.kind === 'started')
+    return { done: 0, total: event.total, current: '', explored: 0, held: 0, finished: false };
+  if (event.kind === 'component')
+    return {
+      done: event.done,
+      total: event.total,
+      current: event.name,
+      explored: event.explored,
+      held: event.held,
+      finished: false,
+    };
+  return {
+    done: previous?.total ?? 0,
+    total: previous?.total ?? 0,
+    current: previous?.current ?? '',
+    explored: event.explored,
+    held: event.held,
+    finished: true,
+  };
 }
 
 function applyProgressEvent(

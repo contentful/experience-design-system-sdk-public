@@ -16,7 +16,7 @@ export type Skill =
   | 'debate-select'
   | 'explore-components'
   | 'explore-inventory'
-  | 'explore-model'
+  | 'model-component'
   | 'tier'
   | 'verify'
   | 'check'

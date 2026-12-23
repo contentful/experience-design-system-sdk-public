@@ -58,6 +58,10 @@ function fakes(overrides: Partial<GenerationDeps> = {}) {
     saveDecisions: vi.fn(async () => {
       calls.push('save');
     }),
+    exploreModels: vi.fn(async () => {
+      calls.push('models');
+      return { explored: 0, held: 0, warnings: [], promptChars: [] };
+    }),
     runGenerate: vi.fn(async () => {
       calls.push('generate');
       return generatedResponse();
@@ -83,10 +87,10 @@ function fakes(overrides: Partial<GenerationDeps> = {}) {
 
 describe('runGeneration', () => {
   describe('a normal run', () => {
-    it('saves, auths, generates, prepares then maps tokens, in that order', async () => {
+    it('saves, auths, names models, generates, prepares then maps tokens, in that order', async () => {
       const { deps, calls } = fakes();
       const result = await runGeneration(input(), () => {}, deps);
-      expect(calls).toEqual(['save', 'auth', 'generate', 'prepare-map', 'map']);
+      expect(calls).toEqual(['save', 'auth', 'models', 'generate', 'prepare-map', 'map']);
       expect(result).toEqual({
         ok: true,
         generation: {
@@ -112,6 +116,44 @@ describe('runGeneration', () => {
       const { deps } = fakes();
       await runGeneration(input(), () => {}, deps);
       expect(deps.runGenerate).toHaveBeenCalledWith(expect.objectContaining({ acceptedIds: ['Button', 'Card'] }));
+    });
+  });
+
+  describe('model naming', () => {
+    it('reports models only when some were explored or held', async () => {
+      const quiet = fakes();
+      const quietSeen: unknown[] = [];
+      await runGeneration(input(), (progress) => quietSeen.push(progress), quiet.deps);
+      expect(quietSeen.some((progress) => (progress as { kind: string }).kind === 'models')).toBe(false);
+
+      const busy = fakes({
+        exploreModels: vi.fn(async () => ({
+          explored: 1,
+          held: 1,
+          warnings: ['Card.media: held'],
+          promptChars: [900],
+        })),
+      });
+      const seen: unknown[] = [];
+      await runGeneration(input(), (progress) => seen.push(progress), busy.deps);
+      expect(seen).toContainEqual({
+        kind: 'models',
+        event: { kind: 'done', explored: 1, held: 1, warnings: ['Card.media: held'], promptChars: [900] },
+      });
+    });
+
+    it('stops before generation when naming throws', async () => {
+      const { deps, calls } = fakes({
+        exploreModels: vi.fn(async () => {
+          throw new Error('database locked');
+        }),
+      });
+      expect(await runGeneration(input(), () => {}, deps)).toMatchObject({
+        ok: false,
+        step: 'name models',
+        message: 'database locked',
+      });
+      expect(calls).not.toContain('generate');
     });
   });
 

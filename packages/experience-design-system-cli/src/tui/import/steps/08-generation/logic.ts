@@ -58,6 +58,25 @@ function componentsRow(components: GenerationProgress['components'], name: strin
   };
 }
 
+const inputsLabel = (count: number): string => `${count} input${count === 1 ? '' : 's'}`;
+
+function modelsRow(models: NonNullable<GenerationProgress['models']>, name: string): RunningLine {
+  const { done, total, current, explored, held, finished } = models;
+  if (finished)
+    return held > 0
+      ? {
+          text: `Named models for ${inputsLabel(explored)}, ${held} held without names`,
+          complete: true,
+          state: 'warning',
+        }
+      : { text: `Named models for ${inputsLabel(explored)}`, complete: true };
+  return {
+    text: current ? `Naming models: ${current}` : `Naming models via ${name}...`,
+    complete: false,
+    progress: { done, total },
+  };
+}
+
 /** `rowMs` is how long each finished row took, by position (see `trackFinished`). */
 export function progressRows(
   progress: GenerationProgress,
@@ -65,8 +84,8 @@ export function progressRows(
   rowMs: ReadonlyArray<number | undefined> = [],
 ): RunningLine[] {
   const name = capitalize(agent);
-  const { components, mapTokens } = progress;
-  const rows: RunningLine[] = [componentsRow(components, name)];
+  const { components, mapTokens, models } = progress;
+  const rows: RunningLine[] = [...(models ? [modelsRow(models, name)] : []), componentsRow(components, name)];
   if (mapTokens !== 'idle') {
     rows.push({
       text: mapTokens === 'running' ? `Mapping token restrictions via ${name}...` : 'Token restrictions ready',

@@ -24,3 +24,24 @@ it('says how many finished components were reused from an earlier run', () => {
   expect(some).toMatchObject({ text: 'Generated 6 components, 1 reused from earlier runs' });
   expect(none).toMatchObject({ text: 'Generated 6 components' });
 });
+
+it('shows the model row only when an accepted input offers a model', () => {
+  expect(progressRows(progress(null), 'claude')).toHaveLength(1);
+  const running = progressRows(
+    { ...progress(null), models: { done: 1, total: 3, current: 'Hero', explored: 1, held: 0, finished: false } },
+    'claude',
+  );
+  expect(running).toHaveLength(2);
+  expect(running[0]).toMatchObject({ text: 'Naming models: Hero', progress: { done: 1, total: 3 } });
+  const [named] = progressRows(
+    { ...progress(null), models: { done: 3, total: 3, current: 'Card', explored: 4, held: 0, finished: true } },
+    'claude',
+  );
+  expect(named).toMatchObject({ text: 'Named models for 4 inputs', complete: true });
+  const [held] = progressRows(
+    { ...progress(null), models: { done: 3, total: 3, current: 'Card', explored: 3, held: 1, finished: true } },
+    'claude',
+  );
+  expect(held).toMatchObject({ text: 'Named models for 3 inputs, 1 held without names' });
+  expect(lineState(held!)).toBe('warning');
+});
