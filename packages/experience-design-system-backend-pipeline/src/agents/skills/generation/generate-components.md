@@ -25,7 +25,7 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 | What callers pass, which children a slot receives | `component_usages` (render sites), `tree` (children and parents), `importers` |
 | What is unresolved about the component | `signals`; follow an `@` pointer with `read` or `list` |
 
-Start with `component`, then `source`. Reads are bounded and paged: follow `nextOffset` or `nextStart` rather than assuming the end. A read that fails or returns nothing leaves the fact unknown; it does not prove a prop is unused or an alternative absent.
+Always read `component`, then `source`, before classifying: how the component uses a prop (rendered as HTML, passed to a style, forwarded) decides its type and category, and the declared type alone does not. Reads are bounded and paged: follow `nextOffset` or `nextStart` rather than assuming the end. A read that fails or returns nothing leaves the fact unknown; it does not prove a prop is unused or an alternative absent.
 
 ## Categories
 
