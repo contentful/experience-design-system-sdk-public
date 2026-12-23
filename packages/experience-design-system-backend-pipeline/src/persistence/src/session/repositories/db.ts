@@ -1961,7 +1961,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
 
 const EMPTY_SOURCE_DEFAULTS: ReadonlySet<string> = new Set(['null', 'undefined']);
 
-function isEmptySourceDefault(value: string): boolean {
+export function isEmptySourceDefault(value: string): boolean {
   return EMPTY_SOURCE_DEFAULTS.has(value.trim());
 }
 

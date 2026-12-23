@@ -44,4 +44,14 @@ describe('cleared values and defaults in retained proposals', () => {
     const draft = buildGenerationReviewDraft(stdout, base, [{ name: 'tone', type: 'string', required: false }]);
     expect(draft.$properties.tone).toEqual({ $type: 'string', $category: 'design' });
   });
+
+  it('keeps the base values and default when the call leaves them out', () => {
+    const withTone = {
+      ...base,
+      $properties: { tone: { $type: 'string' as const, $category: 'design' as const, $values: ['a'], $default: 'a' } },
+    };
+    const stdout = JSON.stringify({ tool: 'classify_prop', prop: 'tone', cdf_type: 'string', cdf_category: 'content' });
+    const draft = buildGenerationReviewDraft(stdout, withTone, [{ name: 'tone', type: 'string', required: false }]);
+    expect(draft.$properties.tone).toEqual({ $type: 'string', $category: 'content', $values: ['a'], $default: 'a' });
+  });
 });
