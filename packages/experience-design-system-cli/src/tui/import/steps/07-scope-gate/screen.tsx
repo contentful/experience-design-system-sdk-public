@@ -53,7 +53,7 @@ const HELP_SECTIONS: HelpSection[] = [
     entries: [
       { keys: 'c', label: 'Cycle list' },
       { keys: 'd', label: 'Show slot dependencies' },
-      { keys: 'l', label: "Possible models, where it's used, what it contains" },
+      { keys: 'l', label: "Where it's used, what it contains, possible models" },
       { keys: 'x', label: 'Review flags' },
     ],
   },

@@ -8,5 +8,5 @@ const segmentLabel = ({ kind, key }: SourcePath[number]): string => {
   return `[${key}]`;
 };
 
-export const modelLabel = (ownerKey: string, propertyKey: string, path: SourcePath = []): string =>
-  `${ownerKey}.${propertyKey}${path.map(segmentLabel).join('')}`;
+export const modelLabel = (ownerKey: string, propertyKey: string, pathBelowProperty: SourcePath = []): string =>
+  `${ownerKey}.${propertyKey}${pathBelowProperty.map(segmentLabel).join('')}`;

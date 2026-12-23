@@ -5,6 +5,10 @@ it('names a model after its owner export key and the property', () => {
   expect(modelLabel('Card', 'meta')).toBe('Card.meta');
 });
 
+it('appends the path below the property, not the property itself', () => {
+  expect(modelLabel('Card', 'meta', [{ kind: 'field', key: 'author' }])).toBe('Card.meta.author');
+});
+
 it('names a nested model by its path below the property', () => {
   expect(
     modelLabel('forms/Card', 'meta', [

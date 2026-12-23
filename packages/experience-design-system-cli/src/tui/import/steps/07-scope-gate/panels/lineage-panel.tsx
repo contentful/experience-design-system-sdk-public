@@ -101,10 +101,10 @@ export function LineagePanel({ read, title, models, labelOf, width, maxLines }: 
   const lines: LineageLine[] = !read
     ? [{ text: 'No component on this row', depth: 0, muted: true }]
     : [
-        ...modelLines(models),
         ...(read.ok
           ? lineageLines(read.tree, labelOf)
           : [{ text: `Unavailable: ${read.message}`, depth: 0, muted: true as const }]),
+        ...modelLines(models),
       ];
   const shown = lines.length > maxLines ? lines.slice(0, maxLines - 1) : lines;
   const hidden = lines.length - shown.length;
