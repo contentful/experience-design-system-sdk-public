@@ -234,13 +234,15 @@ export async function runOneGenerateComponent(
         const childId = result.exitCode === 0 && result.conversation ? parseGenerationWait(result.stdout) : undefined;
         if (!childId) break;
         const answer = await answerWait(childId);
-        result = await call({
+        const resumed = await call({
           ...withWaits(),
           conversation: result.conversation!,
           prompt: resumeMessage(answer),
-          purpose: `resume ${component.name}`,
+          purpose: attempt > 1 ? `resume ${component.name} (attempt ${attempt})` : `resume ${component.name}`,
         });
-        attempts.push(summarizeAttempt(attempt, result));
+        attempts.push(summarizeAttempt(attempt, resumed));
+        const { trace: _resumeOnly, ...untraced } = resumed;
+        result = untraced;
       }
       return result;
     },

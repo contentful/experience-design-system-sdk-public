@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as sessionDb from '../../src/persistence/src/session/repositories/db.js';
 import { runGenerateComponentsSession } from '../../src/orchestrators/run-generate-components-session/run-generate-components-session.js';
 import {
@@ -112,6 +115,43 @@ describe('waiting for a pending child', () => {
     ).toEqual([{ attempt: 1, status: 'accepted', reply_text: JSON.stringify(label) }]);
   });
 
+  it('never keeps a reply that came after a wait for quick resume', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'eds-wait-replies-'));
+    const file = join(dir, 'agent-replies.sqlite');
+    const answeredFromPrompt = { trace: { tool_calls: [] } as never };
+    let releaseItem!: () => void;
+    const item = new Promise<void>((resolve) => (releaseItem = resolve));
+    invoke.mockImplementation(async (options) => {
+      if (options.purpose?.includes('Item')) {
+        await item;
+        return { ...reply(label), ...answeredFromPrompt };
+      }
+      return options.conversation
+        ? { ...reply(label, { tool: 'classify_component', description: 'A card' }), ...answeredFromPrompt }
+        : reply({ wait: ids.get('Item') });
+    });
+    try {
+      const { results } = await runGenerateComponentsSession({
+        sessionId,
+        acceptedIds: [...ids.values()],
+        agent: 'claude',
+        promptOverrides: [],
+        agentReplies: { file, projectPath: '/work/site' },
+        onProgress: (event) => {
+          if (event.kind === 'component:waiting' && event.state === 'suspended') releaseItem();
+        },
+      });
+
+      expect(results.map((result) => result.failed)).toEqual([false, false]);
+      const store = new DatabaseSync(file, { readOnly: true });
+      const kept = store.prepare('SELECT reply_text FROM agent_replies').all() as Array<{ reply_text: string }>;
+      store.close();
+      expect(kept.map((row) => row.reply_text)).toEqual([JSON.stringify(label)]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('treats a wait line as a reply on a runtime that cannot resume', async () => {
     invoke.mockImplementation(async (options) =>
       options.purpose?.includes('Card') ? reply({ wait: ids.get('Item') }) : reply(label),
@@ -199,9 +239,9 @@ describe('limits on waiting', () => {
       'resume Card',
       'resume Card',
       'generate Card (attempt 2)',
-      'resume Card',
-      'resume Card',
-      'resume Card',
+      'resume Card (attempt 2)',
+      'resume Card (attempt 2)',
+      'resume Card (attempt 2)',
     ]);
   });
 });
