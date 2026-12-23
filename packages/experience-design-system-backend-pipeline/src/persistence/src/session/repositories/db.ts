@@ -8,6 +8,7 @@ import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from '
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
 import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
+import { MODEL_SELECTIONS_TABLE_SQL } from './model-selections.js';
 import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
 import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
@@ -206,6 +207,7 @@ CREATE TABLE IF NOT EXISTS raw_slots (
 );
 
 ${COMPONENT_LINKS_TABLE_SQL}
+${MODEL_SELECTIONS_TABLE_SQL}
 ${REMOTE_ENTITIES_TABLES_SQL}
 ${REMOTE_BINDINGS_TABLE_SQL}
 ${SOURCE_TYPE_GRAPH_TABLES_SQL}

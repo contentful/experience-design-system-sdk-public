@@ -9,7 +9,7 @@ import type {
 } from '../../persistence/src/session/repositories/source-evidence-store/types.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readOmissionProof } from '../../steps/extraction/src/types/omission-proof.js';
-import { readEvidenceLocation, readPropCandidates, readStoryPropEvidence } from './captured-reads.js';
+import { readEvidenceLocation, readPropCandidates, readPropModel, readStoryPropEvidence } from './captured-reads.js';
 import { IndexedEvidenceReader } from './read.js';
 import { RemoteReader } from './remote-reader.js';
 import { allowedValuesByProp, closest, compact, componentLinks, type Row } from './session-rows.js';
@@ -347,6 +347,10 @@ export class SessionEvidenceReader {
 
   candidates(id: string, name: string): unknown {
     return readPropCandidates(this.db, this.sessionId, this.componentStore(id), id, name);
+  }
+
+  model(id: string, name: string): unknown {
+    return readPropModel(this.db, this.sessionId, this.componentStore(id), id, name);
   }
 
   componentStories(id: string, offset: number, limit: number): unknown {
