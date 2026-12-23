@@ -163,6 +163,18 @@ describe('running components children first', () => {
     await expect(failing).rejects.toThrow('boom');
   });
 
+  it('rejects the run without starting the parent when a child throws', async () => {
+    const started: string[] = [];
+    const failing = start(['Page', 'Card'], [['Page', 'Card']], 10, async (id) => {
+      started.push(id);
+      if (id === 'Card') throw new Error('child broke');
+      return id;
+    });
+    await expect(failing).rejects.toThrow('child broke');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(started).toEqual(['Card']);
+  });
+
   it('returns nothing for no components', async () => {
     expect(await start([], [], 10, async () => 1)).toEqual([]);
   });
