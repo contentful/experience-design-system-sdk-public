@@ -1767,6 +1767,20 @@ const CLEAR_PROP_SQL = `UPDATE raw_props
          rationale = ?
      WHERE session_id = ? AND component_id = ? AND name = ?`;
 
+export function unattachModelProp(
+  db: DatabaseSync,
+  sessionId: string,
+  ownerId: string,
+  prop: string,
+  { keepProp = false }: { keepProp?: boolean } = {},
+): void {
+  db.prepare(
+    `DELETE FROM components WHERE session_id = ? AND component_id IN (
+       SELECT child_id FROM component_links WHERE session_id = ? AND parent_id = ? AND kind = 'model' AND slot_name = ?)`,
+  ).run(sessionId, sessionId, ownerId, prop);
+  if (!keepProp) db.prepare(CLEAR_PROP_SQL).run('Model removed in review.', sessionId, ownerId, prop);
+}
+
 export type SavedCDFComponent = { componentId: string; key: string; entry: CDFComponentEntry };
 
 export function storeCDFComponents(db: DatabaseSync, sessionId: string, components: Array<SavedCDFComponent>): void {
@@ -1832,11 +1846,6 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
      JOIN raw_props p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.name = l.slot_name
      WHERE l.session_id = ? AND l.parent_id = ? AND l.kind = 'model'`,
   );
-  const deleteModelRoots = db.prepare(
-    `DELETE FROM components WHERE session_id = ? AND component_id IN (
-       SELECT child_id FROM component_links WHERE session_id = ? AND parent_id = ? AND kind = 'model' AND slot_name = ?)`,
-  );
-  const clearProp = db.prepare(CLEAR_PROP_SQL);
   const updateModelSlotDescription = db.prepare(
     'UPDATE raw_props SET description = ? WHERE session_id = ? AND component_id = ? AND name = ?',
   );
@@ -1848,9 +1857,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
     for (const [slot, description] of slots) {
       const reviewed = entry.$slots?.[slot];
       if (!reviewed) {
-        deleteModelRoots.run(sessionId, sessionId, componentId, slot);
-        if (!Object.hasOwn(entry.$properties, slot))
-          clearProp.run('Model slot removed in review.', sessionId, componentId, slot);
+        unattachModelProp(db, sessionId, componentId, slot, { keepProp: Object.hasOwn(entry.$properties, slot) });
         continue;
       }
       const next = reviewed.$description ?? null;

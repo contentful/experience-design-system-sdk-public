@@ -291,12 +291,12 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
   }
 }
 
-interface ModelOwner {
+export interface ModelOwner {
   componentId: string;
   prop: string;
 }
 
-function modelOwner(binding: ModelBinding): ModelOwner {
+export function modelOwner(binding: ModelBinding): ModelOwner {
   const parsed = JSON.parse(binding.propertyId) as unknown;
   if (!Array.isArray(parsed) || parsed[0] !== binding.componentId || typeof parsed[1] !== 'string')
     throw new Error('Model binding names no owner property');

@@ -1,4 +1,8 @@
-import { rejectGeneratedComponents, type SavedCDFComponent } from '../../persistence/src/session/repositories/db.js';
+import {
+  rejectGeneratedComponents,
+  unattachModelProp,
+  type SavedCDFComponent,
+} from '../../persistence/src/session/repositories/db.js';
 import {
   loadHeldComponentIssues,
   releaseHeldComponents,
@@ -22,7 +26,7 @@ import {
   withUnresolvedSlotChildren,
 } from '../../persistence/src/session/repositories/component-signals.js';
 import { sessionSlotTargetNames } from '../../persistence/src/session/repositories/component-links.js';
-import { saveReviewedModel } from '../../persistence/src/session/repositories/model-selections.js';
+import { modelOwner, saveReviewedModel } from '../../persistence/src/session/repositories/model-selections.js';
 import {
   loadCDFComponents,
   loadRawComponents,
@@ -204,6 +208,14 @@ function revalidateReviewWarnings(
   });
 }
 
+function rejectedModelProps(rows: readonly GeneratedReviewEntry[]) {
+  const props = new Map<string, ReturnType<typeof modelOwner>>();
+  for (const row of rows)
+    if (row.status === 'rejected' && row.entry.$model)
+      props.set(row.entry.$model.propertyId, modelOwner(row.entry.$model));
+  return props.values();
+}
+
 export function finalizeReviewSession(
   extractSessionId: string,
   reviewed: GeneratedReviewEntry[],
@@ -226,6 +238,9 @@ export function finalizeReviewSession(
     withTransaction(db, () => {
       rejectGeneratedComponents(db, extractSessionId, toReject);
       storeCDFComponents(db, extractSessionId, releaseHeldComponents(db, extractSessionId, acceptedIds));
+      const rejectedOwners = new Set(toReject);
+      for (const { componentId, prop } of rejectedModelProps(reviewed))
+        if (!rejectedOwners.has(componentId)) unattachModelProp(db, extractSessionId, componentId, prop);
     });
   } finally {
     db.close();

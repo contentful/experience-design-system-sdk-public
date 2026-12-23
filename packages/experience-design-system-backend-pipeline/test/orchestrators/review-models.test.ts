@@ -339,4 +339,26 @@ describe('review of generated models', () => {
       [],
     );
   });
+
+  it('drops only a rejected model at finalize and keeps its owner with the prop unattached', async () => {
+    finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: entry.key === 'HeroCtaLink' ? 'rejected' : 'accepted' })),
+    );
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.Hero!.$properties.cta).toMatchObject({ $category: 'unattached' });
+    expect(doc.Hero!.$slots).toBeUndefined();
+    expect(doc).not.toHaveProperty('HeroCta');
+    expect(doc).not.toHaveProperty('HeroCtaLink');
+    expect(doc.BannerCta).toBeDefined();
+    expect(
+      query(
+        "SELECT child_id FROM component_links WHERE session_id = ? AND kind = 'model' AND parent_id = ?",
+        project.id('Hero'),
+      ),
+    ).toEqual([]);
+    expect(rows().map((entry) => entry.key)).toEqual(['Banner', 'BannerCta', 'BannerCtaLink', 'Hero']);
+    expect((await generate(['Hero'])).allOk).toBe(true);
+    expect(document()).toHaveProperty('HeroCta');
+  });
 });

@@ -22,7 +22,16 @@ export function computeAcceptCascade(target: string, components: ComponentGraphN
   return out;
 }
 
-type ReviewRow = { componentId: string; key: string; status: ReviewComponentStatus };
+type ModelBindingRef = { componentId: string; propertyId: string };
+type ReviewRow = {
+  componentId: string;
+  key: string;
+  status: ReviewComponentStatus;
+  entry?: { $model?: ModelBindingRef };
+};
+
+const sameModelProp = (row: ReviewRow, model: ModelBindingRef): boolean =>
+  row.entry?.$model?.componentId === model.componentId && row.entry.$model.propertyId === model.propertyId;
 
 const reaches = (row: ReviewRow, target: ReviewRow, cascade: ReadonlySet<string>): boolean =>
   row.key === target.key ? row.componentId === target.componentId : cascade.has(row.key);
@@ -33,6 +42,8 @@ export function acceptFrom<T extends ReviewRow>(rows: T[], target: ReviewRow, co
 }
 
 export function rejectFrom<T extends ReviewRow>(rows: T[], target: ReviewRow, components: ComponentGraphNode[]): T[] {
+  const model = target.entry?.$model;
+  if (model) return rows.map((row) => (sameModelProp(row, model) ? { ...row, status: 'rejected' } : row));
   const rejectCascade = computeRejectCascade(target.key, components);
   const acceptCascade = computeAcceptCascade(target.key, components);
   return rows.map((row) => {
