@@ -1,8 +1,4 @@
-import type {
-  ExplorationSourceInput,
-  SharedSource,
-  SharedSourceFile,
-} from '@contentful/experience-design-system-types';
+import type { ExplorationSourceInput, SharedSource } from '@contentful/experience-design-system-types';
 import { types } from 'node:util';
 import type { CapturedSourceReader } from '../persistence/src/session/repositories/source-evidence-store/reader.js';
 import type {
@@ -619,16 +615,6 @@ export function buildCapturedSharedSource(
 ): SharedSource {
   const operation = new ProjectionOperation(reader, options);
   return operation.finish<SharedSource>(sharedPlan(operation, componentIds));
-}
-
-export function projectCapturedSourceFile(
-  reader: CapturedSourceReader,
-  fileId: string,
-  options: CapturedProjectionOptions = {},
-): SharedSourceFile | undefined {
-  const operation = new ProjectionOperation(reader, options);
-  const file = reader.fileById(fileId);
-  return file ? operation.finish<SharedSourceFile>(projectCapturedFile(operation.capturedFile(file))) : undefined;
 }
 
 function capturedExplorationPlan(reader: CapturedSourceReader, options: CapturedProjectionOptions = {}) {
