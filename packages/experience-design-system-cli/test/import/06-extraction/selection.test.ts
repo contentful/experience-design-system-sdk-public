@@ -210,17 +210,22 @@ describe('runSelection', () => {
     ]);
   });
 
-  it('ignores a decision that carries no listed id', async () => {
+  it('skips and warns about a decision that carries no listed id', async () => {
     seed(['Card']);
     const before = statuses();
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     agent.result.stdout = lines(
       { tool: 'reject_component', name: 'Card' },
       { tool: 'reject_component', id: 'x', name: 'Card' },
     );
 
-    await runSelection(options());
+    const stats = await runSelection(options());
 
     expect(statuses()).toEqual(before);
+    const warning = 'skipped 2 decision(s) without a listed component id';
+    expect(stats.warnings).toContain(warning);
+    expect(stderr).toHaveBeenCalledWith(`Warning: selection agent: ${warning}\n`);
+    stderr.mockRestore();
   });
 
   it('leaves a component alone when the agent says nothing about it', async () => {

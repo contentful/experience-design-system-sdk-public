@@ -36,6 +36,7 @@ const SELECTION_READS = [
   'find_symbol',
   'imports',
   'importers',
+  'component_usages',
 ] as const;
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.EDS_AGENT_TIMEOUT_MS ?? 5 * 60 * 1000);
@@ -141,6 +142,13 @@ async function selectAndStore(
   stats.stderr_chars = result.stderr.length;
   stats.tool_calls = parsed.calls.length;
   stats.warnings = parsed.warnings.slice(0, 3).map((warning) => warning.slice(0, 160));
+  const listed = new Set(components.map((component) => component.id));
+  const unlisted = parsed.calls.filter((call) => !call.id || !listed.has(call.id)).length;
+  if (unlisted) {
+    const warning = `skipped ${unlisted} decision(s) without a listed component id`;
+    process.stderr.write(`Warning: selection agent: ${warning}\n`);
+    stats.warnings.push(warning);
+  }
   const byId = new Map(parsed.calls.map((call) => [call.id, call]));
 
   try {

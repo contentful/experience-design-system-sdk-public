@@ -64,7 +64,7 @@ The list carries no evidence. Read it with the read tool, one operation per comm
 - `component`: the extracted definition. Props with types, defaults, categories and allowed values, slots, child links, and the pointer to the definition file. Start here.
 - `source`: the definition file's lines. This is where you see what the component renders: visible markup, or only its children, a portal, a context provider, effects or nothing.
 - `signals`: extraction review reasons and open questions about the component and its files.
-- `tree`, `importers`, `imports` and `find_symbol`: what the component renders and who renders it.
+- `tree`, `importers`, `imports`, `component_usages` and `find_symbol`: what the component renders, who renders it and where it is used.
 - `component_stories` and `prop_evidence`: how stories use the component.
 
 Read what each decision needs. A rejection needs proof you read, usually from `source`; name the operation and what it showed in the reason.
@@ -74,7 +74,6 @@ Read what each decision needs. A rejection needs proof you read, usually from `s
 - Component names, framework labels, familiar patterns or prop counts do not prove the component's purpose or rendering behavior by themselves.
 - The extracted definition is not the complete source. Missing props, slots, descriptions or callers do not prove that a component is unused, non-rendering, or an infrastructure wrapper.
 - When the evidence does not establish whether a component defines author-facing UI, accept it with low confidence (3 or below) and say in the reason what is uncertain. Do not turn missing evidence into a rejection.
-- The read tool is the only command you may run. Do not read files or the repository any other way.
 
 ---
 
@@ -124,6 +123,7 @@ READ read_location ORDINAL: resolve one evidenceOrdinal to path, lines and a bou
 READ find_symbol NAME OFFSET LIMIT: page components declared or referenced under one exact name, with their role and captured file.
 READ imports COMPONENT_ID OFFSET LIMIT: page the imports of the definition file of one component: outcome, the @ pointer to the import record and the imported file.
 READ importers COMPONENT_ID OFFSET LIMIT: page the files that import the definition file of one component, with the @ pointer to each import record.
+READ component_usages COMPONENT_ID OFFSET LIMIT [--renders|--all]: page the render sites of one component in the captured source, story files included: one row per JSX element or direct call. --all adds every other reference to it: its declaration, imports, re-exports, types, assignments and value references such as component: Button or the tag name of a JSX element. Each has its reference kind (jsx, call, value, import, reexport, type or assignment; the declaration is a value), path, code-unit offsets and lines, with an evidenceOrdinal for read_location. binding appears only when the location is not verified.
 ```
 
 Components (JSON: id, export key, definition file):

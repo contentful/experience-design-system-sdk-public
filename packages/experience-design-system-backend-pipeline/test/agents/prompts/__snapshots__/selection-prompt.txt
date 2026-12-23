@@ -64,7 +64,7 @@ The list carries no evidence. Read it with the read tool, one operation per comm
 - `component`: the extracted definition. Props with types, defaults, categories and allowed values, slots, child links, and the pointer to the definition file. Start here.
 - `source`: the definition file's lines. This is where you see what the component renders: visible markup, or only its children, a portal, a context provider, effects or nothing.
 - `signals`: extraction review reasons and open questions about the component and its files.
-- `tree`, `importers`, `imports` and `find_symbol`: what the component renders and who renders it.
+- `tree`, `importers`, `imports`, `component_usages` and `find_symbol`: what the component renders, who renders it and where it is used.
 - `component_stories` and `prop_evidence`: how stories use the component.
 
 Read what each decision needs. A rejection needs proof you read, usually from `source`; name the operation and what it showed in the reason.
@@ -74,7 +74,6 @@ Read what each decision needs. A rejection needs proof you read, usually from `s
 - Component names, framework labels, familiar patterns or prop counts do not prove the component's purpose or rendering behavior by themselves.
 - The extracted definition is not the complete source. Missing props, slots, descriptions or callers do not prove that a component is unused, non-rendering, or an infrastructure wrapper.
 - When the evidence does not establish whether a component defines author-facing UI, accept it with low confidence (3 or below) and say in the reason what is uncertain. Do not turn missing evidence into a rejection.
-- The read tool is the only command you may run. Do not read files or the repository any other way.
 
 ---
 

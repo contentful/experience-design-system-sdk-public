@@ -63,7 +63,9 @@ describe('agent prompts', () => {
     await expect(only('selectComponents')).toMatchFileSnapshot('__snapshots__/prompts/selection.txt');
     const db = new DatabaseSync(world.pipelineDb, { readOnly: true });
     try {
-      const reads = db.prepare('SELECT call_id, op FROM agent_reads ORDER BY read_id').all();
+      const reads = db
+        .prepare("SELECT call_id, op FROM agent_reads WHERE call_id LIKE 'select:%' ORDER BY read_id")
+        .all();
       expect(reads.map((row) => ({ ...row }))).toEqual(
         Array.from({ length: 6 }, () => ({ call_id: 'select:selection:1', op: 'component' })),
       );
