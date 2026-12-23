@@ -2,7 +2,6 @@ import { capturedExplorationViewBinding } from '../captured-view-binding.js';
 import { observeGenerationMemoryBound } from '../../memory/generation-memory-mode.js';
 import { capturedProjectionAuthority, withCapturedProjectionReference } from '../with-captured-projection-reference.js';
 import { createCapturedEvidenceEncoding, readCapturedFileCatalog } from './captured-source-view.js';
-import { projectCapturedSourceFile } from '../managed-source-projections.js';
 import { RAW_COMPONENT_OWNER_BYTES } from '../../persistence/src/session/repositories/raw-component-read-admission.js';
 import { profileImportSync } from '../../profiling/import-profile.js';
 import {
@@ -17,18 +16,11 @@ import {
   countComponentObservations,
 } from '../../agents/prompts/helpers/build-component-evidence.js';
 import type { RawComponentDefinition } from '../../steps/extraction/src/types/component.js';
-import type { ExplorationSourceInput, SharedSource } from '@contentful/experience-design-system-types';
-import { proveRuntimeInputOmissions } from '../runtime-input-omission.js';
-import { sharedSourceFromExploration } from '../shared-source.js';
+import { storableOmissionProof } from '../../steps/extraction/src/types/omission-proof.js';
 import { EvidenceRecordIndex, RECORD_INDEX_FILE } from './record-index.js';
 import type { EvidenceManifest, IndexedEvidenceRequest, IndexedEvidenceResult } from './types.js';
 import { StreamingEvidenceWriter } from './stream-write.js';
-import {
-  EvidencePreprocessing,
-  INLINE_COMPONENT_BYTES,
-  PREPROCESSING_BYTES,
-  checkEvidenceTraversal,
-} from './preprocessing.js';
+import { EvidencePreprocessing, INLINE_COMPONENT_BYTES, checkEvidenceTraversal } from './preprocessing.js';
 import { PromptCatalogWriter, evidencePointer as pointer, readPromptCatalog } from './prompt-catalog.js';
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -127,63 +119,20 @@ function prepareInput(request: IndexedEvidenceRequest, preprocessing: EvidencePr
   if (!request.candidateFree) {
     const context = record(input.input) ? input.input : input;
     const components = context.components ?? input.components;
-    const explorationSource = context.sourceInput ?? input.sourceInput;
-    const sharedSource = context.sharedSource ?? input.sharedSource;
-    let captured: SharedSource | undefined;
-    const native = capturedProjectionAuthority(explorationSource);
-    if (native) {
-      const source = explorationSource as unknown as ExplorationSourceInput;
-      captured = {
-        files: [],
-        components: source.components ?? [],
-        extractionByteBinding: source.extractionByteBinding,
-      } as unknown as SharedSource;
-    } else if (record(explorationSource) && Array.isArray(explorationSource.files)) {
-      const source = explorationSource as unknown as ExplorationSourceInput;
-      for (let i = 0; i < source.files.length; i++) {
-        checkEvidenceTraversal(source.files[i], request.signal, PREPROCESSING_BYTES);
-        const projected = sharedSourceFromExploration({ ...source, files: [source.files[i]!] });
-        preprocessing.append('captured-files', i, projected.files[0], projected.files[0]!.canonicalPath);
-      }
-      captured = {
-        ...source,
-        components: source.components ?? [],
-        files: preprocessing.array('captured-files', source.files.length),
-      } as unknown as SharedSource;
-    } else if (record(sharedSource) && Array.isArray(sharedSource.files))
-      captured = sharedSource as unknown as SharedSource;
-    if (Array.isArray(components) && captured) {
+    if (Array.isArray(components)) {
       let count = 0;
-      for (const component of components as Array<RawComponentDefinition & { component_id?: string }>) {
-        checkEvidenceTraversal(component, request.signal, RAW_COMPONENT_OWNER_BYTES);
-        const location = component.componentFacts?.sourceObservations?.fieldSemantics?.source;
-        const nativeFiles: SharedSource['files'] = [];
-        if (native && location) {
-          let offset: number | null = 0;
-          while (offset !== null && nativeFiles.length < 2) {
-            const page = native.reader.pageFiles(offset, 100);
-            for (const file of page.entries)
-              if (file.canonicalPath === location.canonicalPath && nativeFiles.length < 2)
-                nativeFiles.push(projectCapturedSourceFile(native.reader, file.fileId)!);
-            offset = page.nextOffset;
-          }
+      for (const component of components as Array<RawComponentDefinition & { component_id?: string }>)
+        for (const prop of component.props ?? []) {
+          const proof = storableOmissionProof(prop.omissionProof);
+          if (proof)
+            preprocessing.append('inputOmissionProofs', count++, {
+              componentId: component.component_id,
+              componentName: component.name,
+              source: component.source,
+              inputName: prop.name,
+              ...proof,
+            });
         }
-        const proofSource = native
-          ? { ...captured, files: nativeFiles }
-          : record(explorationSource) && location
-            ? {
-                ...captured,
-                files: preprocessing.matchingFiles('captured-files', location.canonicalPath) as SharedSource['files'],
-              }
-            : captured;
-        for (const proof of proveRuntimeInputOmissions(component, proofSource, component.component_id))
-          preprocessing.append('inputOmissionProofs', count++, {
-            componentId: component.component_id,
-            componentName: component.name,
-            source: component.source,
-            ...proof,
-          });
-      }
       input.inputOmissionProofs = preprocessing.array('inputOmissionProofs', count);
     }
   }
@@ -344,8 +293,6 @@ export function writePreparedEvidence(
             component: proof.componentName,
             inputName: proof.inputName,
             kind: proof.kind,
-            scope: proof.scope,
-            delivery: proof.delivery,
             pointer: pointer('inputOmissionProofs', i),
           });
         }

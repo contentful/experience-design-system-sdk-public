@@ -25,14 +25,19 @@ export interface OmissionProof {
   calls: SourceFactLocation[];
 }
 
-export function storedOmissionProof(proof: OmissionProof | undefined): string | null {
+export function storableOmissionProof(proof: OmissionProof | undefined): StoredOmissionProof | null {
   if (!proof) return null;
   const calls: StoredOmissionProof['calls'] = [];
   for (const { binding, fileId, startOffset, endOffset } of proof.calls) {
     if (binding !== 'verified' || !fileId || startOffset == null || endOffset == null) return null;
     calls.push({ fileId, start: startOffset, end: endOffset });
   }
-  return JSON.stringify({ kind: proof.kind, calls });
+  return { kind: proof.kind, calls };
+}
+
+export function storedOmissionProof(proof: OmissionProof | undefined): string | null {
+  const stored = storableOmissionProof(proof);
+  return stored && JSON.stringify(stored);
 }
 
 export function loadOmissionProof(stored: string | null): OmissionProof | undefined {
