@@ -3,12 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  createStep,
-  getOrCreateSession,
-  openPipelineDb,
-  storeRawComponents,
-} from '../../src/persistence/src/session/repositories/db.js';
+import { createStep, getOrCreateSession, openPipelineDb } from '../../src/persistence/src/session/repositories/db.js';
 import { readComponentFacts } from '../../src/persistence/src/session/repositories/component-facts-validation.js';
 import { preparePropForwards } from '../../src/persistence/src/session/repositories/prop-forwards.js';
 import { deriveComponentId } from '../../src/persistence/src/session/helpers/components/derive-component-id.js';
@@ -17,9 +12,9 @@ import { extractReactComponents } from '../../src/steps/extraction/src/framework
 import { publishCapturedExtraction } from '../helpers/captured-extraction.js';
 import type { RawComponentDefinition } from '../../src/steps/extraction/src/types/component.js';
 
-const button = `import { forwardRef } from 'react';
-export function Button({ variant, tone }: { variant: 'a' | 'b'; tone?: string }) {
-  return <button className={variant} data-tone={tone} />;
+const button = `import { forwardRef, type ReactNode } from 'react';
+export function Button({ variant, tone, children }: { variant: 'a' | 'b'; tone?: string; children?: ReactNode }) {
+  return <button className={variant} data-tone={tone}>{children}</button>;
 }
 export const Fancy = forwardRef<HTMLDivElement, { tone: string }>(function Fancy({ tone }, ref) {
   return <div ref={ref} title={tone} />;
@@ -27,7 +22,7 @@ export const Fancy = forwardRef<HTMLDivElement, { tone: string }>(function Fancy
 
 const card = (body: string) => `import { Button, Fancy } from './Button';
 function Local({ size }: { size: string }) { return <i title={size} />; }
-export function Card({ variant, ctaTone, size }: { variant: 'a' | 'b'; ctaTone: string; size: string }) {
+export function Card({ variant, ctaTone, size, theme }: { variant: 'a' | 'b'; ctaTone: string; size: string; theme: { variant: 'a' | 'b' } }) {
   return <div>${body}</div>;
 }`;
 
@@ -114,24 +109,33 @@ describe('prop forwards', () => {
     expect(rows()).toEqual([]);
   }, 60_000);
 
-  it('keeps the stronger strength when two call sites prove the same forward', () => {
-    const component = (name: string, props: string[]): RawComponentDefinition => ({
-      name,
-      source: `src/${name}.tsx`,
-      framework: 'react',
-      props: props.map((prop) => ({ name: prop, type: 'string', required: true })),
-      slots: [],
-    });
-    const card = deriveComponentId('Card', 'src/Card.tsx');
-    const target = deriveComponentId('Button', 'src/Button.tsx');
-    const forward = { parentId: card, parentProp: 'variant', childId: target, childProp: 'variant' };
-    storeRawComponents(db, sessionId, [component('Card', ['variant']), component('Button', ['variant'])], {
-      propForwards: [
-        { ...forward, strength: 'inferred' },
-        { ...forward, strength: 'exact' },
-        { ...forward, strength: 'inferred' },
-      ],
-    });
-    expect(rows().map((row) => row.strength)).toEqual(['exact']);
-  });
+  const prepare = (components: RawComponentDefinition[]) =>
+    preparePropForwards(
+      components,
+      components.map((item) => readComponentFacts(item.componentFacts)),
+    );
+
+  it('counts a nested input path as unresolved instead of forwarding the whole prop', async () => {
+    const components = await extract('<Button variant={theme.variant} />');
+    expect(rows()).toEqual([]);
+    expect(prepare(components)).toEqual({ rows: [], unresolved: 1 });
+  }, 60_000);
+
+  it('neither stores nor counts a value passed into a child slot', async () => {
+    const components = await extract('<Button variant={variant}>{ctaTone}</Button>');
+    expect(rows().map((row) => `${row.parent_prop}>${row.child_prop}`)).toEqual(['variant>variant']);
+    expect(prepare(components).unresolved).toBe(0);
+  }, 60_000);
+
+  it('merges two call sites of the same forward and keeps the stronger strength', async () => {
+    const components = await extract('<Button variant={variant} /><Button variant={variant} />');
+    expect(prepare(components).rows).toHaveLength(1);
+    const reads = components.map((item) => readComponentFacts(item.componentFacts));
+    const card = components.findIndex((item) => item.name === 'Card');
+    const witnesses = reads[card]!.facts!.sourceObservations!.inputOutput!.witnesses.filter(
+      (witness) => witness.kind === 'receiver-input',
+    );
+    witnesses[1]!.strength = 'exact';
+    expect(preparePropForwards(components, reads).rows.map((row) => row.strength)).toEqual(['exact']);
+  }, 60_000);
 });

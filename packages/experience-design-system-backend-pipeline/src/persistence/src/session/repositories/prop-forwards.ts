@@ -32,11 +32,12 @@ export interface PreparedPropForwards {
 }
 
 export function preparePropForwards(
-  components: readonly Pick<RawComponentDefinition, 'name' | 'source' | 'props'>[],
+  components: readonly Pick<RawComponentDefinition, 'name' | 'source' | 'props' | 'slots'>[],
   reads: readonly ComponentFactsRead[],
 ): PreparedPropForwards {
   const ids = components.map((component) => deriveComponentId(component.name, component.source));
   const props = components.map((component) => new Set(component.props.map((prop) => prop.name)));
+  const slots = components.map((component) => new Set(component.slots.map((slot) => slot.name)));
   const observations = reads.map((read) => (read.status === 'available' ? read.facts?.sourceObservations : undefined));
   const byDeclaration = new Map<string, number[]>();
   observations.forEach((observation, index) => {
@@ -46,37 +47,41 @@ export function preparePropForwards(
     if (indexes) indexes.push(index);
     else byDeclaration.set(declarationId, [index]);
   });
-  const prepared: PreparedPropForwards = { rows: [], unresolved: 0 };
+  const rows = new Map<string, PropForward>();
+  let unresolved = 0;
   observations.forEach((observation, parent) => {
     for (const witness of observation?.inputOutput?.witnesses ?? []) {
       const destination = witness.destination;
-      if (witness.kind !== 'receiver-input' || witness.strength === 'unknown' || destination?.kind === 'intrinsic')
-        continue;
-      const children = props[parent]!.has(witness.inputName)
-        ? (byDeclaration.get(destination?.declarationId ?? '') ?? []).filter((child) =>
-            props[child]!.has(destination!.inputName),
-          )
-        : [];
-      if (!children.length) prepared.unresolved++;
-      for (const child of children)
-        prepared.rows.push({
+      if (witness.kind !== 'receiver-input' || witness.strength === 'unknown' || !destination) continue;
+      if (destination.kind === 'intrinsic') continue;
+      const targets = byDeclaration.get(destination.declarationId ?? '') ?? [];
+      if (targets.length && targets.every((child) => slots[child]!.has(destination.inputName))) continue;
+      const children =
+        witness.inputPath.length === 1 && props[parent]!.has(witness.inputName)
+          ? targets.filter((child) => props[child]!.has(destination.inputName))
+          : [];
+      if (!children.length) unresolved++;
+      for (const child of children) {
+        const row: PropForward = {
           parentId: ids[parent]!,
           parentProp: witness.inputName,
           childId: ids[child]!,
-          childProp: destination!.inputName,
+          childProp: destination.inputName,
           strength: witness.strength,
-        });
+        };
+        const key = JSON.stringify([row.parentId, row.parentProp, row.childId, row.childProp]);
+        if (rows.get(key)?.strength !== 'exact') rows.set(key, row);
+      }
     }
   });
-  return prepared;
+  return { rows: [...rows.values()], unresolved };
 }
 
 export function writePropForwards(db: DatabaseSync, sessionId: string, rows: readonly PropForward[]): void {
   if (!rows.length) return;
   const insert = db.prepare(
     `INSERT INTO prop_forwards (session_id, parent_id, parent_prop, child_id, child_prop, strength)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT DO UPDATE SET strength = excluded.strength WHERE excluded.strength = 'exact'`,
+     VALUES (?, ?, ?, ?, ?, ?)`,
   );
   for (const row of rows) insert.run(sessionId, row.parentId, row.parentProp, row.childId, row.childProp, row.strength);
 }
