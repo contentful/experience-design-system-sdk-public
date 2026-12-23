@@ -100,11 +100,12 @@ export const EVIDENCE_OPERATIONS: ReadOperationSpecs<IndexedEvidenceReader, Evid
     run: (reader, request) => reader.candidates(request.pointer, request.name),
   },
   component_usages: {
-    params: { pointer, ...page },
+    params: { pointer, includeStories, ...page },
     argv: ['pointer', 'offset', 'limit'],
     check: positivePage,
-    doc: 'page captured usage locations of one component; each entry has an evidenceOrdinal for read_location.',
-    run: (reader, request) => reader.componentUsages(request.pointer, request.offset, request.limit),
+    doc: 'page captured usage locations of one component; usages in story files are left out; request them with --include-stories true (includeStories: true in a batch). Each entry has an evidenceOrdinal for read_location.',
+    run: (reader, request) =>
+      reader.componentUsages(request.pointer, request.includeStories!, request.offset, request.limit),
   },
   component_stories: {
     params: { pointer, includeStories, ...page },

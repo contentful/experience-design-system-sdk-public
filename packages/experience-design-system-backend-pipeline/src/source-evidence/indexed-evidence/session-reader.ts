@@ -353,13 +353,17 @@ export class SessionEvidenceReader {
     return readPropModel(this.db, this.sessionId, this.componentStore(id), id, name);
   }
 
-  componentUsages(id: string, references: 'renders' | 'all', offset: number, limit: number): unknown {
-    const page = this.componentStore(id).componentUsages(
-      id,
-      offset,
-      limit,
-      references === 'all' ? {} : { kinds: ['jsx', 'call'] },
-    );
+  componentUsages(
+    id: string,
+    references: 'renders' | 'all',
+    includeStories: boolean,
+    offset: number,
+    limit: number,
+  ): unknown {
+    const page = this.componentStore(id).componentUsages(id, offset, limit, {
+      ...(references === 'all' ? {} : { kinds: ['jsx', 'call'] }),
+      includeStories,
+    });
     return {
       id,
       total: page.total,

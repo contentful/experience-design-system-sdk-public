@@ -71,7 +71,7 @@ export type EvidenceReadOperation =
   | { op: 'inputs'; pointer: string; offset?: number; limit?: number }
   | { op: 'source'; pointer: string; start: number; end: number; offset?: number }
   | { op: 'candidates'; pointer: string; name: string }
-  | { op: 'component_usages'; pointer: string; offset?: number; limit?: number }
+  | { op: 'component_usages'; pointer: string; includeStories?: boolean; offset?: number; limit?: number }
   | { op: 'component_stories'; pointer: string; includeStories?: boolean; offset?: number; limit?: number }
   | { op: 'read_location'; ordinal: number }
   | {
@@ -90,6 +90,7 @@ export type SessionReadOperation =
       op: 'component_usages';
       componentId: string;
       references?: 'renders' | 'all';
+      includeStories?: boolean;
       offset?: number;
       limit?: number;
     }
