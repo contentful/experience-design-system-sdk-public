@@ -38,7 +38,10 @@ const reaches = (row: ReviewRow, target: ReviewRow, cascade: ReadonlySet<string>
 
 export function acceptFrom<T extends ReviewRow>(rows: T[], target: ReviewRow, components: ComponentGraphNode[]): T[] {
   const cascade = computeAcceptCascade(target.key, components);
-  return rows.map((row) => (reaches(row, target, cascade) ? { ...row, status: 'accepted' } : row));
+  const model = target.entry?.$model;
+  return rows.map((row) =>
+    reaches(row, target, cascade) || (model && sameModelProp(row, model)) ? { ...row, status: 'accepted' } : row,
+  );
 }
 
 export function rejectFrom<T extends ReviewRow>(rows: T[], target: ReviewRow, components: ComponentGraphNode[]): T[] {

@@ -130,4 +130,10 @@ describe('model rows', () => {
     const rejected = rejectFrom(rows, rows[2]!, graph);
     expect(acceptFrom(rejected, rows[1]!, graph).every((row) => row.status === 'accepted')).toBe(true);
   });
+
+  it('accepts every model of the prop when one of them is accepted again', () => {
+    const rejected = rejectFrom(rows, rows[3]!, graph);
+    const next = acceptFrom(rejected, rows[3]!, graph);
+    expect(next.map((row) => [row.key, row.status])).toEqual(rows.map((row) => [row.key, 'accepted']));
+  });
 });
