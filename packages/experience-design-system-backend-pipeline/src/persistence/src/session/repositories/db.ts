@@ -13,7 +13,7 @@ import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
 import {
   attachGeneratedModels,
   loadModelInputs,
-  modelSlotNames,
+  storeReviewedModelSlots,
   MODEL_SELECTIONS_TABLE_SQL,
 } from './model-selections.js';
 import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
@@ -1900,7 +1900,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
         deleteSlotLinks(db, sessionId, componentId);
         deleteReferenceSignals(db, sessionId, componentId);
         deleteSlots.run(sessionId, componentId);
-        const modelSlots = modelSlotNames(entry);
+        const modelSlots = storeReviewedModelSlots(db, sessionId, componentId, entry);
         let slotPos = 0;
         for (const [slotName, slot] of Object.entries(entry.$slots ?? {})) {
           if (modelSlots.has(slotName)) continue;
@@ -2443,6 +2443,10 @@ export function backfillUnclassifiedProps(db: DatabaseSync, sessionId: string): 
      WHERE session_id = ? AND cdf_type IS NULL AND category IS NOT NULL
        AND component_id IN (
          SELECT component_id FROM raw_components WHERE session_id = ? AND status = 'generated'
+       )
+       AND name NOT IN (
+         SELECT slot_name FROM component_links
+         WHERE session_id = raw_props.session_id AND parent_id = raw_props.component_id AND kind = 'model'
        )`,
     )
     .run(sessionId, sessionId);
@@ -2453,6 +2457,10 @@ export function backfillUnclassifiedProps(db: DatabaseSync, sessionId: string): 
      WHERE session_id = ? AND cdf_type IS NULL AND category IS NULL
        AND component_id IN (
          SELECT component_id FROM raw_components WHERE session_id = ? AND status = 'generated'
+       )
+       AND name NOT IN (
+         SELECT slot_name FROM component_links
+         WHERE session_id = raw_props.session_id AND parent_id = raw_props.component_id AND kind = 'model'
        )`,
     )
     .run(sessionId, sessionId);

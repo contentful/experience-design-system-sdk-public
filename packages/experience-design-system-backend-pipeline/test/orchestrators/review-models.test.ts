@@ -1,0 +1,249 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildCDF, type CDFComponentEntry } from '@contentful/experience-design-system-types';
+import * as session from '../../src/persistence/src/session/repositories/db.js';
+import {
+  deriveModelPlan,
+  saveModelSelection,
+} from '../../src/persistence/src/session/repositories/model-selections.js';
+import { openCapturedSource } from '../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
+import { boundGraphFiles } from '../../src/persistence/src/session/repositories/source-type-graphs.js';
+import { readCommand } from '../../src/source-evidence/indexed-evidence/read-command.js';
+import { runGenerateComponentsSession } from '../../src/orchestrators/run-generate-components-session/run-generate-components-session.js';
+import {
+  finalizeReviewSession,
+  loadGeneratedReviewFamily,
+  loadReviewSessionState,
+  saveGeneratedReviewDraft,
+} from '../../src/orchestrators/review-generated-session/review-generated-session.js';
+import type { GeneratedReviewEntry } from '../../src/orchestrators/review-generated-session/types.js';
+import type { InvokeAgentOptions } from '../../src/agents/types/invoker.js';
+import { createModelProject, type ModelProject } from '../steps/models/model-project.js';
+
+vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
+  createLocalCliAgentInvoker: () => ({
+    invoke: async (options: InvokeAgentOptions) => {
+      const name = /^generate (\w+)/.exec(options.purpose ?? '')![1]!;
+      const env = (options.env ?? {}) as Record<string, string>;
+      return { exitCode: 0, stdout: reply(name, env).join('\n'), stderr: '', timedOut: false };
+    },
+    checkAuth: async () => 'ok' as const,
+  }),
+}));
+
+let project: ModelProject;
+const savedDbPath = process.env.EDS_PIPELINE_DB_PATH;
+
+function readModel(env: Record<string, string>, name: string, prop: string): { candidateId: string } {
+  const saved = { id: process.env.EDS_SESSION_ID, call: process.env.EDS_AGENT_CALL_ID };
+  process.env.EDS_SESSION_ID = env.EDS_SESSION_ID ?? '';
+  process.env.EDS_AGENT_CALL_ID = env.EDS_AGENT_CALL_ID ?? '';
+  try {
+    return JSON.parse(readCommand(['model', project.id(name), prop]).stdout) as { candidateId: string };
+  } finally {
+    if (saved.id === undefined) delete process.env.EDS_SESSION_ID;
+    else process.env.EDS_SESSION_ID = saved.id;
+    if (saved.call === undefined) delete process.env.EDS_AGENT_CALL_ID;
+    else process.env.EDS_AGENT_CALL_ID = saved.call;
+  }
+}
+
+function reply(name: string, env: Record<string, string>): string[] {
+  const select = (prop: string) => ({
+    tool: 'classify_prop',
+    prop,
+    cdf_category: 'content',
+    representation_selection: { strategy: 'component-model', candidateId: readModel(env, name, prop).candidateId },
+    description: `The ${prop}.`,
+    reason: 'The model read is selected.',
+  });
+  const calls: object[] = [
+    {
+      tool: 'classify_component',
+      description: `${name}.`,
+      rationale: { description: 'A section.', props: 'Kept every prop.', slots: 'No slots.' },
+    },
+    select('cta'),
+  ];
+  if (name === 'Hero')
+    calls.push({
+      tool: 'classify_prop',
+      prop: 'title',
+      cdf_type: 'string',
+      cdf_category: 'content',
+      required: true,
+      description: 'The title.',
+      reason: 'Plain text.',
+    });
+  return calls.map((call) => JSON.stringify(call));
+}
+
+function withDb<T>(work: (db: DatabaseSync, files: ReturnType<typeof boundGraphFiles>) => T): T {
+  const db = session.openPipelineDb(project.dbPath);
+  const opened = openCapturedSource(db, project.sessionId);
+  if (opened.readiness !== 'ready') throw new Error(opened.reason);
+  try {
+    return work(db, boundGraphFiles(opened.authority));
+  } finally {
+    opened.authority.close();
+    db.close();
+  }
+}
+
+const query = (sql: string, ...args: string[]) => withDb((db) => db.prepare(sql).all(project.sessionId, ...args));
+const document = () => withDb((db) => buildCDF(session.loadCDFComponents(db, project.sessionId), []))!;
+const rows = () => loadReviewSessionState({ extractSessionId: project.sessionId }).entries;
+const row = (key: string) => rows().find((entry) => entry.key === key)!;
+const fieldEditorDraft = (current: GeneratedReviewEntry, entry: CDFComponentEntry, key = current.key) => {
+  const { $model: _binding, ...rest } = entry;
+  return JSON.stringify({ [key]: rest });
+};
+const save = (current: GeneratedReviewEntry, entry: CDFComponentEntry, key?: string) =>
+  saveGeneratedReviewDraft(project.sessionId, current, fieldEditorDraft(current, entry, key));
+
+beforeEach(async () => {
+  project = await createModelProject('review-models-');
+  process.env.EDS_PIPELINE_DB_PATH = project.dbPath;
+  withDb((db, files) => {
+    for (const name of ['Hero', 'Banner']) {
+      const { candidateId, plan } = deriveModelPlan(db, project.sessionId, files, project.id(name), 'cta');
+      saveModelSelection(db, project.sessionId, files, project.id(name), 'cta', {
+        candidateId,
+        renames: Object.fromEntries(
+          plan.models.map((model, index) => [model.originalKey, `${name}${index ? 'CtaLink' : 'Cta'}`]),
+        ),
+      });
+    }
+    session.applyScopeDecisions(db, project.sessionId, {
+      accepted: [project.id('Hero'), project.id('Banner')],
+      rejected: [project.id('Card'), project.id('Media')],
+    });
+  });
+  const result = await runGenerateComponentsSession({
+    sessionId: project.sessionId,
+    acceptedIds: [project.id('Hero'), project.id('Banner')],
+    agent: 'claude',
+    promptOverrides: [],
+  });
+  expect(result.allOk).toBe(true);
+}, 60000);
+
+afterEach(() => project.remove());
+
+afterAll(() => {
+  if (savedDbPath === undefined) delete process.env.EDS_PIPELINE_DB_PATH;
+  else process.env.EDS_PIPELINE_DB_PATH = savedDbPath;
+});
+
+describe('review of generated models', () => {
+  it('lists each model after its owner, with its fields and the owner slot that holds it', () => {
+    const entries = rows();
+    expect(entries.map((entry) => entry.key)).toEqual([
+      'Banner',
+      'BannerCta',
+      'BannerCtaLink',
+      'Hero',
+      'HeroCta',
+      'HeroCtaLink',
+    ]);
+    const hero = row('Hero');
+    expect(hero.entry).not.toHaveProperty('$representationPlans');
+    expect(hero.entry.$slots?.cta).toMatchObject({ $allowedComponents: ['HeroCta'], $description: 'The cta.' });
+    expect(hero.generationError).toBeUndefined();
+    const model = row('HeroCta');
+    expect(model.componentId).toMatch(/^Model_/);
+    expect(model.entry.$model?.componentId).toBe(project.id('Hero'));
+    expect(model.entry.$properties).toHaveProperty('label');
+    expect(model.entry.$slots?.link).toMatchObject({ $allowedComponents: ['HeroCtaLink'] });
+    expect(model.generationError).toBeUndefined();
+  });
+
+  it('saves a renamed model and an edited field description, and the reloaded document shows both', () => {
+    const model = row('HeroCtaLink');
+    const field = Object.keys(model.entry.$properties)[0]!;
+    const edited = structuredClone(model.entry);
+    edited.$properties[field]!.$description = 'Where the action leads.';
+    save(model, edited, 'HeroActionLink');
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.HeroActionLink!.$properties[field]!.$description).toBe('Where the action leads.');
+    expect(doc.HeroCta!.$slots!.link!.$allowedComponents).toEqual(['HeroActionLink']);
+    expect(doc).not.toHaveProperty('HeroCtaLink');
+    expect(row('HeroActionLink').componentId).toBe(model.componentId);
+    expect(
+      query(
+        "SELECT decided_by FROM component_links WHERE session_id = ? AND kind = 'model' AND parent_id = ?",
+        project.id('Hero'),
+      ),
+    ).toEqual([{ decided_by: 'user' }]);
+    expect(loadGeneratedReviewFamily(project.sessionId, project.id('Hero')).map((entry) => entry.key)).toEqual([
+      'Hero',
+      'HeroCta',
+      'HeroActionLink',
+    ]);
+  });
+
+  it('refuses a model edit that changes its source fields or takes a used name', () => {
+    const model = row('HeroCta');
+    const added = structuredClone(model.entry);
+    added.$properties.extra = { $type: 'string', $category: 'content' };
+    expect(() => save(model, added)).toThrow('A model keeps the fields and slots of its source type');
+    expect(() => save(model, model.entry, 'Banner')).toThrow("Component name 'Banner' is already taken");
+  });
+
+  it('keeps a slot description edited on the owner after a save and a reload', () => {
+    const hero = row('Hero');
+    const edited = structuredClone(hero.entry);
+    edited.$slots!.cta!.$description = 'The main action.';
+    save(hero, edited);
+    expect((document() as Record<string, CDFComponentEntry>).Hero!.$slots!.cta!.$description).toBe('The main action.');
+    expect(query('SELECT name FROM raw_slots WHERE session_id = ? AND component_id = ?', project.id('Hero'))).toEqual(
+      [],
+    );
+    expect(row('Hero').entry.$slots?.cta?.$description).toBe('The main action.');
+  });
+
+  it('unlinks a model slot removed on the owner and leaves no model rows behind', () => {
+    const hero = row('Hero');
+    const { $slots: _slots, ...edited } = hero.entry;
+    save(hero, edited);
+    expect(
+      query(
+        "SELECT child_id FROM component_links WHERE session_id = ? AND kind = 'model' AND parent_id = ?",
+        project.id('Hero'),
+      ),
+    ).toEqual([]);
+    expect(
+      query("SELECT component_id FROM components WHERE session_id = ? AND component_id LIKE 'Model_%'"),
+    ).toHaveLength(1);
+    expect(withDb((db) => session.backfillUnclassifiedProps(db, project.sessionId))).toBe(0);
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc).not.toHaveProperty('HeroCta');
+    expect(doc.Hero!.$slots).toBeUndefined();
+    expect(doc.Hero!.$properties.cta).toMatchObject({ $category: 'unattached' });
+    expect(doc.BannerCta).toBeDefined();
+    expect(rows().map((entry) => entry.key)).toEqual(['Banner', 'BannerCta', 'BannerCtaLink', 'Hero']);
+  });
+
+  it('keeps same-shaped models of two owners separate', () => {
+    const hero = row('HeroCta');
+    const banner = row('BannerCta');
+    expect(hero.componentId).not.toBe(banner.componentId);
+    expect(hero.entry.$properties).toEqual(banner.entry.$properties);
+    const edited = structuredClone(banner.entry);
+    edited.$description = 'A banner action.';
+    save(banner, edited);
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.BannerCta!.$description).toBe('A banner action.');
+    expect(doc.HeroCta!.$description).not.toBe('A banner action.');
+  });
+
+  it('counts and writes only the owners when review is finalized', () => {
+    const counts = finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: entry.key.startsWith('Banner') ? 'rejected' : 'accepted' })),
+    );
+    expect(counts).toEqual({ accepted: 1, rejected: 1, unresolved: 0 });
+    expect(Object.keys(document())).toEqual(expect.arrayContaining(['Hero', 'HeroCta', 'HeroCtaLink']));
+    expect(document()).not.toHaveProperty('BannerCta');
+  });
+});
