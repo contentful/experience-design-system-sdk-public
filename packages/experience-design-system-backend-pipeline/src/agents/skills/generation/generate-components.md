@@ -1,18 +1,20 @@
 # Generate Components — Classification Skill
 
-Classify every prop and slot of the one component named below as a Contentful Experience Orchestration **Component Type**: the schema that says what a marketer can configure. Emit the tool calls defined in the output protocol above; the CLI turns them into CDF (`$type: "component"` entries with `$category` and `$type` per property).
+Classify every prop and slot of the one component you are assigned as a Contentful Experience Orchestration **Component Type**: the schema that says what a marketer can configure. Emit the tool calls defined in the output protocol above; the CLI turns them into CDF (`$type: "component"` entries with `$category` and `$type` per property).
 
 ## Input
 
-The runtime context names one component by `id`, export `key` and definition `file`, and gives the read tool. It also carries the slot allowlist and, optionally, DTCG token data and a token-name sidecar (raw name → DTCG path).
+The runtime context gives the read tool, the slot allowlist and, optionally, DTCG token data and a token-name sidecar (raw name → DTCG path). It names no component: `READ work` returns your assignment (`id`, export `key` and definition `file`) with the `component`, `source` and `omissions` reads for it. Use that `id` wherever a read takes `COMPONENT_ID`.
 
-`READ component COMPONENT_ID` returns the component: its `props[]`, `slots[]` and `links[]`. Each prop has `name`, raw TypeScript `type`, `required`, and optionally `category` (a static-analysis hint: verify it, do not trust it), `allowedValues`, `defaultValue`, `description`, `tokenReference` (a raw token name such as `--brand-primary` or `tokens.blue500`) and `omissionProof` (see Omission). Each slot has `name` and optionally `description`; a slot's known children are the `links` of kind `slot` with that `slotName`, named by `childName`. Fields named `cdfType`, `cdfCategory` or `cdfTokenKind`, and a slot's `rationale`, are an earlier answer, not evidence: ignore them.
+The `component` read returns its `props[]`, `slots[]` and `links[]`. Each prop has `name`, raw TypeScript `type`, `required`, and optionally `category` (a static-analysis hint: verify it, do not trust it), `allowedValues`, `defaultValue`, `description`, `tokenReference` (a raw token name such as `--brand-primary` or `tokens.blue500`) and `omissionProof` (the proof's kind; see Omission). Each slot has `name` and optionally `description`; a slot's known children are the `links` of kind `slot` with that `slotName`, named by `childName`.
+
+When `component` has a `rejectReason`, selection doubted that this component belongs in the catalog before it was accepted. Weigh that reason before classifying: check it against the source, and say in `rationale.description` whether it holds.
 
 Account for every prop. Names and domain knowledge are cues to investigate, not proof of a category, value domain, requiredness or binding.
 
 ## Finding evidence
 
-Each read is one command and prints one JSON line. Read what a decision needs, and cite the operation in `reason` when a decision rests on it.
+Each operation prints one JSON line. Read what a decision needs, join the reads you need next into one command with `+`, and cite the operation in `reason` when a decision rests on it.
 
 | Question | Read |
 |---|---|
@@ -27,7 +29,7 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 | What a child component decided | `findings` on the child id |
 | What is unresolved about the component | `signals`; follow an `@` pointer with `read` or `list` |
 
-Always read `component`, then `source`, before classifying: how the component uses a prop (rendered as HTML, passed to a style, forwarded) decides its type and category, and the declared type alone does not. Reads are bounded and paged: follow `nextOffset` or `nextStart` rather than assuming the end. A read that fails or returns nothing leaves the fact unknown; it does not prove a prop is unused or an alternative absent.
+`READ work` gives `component` and `source` page 1; read both before classifying: how the component uses a prop (rendered as HTML, passed to a style, forwarded) decides its type and category, and the declared type alone does not. Reads are bounded and paged: follow `nextOffset` or `nextStart` rather than assuming the end. A read that fails or returns nothing leaves the fact unknown; it does not prove a prop is unused or an alternative absent.
 
 Components are generated at the same time, so a child can still be pending. When the component has children in `links` or `tree`, read each child's `findings` before classifying the slot that holds it or a prop it forwards to the child, and keep consistent with them: they are applied decisions, not hints. `pending: true` means the child is still being generated: when its decisions change yours and the read gives a `next` line, end your turn with only the `wait` line it names, and you are resumed with the child's findings; otherwise decide from its `component` and `source`. `findings: false` without `pending` means the child has no decisions (it failed, is held for review, or shares a cycle with this component); use its `component` and `source` instead.
 
@@ -62,8 +64,8 @@ Exactly six `cdf_type` values. There is no `enum`, `number`, media or link type:
 ## Source evidence and uncertainty
 
 - The declared type and contract govern the alternatives. Copy a finite declared literal union as declared. A union that also includes `string` or `number` is open: emit `string` with `"values": null` and name the known literals in `reason`.
-- **No guessed `values`.** A closed `values` list needs evidence of the complete set: a closed declared union, an `allowedValues` list, or source establishing an exhaustive set (a lookup map typed or keyed by every member). A default, one caller, one observed value, a name, a partial lookup table or an existing space component is one member or a clue, never the set. When no read shows the complete set, emit `string` without `values`; unrestricted `string` still accepts the real value, a guessed list silently rejects it.
-- A named type (`HeadingSize`, `ButtonVariant`) has the members its declaration says. Copy them when you can read the declaration; otherwise emit `string` without `values` and note the missing declaration in `reason`. Never fall back to a generic vocabulary like `['sm','md','lg']`.
+- **No guessed `values`.** A closed `values` list needs evidence of the complete set: a closed declared union, an `allowedValues` list, or source establishing an exhaustive set (a lookup map typed or keyed by every member). A default, one caller, one observed value, a name, a partial lookup table or an existing space component is one member or a clue, never the set. When no read shows the complete set, emit `string` with `"values": null`; unrestricted `string` still accepts the real value, a guessed list silently rejects it.
+- A named type (`HeadingSize`, `ButtonVariant`) has the members its declaration says. Copy them when you can read the declaration; otherwise emit `string` with `"values": null` and note the missing declaration in `reason`. Never fall back to a generic vocabulary like `['sm','md','lg']`.
 - Take `required` from the declared contract. Caller presence, a default, a guess that it renders empty, or overlap with a space component does not establish requiredness.
 - Preserve valid defaults exactly, including `false`, `0` and `""`. A `null` or `undefined` default is no default: omit `default`, never write `"null"`, `"undefined"`, `""`, `false` or `0` for it.
 - Leaving out `values` keeps the `allowedValues` that `component` returned; write `"values": null` to emit none. Leaving out the default keeps the `defaultValue`; write `"default_intent": {"action": "set", "value": <value>}` to set one (a plain `default` does the same) or `{"action": "clear"}` to emit none, and never send both `default` and `default_intent`.
@@ -86,7 +88,7 @@ As `token`, the platform would deliver `"0.5rem"`, `SpacingTable["0.5rem"]` is u
 
 ## Omission
 
-Use `exclude_prop` only for a prop that carries an `omissionProof`: the extractor proved from the captured source that the component never needs a value for it. Its `kind` says what was proved (`runtime-callback`: an optional callback the component only calls); cite the kind in `reason`. Without an `omissionProof`, every prop is classified.
+Use `exclude_prop` only for a prop that carries an `omissionProof`: the extractor proved from the captured source that the component never needs a value for it. Its value is the kind of proof (`runtime-callback`: an optional callback the component only calls); cite the kind in `reason`. `invalid` means the stored proof is unreadable, which proves nothing. Without a readable `omissionProof`, every prop is classified.
 
 DOM and accessibility props (`className`, `style`, `id`, `role`, `tabIndex`, `aria-*`, `data-*`), refs, event handlers, polymorphic `as` and theming overrides are judged like any other prop. Follow each to its consumer and decide whether an editor or designer could meaningfully set it on the rendered component; a used input that is not authorable is still classified by rule 9, with its consumer in `reason`. Value independence, an unused input, a required input and missing representation support never justify exclusion on their own.
 
@@ -114,7 +116,7 @@ For each prop without an `omissionProof`, in order:
 
 ### Example
 
-Input: `Button` with `label: string` (required, content), `variant: 'primary'|'secondary'|'ghost'` (design, default `'primary'`), `disabled: boolean` (hinted design), `onClick?: () => void` with `omissionProof: {"kind":"runtime-callback"}`, and an optional `icon` slot.
+Input: `Button` with `label: string` (required, content), `variant: 'primary'|'secondary'|'ghost'` (design, default `'primary'`), `disabled: boolean` (hinted design), `onClick?: () => void` with `omissionProof: "runtime-callback"`, and an optional `icon` slot.
 
 ```
 Starting Button classification — 4 props, 1 slot
@@ -131,7 +133,7 @@ Open domains and falsy defaults stay as declared:
 
 ```
 {"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","required":false,"values":null,"default":"","description":"Tone of the message","reason":"Declared as 'info' | 'warning' | string, so the domain is open; known literals are info and warning. Default '' preserved as declared."}
-{"tool":"classify_prop","prop":"titleSize","cdf_type":"string","cdf_category":"design","required":false,"description":"Heading size","reason":"No read finds the HeadingSize declaration, so its members cannot be cited."}
+{"tool":"classify_prop","prop":"titleSize","cdf_type":"string","cdf_category":"design","required":false,"values":null,"description":"Heading size","reason":"No read finds the HeadingSize declaration, so its members cannot be cited."}
 ```
 
 ## Before emitting, check
@@ -153,7 +155,7 @@ A complex type is never excluded for its type; only an `omissionProof` allows ex
 
 | Raw type | Resolution |
 |---|---|
-| named finite type (`HeadingSize`, `ButtonVariant`), `variant` | `string` with values copied from the declaration you read, `design`; without the declaration, `string` without `values` |
+| named finite type (`HeadingSize`, `ButtonVariant`), `variant` | `string` with values copied from the declaration you read, `design`; without the declaration, `string` with `"values": null` |
 | `Section[]` or custom item arrays | items whose fields are all strings or booleans (title, label, href) → `array` of `record`; items referenced only by ID or key → `string`; rich objects with no flat form → `string`, limitation in `reason` |
 | deep generics, callbacks, refs, state setters | as decision rule 9: `string` in its consumer's category, limitation in `reason` |
 | `ReactNode` as a region (`children`, `icon`, `footer`) | a slot when it is an injectable area, `richtext` when it is inline markup |

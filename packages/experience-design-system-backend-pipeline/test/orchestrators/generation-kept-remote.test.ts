@@ -20,8 +20,7 @@ import { runOneGenerateComponent } from '../../src/orchestrators/run-generate-co
 import { readCommand } from '../../src/source-evidence/indexed-evidence/read-command.js';
 import type { AgentInvoker } from '../../src/agents/types/invoker.js';
 import type { FetchedContentfulEntities } from '../../src/steps/generation/src/types/existing-entities.js';
-
-vi.mock('../../src/agents/prompts/build-prompt.js', () => ({ buildPrompt: vi.fn(async () => 'Generate Button') }));
+import { generatePrompt } from '../helpers/generate-prompt.js';
 
 const published = {
   $type: 'component',
@@ -154,7 +153,7 @@ function read(args: string[]): Record<string, unknown> {
 it('writes a kept space component back as the definition apply already has', async () => {
   const [button] = loadRawComponents(db, sessionId);
   applyScopeDecisions(db, sessionId, { accepted: [button!.component_id], rejected: [] });
-  const { exportKeys } = bindRemoteComponents(db, sessionId, [button!], loadRemoteEntities(db, sessionId)!.components);
+  bindRemoteComponents(db, sessionId, [button!], loadRemoteEntities(db, sessionId)!.components);
   expect(read(['component', button!.component_id])).toMatchObject({ remote: 'remote:button' });
 
   const invoke = vi.fn<AgentInvoker['invoke']>().mockResolvedValue({
@@ -170,17 +169,11 @@ it('writes a kept space component back as the definition apply already has', asy
       invoker: { invoke, checkAuth: async () => 'ok' },
       agent: 'claude',
       model: undefined,
-      tokensInline: undefined,
-      tokenMapInline: undefined,
       verbose: false,
-      skillPathOverride: undefined,
-      skillContentOverride: undefined,
-      space: { components: 1, tokens: 0 },
+      prompt: generatePrompt('Generate Button'),
       readCommand: 'node /eds/read.mjs',
-      readUsage: 'READ component COMPONENT_ID: read one component by id.',
       dbPath,
       startedAt: new Date(0).toISOString(),
-      componentKey: { id: button!.component_id, key: exportKeys.get(button!.component_id)!, file: button!.source },
       componentReferences: new Map(),
       replies: undefined,
       onProgress: undefined,

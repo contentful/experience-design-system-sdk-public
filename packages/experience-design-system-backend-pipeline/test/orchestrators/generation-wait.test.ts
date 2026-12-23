@@ -12,6 +12,7 @@ import {
 import type { WaitTurn } from '../../src/orchestrators/run-generate-components-session/helpers/run-generation-pool.js';
 import type { GenerateComponentsProgress } from '../../src/orchestrators/run-generate-components-session/types.js';
 import type { AgentInvoker, InvokeAgentOptions } from '../../src/agents/types/invoker.js';
+import { generatePrompt } from '../helpers/generate-prompt.js';
 
 const invoke = vi.hoisted(() => vi.fn<AgentInvoker['invoke']>());
 vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
@@ -20,8 +21,12 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
+const revisions = vi.hoisted(() => ({ on: false }));
+vi.mock('../../src/orchestrators/run-generate-components-session/helpers/component-source-revision.js', () => ({
+  openSourceRevisions: () => (revisions.on ? { revision: () => 'unchanged source', close: () => {} } : undefined),
+}));
 vi.mock('../../src/agents/prompts/build-prompt.js', () => ({
-  buildPrompt: async (options: { componentName: string }) => `Generate ${options.componentName}`,
+  buildPrompt: async () => 'Generate a component',
 }));
 
 const conversation = { agent: 'claude' as const, id: '00000000-0000-4000-8000-000000000001' };
@@ -46,7 +51,7 @@ beforeEach(() => {
   sessionDb.storeRawComponents(
     db,
     sessionId,
-    ['Card', 'Item'].map((name) => ({
+    ['Badge', 'Card', 'Item'].map((name) => ({
       name,
       source: `src/${name}.tsx`,
       framework: 'react' as const,
@@ -55,9 +60,11 @@ beforeEach(() => {
     })),
   );
   ids = new Map(sessionDb.loadRawComponents(db, sessionId).map((c) => [c.name, c.component_id]));
-  db.prepare(
+  const link = db.prepare(
     "INSERT INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by) VALUES (?, ?, 'renders', '', ?, 'host')",
-  ).run(sessionId, ids.get('Card')!, ids.get('Item')!);
+  );
+  link.run(sessionId, ids.get('Card')!, ids.get('Badge')!);
+  link.run(sessionId, ids.get('Card')!, ids.get('Item')!);
   sessionDb.applyScopeDecisions(db, sessionId, { accepted: [...ids.values()], rejected: [] });
 });
 
@@ -74,6 +81,7 @@ describe('waiting for a pending child', () => {
     const calls: InvokeAgentOptions[] = [];
     invoke.mockImplementation(async (options) => {
       calls.push(options);
+      if (options.purpose?.includes('Badge')) return reply(label);
       if (options.purpose?.includes('Item')) {
         await item;
         return reply(label);
@@ -93,7 +101,7 @@ describe('waiting for a pending child', () => {
       },
     });
 
-    expect(results.map((result) => result.failed)).toEqual([false, false]);
+    expect(results.map((result) => result.failed)).toEqual([false, false, false]);
     const card = calls.filter((call) => call.purpose?.includes('Card'));
     expect(card.map((call) => call.purpose)).toEqual(['generate Card', 'resume Card']);
     expect(card[0]!.env?.EDS_GENERATION_WAIT).toBe('1');
@@ -116,12 +124,14 @@ describe('waiting for a pending child', () => {
   });
 
   it('never keeps a reply that came after a wait for quick resume', async () => {
+    revisions.on = true;
     const dir = mkdtempSync(join(tmpdir(), 'eds-wait-replies-'));
     const file = join(dir, 'agent-replies.sqlite');
     const answeredFromPrompt = { trace: { tool_calls: [] } as never };
     let releaseItem!: () => void;
     const item = new Promise<void>((resolve) => (releaseItem = resolve));
     invoke.mockImplementation(async (options) => {
+      if (options.purpose?.includes('Badge')) return reply(label);
       if (options.purpose?.includes('Item')) {
         await item;
         return { ...reply(label), ...answeredFromPrompt };
@@ -142,12 +152,13 @@ describe('waiting for a pending child', () => {
         },
       });
 
-      expect(results.map((result) => result.failed)).toEqual([false, false]);
+      expect(results.map((result) => result.failed)).toEqual([false, false, false]);
       const store = new DatabaseSync(file, { readOnly: true });
       const kept = store.prepare('SELECT reply_text FROM agent_replies').all() as Array<{ reply_text: string }>;
       store.close();
       expect(kept.map((row) => row.reply_text)).toEqual([JSON.stringify(label)]);
     } finally {
+      revisions.on = false;
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -164,7 +175,7 @@ describe('waiting for a pending child', () => {
       promptOverrides: [],
     });
 
-    expect(results[0]).toMatchObject({ failed: true, failureKind: 'preflight' });
+    expect(results[1]).toMatchObject({ failed: true, failureKind: 'preflight' });
     expect(invoke.mock.calls.every(([options]) => options.env?.EDS_GENERATION_WAIT === undefined)).toBe(true);
     expect(invoke.mock.calls.some(([options]) => options.conversation)).toBe(false);
   });
@@ -180,17 +191,11 @@ describe('limits on waiting', () => {
         invoker: { invoke, checkAuth: async () => 'ok' },
         agent: 'claude',
         model: undefined,
-        tokensInline: undefined,
-        tokenMapInline: undefined,
         verbose: false,
-        skillPathOverride: undefined,
-        skillContentOverride: undefined,
-        space: null,
+        prompt: generatePrompt('Generate Card'),
         readCommand: 'node /eds/read.mjs',
-        readUsage: 'READ findings COMPONENT_ID',
         dbPath: '/eds/pipeline.db',
         startedAt: '9999-01-01T00:00:00.000Z',
-        componentKey: { id: card.component_id, key: 'Card', file: card.source },
         componentReferences: new Map(),
         replies: undefined,
         onProgress: undefined,

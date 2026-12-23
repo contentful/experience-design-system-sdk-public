@@ -7,7 +7,6 @@ import type { AgentAttemptSummary, GeneratePromptSizes } from '../types.js';
 
 export interface MeasureGeneratePromptInput {
   prompt: string;
-  componentKeysInline: string;
   readToolUsageInline: string;
   props: ReadonlyArray<{ name: string; type: string }>;
   slotCount: number;
@@ -18,9 +17,15 @@ export interface MeasureGeneratePromptInput {
   space: { components: number; tokens: number } | null;
 }
 
+export type GeneratePromptInputs = Omit<MeasureGeneratePromptInput, 'prompt' | 'props' | 'slotCount'>;
+
+export interface GeneratePrompt {
+  text: string;
+  inputs: GeneratePromptInputs;
+}
+
 export function measureGeneratePrompt(input: MeasureGeneratePromptInput): GeneratePromptSizes {
   const named: Record<string, number> = {
-    component_keys: input.componentKeysInline.length,
     read_tool: input.readToolUsageInline.length,
     allowlist: input.componentAllowlistInline.length,
     tokens: input.tokensInline?.length ?? 0,
@@ -29,7 +34,7 @@ export function measureGeneratePrompt(input: MeasureGeneratePromptInput): Genera
   const counted = Object.values(named).reduce((sum, chars) => sum + chars, 0);
   // Instructions, the skill text and the framing around each input.
   const sections = { ...named, instructions_and_framing: Math.max(0, input.prompt.length - counted) };
-  const [largest = 'component_keys'] = Object.entries(sections).sort(([, a], [, b]) => b - a)[0] ?? [];
+  const [largest = 'instructions_and_framing'] = Object.entries(sections).sort(([, a], [, b]) => b - a)[0] ?? [];
 
   const longest = input.props.reduce<{ name: string; chars: number } | null>(
     (best, prop) => (!best || prop.type.length > best.chars ? { name: prop.name, chars: prop.type.length } : best),
