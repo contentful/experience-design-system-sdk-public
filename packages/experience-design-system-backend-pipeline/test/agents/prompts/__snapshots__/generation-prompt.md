@@ -65,6 +65,7 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 |---|---|
 | Props, slots, defaults, declared values, slot children | `component` |
 | How the component consumes a prop: branches on a name, passes a resolved token, forwards it | `source` (the definition file; page with `START`/`END` and follow `nextStart`) |
+| Whether a slot is required | `source`: the slot's declaration (`footer?: ReactNode` is optional) |
 | An imported helper, type or lookup table | `imports`, then `read` or `list` on its `@` pointer, or `find_symbol` and `read_location` |
 | Whether a prop is never an editor field | `omissions`: the stored proof and each use, with lines to pass to `source` |
 | The representation alternatives stored for an input | `candidates` |

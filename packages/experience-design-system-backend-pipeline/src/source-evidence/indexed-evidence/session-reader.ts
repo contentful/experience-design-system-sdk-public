@@ -189,7 +189,7 @@ export class SessionEvidenceReader {
       this.db
         .prepare('SELECT * FROM raw_slots WHERE session_id = ? AND component_id = ? ORDER BY position')
         .all(sessionId, id) as Row[]
-    ).map((slot) => compact(slot));
+    ).map((slot) => compact(slot, ['session_id', 'component_id', 'position', 'required']));
     const store = this.captured();
     const definition = store?.ownerFile(id, String(row.source));
     return {
