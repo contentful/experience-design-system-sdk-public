@@ -89,6 +89,7 @@ export interface InvokeAgentOptions {
   tools?: readonly string[];
   strictMcpConfig?: boolean;
   env?: Readonly<Record<string, string>>;
+  readCommand?: string;
   purpose?: string;
 }
 

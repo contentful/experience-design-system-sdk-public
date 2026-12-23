@@ -17,7 +17,7 @@ const reply = (stdout: string, overrides: Partial<AgentRunResult> = {}): AgentRu
 
 const scripted = (...results: AgentRunResult[]) => {
   const prompts: string[] = [];
-  const invoke = vi.fn(async (prompt: string) => {
+  const invoke = vi.fn(async (prompt: string, ..._context: unknown[]) => {
     prompts.push(prompt);
     const next = results.shift();
     if (!next) throw new Error('no scripted reply left');
@@ -52,7 +52,34 @@ describe('runAgentCall', () => {
     expect(outcome.subjectId).toBe('c1');
     expect(outcome.last).toMatchObject({ attempt: 1, prompt: 'task', result: { stdout: 'a\ndone' } });
     expect(outcome.last.durationMs).toBeGreaterThanOrEqual(0);
-    expect(agent.invoke).toHaveBeenCalledWith('task', 1);
+    expect(agent.invoke).toHaveBeenCalledWith('task', 1, undefined);
+  });
+
+  it('gives each attempt the session, database and an agent call id matching its stored attempt', async () => {
+    const agent = scripted(reply('a'), reply('done'));
+
+    await runAgentCall({
+      subjectId: 'c1',
+      prompt: 'task',
+      maxAttempts: 2,
+      callEnv: { sessionId: 's1', agent: 'components', dbPath: '/project/.contentful/pipeline.db' },
+      invoke: agent.invoke,
+      parse: lines,
+      validate: requireDone,
+    });
+
+    expect(agent.invoke.mock.calls.map((call) => call[2])).toEqual([
+      {
+        EDS_SESSION_ID: 's1',
+        EDS_PIPELINE_DB_PATH: '/project/.contentful/pipeline.db',
+        EDS_AGENT_CALL_ID: 'components:c1:1',
+      },
+      {
+        EDS_SESSION_ID: 's1',
+        EDS_PIPELINE_DB_PATH: '/project/.contentful/pipeline.db',
+        EDS_AGENT_CALL_ID: 'components:c1:2',
+      },
+    ]);
   });
 
   it('passes the parsed reply through unchanged with acceptReply', async () => {
