@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { captureComposeAndPublishExtractionSource } from '../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import * as session from '../../src/persistence/src/session/repositories/db.js';
@@ -255,5 +256,121 @@ describe('symbols, imports and importers', () => {
     expect(importers.entries.map((entry: { file: { path: string } }) => entry.file.path)).toContain(file('Card.tsx'));
     expect(read(['importers', id('Card')]).json).toMatchObject({ total: 0, entries: [], nextOffset: null });
     expect(read(['imports', 'nope']).json.error).toContain('Unknown component id: nope');
+  });
+});
+
+describe('omission proofs by component id', () => {
+  function withProofs<T>(proofs: Record<string, string>, run: () => T): T {
+    const db = new DatabaseSync(dbPath);
+    const update = db.prepare(
+      'UPDATE raw_props SET omission_proof_json = ? WHERE session_id = ? AND component_id = ? AND name = ?',
+    );
+    try {
+      for (const [name, proof] of Object.entries(proofs)) update.run(proof, sessionId, id('Button'), name);
+      return run();
+    } finally {
+      db.prepare('UPDATE raw_props SET omission_proof_json = NULL WHERE session_id = ?').run(sessionId);
+      db.close();
+    }
+  }
+
+  it('pages the stored proofs of the excluded props, with the file of each call', () => {
+    const button = read(['source', id('Button')]).json.file;
+    const proof = JSON.stringify({
+      kind: 'runtime-callback',
+      calls: [
+        { fileId: button.fileId, start: 120, end: 140 },
+        { fileId: 'missing', start: 1, end: 2 },
+      ],
+    });
+    withProofs({ label: proof, tone: '{"kind":"unknown"}' }, () => {
+      const first = read(['omissions', id('Button'), '0', '1']).json;
+      expect(first).toEqual({
+        id: id('Button'),
+        total: 2,
+        offset: 0,
+        nextOffset: 1,
+        entries: [
+          {
+            name: 'label',
+            kind: 'runtime-callback',
+            calls: [
+              { start: 120, end: 140, startLine: 5, endLine: 6, file: button },
+              { start: 1, end: 2, file: { fileId: 'missing', status: 'not-captured' } },
+            ],
+          },
+        ],
+      });
+      expect(read(['source', id('Button'), '5', '6']).json.ranges[0].text).toContain('export function Button');
+      expect(read(['omissions', id('Button'), '1', '1']).json).toMatchObject({
+        nextOffset: null,
+        entries: [{ name: 'tone', status: 'invalid' }],
+      });
+    });
+  });
+
+  it('returns an empty page for a component with no proofs and the closest ids for an unknown id', () => {
+    expect(read(['omissions', id('Button')]).json).toMatchObject({ total: 0, entries: [], nextOffset: null });
+    expect(read(['omissions', id('Card')]).json).toMatchObject({ total: 0, entries: [] });
+    expect(read(['omissions', 'nope']).json.error).toContain('Unknown component id: nope');
+    expect(read(['omissions', id('Button'), '0', '0']).json.error).toBe('Page size must be positive');
+  });
+});
+
+describe('usages by component id', () => {
+  it('pages the render sites of one component by default, each resolvable with read_location', () => {
+    const renders = read(['component_usages', id('Button')]).json;
+    expect(renders).toMatchObject({ id: id('Button'), offset: 0, nextOffset: null });
+    expect(renders.total).toBe(2);
+    const card = renders.entries.find(
+      (entry: { path: string; startLine: number }) => entry.path === file('Card.tsx') && entry.startLine === 4,
+    );
+    expect(card).toEqual({
+      evidenceOrdinal: expect.any(Number),
+      kind: 'jsx',
+      path: file('Card.tsx'),
+      startOffset: expect.any(Number),
+      endOffset: expect.any(Number),
+      startLine: 4,
+      endLine: 4,
+    });
+    const location = read(['read_location', String(card.evidenceOrdinal)]).json;
+    expect(location).toMatchObject({ evidenceKind: 'usage', startLine: 4 });
+    expect(location.snippet.text).toContain('<Button label="Open"');
+    const first = read(['component_usages', id('Button'), '0', '1']).json;
+    expect(first).toMatchObject({ total: renders.total, nextOffset: 1, entries: [renders.entries[0]] });
+    expect(read(['component_usages', id('Button'), '1', '1']).json.entries).toEqual([renders.entries[1]]);
+  });
+
+  it('adds every other reference with --all', () => {
+    const renders = read(['component_usages', id('Button'), '0', '50']).json.entries;
+    const all = read(['component_usages', id('Button'), '--all', '0', '50']).json;
+    expect(all.total).toBe(9);
+    expect(all.entries.map(({ kind, path, startLine }: Record<string, unknown>) => [kind, path, startLine])).toEqual([
+      ['import', file('Button.stories.tsx'), 1],
+      ['value', file('Button.stories.tsx'), 2],
+      ['value', file('Button.stories.tsx'), 2],
+      ['jsx', file('Button.stories.tsx'), 4],
+      ['value', file('Button.stories.tsx'), 4],
+      ['value', file('Button.tsx'), 5],
+      ['import', file('Card.tsx'), 1],
+      ['jsx', file('Card.tsx'), 4],
+      ['value', file('Card.tsx'), 4],
+    ]);
+    expect(all.entries).toEqual(expect.arrayContaining(renders));
+    expect(read(['component_usages', id('Card')]).json).toMatchObject({ total: 0, entries: [], nextOffset: null });
+    expect(read(['component_usages', id('Card'), '--all']).json).toMatchObject({
+      total: 1,
+      entries: [{ kind: 'value', path: file('Card.tsx'), startLine: 3, endLine: 3 }],
+    });
+  });
+
+  it('rejects an unknown reference choice, an unknown id and an empty page', () => {
+    expect(read(['component_usages', id('Button'), '--references', 'imports']).json.error).toBe(
+      'Expected renders, all',
+    );
+    expect(read(['component_usages', id('Button'), '--references', '']).json.error).toBe('Expected renders, all');
+    expect(read(['component_usages', 'nope']).json.error).toContain('Unknown component id: nope');
+    expect(read(['component_usages', id('Button'), '0', '0']).json.error).toBe('Page size must be positive');
   });
 });

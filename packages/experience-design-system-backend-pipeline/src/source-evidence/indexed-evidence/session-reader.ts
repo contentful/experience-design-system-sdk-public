@@ -8,6 +8,7 @@ import type {
   CapturedPage,
 } from '../../persistence/src/session/repositories/source-evidence-store/types.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
+import { readOmissionProof } from '../../steps/extraction/src/types/omission-proof.js';
 import { readEvidenceLocation, readPropCandidates, readStoryPropEvidence } from './captured-reads.js';
 import { IndexedEvidenceReader } from './read.js';
 import { RemoteReader } from './remote-reader.js';
@@ -348,6 +349,33 @@ export class SessionEvidenceReader {
     return readPropCandidates(this.db, this.sessionId, this.componentStore(id), id, name);
   }
 
+  componentUsages(id: string, references: 'renders' | 'all', offset: number, limit: number): unknown {
+    const page = this.componentStore(id).componentUsages(
+      id,
+      offset,
+      limit,
+      references === 'all' ? {} : { kinds: ['jsx', 'call'] },
+    );
+    return {
+      id,
+      total: page.total,
+      offset: page.offset,
+      nextOffset: page.nextOffset,
+      entries: page.entries.map(
+        ({ evidenceOrdinal, referenceKind, canonicalPath, startOffset, endOffset, startLine, endLine, binding }) => ({
+          evidenceOrdinal,
+          kind: referenceKind,
+          path: canonicalPath,
+          startOffset,
+          endOffset,
+          startLine,
+          endLine,
+          ...(binding === 'verified' ? {} : { binding }),
+        }),
+      ),
+    };
+  }
+
   componentStories(id: string, offset: number, limit: number): unknown {
     return this.componentStore(id).componentStories(id, offset, limit);
   }
@@ -376,6 +404,38 @@ export class SessionEvidenceReader {
   importers(id: string, offset: number, limit: number): unknown {
     const { store, file } = this.definitionFile(id);
     return this.edges(id, store, file, store.importers(file.fileId, offset, limit), (edge) => edge.fromFileId);
+  }
+
+  omissions(id: string, offset: number, limit: number): unknown {
+    this.assertComponent(id);
+    const where = 'FROM raw_props WHERE session_id = ? AND component_id = ? AND omission_proof_json IS NOT NULL';
+    const total = Number((this.db.prepare(`SELECT count(*) AS n ${where}`).get(this.sessionId, id) as Row).n);
+    const rows = this.db
+      .prepare(`SELECT name, omission_proof_json ${where} ORDER BY position LIMIT ? OFFSET ?`)
+      .all(this.sessionId, id, limit, offset) as Array<{ name: string; omission_proof_json: string }>;
+    const proofs = rows.map((row) => ({ name: row.name, proof: readOmissionProof(row.omission_proof_json) }));
+    const fileIds = proofs.flatMap(({ proof }) => proof?.calls.map((call) => call.fileId) ?? []);
+    const store = fileIds.length ? this.requiredStore() : undefined;
+    const files = store?.filesById(fileIds) ?? new Map<string, CapturedFileHandle>();
+    return {
+      id,
+      total,
+      offset,
+      nextOffset: offset + rows.length < total ? offset + rows.length : null,
+      entries: proofs.map(({ name, proof }) =>
+        proof
+          ? {
+              name,
+              kind: proof.kind,
+              calls: proof.calls.map(({ fileId, start, end }) => {
+                const file = files.get(fileId);
+                if (!file) return { start, end, file: { fileId, status: 'not-captured' } };
+                return { start, end, ...store!.lineRange(file, start, end), file: fileEntry(file) };
+              }),
+            }
+          : { name, status: 'invalid' },
+      ),
+    };
   }
 
   private edges<E extends { recordId: string; outcome: string }>(

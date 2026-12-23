@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { SourceEvidenceHandle } from '../db.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { SourceFactLocation } from '../../../../../steps/extraction/src/candidates/types.js';
+import type { SourceCompilerReference } from '../../../../../steps/extraction/src/types/source-references.js';
 import { canonicalSourceFactPath } from '../../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
 import {
@@ -484,14 +485,24 @@ export class CapturedSourceReader {
       CapturedSourceReader.evidenceEntry,
     );
   }
-  componentUsages(componentId: string, offset = 0, limit = 20) {
+  componentUsages(
+    componentId: string,
+    offset = 0,
+    limit = 20,
+    { kinds }: { kinds?: readonly SourceCompilerReference['kind'][] } = {},
+  ) {
     return this.pageRows(
-      "FROM evidence WHERE kind='usage' AND owner=?",
-      [lookupKey(componentId)],
-      'ordinal,kind,payload_json',
+      kinds
+        ? "FROM evidence WHERE kind='usage' AND owner=? AND reference_kind IN (SELECT value FROM json_each(?))"
+        : "FROM evidence WHERE kind='usage' AND owner=?",
+      kinds ? [lookupKey(componentId), JSON.stringify(kinds)] : [lookupKey(componentId)],
+      'ordinal,kind,payload_json,reference_kind',
       offset,
       limit,
-      CapturedSourceReader.evidenceEntry,
+      (row) =>
+        Object.assign(CapturedSourceReader.evidenceEntry(row), {
+          referenceKind: String(row.reference_kind) as SourceCompilerReference['kind'],
+        }),
     );
   }
   storyPropEvidence(componentId: string, name: string, offset = 0, limit = 20) {
@@ -771,6 +782,13 @@ export class CapturedSourceReader {
       }
     this.codec.access?.fileScan(file.fileId, file.displayPath, codeUnits);
     return this.currentResult({ full: true, lines, codeUnits });
+  }
+  lineRange(file: CapturedFileHandle, start: number, end: number): { startLine: number; endLine: number } | undefined {
+    this.assertCurrent();
+    if (file.kind !== 'full') return this.currentResult(undefined);
+    const startLine = this.lineAtOffset(file, start);
+    const endLine = this.lineAtOffset(file, end);
+    return this.currentResult(startLine && endLine ? { startLine, endLine } : undefined);
   }
   private lineAtOffset(file: CapturedFileHandle, offset: number): number | undefined {
     let starts = this.lineStarts.get(file.recordId);
