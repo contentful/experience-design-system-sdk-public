@@ -1,5 +1,9 @@
 import type { RawPropDefinition } from '../../../steps/extraction/src/types/component.js';
-import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
+import {
+  classificationDefaultIntent,
+  type CDFComponentEntry,
+  type ClassifiedPropertyCall,
+} from '@contentful/experience-design-system-types';
 import { readToolCallObjects } from '../../../agents/parsers/helpers/read-tool-call-objects.js';
 import { isEmptySourceDefault } from '../../../persistence/src/session/repositories/db.js';
 
@@ -10,8 +14,6 @@ const DECISION_FIELDS = {
   required: '$required',
   description: '$description',
 };
-
-const CLEARABLE_FIELDS = { values: '$values', default: '$default' } as const;
 
 function keptFields(
   base: Record<string, unknown> | undefined,
@@ -54,11 +56,11 @@ export function buildGenerationReviewDraft(
         extractedProps.find((prop) => prop.name === call.prop),
         call.cdf_type,
       );
-      for (const [source, target] of Object.entries(CLEARABLE_FIELDS)) {
-        if (target === '$values' && call.cdf_type === 'token' && !Object.hasOwn(call, source)) continue;
-        const value = Object.hasOwn(call, source) ? call[source] : kept[target];
-        if (value !== null && value !== undefined) property[target] = value;
-      }
+      const values = Object.hasOwn(call, 'values') ? call.values : call.cdf_type === 'token' ? undefined : kept.$values;
+      if (values !== null && values !== undefined) property.$values = values;
+      const intent = classificationDefaultIntent(call as Pick<ClassifiedPropertyCall, 'default' | 'default_intent'>);
+      const value = intent.action === 'set' ? intent.value : intent.action === 'clear' ? undefined : kept.$default;
+      if (value !== undefined) property.$default = value;
       properties.set(call.prop, property);
     } else if (call.tool === 'exclude_prop' && typeof call.prop === 'string' && call.prop) {
       const extracted = extractedProps.find((prop) => prop.name === call.prop);

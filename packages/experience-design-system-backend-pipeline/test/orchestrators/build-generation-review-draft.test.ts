@@ -32,17 +32,26 @@ describe('excluded properties in retained proposals', () => {
 });
 
 describe('cleared values and defaults in retained proposals', () => {
+  const tone = { name: 'tone', type: 'string', required: false, defaultValue: 'a' };
+  const draftTone = (call: Record<string, unknown>) =>
+    buildGenerationReviewDraft(
+      JSON.stringify({ tool: 'classify_prop', prop: 'tone', cdf_type: 'string', cdf_category: 'design', ...call }),
+      base,
+      [tone],
+    ).$properties.tone;
+
   it('leaves a cleared values list and default out of the draft', () => {
-    const stdout = JSON.stringify({
-      tool: 'classify_prop',
-      prop: 'tone',
-      cdf_type: 'string',
-      cdf_category: 'design',
-      values: null,
-      default: null,
+    expect(draftTone({ values: null, default_intent: { action: 'clear' } })).toEqual({
+      $type: 'string',
+      $category: 'design',
     });
-    const draft = buildGenerationReviewDraft(stdout, base, [{ name: 'tone', type: 'string', required: false }]);
-    expect(draft.$properties.tone).toEqual({ $type: 'string', $category: 'design' });
+  });
+
+  it('follows the default intent', () => {
+    expect(draftTone({ default_intent: { action: 'set', value: 'b' } })).toMatchObject({ $default: 'b' });
+    expect(draftTone({ default: 'b' })).toMatchObject({ $default: 'b' });
+    expect(draftTone({ default_intent: { action: 'absent' } })).toMatchObject({ $default: 'a' });
+    expect(draftTone({})).toMatchObject({ $default: 'a' });
   });
 
   it('keeps the extracted values and default, not the base ones, when the call leaves them out', () => {

@@ -13,6 +13,7 @@ import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
 import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
+import { classificationDefaultIntent } from '@contentful/experience-design-system-types';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { getPipelineDbPath } from '../helpers/pipeline-db-path.js';
@@ -851,9 +852,14 @@ export function applyToolCalls(
           if (call.values === null || call.values?.length) deleteAllowedValues.run(sessionId, componentId, call.prop);
           call.values?.forEach((v, i) => insertAllowedValue.run(sessionId, componentId, call.prop, String(v), i));
         }
-        if (call.default !== undefined) {
+        const defaultIntent = classificationDefaultIntent(call);
+        if (defaultIntent.action !== 'absent') {
           const storedDefault =
-            call.default === null || typeof call.default === 'string' ? call.default : JSON.stringify(call.default);
+            defaultIntent.action === 'clear'
+              ? null
+              : typeof defaultIntent.value === 'string'
+                ? defaultIntent.value
+                : JSON.stringify(defaultIntent.value);
           db.prepare(
             `UPDATE raw_props SET default_value = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
           ).run(storedDefault, sessionId, componentId, call.prop);

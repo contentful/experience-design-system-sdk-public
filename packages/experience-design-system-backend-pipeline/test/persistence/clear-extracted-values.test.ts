@@ -45,7 +45,7 @@ function alert() {
   return { db, sessionId, componentId: row!.component_id };
 }
 
-function generate(tone: Record<string, unknown>) {
+function reply(tone: Record<string, unknown>) {
   const { db, sessionId, componentId } = alert();
   const reply = parseGenerationReply(
     JSON.stringify({
@@ -64,14 +64,20 @@ function generate(tone: Record<string, unknown>) {
     reply,
     sessionComponentReferences(db, sessionId),
   );
-  expect(check).toMatchObject({ ok: true });
   return {
+    check,
     db,
     sessionId,
     componentId,
     tone: () => loadCDFComponents(db, sessionId)[0]!.entry.$properties.tone,
     stored: (sql: string) => db.prepare(sql).get(sessionId, componentId) as Record<string, unknown>,
   };
+}
+
+function generate(tone: Record<string, unknown>) {
+  const generated = reply(tone);
+  expect(generated.check).toMatchObject({ ok: true });
+  return generated;
 }
 
 describe('clearing extracted allowed values and defaults', () => {
@@ -86,15 +92,43 @@ describe('clearing extracted allowed values and defaults', () => {
   });
 
   it('emits no default when the call clears the default', () => {
-    const tone = generate({ default: null }).tone();
+    const tone = generate({ default_intent: { action: 'clear' } }).tone();
     expect(tone).not.toHaveProperty('$default');
     expect(tone).toMatchObject({ $values: ['info', 'warning'] });
   });
 
+  it('sets the default from a set intent or a plain default', () => {
+    expect(generate({ default_intent: { action: 'set', value: 'warning' } }).tone()).toMatchObject({
+      $default: 'warning',
+    });
+    expect(generate({ default: 'warning' }).tone()).toMatchObject({ $default: 'warning' });
+  });
+
+  it('keeps the extracted default for an absent intent', () => {
+    expect(generate({ default_intent: { action: 'absent' } }).tone()).toMatchObject({ $default: 'info' });
+  });
+
+  it('rejects a null default and a default sent with a default intent', () => {
+    expect(reply({ default: null }).check).toMatchObject({ ok: false });
+    expect(reply({ default: 'info', default_intent: { action: 'clear' } }).check).toMatchObject({ ok: false });
+  });
+
   it('keeps cleared values and default cleared through a review save', () => {
-    const { db, sessionId, tone } = generate({ values: null, default: null });
+    const { db, sessionId, tone } = generate({ values: null, default_intent: { action: 'clear' } });
     storeCDFComponents(db, sessionId, loadCDFComponents(db, sessionId));
     expect(tone()).toEqual({ $type: 'string', $category: 'design' });
+  });
+
+  it('keeps a set default and an omitted one through a review save', () => {
+    for (const [call, expected] of [
+      [{ default_intent: { action: 'set', value: 'warning' } }, 'warning'],
+      [{ default_intent: { action: 'absent' } }, 'info'],
+      [{}, 'info'],
+    ] as const) {
+      const { db, sessionId, tone } = generate(call);
+      storeCDFComponents(db, sessionId, loadCDFComponents(db, sessionId));
+      expect(tone()).toMatchObject({ $default: expected });
+    }
   });
 
   it('keeps the extracted values when the call sends an empty list', () => {
@@ -108,8 +142,18 @@ describe('clearing extracted allowed values and defaults', () => {
     ).toBe(0);
   });
 
+  it('still treats a richtext null default as no default', () => {
+    const tone = generate({ cdf_type: 'richtext', cdf_category: 'content', values: null, default: null }).tone();
+    expect(tone).not.toHaveProperty('$default');
+  });
+
   it('stores SQL NULL when a richtext prop clears its default', () => {
-    const { stored, tone } = generate({ cdf_type: 'richtext', cdf_category: 'content', values: null, default: null });
+    const { stored, tone } = generate({
+      cdf_type: 'richtext',
+      cdf_category: 'content',
+      values: null,
+      default_intent: { action: 'clear' },
+    });
     expect(
       stored(
         "SELECT typeof(default_value) AS t FROM raw_props WHERE session_id = ? AND component_id = ? AND name = 'tone'",
@@ -180,5 +224,29 @@ describe('held components', () => {
     const released = loadCDFComponents(db, sessionId)[0]!.entry.$properties.tone;
     expect(released).not.toHaveProperty('$default');
     expect(released).toMatchObject({ $values: ['info', 'warning'] });
+  });
+
+  it('follow a set or clear default intent through release and save', () => {
+    for (const [intent, expected] of [
+      [{ action: 'set', value: 'warning' }, 'warning'],
+      [{ action: 'clear' }, undefined],
+    ] as const) {
+      const { db, sessionId, componentId } = alert();
+      holdGenerationReply(
+        db,
+        sessionId,
+        { componentId, name: 'Alert', props: loadRawComponents(db, sessionId)[0]!.props, slots: [] },
+        JSON.stringify({
+          tool: 'classify_prop',
+          prop: 'tone',
+          cdf_type: 'string',
+          cdf_category: 'design',
+          default_intent: intent,
+        }),
+        { reason: 'Preflight failed.', callId: 'components:alert:1' },
+      );
+      storeCDFComponents(db, sessionId, releaseHeldComponents(db, sessionId, [componentId]));
+      expect(loadCDFComponents(db, sessionId)[0]!.entry.$properties.tone!.$default).toBe(expected);
+    }
   });
 });

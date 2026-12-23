@@ -28,14 +28,31 @@ describe('parseToolCalls', () => {
     ]);
   });
 
-  it('accepts null values and default as clearing the extracted ones', () => {
+  it('accepts null values and a clear default intent, and rejects a null default', () => {
     const parsed = parseToolCalls(
-      '{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","values":null,"default":null}',
+      '{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","values":null,"default_intent":{"action":"clear"}}',
     );
     expect(parsed.warnings).toEqual([]);
     expect(parsed.calls).toEqual([
-      { tool: 'classify_prop', prop: 'tone', cdf_type: 'string', cdf_category: 'design', values: null, default: null },
+      {
+        tool: 'classify_prop',
+        prop: 'tone',
+        cdf_type: 'string',
+        cdf_category: 'design',
+        values: null,
+        default_intent: { action: 'clear' },
+      },
     ]);
+    expect(
+      parseToolCalls(
+        '{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","default":null}',
+      ).warnings,
+    ).toEqual(['decision 1: property:tone: /$default: Expected string']);
+    expect(
+      parseToolCalls(
+        '{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","default":"a","default_intent":{"action":"clear"}}',
+      ).warnings,
+    ).toEqual(['decision 1: property:tone: Invalid or conflicting default intent [field: default_intent]']);
     expect(
       parseToolCalls('{"tool":"classify_prop","prop":"gap","cdf_type":"token","cdf_category":"design","values":null}')
         .warnings,

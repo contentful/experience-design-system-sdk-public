@@ -58,10 +58,15 @@ export function classificationDefinition(call: ClassifiedPropertyCall): CDFPrope
   if (call.allowedResources) definition.allowedResources = cloneJson(call.allowedResources);
   if (call.values?.length && call.cdf_type !== 'token') definition.$values = cloneJson(call.values);
   if (call.token_kind && call.cdf_type === 'token') definition['$token.kind'] = call.token_kind;
-  if (own(call, 'default') && call.default !== null) definition.$default = cloneJson(call.default!);
-  if (call.default_intent?.action === 'set') definition.$default = cloneJson(call.default_intent.value);
-  if (call.default_intent?.action === 'clear') delete definition.$default;
+  const intent = classificationDefaultIntent(call);
+  if (intent.action === 'set') definition.$default = cloneJson(intent.value);
   return definition;
+}
+export function classificationDefaultIntent(
+  call: Pick<ClassifiedPropertyCall, 'default' | 'default_intent'>,
+): DefaultIntent {
+  if (call.default_intent) return call.default_intent;
+  return own(call, 'default') ? { action: 'set', value: call.default! } : { action: 'absent' };
 }
 export function parseClassificationMetadata(rec: Record<string, unknown>, call: ClassifiedPropertyCall): string[] {
   const issues = parseClassificationDefaultMetadata(rec, call);
