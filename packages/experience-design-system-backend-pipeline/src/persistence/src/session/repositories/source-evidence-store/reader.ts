@@ -496,10 +496,13 @@ export class CapturedSourceReader {
         ? "FROM evidence WHERE kind='usage' AND owner=? AND reference_kind IN (SELECT value FROM json_each(?))"
         : "FROM evidence WHERE kind='usage' AND owner=?",
       kinds ? [lookupKey(componentId), JSON.stringify(kinds)] : [lookupKey(componentId)],
-      'ordinal,kind,payload_json',
+      'ordinal,kind,payload_json,reference_kind',
       offset,
       limit,
-      CapturedSourceReader.evidenceEntry,
+      (row) =>
+        Object.assign(CapturedSourceReader.evidenceEntry(row), {
+          referenceKind: String(row.reference_kind) as SourceCompilerReference['kind'],
+        }),
     );
   }
   storyPropEvidence(componentId: string, name: string, offset = 0, limit = 20) {

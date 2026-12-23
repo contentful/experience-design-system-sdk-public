@@ -820,12 +820,15 @@ describe('captured source record authority', () => {
       const first = fixture.authority.componentUsages('button', 0, 2);
       expect(first).toMatchObject({ offset: 0, total: 3, nextOffset: 2 });
       expect(first.entries).toEqual(
-        buttonUses
-          .slice(0, 2)
-          .map((location, ordinal) => ({ ...location, evidenceKind: 'usage', evidenceOrdinal: ordinal })),
+        buttonUses.slice(0, 2).map((location, ordinal) => ({
+          ...location,
+          evidenceKind: 'usage',
+          evidenceOrdinal: ordinal,
+          referenceKind: ['jsx', 'value'][ordinal],
+        })),
       );
       expect(fixture.authority.componentUsages('button', 2, 2)).toMatchObject({
-        entries: [{ ...buttonUses[2], evidenceKind: 'usage', evidenceOrdinal: 2 }],
+        entries: [{ ...buttonUses[2], evidenceKind: 'usage', evidenceOrdinal: 2, referenceKind: 'call' }],
         nextOffset: null,
       });
       expect(fixture.authority.componentUsages('card').entries.map((entry) => entry.startOffset)).toEqual([2]);
@@ -837,7 +840,9 @@ describe('captured source record authority', () => {
       });
       renders = fixture.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] });
       expect(renders).toMatchObject({ total: 2, nextOffset: 1 });
-      expect(renders.entries).toEqual([{ ...buttonUses[0], evidenceKind: 'usage', evidenceOrdinal: 0 }]);
+      expect(renders.entries).toEqual([
+        { ...buttonUses[0], evidenceKind: 'usage', evidenceOrdinal: 0, referenceKind: 'jsx' },
+      ]);
       expect(
         fixture.authority
           .componentUsages('button', 1, 1, { kinds: ['jsx', 'call'] })

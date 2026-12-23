@@ -327,6 +327,7 @@ describe('usages by component id', () => {
     );
     expect(card).toEqual({
       evidenceOrdinal: expect.any(Number),
+      kind: 'jsx',
       path: file('Card.tsx'),
       startOffset: expect.any(Number),
       endOffset: expect.any(Number),
@@ -345,11 +346,22 @@ describe('usages by component id', () => {
     const renders = read(['component_usages', id('Button'), '0', '50']).json.entries;
     const all = read(['component_usages', id('Button'), '--all', '0', '50']).json;
     expect(all.total).toBe(9);
+    expect(all.entries.map(({ kind, path, startLine }: Record<string, unknown>) => [kind, path, startLine])).toEqual([
+      ['import', file('Button.stories.tsx'), 1],
+      ['value', file('Button.stories.tsx'), 2],
+      ['value', file('Button.stories.tsx'), 2],
+      ['jsx', file('Button.stories.tsx'), 4],
+      ['value', file('Button.stories.tsx'), 4],
+      ['value', file('Button.tsx'), 5],
+      ['import', file('Card.tsx'), 1],
+      ['jsx', file('Card.tsx'), 4],
+      ['value', file('Card.tsx'), 4],
+    ]);
     expect(all.entries).toEqual(expect.arrayContaining(renders));
     expect(read(['component_usages', id('Card')]).json).toMatchObject({ total: 0, entries: [], nextOffset: null });
     expect(read(['component_usages', id('Card'), '--all']).json).toMatchObject({
       total: 1,
-      entries: [{ path: file('Card.tsx'), startLine: 3, endLine: 3 }],
+      entries: [{ kind: 'value', path: file('Card.tsx'), startLine: 3, endLine: 3 }],
     });
   });
 

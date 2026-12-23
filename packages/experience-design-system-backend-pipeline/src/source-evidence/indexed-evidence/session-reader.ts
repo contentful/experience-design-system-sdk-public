@@ -362,8 +362,9 @@ export class SessionEvidenceReader {
       offset: page.offset,
       nextOffset: page.nextOffset,
       entries: page.entries.map(
-        ({ evidenceOrdinal, canonicalPath, startOffset, endOffset, startLine, endLine, binding }) => ({
+        ({ evidenceOrdinal, referenceKind, canonicalPath, startOffset, endOffset, startLine, endLine, binding }) => ({
           evidenceOrdinal,
+          kind: referenceKind,
           path: canonicalPath,
           startOffset,
           endOffset,
