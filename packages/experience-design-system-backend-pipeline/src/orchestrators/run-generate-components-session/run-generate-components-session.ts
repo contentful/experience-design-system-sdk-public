@@ -23,7 +23,7 @@ import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
 import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed-components.js';
 import { resolveGeneratePrompt } from './helpers/resolve-generate-prompt.js';
 import { runOneGenerateComponent } from './helpers/run-one-generate-component.js';
-import { childrenFirstGroups, runChildrenFirst } from './helpers/run-children-first.js';
+import { linkGroups, runGenerationPool } from './helpers/run-generation-pool.js';
 import { bindAnalyticsSessionId } from '../../analytics/index.js';
 import type { RunGenerateComponentsSessionRequest, RunGenerateComponentsSessionResponse } from './types.js';
 
@@ -113,11 +113,10 @@ export async function runGenerateComponentsSession(
       files ?? { unavailable: captured?.readiness === 'unavailable' ? captured.reason : 'not opened' },
       modelInputs,
     );
-    const order = childrenFirstGroups(
-      components.map((component) => component.component_id),
-      componentLinkPairs(db, request.sessionId),
-    );
-    const results = await runChildrenFirst(components, order, concurrency, (component, index) =>
+    const ids = components.map((component) => component.component_id);
+    const positions = new Map(ids.map((id, index) => [id, index]));
+    const groups = linkGroups(ids, componentLinkPairs(db, request.sessionId));
+    const results = await runGenerationPool(components, groups, concurrency, (component, index, wait) =>
       runOneGenerateComponent(
         {
           db,
@@ -141,6 +140,10 @@ export async function runGenerateComponentsSession(
           files,
           replies,
           onProgress: request.onProgress,
+          waitFor: (childId) => {
+            const child = positions.get(childId);
+            return child === undefined ? { state: 'settled' } : wait(child);
+          },
         },
         component,
         index,

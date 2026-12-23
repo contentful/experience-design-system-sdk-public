@@ -18,6 +18,7 @@ export interface GenerationProgress {
     failed: number;
     needsReview?: number;
     reused?: number;
+    waits?: number;
   } | null;
   models?: {
     done: number;

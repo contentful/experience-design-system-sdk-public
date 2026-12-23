@@ -20,7 +20,7 @@ import {
 } from '../../../../persistence/src/session/repositories/model-selections.js';
 import type { SourceTypeGraphFiles } from '../../../../persistence/src/session/repositories/source-type-graphs.js';
 import { exportKeySql } from '../../../../persistence/src/session/repositories/remote-bindings.js';
-import { runWithPool } from '../../../../orchestrators/run-generate-components-session/helpers/run-with-pool.js';
+import { runGenerationPool } from '../../../../orchestrators/run-generate-components-session/helpers/run-generation-pool.js';
 import { sessionReadUsage } from '../../../../source-evidence/indexed-evidence/read-command.js';
 import {
   parseModelComponentOutput,
@@ -154,7 +154,9 @@ export async function runModelExploration(request: ModelExplorationRequest): Pro
   const taken = loadTakenComponentNames(db, sessionId);
   let done = 0;
 
-  await runWithPool(calls, Math.max(1, Math.min(MODEL_CONCURRENCY, calls.length)), async ({ component, expected }) => {
+  const groups = calls.map((_, index) => ({ members: [index], children: [] }));
+  const concurrency = Math.max(1, Math.min(MODEL_CONCURRENCY, calls.length));
+  await runGenerationPool(calls, groups, concurrency, async ({ component, expected }) => {
     await exploreComponent(request, scope, component, expected, taken, result);
     request.onProgress?.({
       kind: 'component',

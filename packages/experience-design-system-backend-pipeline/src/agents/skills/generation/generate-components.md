@@ -29,7 +29,7 @@ Each read is one command and prints one JSON line. Read what a decision needs, a
 
 Always read `component`, then `source`, before classifying: how the component uses a prop (rendered as HTML, passed to a style, forwarded) decides its type and category, and the declared type alone does not. Reads are bounded and paged: follow `nextOffset` or `nextStart` rather than assuming the end. A read that fails or returns nothing leaves the fact unknown; it does not prove a prop is unused or an alternative absent.
 
-Children are generated before their parents. When the component has children in `links` or `tree`, read each child's `findings` before classifying the slot that holds it or a prop it forwards to the child, and keep consistent with them: they are applied decisions, not hints. `findings: false` means the child has no decisions yet (it failed, is held for review, or shares a cycle with this component); use its `component` and `source` instead.
+Components are generated at the same time, so a child can still be pending. When the component has children in `links` or `tree`, read each child's `findings` before classifying the slot that holds it or a prop it forwards to the child, and keep consistent with them: they are applied decisions, not hints. `pending: true` means the child is still being generated: when its decisions change yours and the read gives a `next` line, end your turn with only the `wait` line it names, and you are resumed with the child's findings; otherwise decide from its `component` and `source`. `findings: false` without `pending` means the child has no decisions (it failed, is held for review, or shares a cycle with this component); use its `component` and `source` instead.
 
 ## Categories
 
@@ -61,11 +61,12 @@ Exactly six `cdf_type` values. There is no `enum`, `number`, media or link type:
 
 ## Source evidence and uncertainty
 
-- The declared type and contract govern the alternatives. Copy a finite declared literal union as declared. A union that also includes `string` or `number` is open: emit `string` without `values` and name the known literals in `reason`.
+- The declared type and contract govern the alternatives. Copy a finite declared literal union as declared. A union that also includes `string` or `number` is open: emit `string` with `"values": null` and name the known literals in `reason`.
 - **No guessed `values`.** A closed `values` list needs evidence of the complete set: a closed declared union, an `allowedValues` list, or source establishing an exhaustive set (a lookup map typed or keyed by every member). A default, one caller, one observed value, a name, a partial lookup table or an existing space component is one member or a clue, never the set. When no read shows the complete set, emit `string` without `values`; unrestricted `string` still accepts the real value, a guessed list silently rejects it.
 - A named type (`HeadingSize`, `ButtonVariant`) has the members its declaration says. Copy them when you can read the declaration; otherwise emit `string` without `values` and note the missing declaration in `reason`. Never fall back to a generic vocabulary like `['sm','md','lg']`.
 - Take `required` from the declared contract. Caller presence, a default, a guess that it renders empty, or overlap with a space component does not establish requiredness.
 - Preserve valid defaults exactly, including `false`, `0` and `""`. A `null` or `undefined` default is no default: omit `default`, never write `"null"`, `"undefined"`, `""`, `false` or `0` for it.
+- Leaving out `values` keeps the `allowedValues` that `component` returned; write `"values": null` to emit none. Leaving out the default keeps the `defaultValue`; write `"default_intent": {"action": "set", "value": <value>}` to set one (a plain `default` does the same) or `{"action": "clear"}` to emit none, and never send both `default` and `default_intent`.
 - Reads are bounded. Missing imports, callers or files leave facts unknown; they do not prove a prop is unused or alternatives absent.
 - Keep uncertain props. State what is unknown in `reason` rather than dropping the prop or inventing a domain, requirement, token restriction or source fact.
 - Forwarding establishes use, not authorability. Follow the source to the consumer and judge whether the prop supplies editable content, design or state, or only implementation behavior; explain it in `reason`. Names, inherited types, frameworks and forwarding patterns never justify classification or exclusion.
@@ -129,7 +130,7 @@ disabled is behavioral — raw category says design, correcting to state
 Open domains and falsy defaults stay as declared:
 
 ```
-{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","required":false,"default":"","description":"Tone of the message","reason":"Declared as 'info' | 'warning' | string, so the domain is open; known literals are info and warning. Default '' preserved as declared."}
+{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","required":false,"values":null,"default":"","description":"Tone of the message","reason":"Declared as 'info' | 'warning' | string, so the domain is open; known literals are info and warning. Default '' preserved as declared."}
 {"tool":"classify_prop","prop":"titleSize","cdf_type":"string","cdf_category":"design","required":false,"description":"Heading size","reason":"No read finds the HeadingSize declaration, so its members cannot be cited."}
 ```
 
@@ -227,14 +228,14 @@ The target space is connected, so the read tool also has its components and toke
 Apply rewrites the space component when any field differs, so a needless difference is a spurious update the customer must review. Judge each `remote_diff` difference, and each field the diff leaves out, as one of two:
 
 1. **A code change**: the source no longer fits the space representation. A prop or slot was added or removed, the declared value set, requiredness or default changed, or the component consumes a different type. Classify from the source as usual, and name the difference in `reason`: `"Updates space: the declared union gained 'ghost'."`
-2. **An equally valid representation**: the source fits the space representation as well as your own reading. Examples: a category the consumer supports either way, `string` where you would pick `richtext` for plain text, or different description wording. Keep the remote: write the space representation in the tool call, with its category, type, `required`, `values` and `default`, and its `description` text verbatim. Start `reason` with `Kept space representation:` and say what you would have written otherwise.
+2. **An equally valid representation**: the source fits the space representation as well as your own reading. Examples: a category the consumer supports either way, `string` where you would pick `richtext` for plain text, or different description wording. Keep the remote: write the space representation in the tool call, with its category, type, `required` and `values` (`"values": null` where the space has none), its default as `default` or a `set` `default_intent` (only a `clear` `default_intent` where the space has none, never both), and its `description` text verbatim. Start `reason` with `Kept space representation:` and say what you would have written otherwise.
 
 Rules for keeping:
 
 - The evidence rules still apply. Keep a space `values` list only when it is the complete set the source accepts, and write it in the space's order: a reordered list is an update. Never keep a list that rejects a value the component accepts, or that offers one it does not handle. Keep slot children only when they are allowlist names the contract accepts.
 - Keep the component's, each prop's and each slot's space description while it still describes what the source does. A reworded description is an update.
 - A prop you classify `state` is not imported, so its absence from the space is not a difference. A prop the space lacks may be such a prop: classify it from the source alone.
-- A field the tool calls cannot write back is a code fact. Examples: a default the source declares where the space has none, a component description where the space has none, an extracted value list where the space prop is open, or a space type no `cdf_type` produces. Classify from the source and cite the difference.
+- A field the tool calls cannot write back is a code fact. Examples: a component description where the space has none, or a space type no `cdf_type` produces. Classify from the source and cite the difference.
 - Space types map as follows. Content `String` → `string`, `Boolean` → `boolean`, `RichText` → `richtext`, `Record` → `record`, `Array` → `array`. Design `String` → `string`, whose `validations` pattern `^(a|b)$` lists its values. Design `Boolean` → `boolean`, `DTCG.*` → `token`. A content default is `defaultValue`; a design default is `fallbackValue.value`.
 - Every classification influenced by a space component cites it in `reason`. Never realign silently, and cite only a space component you read.
 - For a `token` design prop, prefer an existing token found with `tokens`. Cite the token in `reason`. With no semantic match, propose a new token; the review diff shows it.

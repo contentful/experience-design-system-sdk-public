@@ -26,10 +26,22 @@ import type { ComponentModels } from '../../../persistence/src/session/repositor
 import type { SourceTypeGraphFiles } from '../../../persistence/src/session/repositories/source-type-graphs.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
-import { applyGenerationReply, holdGenerationReply, parseGenerationReply } from './apply-generation-reply.js';
+import {
+  applyGenerationReply,
+  holdGenerationReply,
+  parseGenerationReply,
+  parseGenerationWait,
+} from './apply-generation-reply.js';
+import type { WaitTurn } from './run-generation-pool.js';
+import { componentFindings } from '../../../source-evidence/indexed-evidence/session-reader.js';
 
 const DEFAULT_TIMEOUT_MS = Number(process.env['EDS_AGENT_TIMEOUT_MS'] ?? 5 * 60 * 1000);
 const RETRY_BACKOFF_MS = Number(process.env['EDS_RETRY_BACKOFF_MS'] ?? 5_000);
+const MAX_SUSPENSIONS = 2;
+const RESUMABLE_AGENTS: ReadonlySet<AgentName> = new Set(['claude']);
+
+export const resumeMessage = (answer: unknown): string =>
+  `${JSON.stringify(answer)}\nContinue and reply with the complete tool calls.`;
 
 export interface RunOneGenerateComponentOptions {
   db: DatabaseSync;
@@ -53,6 +65,7 @@ export interface RunOneGenerateComponentOptions {
   files?: SourceTypeGraphFiles;
   replies: AgentReplyStore | undefined;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
+  waitFor: (childId: string) => WaitTurn;
 }
 
 export async function runOneGenerateComponent(
@@ -83,6 +96,7 @@ export async function runOneGenerateComponent(
     files,
     replies,
     onProgress,
+    waitFor,
   } = options;
 
   const { renames } = renameEmptySlots(db, sessionId, component.component_id, component.name, component.slots.length);
@@ -145,6 +159,34 @@ export async function runOneGenerateComponent(
   const scope: AgentCallScope = { sessionId, agent: 'components', runtime: agent, model };
   const call = async (options: Omit<InvokeAgentOptions, 'onOutput'>) =>
     (await invokeAgentWithOutput(invoker, options, verbose)).result;
+  const waits = RESUMABLE_AGENTS.has(agent);
+  let suspensions = 0;
+  const waitEnv = (): Record<string, string> =>
+    waits && suspensions < MAX_SUSPENSIONS ? { EDS_GENERATION_WAIT: '1' } : {};
+  const answerWait = async (childId: string): Promise<unknown> => {
+    const turn: WaitTurn = suspensions < MAX_SUSPENSIONS ? waitFor(childId) : { state: 'settled' };
+    const waiting = { kind: 'component:waiting' as const, index, total, name: component.name, childId };
+    if (turn.state === 'cycle') {
+      onProgress?.({ ...waiting, state: 'cycle' });
+      return { id: childId, pending: false, reason: 'cycle' };
+    }
+    if (turn.state === 'suspended') {
+      suspensions++;
+      onProgress?.({ ...waiting, state: 'suspended' });
+      await turn.resumed;
+      onProgress?.({ ...waiting, state: 'resumed' });
+    } else if (suspensions >= MAX_SUSPENSIONS) onProgress?.({ ...waiting, state: 'limit' });
+    try {
+      return (
+        componentFindings(db, sessionId, childId, { since: startedAt, waits: false }) ?? {
+          id: childId,
+          findings: false,
+        }
+      );
+    } catch (error) {
+      return { id: childId, error: error instanceof Error ? error.message : String(error) };
+    }
+  };
   const outcome = await runAgentCall({
     subjectId: component.component_id,
     prompt,
@@ -170,7 +212,8 @@ export async function runOneGenerateComponent(
           EDS_GENERATION_REFERENCE_IDS: JSON.stringify([...new Set([...componentReferences.values()].flat())]),
         },
       };
-      let result = await call({ ...callOptions, prompt: attemptPrompt });
+      const withWaits = () => ({ ...callOptions, env: { ...callOptions.env, ...waitEnv() } });
+      let result = await call({ ...withWaits(), prompt: attemptPrompt });
       attempts.push(summarizeAttempt(attempt, result));
 
       if (result.exitCode !== 0 && isContextOverflow(agent, result)) {
@@ -192,6 +235,20 @@ export async function runOneGenerateComponent(
           const { trace: _continuationOnly, ...untraced } = continued;
           result = untraced;
         }
+      }
+      for (let answered = 0; waits && answered <= MAX_SUSPENSIONS; answered++) {
+        const childId = result.exitCode === 0 && result.conversation ? parseGenerationWait(result.stdout) : undefined;
+        if (!childId) break;
+        const answer = await answerWait(childId);
+        const resumed = await call({
+          ...withWaits(),
+          conversation: result.conversation!,
+          prompt: resumeMessage(answer),
+          purpose: attempt > 1 ? `resume ${component.name} (attempt ${attempt})` : `resume ${component.name}`,
+        });
+        attempts.push(summarizeAttempt(attempt, resumed));
+        const { trace: _resumeOnly, ...untraced } = resumed;
+        result = untraced;
       }
       return result;
     },

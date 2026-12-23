@@ -51,6 +51,23 @@ export function parseGenerationReply(stdout: string): GenerationReply {
   return { calls, warnings, invalidCalls };
 }
 
+export function parseGenerationWait(stdout: string): string | undefined {
+  const lines = stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('{'));
+  if (lines.length !== 1) return undefined;
+  try {
+    const value: unknown = JSON.parse(lines[0]!);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const keys = Object.keys(value);
+    const wait = (value as { wait?: unknown }).wait;
+    return keys.length === 1 && typeof wait === 'string' && wait ? wait : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function applyGenerationReply(
   db: DatabaseSync,
   sessionId: string,

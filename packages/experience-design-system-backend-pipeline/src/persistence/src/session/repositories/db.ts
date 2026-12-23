@@ -15,6 +15,7 @@ import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
 import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
+import { classificationDefaultIntent } from '@contentful/experience-design-system-types';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { getPipelineDbPath } from '../helpers/pipeline-db-path.js';
@@ -852,13 +853,17 @@ export function applyToolCalls(
           }
         } else {
           deleteTokenPaths.run(sessionId, componentId, call.prop);
-          if (call.values && call.values.length > 0) {
-            deleteAllowedValues.run(sessionId, componentId, call.prop);
-            call.values.forEach((v, i) => insertAllowedValue.run(sessionId, componentId, call.prop, String(v), i));
-          }
+          if (call.values === null || call.values?.length) deleteAllowedValues.run(sessionId, componentId, call.prop);
+          call.values?.forEach((v, i) => insertAllowedValue.run(sessionId, componentId, call.prop, String(v), i));
         }
-        if (call.default !== undefined) {
-          const storedDefault = typeof call.default === 'string' ? call.default : JSON.stringify(call.default);
+        const defaultIntent = classificationDefaultIntent(call);
+        if (defaultIntent.action !== 'absent') {
+          const storedDefault =
+            defaultIntent.action === 'clear'
+              ? null
+              : typeof defaultIntent.value === 'string'
+                ? defaultIntent.value
+                : JSON.stringify(defaultIntent.value);
           db.prepare(
             `UPDATE raw_props SET default_value = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
           ).run(storedDefault, sessionId, componentId, call.prop);
@@ -1904,9 +1909,13 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
             deleteAllowedValues.run(sessionId, componentId, propName);
             insertStringAllowedValues(componentId, propName, prop.$values ?? []);
           }
-          if (prop.$default !== undefined && !isTokenProp)
+          if (!isTokenProp)
             updateDefault.run(
-              typeof prop.$default === 'string' ? prop.$default : JSON.stringify(prop.$default),
+              prop.$default === undefined
+                ? null
+                : typeof prop.$default === 'string'
+                  ? prop.$default
+                  : JSON.stringify(prop.$default),
               sessionId,
               componentId,
               propName,
@@ -2022,7 +2031,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
 
 const EMPTY_SOURCE_DEFAULTS: ReadonlySet<string> = new Set(['null', 'undefined']);
 
-function isEmptySourceDefault(value: string): boolean {
+export function isEmptySourceDefault(value: string): boolean {
   return EMPTY_SOURCE_DEFAULTS.has(value.trim());
 }
 

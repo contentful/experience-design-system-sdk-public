@@ -57,7 +57,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
   findings: {
     params: { componentId },
     argv: ['componentId'],
-    doc: "read what generation decided for one component once it is generated: its description, each prop's CDF type, category, token kind, structure, required and values, each slot's required and description, the reasons, and the slot links it chose. findings is false until the component is generated, and stays false when it failed or is held for review.",
+    doc: "read what generation decided for one component once it is generated: its description, each prop's CDF type, category, token kind, structure, required and values, each slot's required and description, the reasons, and the slot links it chose. findings is false until the component is generated, and stays false when it failed or is held for review. pending is true while it is still being generated in this run.",
     run: (session, request) => session.findings(request.componentId),
   },
   files: {
