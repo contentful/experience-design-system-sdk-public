@@ -1,4 +1,4 @@
-import type { AgentContextBudget, AgentRunTrace } from '../../agents/types/agent-run.js';
+import type { AgentContextBudget, AgentConversation, AgentRunTrace } from '../../agents/types/agent-run.js';
 import type { AgentReplyStoreLocation } from '../../persistence/src/agent-replies/agent-reply-store.js';
 
 export type GenerateComponentsProgress =
@@ -45,6 +45,12 @@ export type GenerateComponentsProgress =
       name: string;
       childId: string;
       state: 'suspended' | 'resumed' | 'cycle' | 'limit';
+    }
+  | {
+      kind: 'component:forward-mismatch';
+      name: string;
+      state: 'rerun' | 'warning';
+      message: string;
     }
   | {
       kind: 'component:slot-renamed';
@@ -95,6 +101,7 @@ export interface GeneratedComponentResult {
   error?: string;
   renamedSlotsCount: number;
   diagnostics?: ComponentDiagnostics;
+  conversation?: AgentConversation;
 }
 
 export interface RunGenerateComponentsSessionRequest {

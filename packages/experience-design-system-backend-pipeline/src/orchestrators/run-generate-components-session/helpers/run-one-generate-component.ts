@@ -3,6 +3,7 @@ import type { AgentReplyStore } from '../../../persistence/src/agent-replies/age
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentName } from '../../../agents/types/agent-name.js';
 import type { AgentInvoker, InvokeAgentOptions } from '../../../agents/types/invoker.js';
+import type { AgentConversation } from '../../../agents/types/agent-run.js';
 import { buildPrompt } from '../../../agents/prompts/build-prompt.js';
 import { ISOLATED_AGENT_ENV } from '../../../agents/constants/isolated-agent-env.js';
 import { describeAgentFailure } from '../../../agents/helpers/metadata/describe-agent-failure.js';
@@ -41,6 +42,11 @@ const RESUMABLE_AGENTS: ReadonlySet<AgentName> = new Set(['claude']);
 export const resumeMessage = (answer: unknown): string =>
   `${JSON.stringify(answer)}\nContinue and reply with the complete tool calls.`;
 
+export interface GenerationFollowUp {
+  message: string;
+  conversation: AgentConversation | undefined;
+}
+
 export interface RunOneGenerateComponentOptions {
   db: DatabaseSync;
   sessionId: string;
@@ -62,6 +68,7 @@ export interface RunOneGenerateComponentOptions {
   replies: AgentReplyStore | undefined;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
   waitFor: (childId: string) => WaitTurn;
+  followUp?: GenerationFollowUp;
 }
 
 export async function runOneGenerateComponent(
@@ -91,6 +98,7 @@ export async function runOneGenerateComponent(
     replies,
     onProgress,
     waitFor,
+    followUp,
   } = options;
 
   const { renames } = renameEmptySlots(db, sessionId, component.component_id, component.name, component.slots.length);
@@ -181,13 +189,14 @@ export async function runOneGenerateComponent(
       return { id: childId, error: error instanceof Error ? error.message : String(error) };
     }
   };
+  const callPrompt = followUp ? `${prompt}\n\n${followUp.message}` : prompt;
   const outcome = await runAgentCall({
     subjectId: component.component_id,
-    prompt,
+    prompt: callPrompt,
     maxAttempts,
     retryBackoffMs: RETRY_BACKOFF_MS,
     record: agentCallRecorder(db, scope),
-    reuse: replies?.reuse(scope),
+    reuse: followUp ? undefined : replies?.reuse(scope),
     callEnv: { sessionId, agent: 'components', dbPath },
     invoke: async (attemptPrompt, attempt, callEnv) => {
       onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
@@ -207,7 +216,15 @@ export async function runOneGenerateComponent(
         },
       };
       const withWaits = () => ({ ...callOptions, env: { ...callOptions.env, ...waitEnv() } });
-      let result = await call({ ...withWaits(), prompt: attemptPrompt });
+      let result =
+        followUp?.conversation && attempt === 1
+          ? await call({
+              ...withWaits(),
+              conversation: followUp.conversation,
+              prompt: followUp.message,
+              purpose: `recheck ${component.name}`,
+            })
+          : await call({ ...withWaits(), prompt: attemptPrompt });
       attempts.push(summarizeAttempt(attempt, result));
 
       if (result.exitCode !== 0 && isContextOverflow(agent, result)) {
@@ -249,7 +266,7 @@ export async function runOneGenerateComponent(
     parse: parseGenerationReply,
     validate: (reply) => applyGenerationReply(db, sessionId, target, reply, componentReferences),
     retryPrompt: (feedback) =>
-      `${prompt}\n\n${feedback}\nRegenerate the complete component tool calls, correcting these errors. Use only the properties and slots the component read returns and component names from the allowlist.`,
+      `${callPrompt}\n\n${feedback}\nRegenerate the complete component tool calls, correcting these errors. Use only the properties and slots the component read returns and component names from the allowlist.`,
     onRejected: (feedback, attempt) =>
       onProgress?.({
         kind: 'component:preflight-failed',
@@ -284,6 +301,7 @@ export async function runOneGenerateComponent(
       failed: false,
       renamedSlotsCount: renames.length,
       diagnostics: diagnostics(),
+      ...(outcome.last.result.conversation ? { conversation: outcome.last.result.conversation } : {}),
     };
   }
 
@@ -293,6 +311,8 @@ export async function runOneGenerateComponent(
       : outcome.status === 'timed-out'
         ? `timed out after ${DEFAULT_TIMEOUT_MS / 60000} minutes`
         : `${describeAgentFailure(outcome.last.result)} (initial task: ${outcome.last.prompt.length} characters)`;
+  if (followUp)
+    return { ...buildFailedComponentResult(component.name, reason, renames.length), diagnostics: diagnostics() };
   holdGenerationReply(db, sessionId, target, outcome.status === 'rejected' ? outcome.last.result.stdout : undefined, {
     reason,
     callId: agentCallId(scope.agent, component.component_id, outcome.last.attempt),

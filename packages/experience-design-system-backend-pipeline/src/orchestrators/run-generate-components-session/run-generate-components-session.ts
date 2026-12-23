@@ -15,10 +15,15 @@ import { buildEmptySessionResponse } from './helpers/build-empty-session-respons
 import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
 import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed-components.js';
 import { resolveGeneratePrompt } from './helpers/resolve-generate-prompt.js';
-import { runOneGenerateComponent } from './helpers/run-one-generate-component.js';
-import { linkGroups, runGenerationPool } from './helpers/run-generation-pool.js';
+import { runOneGenerateComponent, type GenerationFollowUp } from './helpers/run-one-generate-component.js';
+import { linkGroups, runGenerationPool, type WaitTurn } from './helpers/run-generation-pool.js';
+import { checkPropForwards } from './helpers/check-prop-forwards.js';
 import { bindAnalyticsSessionId } from '../../analytics/index.js';
-import type { RunGenerateComponentsSessionRequest, RunGenerateComponentsSessionResponse } from './types.js';
+import type {
+  GenerateComponentsProgress,
+  RunGenerateComponentsSessionRequest,
+  RunGenerateComponentsSessionResponse,
+} from './types.js';
 
 export type {
   ComponentDiagnostics,
@@ -95,7 +100,12 @@ export async function runGenerateComponentsSession(
     const ids = components.map((component) => component.component_id);
     const positions = new Map(ids.map((id, index) => [id, index]));
     const groups = linkGroups(ids, componentLinkPairs(db, request.sessionId));
-    const results = await runGenerationPool(components, groups, concurrency, (component, index, wait) =>
+    const generate = (
+      component: (typeof components)[number],
+      index: number,
+      waitFor: (childId: string) => WaitTurn,
+      followUp?: GenerationFollowUp,
+    ) =>
       runOneGenerateComponent(
         {
           db,
@@ -116,17 +126,33 @@ export async function runGenerateComponentsSession(
           componentKey: keys.get(component.component_id)!,
           componentReferences: references,
           replies,
-          onProgress: request.onProgress,
-          waitFor: (childId) => {
-            const child = positions.get(childId);
-            return child === undefined ? { state: 'settled' } : wait(child);
-          },
+          onProgress: followUp ? rerunProgress : request.onProgress,
+          waitFor,
+          ...(followUp ? { followUp } : {}),
         },
         component,
         index,
         components.length,
-      ),
+      );
+    const rerunProgress = (event: GenerateComponentsProgress) => {
+      if (event.kind !== 'component:started' && event.kind !== 'component:completed') request.onProgress?.(event);
+    };
+    const results = await runGenerationPool(components, groups, concurrency, (component, index, wait) =>
+      generate(component, index, (childId) => {
+        const child = positions.get(childId);
+        return child === undefined ? { state: 'settled' } : wait(child);
+      }),
     );
+    await checkPropForwards({
+      db,
+      sessionId: request.sessionId,
+      startedAt,
+      components,
+      results,
+      concurrency,
+      rerun: (index, followUp) => generate(components[index]!, index, () => ({ state: 'settled' }), followUp),
+      onProgress: request.onProgress,
+    });
 
     alignComponentIds(
       db,
