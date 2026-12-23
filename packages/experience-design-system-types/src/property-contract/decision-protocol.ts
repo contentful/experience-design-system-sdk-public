@@ -151,8 +151,6 @@ export function normalizeClassificationCalls(values: readonly unknown[]): Normal
             Object.keys(selection).some((key) => !['strategy', 'candidateId'].includes(key))
           )
             throw new Error('Invalid model representation selection');
-          if (!call.source_revision?.trim() || !call.source_node_id?.trim())
-            throw new Error('Model selection requires the current source revision and property root node');
           if (!call.reason?.trim()) throw new Error('Model selection requires a source-grounded reason');
           if (
             [
