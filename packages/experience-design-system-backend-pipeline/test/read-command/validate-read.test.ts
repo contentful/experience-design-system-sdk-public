@@ -154,6 +154,22 @@ describe('validating a generation draft through the read command', () => {
     }
   });
 
+  it('logs only the size of the draft when validate fails', () => {
+    expect(validate('nope', ...drafts.valid.split('\n')).error).toMatch(/Unknown local component id/);
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT args_json FROM agent_reads WHERE op = 'validate' ORDER BY read_id DESC").get() as {
+        args_json: string;
+      };
+      expect(JSON.parse(row.args_json)).toMatchObject({
+        draft: { lines: 3, bytes: Buffer.byteLength(drafts.valid) },
+      });
+      expect(row.args_json).not.toContain('classify_prop');
+    } finally {
+      db.close();
+    }
+  });
+
   it('rejects an unknown component and a missing draft', () => {
     expect(validate('nope', drafts.valid).error).toMatch(/Unknown local component id: nope/);
     expect(validate(cardId).error).toMatch(/Expected draft tool-call lines/);

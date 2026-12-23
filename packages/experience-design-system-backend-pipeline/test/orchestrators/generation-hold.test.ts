@@ -108,14 +108,45 @@ it('keeps a held component out of everything that applies definitions until revi
   expect(sessionDb.loadCDFComponents(db, sessionId).map((c) => c.key)).toEqual(['Card']);
 });
 
+function extractDefaultAndValues(name: string) {
+  const id = ids.get(name)!;
+  db.prepare("UPDATE raw_props SET default_value = 'Untitled' WHERE session_id = ? AND component_id = ?").run(
+    sessionId,
+    id,
+  );
+  for (const [position, value] of ['a', 'b'].entries())
+    db.prepare(
+      "INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, value, position) VALUES (?, ?, 'label', ?, ?)",
+    ).run(sessionId, id, value, position);
+}
+
+it('saves a generated entry loaded and sent back unchanged as it was', async () => {
+  await generate();
+  extractDefaultAndValues('Card');
+  const card = sessionDb.loadCDFComponents(db, sessionId, [ids.get('Card')!]);
+  expect(card[0]!.entry.$properties.label).toMatchObject({ $default: 'Untitled', $values: ['a', 'b'] });
+
+  sessionDb.storeCDFComponents(db, sessionId, card);
+
+  expect(sessionDb.loadCDFComponents(db, sessionId, [ids.get('Card')!])).toEqual(card);
+});
+
 it('exports exactly the reviewed entry once review accepts a held draft', async () => {
   await generate();
   const panel = loadReviewSessionState({ extractSessionId: sessionId }).entries.find((entry) => entry.key === 'Panel')!;
   const reviewed = {
     $type: 'component' as const,
     $description: 'A reviewed panel.',
-    $properties: { label: { $type: 'string' as const, $category: 'content' as const, $description: 'The heading.' } },
+    $properties: {
+      label: {
+        $type: 'string' as const,
+        $category: 'content' as const,
+        $description: 'The heading.',
+        $default: 'Hello',
+      },
+    },
   };
+  extractDefaultAndValues('Panel');
   sessionDb.storeCDFComponents(db, sessionId, [{ ...panel, entry: reviewed }]);
 
   finalizeReviewSession(sessionId, [{ ...panel, status: 'accepted' }]);

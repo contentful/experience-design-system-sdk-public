@@ -1772,6 +1772,9 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, value, position)
      VALUES (?, ?, ?, ?, ?)`,
   );
+  const updateDefault = db.prepare(
+    `UPDATE raw_props SET default_value = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
+  );
   const writeSlotLink = prepareSlotLinkWrite(db);
   const writeReferenceSignal = prepareReferenceSignalWrite(db);
   const readSlotLinks = db.prepare(
@@ -1838,11 +1841,19 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
             componentId,
             propName,
           );
-          if (prop.$values && prop.$values.length > 0) {
+          const isTokenProp = prop.$type === 'token' && prop.$category === 'design';
+          if (!isTokenProp) {
             deleteAllowedValues.run(sessionId, componentId, propName);
-            insertStringAllowedValues(componentId, propName, prop.$values);
+            insertStringAllowedValues(componentId, propName, prop.$values ?? []);
           }
-          if (prop.$type === 'token' && prop.$category === 'design') {
+          if (prop.$default !== undefined && !isTokenProp)
+            updateDefault.run(
+              typeof prop.$default === 'string' ? prop.$default : JSON.stringify(prop.$default),
+              sessionId,
+              componentId,
+              propName,
+            );
+          if (isTokenProp) {
             // Reconcile the persisted mapping even when the property omits
             // the field: omission is the dismiss/unrestricted state.
             writeTokenPaths(componentId, propName, prop['$token.allowed'] ?? []);
