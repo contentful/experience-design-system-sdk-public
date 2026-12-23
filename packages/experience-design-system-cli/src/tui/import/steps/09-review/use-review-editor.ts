@@ -144,11 +144,16 @@ export function useReviewEditor({
         [propName]: { ...prop, '$token.allowed': allowed },
       },
     };
+    try {
+      saveGeneratedReviewComponent(extractSessionId, current, nextEntry);
+    } catch (error: unknown) {
+      setSaveError(String(error));
+      return;
+    }
     const next = components.map((component, index) =>
       index === selectedIdx ? { ...component, entry: nextEntry } : component,
     );
     setComponents(next);
-    saveGeneratedReviewComponent(extractSessionId, current, nextEntry);
     pushHistorySnapshot(next, `token-review:${propName}`);
     onTokenSaved(next);
   };

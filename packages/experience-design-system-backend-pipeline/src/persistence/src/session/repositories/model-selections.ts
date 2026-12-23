@@ -304,30 +304,55 @@ function modelOwner(binding: ModelBinding): ModelOwner {
   return { componentId: binding.componentId, prop: parsed[1] };
 }
 
-function setDescription(target: { $description?: string }, description: string | undefined): void {
-  if (description) target.$description = description;
-  else delete target.$description;
-}
-
 const sameNames = (left: object = {}, right: object = {}): boolean =>
   jsonEqual(Object.keys(left).sort(), Object.keys(right).sort());
+
+const STRUCTURE_KEYS = ['$type', '$values', '$items', '$fields', '$token.kind', '$token.allowed'] as const;
+
+const EDITABLE_DEFAULT_TYPES: ReadonlySet<string> = new Set(['boolean', 'string', 'token']);
+
+const structural = (value: unknown): unknown =>
+  value === undefined || (Array.isArray(value) && value.length === 0) ? undefined : value;
+
+function reviewedDescription(
+  target: { $description?: string },
+  base: string | undefined,
+  edited: string | undefined,
+  clear: string | undefined,
+): void {
+  if (edited) target.$description = edited;
+  else if (base !== undefined) {
+    if (clear === undefined) delete target.$description;
+    else target.$description = clear;
+  }
+}
 
 function reviewedModelEntry(base: CDFComponentEntry, draft: CDFComponentEntry): CDFComponentEntry {
   if (!sameNames(base.$properties, draft.$properties) || !sameNames(base.$slots, draft.$slots))
     throw new Error(
-      'A model keeps the fields and slots of its source type; only its name, descriptions and field categories can change',
+      'A model keeps the fields and slots of its source type; only its name, descriptions, field categories and defaults can change',
     );
   const entry = cloneJson(base);
-  setDescription(entry, draft.$description);
+  reviewedDescription(entry, base.$description, draft.$description, '');
   for (const [name, field] of Object.entries(draft.$properties)) {
     const target = entry.$properties[name]!;
-    if (field.$type !== target.$type || !!field.$required !== !!target.$required)
-      throw new Error(`Model field '${name}' keeps its source type and requiredness`);
+    const changed: string[] = STRUCTURE_KEYS.filter(
+      (key) => !jsonEqual(structural(field[key]), structural(target[key])),
+    );
+    if (!!field.$required !== !!target.$required) changed.push('$required');
+    if (changed.length)
+      throw new Error(
+        `Model field '${name}' keeps its source ${changed.join(', ')}; only its description, category and default can change`,
+      );
     target.$category = field.$category;
-    setDescription(target, field.$description);
+    reviewedDescription(target, target.$description, field.$description, undefined);
+    if (Object.hasOwn(field, '$default')) target.$default = field.$default;
+    else if (field.$category !== 'content' && EDITABLE_DEFAULT_TYPES.has(field.$type)) delete target.$default;
   }
-  for (const [name, slot] of Object.entries(draft.$slots ?? {}))
-    setDescription(entry.$slots![name]!, slot.$description);
+  for (const [name, slot] of Object.entries(draft.$slots ?? {})) {
+    const target = entry.$slots![name]!;
+    reviewedDescription(target, target.$description, slot.$description, '');
+  }
   return entry;
 }
 
@@ -364,46 +389,4 @@ export function saveReviewedModel(
   } finally {
     opened.authority.close();
   }
-}
-
-export function storeReviewedModelSlots(
-  db: DatabaseSync,
-  sessionId: string,
-  ownerId: string,
-  entry: CDFComponentEntry,
-): Set<string> {
-  const rows = db
-    .prepare(
-      `SELECT DISTINCT l.slot_name, p.description FROM component_links l
-       JOIN raw_props p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.name = l.slot_name
-       WHERE l.session_id = ? AND l.parent_id = ? AND l.kind = 'model'`,
-    )
-    .all(sessionId, ownerId) as Array<{ slot_name: string; description: string | null }>;
-  for (const { slot_name: slot, description } of rows) {
-    const reviewed = entry.$slots?.[slot];
-    if (!reviewed) {
-      db.prepare(
-        `DELETE FROM components WHERE session_id = ? AND component_id IN (
-           SELECT child_id FROM component_links WHERE session_id = ? AND parent_id = ? AND kind = 'model' AND slot_name = ?)`,
-      ).run(sessionId, sessionId, ownerId, slot);
-      db.prepare(
-        `UPDATE raw_props SET cdf_type = 'string', cdf_category = 'unattached', cdf_token_kind = NULL, cdf_structure = NULL, required = 0
-         WHERE session_id = ? AND component_id = ? AND name = ?`,
-      ).run(sessionId, ownerId, slot);
-      continue;
-    }
-    const next = reviewed.$description ?? null;
-    if (next === description) continue;
-    db.prepare('UPDATE raw_props SET description = ? WHERE session_id = ? AND component_id = ? AND name = ?').run(
-      next,
-      sessionId,
-      ownerId,
-      slot,
-    );
-    db.prepare(
-      `UPDATE component_links SET decided_by = 'user'
-       WHERE session_id = ? AND parent_id = ? AND kind = 'model' AND slot_name = ?`,
-    ).run(sessionId, ownerId, slot);
-  }
-  return new Set(rows.map((row) => row.slot_name));
 }

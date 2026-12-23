@@ -10,12 +10,7 @@ import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from '
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
 import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
-import {
-  attachGeneratedModels,
-  loadModelInputs,
-  storeReviewedModelSlots,
-  MODEL_SELECTIONS_TABLE_SQL,
-} from './model-selections.js';
+import { attachGeneratedModels, loadModelInputs, MODEL_SELECTIONS_TABLE_SQL } from './model-selections.js';
 import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
 import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
@@ -769,16 +764,7 @@ export function applyToolCalls(
     `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ?, description = ?, rationale = ?
      WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
-  const clearProp = db.prepare(
-    `UPDATE raw_props
-     SET cdf_type = CASE WHEN type = 'boolean' THEN 'boolean' ELSE 'string' END,
-         cdf_category = 'unattached',
-         cdf_token_kind = NULL,
-         cdf_structure = NULL,
-         required = 0,
-         rationale = ?
-     WHERE session_id = ? AND component_id = ? AND name = ?`,
-  );
+  const clearProp = db.prepare(CLEAR_PROP_SQL);
   const deleteAllowedValues = db.prepare(
     `DELETE FROM raw_prop_allowed_values WHERE session_id = ? AND component_id = ? AND prop_name = ?`,
   );
@@ -1772,6 +1758,15 @@ function parseReviewReasons(raw: string | null | undefined): string[] {
   }
 }
 
+const CLEAR_PROP_SQL = `UPDATE raw_props
+     SET cdf_type = CASE WHEN type = 'boolean' THEN 'boolean' ELSE 'string' END,
+         cdf_category = 'unattached',
+         cdf_token_kind = NULL,
+         cdf_structure = NULL,
+         required = 0,
+         rationale = ?
+     WHERE session_id = ? AND component_id = ? AND name = ?`;
+
 export type SavedCDFComponent = { componentId: string; key: string; entry: CDFComponentEntry };
 
 export function storeCDFComponents(db: DatabaseSync, sessionId: string, components: Array<SavedCDFComponent>): void {
@@ -1832,6 +1827,42 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
   const readStored = db.prepare('SELECT status FROM raw_components WHERE session_id = ? AND component_id = ?');
+  const readModelSlots = db.prepare(
+    `SELECT DISTINCT l.slot_name, p.description FROM component_links l
+     JOIN raw_props p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.name = l.slot_name
+     WHERE l.session_id = ? AND l.parent_id = ? AND l.kind = 'model'`,
+  );
+  const deleteModelRoots = db.prepare(
+    `DELETE FROM components WHERE session_id = ? AND component_id IN (
+       SELECT child_id FROM component_links WHERE session_id = ? AND parent_id = ? AND kind = 'model' AND slot_name = ?)`,
+  );
+  const clearProp = db.prepare(CLEAR_PROP_SQL);
+  const updateModelSlotDescription = db.prepare(
+    'UPDATE raw_props SET description = ? WHERE session_id = ? AND component_id = ? AND name = ?',
+  );
+  const markModelLinkUser = db.prepare(
+    `UPDATE component_links SET decided_by = 'user'
+     WHERE session_id = ? AND parent_id = ? AND kind = 'model' AND slot_name = ?`,
+  );
+  const storeModelSlots = (
+    componentId: string,
+    entry: CDFComponentEntry,
+    slots: ReadonlyMap<string, string | null>,
+  ) => {
+    for (const [slot, description] of slots) {
+      const reviewed = entry.$slots?.[slot];
+      if (!reviewed) {
+        deleteModelRoots.run(sessionId, sessionId, componentId, slot);
+        if (!Object.hasOwn(entry.$properties, slot))
+          clearProp.run('Model slot removed in review.', sessionId, componentId, slot);
+        continue;
+      }
+      const next = reviewed.$description ?? null;
+      if (next === description) continue;
+      updateModelSlotDescription.run(next, sessionId, componentId, slot);
+      markModelLinkUser.run(sessionId, componentId, slot);
+    }
+  };
   const updateHeldDraft = db.prepare(
     'UPDATE raw_components SET cdf_schema = ? WHERE session_id = ? AND component_id = ?',
   );
@@ -1847,8 +1878,15 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
       }
       if (stored) {
         updateComp.run(entry.$description ?? null, sessionId, componentId);
+        const modelSlots = new Map(
+          (readModelSlots.all(sessionId, componentId) as Array<{ slot_name: string; description: string | null }>).map(
+            (row) => [row.slot_name, row.description],
+          ),
+        );
+        const heldByModel = (name: string) => modelSlots.has(name) && !!entry.$slots?.[name];
 
         for (const [propName, prop] of Object.entries(entry.$properties)) {
+          if (heldByModel(propName)) continue;
           updateProp.run(
             prop.$type,
             prop.$category,
@@ -1900,10 +1938,10 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
         deleteSlotLinks(db, sessionId, componentId);
         deleteReferenceSignals(db, sessionId, componentId);
         deleteSlots.run(sessionId, componentId);
-        const modelSlots = storeReviewedModelSlots(db, sessionId, componentId, entry);
+        storeModelSlots(componentId, entry, modelSlots);
         let slotPos = 0;
         for (const [slotName, slot] of Object.entries(entry.$slots ?? {})) {
-          if (modelSlots.has(slotName)) continue;
+          if (heldByModel(slotName)) continue;
           const isDefault = existingDefaults.get(slotName) ?? 0;
           insertSlotOnUpdate.run(
             sessionId,

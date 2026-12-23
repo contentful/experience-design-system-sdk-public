@@ -14,6 +14,7 @@ import {
   finalizeReviewSession,
   loadGeneratedReviewFamily,
   loadReviewSessionState,
+  saveGeneratedReviewComponent,
   saveGeneratedReviewDraft,
 } from '../../src/orchestrators/review-generated-session/review-generated-session.js';
 import type { GeneratedReviewEntry } from '../../src/orchestrators/review-generated-session/types.js';
@@ -48,11 +49,13 @@ function readModel(env: Record<string, string>, name: string, prop: string): { c
   }
 }
 
+const agent = { category: 'content' };
+
 function reply(name: string, env: Record<string, string>): string[] {
   const select = (prop: string) => ({
     tool: 'classify_prop',
     prop,
-    cdf_category: 'content',
+    cdf_category: agent.category,
     representation_selection: { strategy: 'component-model', candidateId: readModel(env, name, prop).candidateId },
     description: `The ${prop}.`,
     reason: 'The model read is selected.',
@@ -101,7 +104,16 @@ const fieldEditorDraft = (current: GeneratedReviewEntry, entry: CDFComponentEntr
 const save = (current: GeneratedReviewEntry, entry: CDFComponentEntry, key?: string) =>
   saveGeneratedReviewDraft(project.sessionId, current, fieldEditorDraft(current, entry, key));
 
+const generate = (names: string[]) =>
+  runGenerateComponentsSession({
+    sessionId: project.sessionId,
+    acceptedIds: names.map((name) => project.id(name)),
+    agent: 'claude',
+    promptOverrides: [],
+  });
+
 beforeEach(async () => {
+  agent.category = 'content';
   project = await createModelProject('review-models-');
   process.env.EDS_PIPELINE_DB_PATH = project.dbPath;
   withDb((db, files) => {
@@ -119,13 +131,7 @@ beforeEach(async () => {
       rejected: [project.id('Card'), project.id('Media')],
     });
   });
-  const result = await runGenerateComponentsSession({
-    sessionId: project.sessionId,
-    acceptedIds: [project.id('Hero'), project.id('Banner')],
-    agent: 'claude',
-    promptOverrides: [],
-  });
-  expect(result.allOk).toBe(true);
+  expect((await generate(['Hero', 'Banner'])).allOk).toBe(true);
 }, 60000);
 
 afterEach(() => project.remove());
@@ -245,5 +251,76 @@ describe('review of generated models', () => {
     expect(counts).toEqual({ accepted: 1, rejected: 1, unresolved: 0 });
     expect(Object.keys(document())).toEqual(expect.arrayContaining(['Hero', 'HeroCta', 'HeroCtaLink']));
     expect(document()).not.toHaveProperty('BannerCta');
+  });
+
+  it('keeps a default edited on a design field of a model', () => {
+    const model = row('HeroCta');
+    const edited = structuredClone(model.entry);
+    edited.$properties.label = { ...edited.$properties.label!, $category: 'design', $default: 'Go' };
+    save(model, edited);
+    expect((document() as Record<string, CDFComponentEntry>).HeroCta!.$properties.label).toMatchObject({
+      $category: 'design',
+      $default: 'Go',
+    });
+  });
+
+  it('refuses value and token list edits on a model field instead of dropping them', () => {
+    const model = row('HeroCta');
+    const values = structuredClone(model.entry);
+    values.$properties.label = { ...values.$properties.label!, $values: ['Buy', 'Sell'] };
+    expect(() => save(model, values)).toThrow("Model field 'label' keeps its source $values");
+    const tokens = structuredClone(model.entry);
+    tokens.$properties.label = { ...tokens.$properties.label!, '$token.allowed': ['color.primary'] };
+    expect(() => saveGeneratedReviewComponent(project.sessionId, model, tokens)).toThrow(
+      "Model field 'label' keeps its source $token.allowed",
+    );
+  });
+
+  it('clears a model description and a model slot description that the field editor leaves out', () => {
+    const model = row('HeroCta');
+    const described = structuredClone(model.entry);
+    described.$description = 'The main action.';
+    described.$slots!.link!.$description = 'Where it goes.';
+    save(model, described);
+    expect(row('HeroCta').entry).toMatchObject({ $description: 'The main action.' });
+    const cleared = structuredClone(row('HeroCta').entry);
+    delete cleared.$description;
+    delete cleared.$slots!.link!.$description;
+    save(row('HeroCta'), cleared);
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.HeroCta!.$description).toBe('');
+    expect(doc.HeroCta!.$slots!.link!.$description).toBe('');
+  });
+
+  it('keeps a property that replaces a removed model slot', () => {
+    const hero = row('Hero');
+    const { $slots: _slots, ...edited } = structuredClone(hero.entry);
+    edited.$properties.cta = { $type: 'string', $category: 'content', $description: 'A plain action label.' };
+    save(hero, edited);
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.Hero!.$properties.cta).toEqual({
+      $type: 'string',
+      $category: 'content',
+      $description: 'A plain action label.',
+    });
+    expect(doc).not.toHaveProperty('HeroCta');
+  });
+
+  it('keeps the model of a held owner through finalize', async () => {
+    agent.category = 'design';
+    const held = await generate(['Hero']);
+    expect(held.results[0]).toMatchObject({ failed: true, reviewRequired: true });
+    expect(rows().map((entry) => entry.key)).toEqual(expect.arrayContaining(['Hero', 'HeroCta', 'HeroCtaLink']));
+    finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: 'accepted' })),
+    );
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.Hero!.$slots!.cta).toMatchObject({ $allowedComponents: ['HeroCta'] });
+    expect(doc.Hero!.$properties).not.toHaveProperty('cta');
+    expect(doc.HeroCta).toBeDefined();
+    expect(query('SELECT name FROM raw_slots WHERE session_id = ? AND component_id = ?', project.id('Hero'))).toEqual(
+      [],
+    );
   });
 });
