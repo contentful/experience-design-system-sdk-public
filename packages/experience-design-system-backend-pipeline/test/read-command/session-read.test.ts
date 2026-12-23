@@ -12,6 +12,7 @@ import { deriveComponentId } from '../../src/persistence/src/session/helpers/com
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { signalId } from '../../src/persistence/src/session/repositories/shared/signal-id.js';
 import { readCommand } from '../../src/source-evidence/indexed-evidence/read-command.js';
+import { SessionEvidenceReader } from '../../src/source-evidence/indexed-evidence/session-reader.js';
 
 const packageRoot = fileURLToPath(new URL('../../', import.meta.url));
 let root: string;
@@ -365,6 +366,9 @@ describe('tree', () => {
   it('returns the whole lineage both ways in one call with open signal counts', () => {
     const { json } = read(['tree', id('Card'), '--both']);
     expect(json).not.toHaveProperty('root');
+    const reader = SessionEvidenceReader.open(dbPath, sessionId);
+    expect(reader.tree(id('Card'), 'both', undefined).root).toBe(id('Card'));
+    reader.close();
     expect(json.down).toEqual([{ depth: 1, parent: id('Card'), kind: 'slot', slot: 'children', child: id('Item') }]);
     expect(json.up).toEqual([{ depth: 1, parent: id('Page'), kind: 'slot', slot: 'children', child: id('Card') }]);
     expect(Object.keys(json.nodes).sort()).toEqual([id('Card'), id('Item'), id('Page')].sort());
@@ -647,6 +651,21 @@ describe('work', () => {
     );
     expect(lines.map((frame) => frame.op)).toEqual(['work', 'component', 'source', 'omissions', 'imports']);
     expect(lines[3]!.result).toMatchObject({ total: 1, entries: [{ name: 'tone', kind: 'runtime-callback' }] });
+  });
+
+  it('allows one work per command and counts its reads toward the limit', () => {
+    const call = `components:${id('Card')}:1`;
+    const ops = (count: number) => Array.from({ length: count }, () => ['+', 'tree', id('Card')]).flat();
+    expect(frames(read(['work', ...ops(6)], call).stdout)).toHaveLength(9);
+    const before = readRows().length;
+    for (const [args, error] of [
+      [['work', ...ops(7)], 'Expected at most 8 operations per command'],
+      [['work', '+', 'work'], 'Expected at most one work per command'],
+    ] as const) {
+      const output = read([...args], call);
+      expect([output.exitCode, output.stdout, output.json]).toEqual([1, '', { error }]);
+    }
+    expect(readRows()).toHaveLength(before);
   });
 
   it('needs a runner call id and an agent with a bundle, and takes no arguments', () => {

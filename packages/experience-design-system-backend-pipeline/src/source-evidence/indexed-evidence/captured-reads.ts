@@ -82,9 +82,8 @@ function slimNode({
   };
 }
 
-export function slimCandidates({ selectedCandidateId, candidates, logicalGraph, diagnostics }: Candidates): unknown {
+export function slimCandidates({ candidates, logicalGraph, diagnostics }: Candidates): unknown {
   return {
-    selectedCandidateId,
     candidates: candidates.map(({ strategy }) => ({ strategy })),
     ...(logicalGraph ? { logicalGraph: { ...logicalGraph, nodes: logicalGraph.nodes.map(slimNode) } } : {}),
     ...(diagnostics.length ? { diagnostics } : {}),

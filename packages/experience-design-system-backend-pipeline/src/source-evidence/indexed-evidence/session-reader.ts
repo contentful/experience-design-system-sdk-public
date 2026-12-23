@@ -285,7 +285,7 @@ export class SessionEvidenceReader {
     };
   }
 
-  tree(id: string, direction: TreeDirection, depth: number | undefined): unknown {
+  tree(id: string, direction: TreeDirection, depth: number | undefined): { root: string } & Row {
     const rows = this.db.prepare(TREE_SQL).all({
       session: this.sessionId,
       id,
@@ -319,6 +319,7 @@ export class SessionEvidenceReader {
     );
     const truncated = walks.some(([, walk]) => walk.edges.length > TREE_EDGE_CAP);
     return {
+      root: id,
       nodes,
       ...Object.fromEntries(walks.map(([side, walk]) => [side, walk.edges.slice(0, TREE_EDGE_CAP)])),
       ...(truncated ? { truncated: true } : {}),

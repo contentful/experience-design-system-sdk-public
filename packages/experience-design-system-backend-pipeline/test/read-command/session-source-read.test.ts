@@ -203,7 +203,7 @@ describe('candidates by component id', () => {
   it('returns the stored representation candidates of one input', () => {
     const { json, exitCode } = read(['candidates', id('Button'), 'tone']);
     expect(exitCode).toBe(0);
-    expect(Object.keys(json).sort()).toEqual(['candidates', 'logicalGraph', 'selectedCandidateId']);
+    expect(Object.keys(json).sort()).toEqual(['candidates', 'logicalGraph']);
     expect(json.candidates).toEqual([{ strategy: 'native' }]);
     const root = json.logicalGraph.nodes.find((node: { id: string }) => node.id === json.logicalGraph.rootId);
     expect(root).toMatchObject({

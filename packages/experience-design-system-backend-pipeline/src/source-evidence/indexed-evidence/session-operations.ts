@@ -42,7 +42,10 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
       if (depth === 0) throw new Error('Depth must be positive');
     },
     doc: 'read the lineage of one component in one call: children down, parents up, cycles marked, open signal counts per node.',
-    run: (session, request) => session.tree(request.componentId, request.direction!, request.depth),
+    run: (session, request) => {
+      const { root: _root, ...tree } = session.tree(request.componentId, request.direction!, request.depth);
+      return tree;
+    },
   },
   files: {
     params: { componentId, ...page },
@@ -196,8 +199,7 @@ export const SESSION_READ_REGISTRY = readOperationRegistry(SESSION_OPERATIONS, {
   several: `join operations with ${READ_SEPARATOR}`,
 });
 
-export const sessionReadUsage = (command: string): string[] => [
-  ...SESSION_READ_REGISTRY.usage(command),
+export const sessionOperationUsageLines = (command: string): string[] => [
   `${command} work: your assignment and the reads every call needs (component, source page 1, and omissions when a prop has a proof).`,
-  `${command} OP ARGS ${READ_SEPARATOR} OP ARGS: run up to ${MAX_READ_OPERATIONS} operations in one command, with ${READ_SEPARATOR} as a word of its own between them. Prints one JSON line per operation: {"op","args","result"} or {"op","args","error"}. Single-quote an argument with spaces or JSON, and write ' inside it as \\u0027.`,
+  `${command} OP ARGS ${READ_SEPARATOR} OP ARGS: run up to ${MAX_READ_OPERATIONS} operations in one command (work counts its reads), with ${READ_SEPARATOR} as a word of its own between them. Prints one JSON line per operation: {"op","args","result"} or {"op","args","error"}. Single-quote an argument with spaces or JSON, and write ' inside it as \\u0027.`,
 ];

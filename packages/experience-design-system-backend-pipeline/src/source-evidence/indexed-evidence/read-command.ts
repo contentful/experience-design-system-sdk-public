@@ -5,7 +5,12 @@ import { shellArgument } from '../../helpers/shell-argument.js';
 import { recordAgentReads, type AgentRead } from '../../persistence/src/session/repositories/agent-reads.js';
 import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
 import { runEvidenceReader } from './read.js';
-import { MAX_READ_OPERATIONS, READ_SEPARATOR, SESSION_READ_REGISTRY, sessionReadUsage } from './session-operations.js';
+import {
+  MAX_READ_OPERATIONS,
+  READ_SEPARATOR,
+  SESSION_READ_REGISTRY,
+  sessionOperationUsageLines,
+} from './session-operations.js';
 import { SessionEvidenceReader } from './session-reader.js';
 
 export interface ReadCommandOutput {
@@ -51,10 +56,12 @@ function operationSegments(args: readonly string[]): string[][] {
   }
   if (segments.some((segment) => !segment.length))
     throw new Error(`Empty operation; write one operation between each ${READ_SEPARATOR}`);
-  if (segments.length > MAX_READ_OPERATIONS)
-    throw new Error(`Expected at most ${MAX_READ_OPERATIONS} operations per command`);
+  if (segments.filter(([operation]) => operation === 'work').length > 1)
+    throw new Error('Expected at most one work per command');
   return segments;
 }
+
+const tooMany = (): Error => new Error(`Expected at most ${MAX_READ_OPERATIONS} operations per command`);
 
 function timed(op: string, args: readonly string[], run: () => { request: unknown; result: unknown }) {
   const started = performance.now();
@@ -85,21 +92,26 @@ function runFramed(
   dbPath: string,
   args: readonly string[],
 ): ReadCommandOutput & { logs: ReadLog[] } {
+  const segments = operationSegments(args);
+  if (segments.length > MAX_READ_OPERATIONS) throw tooMany();
   const reader = SessionEvidenceReader.open(dbPath, sessionId);
   const frames: Array<ReturnType<typeof timed>> = [];
   try {
-    for (const [operation, ...values] of operationSegments(args)) {
+    const workValues = segments.find(([operation]) => operation === 'work')?.slice(1);
+    let plan: WorkPlan | undefined;
+    const work =
+      workValues &&
+      timed('work', workValues, () => {
+        plan = planWork(reader, workValues);
+        return { request: { op: 'work' }, result: { assignment: plan.assignment } };
+      });
+    if (segments.length - (work ? 1 : 0) + (plan?.reads.length ?? 0) > MAX_READ_OPERATIONS) throw tooMany();
+    for (const [operation, ...values] of segments) {
       if (operation !== 'work') {
         frames.push(timed(operation!, values, () => runOperation(reader, [operation!, ...values])));
         continue;
       }
-      let plan: WorkPlan | undefined;
-      frames.push(
-        timed('work', values, () => {
-          plan = planWork(reader, values);
-          return { request: { op: 'work' }, result: { assignment: plan.assignment } };
-        }),
-      );
+      frames.push(work!);
       for (const [op, ...rest] of plan?.reads ?? [])
         frames.push(timed(op!, rest, () => runOperation(reader, [op!, ...rest])));
     }
@@ -122,10 +134,11 @@ function runSessionReader(
   const [operation, ...values] = args;
   if (operation === 'help') {
     if (values.length) throw new Error('Unexpected trailing arguments; help takes no arguments');
+    const command = [process.execPath, process.argv[1] ?? 'read.mjs'].map(shellArgument).join(' ');
     return {
       request: { op: 'help' },
       result: {
-        usage: sessionReadUsage([process.execPath, process.argv[1] ?? 'read.mjs'].map(shellArgument).join(' ')),
+        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command)],
       },
     };
   }
