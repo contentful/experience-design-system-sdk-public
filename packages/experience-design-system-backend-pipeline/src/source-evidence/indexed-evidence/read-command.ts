@@ -36,11 +36,15 @@ const WORK_BUNDLES: Record<string, (reader: SessionEvidenceReader, subjectId: st
   },
 };
 
+const workBundle = (agent: string) => (Object.hasOwn(WORK_BUNDLES, agent) ? WORK_BUNDLES[agent] : undefined);
+
+const runnerCall = () => parseAgentCallId(process.env.EDS_AGENT_CALL_ID ?? '');
+
 function planWork(reader: SessionEvidenceReader, values: readonly string[]): WorkPlan {
   if (values.length) throw new Error('Unexpected trailing arguments; work takes no arguments');
-  const call = parseAgentCallId(process.env.EDS_AGENT_CALL_ID ?? '');
+  const call = runnerCall();
   if (!call) throw new Error('work needs a runner call');
-  const bundle = WORK_BUNDLES[call.agent];
+  const bundle = workBundle(call.agent);
   if (!bundle)
     throw new Error(
       `No work bundle for agent ${call.agent}; bundles exist for ${Object.keys(WORK_BUNDLES).join(', ')}`,
@@ -134,11 +138,13 @@ function runSessionReader(
   const [operation, ...values] = args;
   if (operation === 'help') {
     if (values.length) throw new Error('Unexpected trailing arguments; help takes no arguments');
+    const call = runnerCall();
+    const work = call !== undefined && workBundle(call.agent) !== undefined;
     const command = [process.execPath, process.argv[1] ?? 'read.mjs'].map(shellArgument).join(' ');
     return {
       request: { op: 'help' },
       result: {
-        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command)],
+        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command, work)],
       },
     };
   }
