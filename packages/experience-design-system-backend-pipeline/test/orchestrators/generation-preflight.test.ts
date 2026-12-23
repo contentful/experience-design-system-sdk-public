@@ -89,6 +89,7 @@ function setup(
         componentKey: { id: component.component_id, key: component.name, file: component.source },
         componentReferences: new Map([['Card', [component.component_id]]]),
         replies,
+        sourceRevision: 'unchanged source',
         onProgress: (event) => events.push(event),
         waitFor: () => ({ state: 'settled' }),
       },

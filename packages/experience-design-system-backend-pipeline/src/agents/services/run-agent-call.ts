@@ -26,7 +26,7 @@ export interface AgentCallReply extends AgentCallAttempt {
 }
 
 export interface AgentReplyReuse {
-  find(prompt: string): string | undefined;
+  find(subjectId: string, prompt: string): string | undefined;
   keep(reply: AgentCallReply): void;
 }
 
@@ -137,7 +137,7 @@ export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Pr
 function reuseStoredReply<P, V>(options: RunAgentCallOptions<P, V>): AgentCallOutcome<V> | undefined {
   const { subjectId, prompt, parse, validate, record, reuse } = options;
   const startedAt = Date.now();
-  const stdout = reuse?.find(prompt);
+  const stdout = reuse?.find(subjectId, prompt);
   if (stdout === undefined) return undefined;
   let check: AgentReplyCheck<V>;
   try {

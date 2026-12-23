@@ -20,6 +20,10 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
+const revisions = vi.hoisted(() => ({ on: false }));
+vi.mock('../../src/orchestrators/run-generate-components-session/helpers/component-source-revision.js', () => ({
+  openSourceRevisions: () => (revisions.on ? { revision: () => 'unchanged source', close: () => {} } : undefined),
+}));
 vi.mock('../../src/agents/prompts/build-prompt.js', () => ({
   buildPrompt: async (options: { componentName: string }) => `Generate ${options.componentName}`,
 }));
@@ -116,6 +120,7 @@ describe('waiting for a pending child', () => {
   });
 
   it('never keeps a reply that came after a wait for quick resume', async () => {
+    revisions.on = true;
     const dir = mkdtempSync(join(tmpdir(), 'eds-wait-replies-'));
     const file = join(dir, 'agent-replies.sqlite');
     const answeredFromPrompt = { trace: { tool_calls: [] } as never };
@@ -148,6 +153,7 @@ describe('waiting for a pending child', () => {
       store.close();
       expect(kept.map((row) => row.reply_text)).toEqual([JSON.stringify(label)]);
     } finally {
+      revisions.on = false;
       rmSync(dir, { recursive: true, force: true });
     }
   });

@@ -44,14 +44,18 @@ describe('agent reply store', () => {
   const ask = async (
     store: AgentReplyStore,
     replies: AgentRunResult[],
-    { prompt = 'tokens task', ...scope }: Partial<AgentCallScope> & { prompt?: string } = {},
+    {
+      prompt = 'tokens task',
+      subjectId = 'tokens',
+      ...scope
+    }: Partial<AgentCallScope> & { prompt?: string; subjectId?: string } = {},
     validate: (parsed: string) => AgentReplyCheck<string> = requireDone,
   ) => {
     const { sessionId } = session.getOrCreateSession(db, undefined, undefined, { command: 'generate tokens' });
     const callScope: AgentCallScope = { sessionId, agent: 'tokens', runtime: 'claude', model: 'm1', ...scope };
     const invoke = vi.fn(async () => replies.shift()!);
     const outcome = await runAgentCall({
-      subjectId: 'tokens',
+      subjectId,
       prompt,
       maxAttempts: 1,
       invoke,
@@ -125,6 +129,16 @@ describe('agent reply store', () => {
     expect((await ask(store, [reply('set done')], { model: 'm2' })).invokes).toBe(1);
     expect((await ask(store, [reply('set done')], { agent: 'map-tokens' })).invokes).toBe(1);
     expect((await ask(store, [reply('set done')], { runtime: 'codex', model: 'gpt' })).invokes).toBe(1);
+  });
+
+  it('keys a shared prompt by subject and source revision', async () => {
+    const store = open();
+    const card = { subjectId: 'card', sourceRevision: 'r1' };
+    await ask(store, [reply('set done')], card);
+
+    expect((await ask(store, [], card)).invokes).toBe(0);
+    expect((await ask(store, [reply('set done')], { ...card, subjectId: 'button' })).invokes).toBe(1);
+    expect((await ask(store, [reply('set done')], { ...card, sourceRevision: 'r2' })).invokes).toBe(1);
   });
 
   it('never keeps a reply whose run read anything outside the prompt, or whose run is not traced', async () => {
