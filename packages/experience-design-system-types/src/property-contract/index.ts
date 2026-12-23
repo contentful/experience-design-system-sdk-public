@@ -16,6 +16,7 @@ export * from './property-decision.js';
 
 export * from './representation-plan.js';
 export * from './model-exploration.js';
+export { modelLabel } from './model-label.js';
 export { contentDigest } from './content-digest.js';
 export * from './import-prerequisites.js';
 
