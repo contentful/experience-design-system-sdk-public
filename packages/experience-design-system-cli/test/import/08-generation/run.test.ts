@@ -80,4 +80,18 @@ describe('generation UI adapter', () => {
 
     expect(seen.at(-1)?.components).toMatchObject({ done: 0, waits: 2, current: 'Card: waiting for a child' });
   });
+
+  it('counts forwarded prop reruns and the warnings left after them', async () => {
+    const seen: GenerationProgress[] = [];
+    backend.runImportGeneration.mockImplementation(async (_request, onProgress) => {
+      const mismatch = { kind: 'component:forward-mismatch', name: 'Alert', message: 'Alert.iconName → Icon.name' };
+      for (const state of ['rerun', 'rerun', 'warning'])
+        onProgress({ kind: 'components', event: { ...mismatch, state } });
+      return success;
+    });
+
+    await runGeneration(input, (progress) => seen.push(progress));
+
+    expect(seen.at(-1)?.components).toMatchObject({ forwardReruns: 2, forwardWarnings: 1 });
+  });
 });
