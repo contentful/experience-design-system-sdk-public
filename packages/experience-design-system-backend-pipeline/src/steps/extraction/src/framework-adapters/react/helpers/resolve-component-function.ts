@@ -6,6 +6,7 @@ import {
   type VariableDeclaration,
 } from 'ts-morph';
 import { getNodeDefinitions } from '../../shared/helpers/tsx-shared.js';
+import { componentWrapper } from '../../../component-facts/collect-input-output.js';
 
 export type FunctionLike = FunctionDeclaration | ArrowFunction | FunctionExpression;
 
@@ -20,6 +21,7 @@ export function resolveFunctionNode(decl: Node): FunctionLike | undefined {
     if (init && Node.isFunctionExpression(init)) return init;
     if (init && Node.isCallExpression(init)) return resolveFunctionFromCallExpression(init, new Set<Node>());
   }
+  if (Node.isCallExpression(decl)) return resolveWrappedFunction(decl);
 
   return undefined;
 }
@@ -36,17 +38,17 @@ export function resolveBestFunctionNode(declarations: Node[]): FunctionLike | un
   return implementation ?? candidates[0];
 }
 
-function resolveForwardRefFunction(callExpr: Node): FunctionLike | undefined {
+function resolveWrappedFunction(callExpr: Node): FunctionLike | undefined {
   if (!Node.isCallExpression(callExpr)) return undefined;
 
-  const expressionText = callExpr.getExpression().getText();
-  if (!/(^|\.)forwardRef$/.test(expressionText)) return undefined;
+  if (!componentWrapper.test(callExpr.getExpression().getText())) return undefined;
 
   const firstArg = callExpr.getArguments()[0];
   if (!firstArg) return undefined;
 
   if (Node.isArrowFunction(firstArg)) return firstArg;
   if (Node.isFunctionExpression(firstArg)) return firstArg;
+  if (Node.isCallExpression(firstArg)) return resolveWrappedFunction(firstArg);
 
   if (Node.isIdentifier(firstArg)) {
     const declarations = getNodeDefinitions(firstArg).flatMap((definition) => {
@@ -67,7 +69,7 @@ function resolveFunctionFromCallExpression(
   callExpr: import('ts-morph').CallExpression,
   seen: Set<Node>,
 ): FunctionLike | undefined {
-  return resolveForwardRefFunction(callExpr) ?? resolveReturnedFunctionFromFactoryCall(callExpr, seen);
+  return resolveWrappedFunction(callExpr) ?? resolveReturnedFunctionFromFactoryCall(callExpr, seen);
 }
 
 function resolveReturnedFunctionFromFactoryCall(

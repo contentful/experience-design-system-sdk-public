@@ -1,5 +1,14 @@
 import { Node, type SourceFile } from 'ts-morph';
 import type { ExtractionExclusion } from '../../../types/component.js';
+import { componentWrapper } from '../../../component-facts/collect-input-output.js';
+
+function wrappedComponentName(node: Node | undefined): string | undefined {
+  if (Node.isIdentifier(node)) return node.getText();
+  if (Node.isFunctionExpression(node)) return node.getName();
+  if (Node.isCallExpression(node) && componentWrapper.test(node.getExpression().getText()))
+    return wrappedComponentName(node.getArguments()[0]);
+  return undefined;
+}
 
 function resolveDefaultExportName(
   declarations: Node[],
@@ -11,7 +20,7 @@ function resolveDefaultExportName(
     ? declaration.getName()
     : allowVariableDeclaration && Node.isVariableDeclaration(declaration)
       ? declaration.getName()
-      : undefined;
+      : wrappedComponentName(declaration);
 
   if (!name || !/^[A-Z]/.test(name) || exported.has(name)) return undefined;
   return name;

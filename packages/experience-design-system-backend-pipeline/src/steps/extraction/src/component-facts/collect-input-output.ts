@@ -19,6 +19,7 @@ const callable = (node: ts.Node): node is Callable =>
   ts.isFunctionExpression(node) ||
   ts.isArrowFunction(node) ||
   ts.isMethodDeclaration(node);
+export const componentWrapper = /(^|\.)(forwardRef|memo)$/;
 interface Dependency {
   inputName: string;
   inputPath: string[];
@@ -304,6 +305,7 @@ export function collectInputOutput(
       value = { ...empty(), targets: [{ node: declaration, conditions: context.conditions }] };
     if (!value && ts.isVariableDeclaration(declaration) && declaration.initializer)
       value = evaluate(declaration.initializer, next);
+    if (!value && ts.isExportAssignment(declaration)) value = evaluate(declaration.expression, next);
     if (!value && ts.isBindingElement(declaration)) {
       const owner = declaration.parent.parent;
       if (ts.isParameter(owner) || ts.isVariableDeclaration(owner) || ts.isBindingElement(owner)) {
@@ -659,6 +661,8 @@ export function collectInputOutput(
         return uncertain(evaluate(site.right, next), 'assignment-expression');
       return transformed(join([evaluate(site.left, next), evaluate(site.right, next)]));
     }
+    if (ts.isCallExpression(site) && site.arguments[0] && componentWrapper.test(site.expression.getText()))
+      return evaluate(site.arguments[0], next);
     if (ts.isCallExpression(site)) {
       const target = evaluate(site.expression, next);
       const arguments_ = site.arguments.map((argument) => evaluate(argument, { ...next, context: 'referenced' }));

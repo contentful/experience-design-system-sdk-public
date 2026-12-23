@@ -45,10 +45,12 @@ describe('prop forwards', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const extract = async (cardBody: string) => {
-    writeFileSync(join(root, 'Button.tsx'), button);
-    writeFileSync(join(root, 'Card.tsx'), card(cardBody));
-    const filePaths = [join(root, 'Button.tsx'), join(root, 'Card.tsx')];
+  const extract = (cardBody: string) => extractFiles({ 'Button.tsx': button, 'Card.tsx': card(cardBody) });
+  const extractFiles = async (files: Record<string, string>) => {
+    const filePaths = Object.entries(files).map(([name, text]) => {
+      writeFileSync(join(root, name), text);
+      return join(root, name);
+    });
     const extraction = await extractReactComponents(filePaths, undefined, { projectRoot: root });
     const capture = await captureSourceEvidence({
       projectRoot: root,
@@ -78,7 +80,7 @@ describe('prop forwards', () => {
 
   it('stores the parent and child prop of each forward, including renamed ones', async () => {
     const components = await extract(
-      '<Button variant={variant} tone={ctaTone} /><Fancy tone={ctaTone} /><Local size={size} /><Unknown x={size} />',
+      '<Button variant={variant} tone={ctaTone} /><Local size={size} /><Unknown x={size} />',
     );
     const [cardId, buttonId] = [
       deriveComponentId('Card', components.find((item) => item.name === 'Card')!.source),
@@ -91,13 +93,13 @@ describe('prop forwards', () => {
   }, 60_000);
 
   it('stores nothing for an unresolved destination and counts it', async () => {
-    const components = await extract('<Fancy tone={ctaTone} /><Local size={size} /><Unknown x={size} />');
+    const components = await extract('<Local size={size} /><Unknown x={size} />');
     expect(rows()).toEqual([]);
     const prepared = preparePropForwards(
       components,
       components.map((item) => readComponentFacts(item.componentFacts)),
     );
-    expect(prepared).toEqual({ rows: [], unresolved: 3, transformed: 0 });
+    expect(prepared).toEqual({ rows: [], unresolved: 2, transformed: 0 });
   }, 60_000);
 
   it('replaces the rows when extraction runs again', async () => {
@@ -172,5 +174,37 @@ describe('prop forwards', () => {
       'variant>variant',
     ]);
     expect(prepare(components)).toMatchObject({ unresolved: 1, transformed: 2 });
+  }, 60_000);
+  it('resolves children wrapped in forwardRef or memo to the wrapped component', async () => {
+    const components = await extractFiles({
+      'Kids.tsx': `import React, { forwardRef, memo } from 'react';
+export const Ref = forwardRef<HTMLDivElement, { tone: string }>(function Ref({ tone }, ref) { return <div ref={ref} title={tone} />; });
+export const Memo = memo(function Memo({ tone }: { tone: string }) { return <i title={tone} />; });
+export const QualifiedRef = React.forwardRef<HTMLDivElement, { tone: string }>(function QualifiedRef({ tone }, ref) { return <b ref={ref} title={tone} />; });
+export const QualifiedMemo = React.memo(function QualifiedMemo({ tone }: { tone: string }) { return <s title={tone} />; });
+export const Nested = React.memo(forwardRef<HTMLDivElement, { tone: string }>(function Nested({ tone }, ref) { return <u ref={ref} title={tone} />; }));`,
+      'Badge.tsx': `import { memo } from 'react';
+function Badge({ tone }: { tone: string }) { return <span title={tone} />; }
+export default memo(Badge);`,
+      'Card.tsx': `import { Ref, Memo, QualifiedRef, QualifiedMemo, Nested } from './Kids';
+import Badge from './Badge';
+export function Card({ tone }: { tone: string }) {
+  return <div><Ref tone={tone} /><Memo tone={tone} /><QualifiedRef tone={tone} /><QualifiedMemo tone={tone} /><Nested tone={tone} /><Badge tone={tone} /></div>;
+}`,
+    });
+    const name = new Map(components.map((item) => [deriveComponentId(item.name, item.source), item.name]));
+    expect(
+      rows()
+        .map((row) => `${row.parent_prop}>${name.get(String(row.child_id))}.${row.child_prop}`)
+        .sort(),
+    ).toEqual([
+      'tone>Badge.tone',
+      'tone>Memo.tone',
+      'tone>Nested.tone',
+      'tone>QualifiedMemo.tone',
+      'tone>QualifiedRef.tone',
+      'tone>Ref.tone',
+    ]);
+    expect(prepare(components).unresolved).toBe(0);
   }, 60_000);
 });
