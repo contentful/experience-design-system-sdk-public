@@ -120,6 +120,31 @@ describe('omission proofs at extraction', () => {
     expect(proofs.onChange).toEqual({ kind: 'runtime-callback', calls: [at('onChange?.(index)')] });
   });
 
+  it('proves a callback declared in an imported interface from its uses in the component', async () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'react-omission-proofs-')));
+    roots.push(root);
+    const types = join(root, 'types.ts');
+    const path = join(root, 'Example.tsx');
+    writeFileSync(types, 'export interface Props { label: string; onClose?: () => void; onFormat?: () => string }\n');
+    const source = `import type { Props } from './types';
+export function Example({ label, onClose, onFormat }: Props) {
+  return <button onClick={() => onClose?.()} title={onFormat?.()}>{label}</button>;
+}
+`;
+    writeFileSync(path, source);
+    const component = (await extractReactComponents([path, types])).components.find(
+      (entry) => entry.name === 'Example',
+    )!;
+    const proof = (name: string) => component.props.find((prop) => prop.name === name)?.omissionProof;
+    const start = source.indexOf('onClose?.()');
+    expect(proof('onClose')).toMatchObject({
+      kind: 'runtime-callback',
+      calls: [{ startOffset: start, endOffset: start + 'onClose?.()'.length }],
+    });
+    expect(proof('onFormat')).toBeUndefined();
+    expect(proof('label')).toBeUndefined();
+  });
+
   it('gives no proof to a callback handed to a child component or a local function a child receives', async () => {
     const { proofs } = await extract(`
       import { Picker } from './picker';
