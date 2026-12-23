@@ -105,7 +105,7 @@ export async function runGenerateComponentsSession(
       readToolUsageInline: sessionReadUsage(
         'READ',
         space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS,
-        true,
+        'components',
       ),
       componentAllowlistInline: JSON.stringify([...references.keys()].sort()),
       tokensInline: request.tokensInline,

@@ -46,36 +46,51 @@ function readAs(env: Readonly<Record<string, string>> | undefined, args: string[
   }
 }
 
-type Reply = (assignment: { component: string; inputs: Array<{ name: string }> }, attempt: number) => string | null;
+interface Assignment {
+  id: string;
+  key: string;
+  inputs: string[];
+}
+
+type Reply = (assignment: Assignment, attempt: number) => string | null;
+
+function readWork(env: Readonly<Record<string, string>> | undefined) {
+  const [work, ...frames] = readAs(env, ['work'])
+    .trim()
+    .split('\n')
+    .map((frame) => JSON.parse(frame) as { op: string; args: string[]; result: unknown });
+  return {
+    assignment: (work!.result as { assignment: Assignment }).assignment,
+    frames,
+    models: new Map(frames.map((frame) => [frame.args[1]!, frame.result as ModelRead])),
+  };
+}
 
 function stubAgent(reply: Reply = () => null) {
   const prompts: string[] = [];
   const options: InvokeAgentOptions[] = [];
-  const attempts = new Map<string, number>();
+  const works: Array<ReturnType<typeof readWork>> = [];
   const invoker = {
     invoke: async (call: InvokeAgentOptions) => {
       prompts.push(call.prompt);
       options.push(call);
-      const assignment = JSON.parse(/Assignment \(JSON\):\n```json\n(.*)\n```/.exec(call.prompt)![1]!) as {
-        componentId: string;
-        component: string;
-        inputs: Array<{ name: string }>;
-      };
-      const attempt = (attempts.get(assignment.componentId) ?? 0) + 1;
-      attempts.set(assignment.componentId, attempt);
+      const work = readWork(call.env);
+      works.push(work);
+      const { assignment } = work;
+      const attempt = Number(call.env!.EDS_AGENT_CALL_ID!.split(':').at(-1));
       const custom = reply(assignment, attempt);
       const lines =
         custom ??
         assignment.inputs
           .flatMap((input) => {
-            const read = JSON.parse(readAs(call.env, ['model', assignment.componentId, input.name])) as ModelRead;
+            const read = work.models.get(input)!;
             return read.models.map((model, index) =>
               JSON.stringify({
                 tool: 'name_model',
-                input: input.name,
+                input,
                 modelKey: model.originalKey,
-                name: `${assignment.component}${input.name[0]!.toUpperCase()}${input.name.slice(1)}${index || ''}`,
-                description: `Data for ${input.name}.`,
+                name: `${assignment.key}${input[0]!.toUpperCase()}${input.slice(1)}${index || ''}`,
+                description: `Data for ${input}.`,
                 fields: Object.fromEntries(
                   Object.keys(model.fields).map((name) => [
                     name,
@@ -91,10 +106,15 @@ function stubAgent(reply: Reply = () => null) {
     },
     checkAuth: async () => 'ok' as const,
   };
-  return { invoker, prompts, options };
+  return { invoker, prompts, options, works };
 }
 
-async function explore(acceptedNames: string[], invoker: ModelExplorationRequest['invoker'], keep = false) {
+async function explore(
+  acceptedNames: string[],
+  invoker: ModelExplorationRequest['invoker'],
+  keep = false,
+  agent: ModelExplorationRequest['agent'] = 'claude',
+) {
   const db = session.openPipelineDb(dbPath);
   if (!keep) db.exec('DELETE FROM model_selections');
   const opened = openCapturedSource(db, sessionId);
@@ -111,7 +131,7 @@ async function explore(acceptedNames: string[], invoker: ModelExplorationRequest
       work: acceptedModelWork(db, sessionId, acceptedNames.map(id)),
       files,
       invoker,
-      agent: 'claude',
+      agent,
       readCommand: 'node /opt/eds/read.mjs',
     });
     return { result, db, files, close: () => (opened.authority.close(), db.close()) };
@@ -163,14 +183,85 @@ describe('model exploration after scope', () => {
       expect(reads.length).toBeGreaterThanOrEqual(4);
       expect(reads.every((read) => read.call_id.startsWith('model-component:'))).toBe(true);
       expect(agent.prompts[0]).toContain('READ model COMPONENT_ID');
+      expect(new Set(agent.prompts).size).toBe(1);
+      for (const name of ['Hero', 'Card', 'Media']) expect(agent.prompts[0]).not.toContain(id(name));
+      expect(agent.prompts[0]).toContain('READ work: your assignment and the model read of each input to name');
+      expect(agent.works.map((work) => work.assignment).sort((a, b) => a.key.localeCompare(b.key))).toEqual([
+        { id: id('Card'), key: 'Card', inputs: ['author', 'promo'] },
+        { id: id('Hero'), key: 'Hero', inputs: ['cta'] },
+        { id: id('Media'), key: 'Media', inputs: ['media'] },
+      ]);
     } finally {
       run.close();
     }
   });
 
+  it('gives an explorer call its own inputs and model reads from work, and a generate call the generation bundle', async () => {
+    const env = (callId?: string) => ({
+      EDS_SESSION_ID: sessionId,
+      EDS_PIPELINE_DB_PATH: dbPath,
+      EDS_AGENT_CALL_ID: callId ?? '',
+    });
+    const db = session.openPipelineDb(dbPath);
+    db.exec('DELETE FROM model_selections');
+    db.close();
+    const card = readWork(env(`model-component:${id('Card')}:1`));
+    expect(card.assignment).toEqual({ id: id('Card'), key: 'Card', inputs: ['author', 'promo'] });
+    expect(card.frames.map((frame) => [frame.op, frame.args])).toEqual([
+      ['model', [id('Card'), 'author']],
+      ['model', [id('Card'), 'promo']],
+    ]);
+    expect(card.frames[1]!.result).toEqual(JSON.parse(readAs(env(), ['model', id('Card'), 'promo'])));
+    const generate = readAs(env(`components:${id('Card')}:1`), ['work'])
+      .trim()
+      .split('\n')
+      .map((frame) => (JSON.parse(frame) as { op: string }).op);
+    expect(generate).toEqual(['work', 'component', 'source']);
+    expect(JSON.parse(readAs(env(), ['work']))).toEqual({ op: 'work', args: [], error: 'work needs a runner call' });
+
+    const run = await explore(['Hero'], stubAgent().invoker);
+    run.close();
+    expect(readWork(env(`model-component:${id('Hero')}:1`))).toMatchObject({
+      assignment: { id: id('Hero'), key: 'Hero', inputs: [] },
+      frames: [],
+    });
+  });
+
+  describe('warm-up', () => {
+    const timed = () => {
+      const agent = stubAgent();
+      const events: string[] = [];
+      const invoke = agent.invoker.invoke;
+      agent.invoker.invoke = async (call) => {
+        const subject = call.env!.EDS_AGENT_CALL_ID!.split(':')[1];
+        events.push(`start ${subject}`);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const result = await invoke(call);
+        events.push(`end ${subject}`);
+        return result;
+      };
+      return { invoker: agent.invoker, events };
+    };
+
+    it('on claude, finishes the first call before the others start', async () => {
+      const { invoker, events } = timed();
+      const run = await explore(['Hero', 'Card', 'Media'], invoker);
+      run.close();
+      expect(events[1]).toBe(events[0]!.replace('start', 'end'));
+      expect(events.slice(2, 4).every((event) => event.startsWith('start '))).toBe(true);
+    });
+
+    it('on other runtimes, starts every call at once', async () => {
+      const { invoker, events } = timed();
+      const run = await explore(['Hero', 'Card', 'Media'], invoker, false, 'codex');
+      run.close();
+      expect(events.slice(0, 3).every((event) => event.startsWith('start '))).toBe(true);
+    });
+  });
+
   it('retries a rejected reply and then holds the inputs without failing the run', async () => {
     const agent = stubAgent((assignment, attempt) =>
-      assignment.component === 'Hero' || attempt === 1 ? '{"tool":"name_model","input":"nope"}' : null,
+      assignment.key === 'Hero' || attempt === 1 ? '{"tool":"name_model","input":"nope"}' : null,
     );
     const run = await explore(['Hero', 'Media'], agent.invoker);
     try {

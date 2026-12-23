@@ -153,14 +153,19 @@ export interface ModelInput {
   stale: boolean;
 }
 
-export function loadModelInputs(db: DatabaseSync, sessionId: string): ModelInput[] {
+export function loadModelInputs(db: DatabaseSync, sessionId: string, componentId?: string): ModelInput[] {
   return (
     db
       .prepare(
         `SELECT component_id, name, representation_candidates_json FROM raw_props
-         WHERE session_id = ? AND representation_candidates_json LIKE '%"component-model"%' ORDER BY component_id, position`,
+         WHERE session_id = :session AND (:component IS NULL OR component_id = :component)
+           AND representation_candidates_json LIKE '%"component-model"%' ORDER BY component_id, position`,
       )
-      .all(sessionId) as Array<{ component_id: string; name: string; representation_candidates_json: string }>
+      .all({ session: sessionId, component: componentId ?? null }) as Array<{
+      component_id: string;
+      name: string;
+      representation_candidates_json: string;
+    }>
   ).flatMap((row): ModelInput[] => {
     const stored = JSON.parse(row.representation_candidates_json) as StoredRepresentationCandidates;
     if (offersModel(stored)) return [{ componentId: row.component_id, name: row.name, stale: false }];
@@ -181,6 +186,13 @@ function savedModelInputs(db: DatabaseSync, sessionId: string): Set<string> {
       }>
     ).map((row) => inputKey(row.component_id, row.prop_name)),
   );
+}
+
+export function unnamedModelInputs(db: DatabaseSync, sessionId: string, componentId: string): string[] {
+  const saved = savedModelInputs(db, sessionId);
+  return loadModelInputs(db, sessionId, componentId)
+    .filter((input) => !input.stale && !saved.has(inputKey(input.componentId, input.name)))
+    .map((input) => input.name);
 }
 
 export function countSavedModelInputs(db: DatabaseSync, sessionId: string, inputs: readonly ModelInput[]): number {

@@ -7,6 +7,7 @@ import type {
   CapturedFileHandle,
   CapturedPage,
 } from '../../persistence/src/session/repositories/source-evidence-store/types.js';
+import { unnamedModelInputs } from '../../persistence/src/session/repositories/model-selections.js';
 import { exportKeySql } from '../../persistence/src/session/repositories/remote-bindings.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readOmissionProof } from '../../steps/extraction/src/types/omission-proof.js';
@@ -375,6 +376,10 @@ export class SessionEvidenceReader {
       .get(this.sessionId, id, this.sessionId, id) as { key: string; file: string; omissions: number } | undefined;
     if (!row) throw this.unknownComponent(id);
     return { id, key: row.key, file: row.file, omissions: row.omissions === 1 };
+  }
+
+  unnamedModelInputs(id: string): string[] {
+    return unnamedModelInputs(this.db, this.sessionId, id);
   }
 
   signals(id: string, category: string | undefined, offset: number, limit: number): unknown {

@@ -36,14 +36,14 @@ export function sessionReadCommand(
 export function sessionReadUsage(
   command: string,
   operations: ReadonlyArray<SessionReadOperation['op']>,
-  work: boolean,
+  work: WorkAgent | false,
 ): string {
   const docs = SESSION_READ_REGISTRY.docs();
   return [
     ...SESSION_READ_REGISTRY.names.flatMap((name, index) =>
       operations.includes(name) ? [`${command} ${docs[index]}`] : [],
     ),
-    ...sessionOperationUsageLines(command, work),
+    ...sessionOperationUsageLines(command, work ? WORK_BUNDLES[work].reads : undefined),
   ].join('\n');
 }
 
@@ -69,14 +69,36 @@ interface WorkPlan {
   reads: string[][];
 }
 
-const WORK_BUNDLES: Record<string, (reader: SessionEvidenceReader, subjectId: string) => WorkPlan> = {
-  components: (reader, id) => {
-    const { omissions, ...assignment } = reader.assignment(id);
-    return { assignment, reads: [['component', id], ['source', id], ...(omissions ? [['omissions', id]] : [])] };
-  },
-};
+interface WorkBundle {
+  reads: string;
+  plan: (reader: SessionEvidenceReader, subjectId: string) => WorkPlan;
+}
 
-const workBundle = (agent: string) => (Object.hasOwn(WORK_BUNDLES, agent) ? WORK_BUNDLES[agent] : undefined);
+const WORK_BUNDLES = {
+  components: {
+    reads: 'the reads every call needs (component, source page 1, and omissions when a prop has a proof)',
+    plan: (reader, id) => {
+      const { omissions, ...assignment } = reader.assignment(id);
+      return { assignment, reads: [['component', id], ['source', id], ...(omissions ? [['omissions', id]] : [])] };
+    },
+  },
+  'model-component': {
+    reads: `the model read of each input to name (up to ${MAX_READ_OPERATIONS})`,
+    plan: (reader, id) => {
+      const { key } = reader.assignment(id);
+      const inputs = reader.unnamedModelInputs(id);
+      return {
+        assignment: { id, key, inputs },
+        reads: inputs.slice(0, MAX_READ_OPERATIONS).map((name) => ['model', id, name]),
+      };
+    },
+  },
+} satisfies Record<string, WorkBundle>;
+
+type WorkAgent = keyof typeof WORK_BUNDLES;
+
+const workBundle = (agent: string): WorkBundle | undefined =>
+  Object.hasOwn(WORK_BUNDLES, agent) ? WORK_BUNDLES[agent as WorkAgent] : undefined;
 
 const runnerCall = () => parseAgentCallId(process.env.EDS_AGENT_CALL_ID ?? '');
 
@@ -89,7 +111,7 @@ function planWork(reader: SessionEvidenceReader, values: readonly string[]): Wor
     throw new Error(
       `No work bundle for agent ${call.agent}; bundles exist for ${Object.keys(WORK_BUNDLES).join(', ')}`,
     );
-  return bundle(reader, call.subjectId);
+  return bundle.plan(reader, call.subjectId);
 }
 
 function operationSegments(args: readonly string[]): string[][] {
@@ -179,7 +201,7 @@ function runSessionReader(
   if (operation === 'help') {
     if (values.length) throw new Error('Unexpected trailing arguments; help takes no arguments');
     const call = runnerCall();
-    const work = call !== undefined && workBundle(call.agent) !== undefined;
+    const work = call && workBundle(call.agent)?.reads;
     const command = sessionReadCommand();
     return {
       request: { op: 'help' },
