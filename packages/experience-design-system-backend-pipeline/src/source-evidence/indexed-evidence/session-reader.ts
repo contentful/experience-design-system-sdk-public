@@ -349,6 +349,33 @@ export class SessionEvidenceReader {
     return readPropCandidates(this.db, this.sessionId, this.componentStore(id), id, name);
   }
 
+  componentUsages(id: string, references: 'renders' | 'all', offset: number, limit: number): unknown {
+    const page = this.componentStore(id).componentUsages(
+      id,
+      offset,
+      limit,
+      references === 'all' ? {} : { kinds: ['jsx', 'call'] },
+    );
+    return {
+      id,
+      total: page.total,
+      offset: page.offset,
+      nextOffset: page.nextOffset,
+      entries: page.entries.map(
+        ({ evidenceOrdinal, referenceKind, canonicalPath, startOffset, endOffset, startLine, endLine, binding }) => ({
+          evidenceOrdinal,
+          kind: referenceKind,
+          path: canonicalPath,
+          startOffset,
+          endOffset,
+          startLine,
+          endLine,
+          ...(binding === 'verified' ? {} : { binding }),
+        }),
+      ),
+    };
+  }
+
   componentStories(id: string, offset: number, limit: number): unknown {
     return this.componentStore(id).componentStories(id, offset, limit);
   }
