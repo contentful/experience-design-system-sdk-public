@@ -23,7 +23,13 @@ export const CAPTURED_SIGNAL_CATEGORIES = [
   'observation',
   'omission',
 ] as const;
-export const COMPONENT_SIGNAL_CATEGORIES = [...CAPTURED_SIGNAL_CATEGORIES, 'reference', 'binding', 'review'] as const;
+export const COMPONENT_SIGNAL_CATEGORIES = [
+  ...CAPTURED_SIGNAL_CATEGORIES,
+  'reference',
+  'binding',
+  'review',
+  'hold',
+] as const;
 export type ComponentSignalCategory = (typeof COMPONENT_SIGNAL_CATEGORIES)[number];
 export type ComponentSignalCertainty = 'ambiguous' | 'unknown';
 

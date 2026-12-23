@@ -309,7 +309,7 @@ function moveReviewStateToSignals(db: DatabaseSync, columns: ReadonlySet<string>
       .all() as Array<{ session_id: string; component_id: string; review_reasons: string }>;
     for (const row of rows)
       for (const reason of parseReviewReasons(row.review_reasons))
-        writeReviewSignal(row.session_id, row.component_id, reason, null);
+        writeReviewSignal(row.session_id, row.component_id, reason);
     db.exec('ALTER TABLE raw_components DROP COLUMN review_reasons');
     holdLegacyReviewDrafts(db);
   });
@@ -330,7 +330,7 @@ function holdLegacyReviewDrafts(db: DatabaseSync): void {
       holdComponent(db, row.session_id, row.component_id, {
         draft: legacy.entry,
         reason: legacy.error,
-        callId: agentCallId('components', row.component_id, row.attempt ?? 1),
+        callId: row.attempt === null ? null : agentCallId('components', row.component_id, row.attempt),
       });
   }
 }
@@ -1093,7 +1093,7 @@ export function storeRawComponents(
         comp.extractionConfidence ?? null,
         comp.needsReview ? 1 : 0,
       );
-      for (const reason of comp.reviewReasons ?? []) writeReviewSignal(sessionId, componentId, reason, null);
+      for (const reason of comp.reviewReasons ?? []) writeReviewSignal(sessionId, componentId, reason);
 
       const sourceGraphs = options?.sourceTypeGraphs?.props.get(componentId);
       const candidates = options?.representationCandidates?.get(componentId);
@@ -1763,7 +1763,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
   );
   const insertIdentity = prepareComponentInsert(db);
   const updateProp = db.prepare(
-    `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
+    `UPDATE raw_props SET cdf_type = ?, cdf_category = ?, cdf_token_kind = ?, cdf_structure = ?, required = ?, description = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
   const deleteAllowedValues = db.prepare(
     `DELETE FROM raw_prop_allowed_values WHERE session_id = ? AND component_id = ? AND prop_name = ?`,
@@ -1833,6 +1833,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
             prop['$token.kind'] ?? null,
             serializeCdfStructure(prop),
             prop.$required ? 1 : 0,
+            prop.$description ?? null,
             sessionId,
             componentId,
             propName,

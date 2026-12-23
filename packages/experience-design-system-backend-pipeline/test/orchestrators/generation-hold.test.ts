@@ -80,10 +80,10 @@ it('holds the component that still fails after its retries while its sibling gen
   ]);
   expect(db.prepare('SELECT name, status, needs_review FROM raw_components ORDER BY name').all()).toEqual([
     { name: 'Card', status: 'generated', needs_review: 0 },
-    { name: 'Panel', status: 'held', needs_review: 1 },
+    { name: 'Panel', status: 'held', needs_review: 0 },
   ]);
   expect(
-    db.prepare("SELECT component_id, reason, pointer FROM component_signals WHERE category = 'review'").all(),
+    db.prepare("SELECT component_id, reason, pointer FROM component_signals WHERE category = 'hold'").all(),
   ).toEqual([
     { component_id: ids.get('Panel'), reason: results[1]!.error, pointer: `components:${ids.get('Panel')}:2` },
   ]);
@@ -108,27 +108,30 @@ it('keeps a held component out of everything that applies definitions until revi
   expect(sessionDb.loadCDFComponents(db, sessionId).map((c) => c.key)).toEqual(['Card']);
 });
 
-it('releases a held draft into the stored definition when review accepts it', async () => {
+it('exports exactly the reviewed entry once review accepts a held draft', async () => {
   await generate();
   const panel = loadReviewSessionState({ extractSessionId: sessionId }).entries.find((entry) => entry.key === 'Panel')!;
-  sessionDb.storeCDFComponents(db, sessionId, [
-    { ...panel, entry: { $type: 'component', $properties: { label: { $type: 'string', $category: 'content' } } } },
-  ]);
+  const reviewed = {
+    $type: 'component' as const,
+    $description: 'A reviewed panel.',
+    $properties: { label: { $type: 'string' as const, $category: 'content' as const, $description: 'The heading.' } },
+  };
+  sessionDb.storeCDFComponents(db, sessionId, [{ ...panel, entry: reviewed }]);
 
   finalizeReviewSession(sessionId, [{ ...panel, status: 'accepted' }]);
 
   expect(sessionDb.loadCDFComponents(db, sessionId, [ids.get('Panel')!])).toEqual([
-    {
-      componentId: ids.get('Panel'),
-      key: 'Panel',
-      entry: { $type: 'component', $properties: { label: { $type: 'string', $category: 'content' } } },
-    },
+    { componentId: ids.get('Panel'), key: 'Panel', entry: reviewed },
   ]);
+  expect(sessionDb.loadRawComponents(db, sessionId, undefined, new Set([ids.get('Panel')!]))[0]).toMatchObject({
+    needsReview: false,
+    reviewReasons: [],
+  });
   expect(db.prepare("SELECT status, cdf_schema FROM raw_components WHERE name = 'Panel'").get()).toEqual({
     status: 'generated',
     cdf_schema: null,
   });
-  expect(db.prepare("SELECT resolved_by FROM component_signals WHERE category = 'review'").all()).toEqual([
+  expect(db.prepare("SELECT resolved_by FROM component_signals WHERE category = 'hold'").all()).toEqual([
     { resolved_by: 'review' },
   ]);
 });

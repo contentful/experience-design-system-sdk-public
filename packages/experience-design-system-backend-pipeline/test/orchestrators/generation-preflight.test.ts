@@ -23,7 +23,7 @@ const heldEntries = (db: DatabaseSync, sessionId: string) =>
   loadCDFComponents(db, sessionId, undefined, { includeHeld: true });
 const holdState = (db: DatabaseSync) => ({
   component: db.prepare('SELECT status, needs_review FROM raw_components').get(),
-  signals: db.prepare("SELECT reason, pointer, resolved_by FROM component_signals WHERE category = 'review'").all(),
+  signals: db.prepare("SELECT reason, pointer, resolved_by FROM component_signals WHERE category = 'hold'").all(),
 });
 afterEach(() => {
   for (const db of databases.splice(0)) db.close();
@@ -337,7 +337,7 @@ describe('generation agent preflight', () => {
     expect(heldEntries(db, sessionId)[0]?.entry.$slots?.children.$allowedComponents).toEqual(['MissingComponent']);
   });
 
-  it('holds a component that still fails after its retries, with the reason as a review signal on the last call', async () => {
+  it('holds a component that still fails after its retries, with the reason as a hold signal on the last call', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     const invalid = output(propCall({ token_kind: '' }));
     const { db, sessionId, run } = setup([invalid, invalid]);
@@ -345,7 +345,7 @@ describe('generation agent preflight', () => {
     const [component] = loadRawComponents(db, sessionId);
 
     expect(holdState(db)).toEqual({
-      component: { status: 'held', needs_review: 1 },
+      component: { status: 'held', needs_review: 0 },
       signals: [{ reason: result.error, pointer: `components:${component!.component_id}:2`, resolved_by: null }],
     });
     expect(loadCDFComponents(db, sessionId)).toEqual([]);
@@ -363,7 +363,7 @@ describe('generation agent preflight', () => {
 
     expect(result).toMatchObject({ failed: true, reviewRequired: true });
     expect(result).not.toHaveProperty('failureKind');
-    expect(holdState(db).component).toEqual({ status: 'held', needs_review: 1 });
+    expect(holdState(db).component).toEqual({ status: 'held', needs_review: 0 });
     expect(holdState(db).signals).toEqual([expect.objectContaining({ reason: expect.stringMatching(reason) })]);
     expect(heldEntries(db, sessionId)).toHaveLength(1);
     expect(events.at(-1)?.kind).toBe('component:review-required');
@@ -377,7 +377,7 @@ describe('generation agent preflight', () => {
     invoke.mockResolvedValueOnce(output(propCall()));
     expect((await run()).failed).toBe(false);
 
-    expect(holdState(db)).toEqual({ component: { status: 'generated', needs_review: 1 }, signals: [] });
+    expect(holdState(db)).toEqual({ component: { status: 'generated', needs_review: 0 }, signals: [] });
   });
 
   it('replaces a retained draft after a later successful generation and clears its warning', async () => {

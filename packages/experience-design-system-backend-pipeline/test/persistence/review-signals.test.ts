@@ -67,7 +67,7 @@ describe('a database written before review signals', () => {
     const path = join(dir, 'pipeline.db');
     const setup = openPipelineDb(path);
     const { sessionId } = getOrCreateSession(setup, 'new', undefined, { command: 'analyze extract' });
-    storeRawComponents(setup, sessionId, [component('Card', []), component('Panel', [])]);
+    storeRawComponents(setup, sessionId, [component('Card', []), component('Panel', []), component('Badge', [])]);
     const ids = new Map(loadRawComponents(setup, sessionId).map((c) => [c.name, c.component_id]));
     setup.exec("ALTER TABLE raw_components ADD COLUMN review_reasons TEXT NOT NULL DEFAULT '[]'");
     setup.exec("DELETE FROM component_signals WHERE category = 'review'");
@@ -78,6 +78,9 @@ describe('a database written before review signals', () => {
     setup
       .prepare("UPDATE raw_components SET status = 'generated', cdf_schema = ? WHERE name = 'Panel'")
       .run(JSON.stringify({ entry: draft, error: 'Invalid type', agentOutput: 'reply', allowedComponentNames: [] }));
+    setup
+      .prepare("UPDATE raw_components SET status = 'generated', cdf_schema = ? WHERE name = 'Badge'")
+      .run(JSON.stringify({ entry: draft, error: 'No call recorded' }));
     setup
       .prepare(
         `INSERT INTO agent_calls (session_id, agent, subject_id, attempt, status, cache_key, duration_ms, created_at, reply_text)
@@ -94,17 +97,20 @@ describe('a database written before review signals', () => {
       expect(
         db
           .prepare(
-            "SELECT component_id, reason, pointer FROM component_signals WHERE category = 'review' ORDER BY reason",
+            "SELECT component_id, category, reason, pointer FROM component_signals WHERE category IN ('review', 'hold') ORDER BY reason",
           )
           .all(),
       ).toEqual([
-        { component_id: ids.get('Panel'), reason: 'Invalid type', pointer: `components:${ids.get('Panel')}:2` },
-        { component_id: ids.get('Card'), reason: 'props-missing-description', pointer: null },
+        {
+          component_id: ids.get('Panel'),
+          category: 'hold',
+          reason: 'Invalid type',
+          pointer: `components:${ids.get('Panel')}:2`,
+        },
+        { component_id: ids.get('Badge'), category: 'hold', reason: 'No call recorded', pointer: null },
+        { component_id: ids.get('Card'), category: 'review', reason: 'props-missing-description', pointer: null },
       ]);
-      expect(db.prepare("SELECT status, needs_review FROM raw_components WHERE name = 'Panel'").get()).toEqual({
-        status: 'held',
-        needs_review: 1,
-      });
+      expect(db.prepare("SELECT status FROM raw_components WHERE name = 'Panel'").get()).toEqual({ status: 'held' });
       expect(loadCDFComponents(db, sessionId, undefined, { includeHeld: true })).toContainEqual({
         componentId: ids.get('Panel'),
         key: 'Panel',
