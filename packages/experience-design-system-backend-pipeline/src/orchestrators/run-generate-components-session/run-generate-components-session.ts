@@ -1,6 +1,7 @@
 import { alignComponentIds, bindRemoteComponents } from '../../persistence/src/session/services/component-identity.js';
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
+import { CACHE_SHARING_AGENTS } from '../../agents/constants/cache-sharing-agents.js';
 import { loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
 import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
 import { sessionReadCommand, sessionReadUsage } from '../../source-evidence/indexed-evidence/read-command.js';
@@ -57,8 +58,6 @@ const GENERATION_READS: ReadonlyArray<SessionReadOperation['op']> = [
   'list',
 ];
 const SPACE_READS: ReadonlyArray<SessionReadOperation['op']> = ['remote_similar', 'remote', 'remote_diff', 'tokens'];
-
-const CACHE_SHARING_AGENTS: ReadonlySet<AgentName> = new Set(['claude']);
 
 const DEFAULT_COMPONENT_CONCURRENCY = Number(process.env['EDS_GENERATE_CONCURRENCY'] ?? 10);
 
