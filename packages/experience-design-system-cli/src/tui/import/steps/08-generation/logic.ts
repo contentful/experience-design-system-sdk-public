@@ -60,16 +60,23 @@ function componentsRow(components: GenerationProgress['components'], name: strin
 
 const inputsLabel = (count: number): string => `${count} input${count === 1 ? '' : 's'}`;
 
+function finishedModelsText({ explored, held, saved, warnings }: NonNullable<GenerationProgress['models']>): string {
+  const counts = [
+    ...(explored > 0 ? [`Named models for ${inputsLabel(explored)}`] : []),
+    ...(saved > 0 ? [`${inputsLabel(saved)} named earlier`] : []),
+    ...(held > 0 ? [`${inputsLabel(held)} held without names`] : []),
+  ];
+  const text = counts.length ? counts.join(', ') : 'No models named';
+  const [first, ...rest] = warnings;
+  return first ? `${text}: ${first}${rest.length ? ` (${rest.length} more in the log)` : ''}` : text;
+}
+
 function modelsRow(models: NonNullable<GenerationProgress['models']>, name: string): RunningLine {
-  const { done, total, current, explored, held, finished } = models;
+  const { done, total, current, held, warnings, finished } = models;
   if (finished)
-    return held > 0
-      ? {
-          text: `Named models for ${inputsLabel(explored)}, ${held} held without names`,
-          complete: true,
-          state: 'warning',
-        }
-      : { text: `Named models for ${inputsLabel(explored)}`, complete: true };
+    return held > 0 || warnings.length
+      ? { text: finishedModelsText(models), complete: true, state: 'warning' }
+      : { text: finishedModelsText(models), complete: true };
   return {
     text: current ? `Naming models: ${current}` : `Naming models via ${name}...`,
     complete: false,

@@ -79,9 +79,11 @@ export function generationLog({
   input,
   result,
   rows,
+  modelWarnings = [],
 }: {
   input: GenerationInput;
   result: GenerationResult;
+  modelWarnings?: readonly string[];
   /** The rows the screen showed, with how long each one took. */
   rows: readonly RunningLine[];
 }): { summary: string[]; data: Record<string, unknown>; status: 'success' | 'error' } {
@@ -94,6 +96,7 @@ export function generationLog({
     has_tokens: input.hasTokens,
     prompt_overrides: input.promptOverrides.length,
     custom_generate_prompt: Boolean(input.generatePromptPath),
+    ...(modelWarnings.length ? { model_warnings: [...modelWarnings] } : {}),
   };
   const summary = [
     `Agent: ${AGENT_LABELS[input.agent as AgentName] ?? input.agent} (${agentModelLabel(input.agent, input.agentModel)})`,
@@ -101,6 +104,7 @@ export function generationLog({
     `Design tokens: ${settings.has_tokens ? 'used' : 'none'}`,
     `Prompt overrides: ${settings.prompt_overrides}`,
     `Custom generate prompt: ${settings.custom_generate_prompt ? 'yes' : 'no'}`,
+    ...(modelWarnings.length ? ['Model naming warnings:', ...modelWarnings.map((warning) => `- ${warning}`)] : []),
   ];
 
   if (!result.ok) {

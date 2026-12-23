@@ -127,7 +127,7 @@ describe('an import, from extraction to the hand-off to the review', () => {
     return {
       checkAgentAuth: vi.fn(async (): Promise<AgentAuthStatus> => 'ok'),
       saveDecisions: vi.fn(async () => {}),
-      exploreModels: vi.fn(async () => ({ explored: 0, held: 0, warnings: [], promptChars: [] })),
+      exploreModels: vi.fn(async () => ({ explored: 0, held: 0, saved: 0, warnings: [], promptChars: [] })),
       runGenerate: vi.fn(async () => response) as GenerationDeps['runGenerate'],
       prepareMapTokens: vi.fn(async () => ({
         eligible: false as const,

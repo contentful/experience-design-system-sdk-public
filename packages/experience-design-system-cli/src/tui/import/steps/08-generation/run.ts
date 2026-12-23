@@ -44,7 +44,7 @@ type ModelsEvent = Extract<Parameters<Parameters<typeof runImportGeneration>[1]>
 
 function applyModelsEvent(event: ModelsEvent, previous: GenerationProgress['models']): GenerationProgress['models'] {
   if (event.kind === 'started')
-    return { done: 0, total: event.total, current: '', explored: 0, held: 0, finished: false };
+    return { done: 0, total: event.total, current: '', explored: 0, held: 0, saved: 0, warnings: [], finished: false };
   if (event.kind === 'component')
     return {
       done: event.done,
@@ -52,6 +52,8 @@ function applyModelsEvent(event: ModelsEvent, previous: GenerationProgress['mode
       current: event.name,
       explored: event.explored,
       held: event.held,
+      saved: 0,
+      warnings: [],
       finished: false,
     };
   return {
@@ -60,6 +62,8 @@ function applyModelsEvent(event: ModelsEvent, previous: GenerationProgress['mode
     current: previous?.current ?? '',
     explored: event.explored,
     held: event.held,
+    saved: event.saved,
+    warnings: event.warnings,
     finished: true,
   };
 }

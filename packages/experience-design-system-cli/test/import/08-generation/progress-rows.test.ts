@@ -25,23 +25,53 @@ it('says how many finished components were reused from an earlier run', () => {
   expect(none).toMatchObject({ text: 'Generated 6 components' });
 });
 
+const models = (overrides: Partial<NonNullable<GenerationProgress['models']>>) => ({
+  ...progress(null),
+  models: {
+    done: 3,
+    total: 3,
+    current: 'Card',
+    explored: 0,
+    held: 0,
+    saved: 0,
+    warnings: [],
+    finished: true,
+    ...overrides,
+  },
+});
+
 it('shows the model row only when an accepted input offers a model', () => {
   expect(progressRows(progress(null), 'claude')).toHaveLength(1);
-  const running = progressRows(
-    { ...progress(null), models: { done: 1, total: 3, current: 'Hero', explored: 1, held: 0, finished: false } },
-    'claude',
-  );
+  const running = progressRows(models({ done: 1, current: 'Hero', explored: 1, finished: false }), 'claude');
   expect(running).toHaveLength(2);
   expect(running[0]).toMatchObject({ text: 'Naming models: Hero', progress: { done: 1, total: 3 } });
-  const [named] = progressRows(
-    { ...progress(null), models: { done: 3, total: 3, current: 'Card', explored: 4, held: 0, finished: true } },
-    'claude',
-  );
-  expect(named).toMatchObject({ text: 'Named models for 4 inputs', complete: true });
+  const [named] = progressRows(models({ explored: 4, saved: 1 }), 'claude');
+  expect(named).toMatchObject({ text: 'Named models for 4 inputs, 1 input named earlier', complete: true });
+  expect(lineState(named!)).toBe('done');
+});
+
+it('shows held inputs and the first reason as a warning', () => {
   const [held] = progressRows(
-    { ...progress(null), models: { done: 3, total: 3, current: 'Card', explored: 3, held: 1, finished: true } },
+    models({
+      explored: 3,
+      held: 2,
+      warnings: ['Card: models held without names: timed-out', 'Hero.cta: model skipped: stale'],
+    }),
     'claude',
   );
-  expect(held).toMatchObject({ text: 'Named models for 3 inputs, 1 held without names' });
+  expect(held).toMatchObject({
+    text: 'Named models for 3 inputs, 2 inputs held without names: Card: models held without names: timed-out (1 more in the log)',
+  });
   expect(lineState(held!)).toBe('warning');
+});
+
+it('shows unavailable source as a warning, not as named', () => {
+  const [row] = progressRows(
+    models({ done: 0, total: 0, held: 2, warnings: ['Models not named: captured source unavailable (missing)'] }),
+    'claude',
+  );
+  expect(row).toMatchObject({
+    text: '2 inputs held without names: Models not named: captured source unavailable (missing)',
+  });
+  expect(lineState(row!)).toBe('warning');
 });

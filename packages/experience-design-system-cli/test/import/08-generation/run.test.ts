@@ -75,16 +75,16 @@ describe('generation UI adapter', () => {
         kind: 'models',
         event: { kind: 'component', done: 1, total: 2, name: 'Hero', explored: 1, held: 0 },
       });
-      onProgress({ kind: 'models', event: { kind: 'done', explored: 1, held: 1, warnings: ['Card: held'] } });
+      onProgress({ kind: 'models', event: { kind: 'done', explored: 1, held: 1, saved: 0, warnings: ['Card: held'] } });
       return success;
     });
 
     await runGeneration(input, (progress) => seen.push(progress));
 
     expect(seen.map((progress) => progress.models)).toEqual([
-      { done: 0, total: 2, current: '', explored: 0, held: 0, finished: false },
-      { done: 1, total: 2, current: 'Hero', explored: 1, held: 0, finished: false },
-      { done: 2, total: 2, current: 'Hero', explored: 1, held: 1, finished: true },
+      { done: 0, total: 2, current: '', explored: 0, held: 0, saved: 0, warnings: [], finished: false },
+      { done: 1, total: 2, current: 'Hero', explored: 1, held: 0, saved: 0, warnings: [], finished: false },
+      { done: 2, total: 2, current: 'Hero', explored: 1, held: 1, saved: 0, warnings: ['Card: held'], finished: true },
     ]);
   });
 });
