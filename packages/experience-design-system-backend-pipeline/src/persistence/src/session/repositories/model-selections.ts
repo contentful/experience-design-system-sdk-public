@@ -239,22 +239,22 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
   components: readonly T[],
   files?: SourceTypeGraphFiles,
 ): void {
+  if (!components.length) return;
   const owners = new Map(components.map((component) => [component.componentId, component]));
-  const rows = (
-    db
-      .prepare(
-        `SELECT DISTINCT l.parent_id, l.slot_name, p.cdf_category, p.description, p.position
-         FROM component_links l
-         JOIN raw_props p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.name = l.slot_name
-         WHERE l.session_id = ? AND l.kind = 'model' ORDER BY l.parent_id, p.position`,
-      )
-      .all(sessionId) as Array<{
-      parent_id: string;
-      slot_name: string;
-      cdf_category: ModelDecision['category'] | null;
-      description: string | null;
-    }>
-  ).filter((row) => owners.has(row.parent_id));
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT l.parent_id, l.slot_name, p.cdf_category, p.description, p.position
+       FROM component_links l
+       JOIN raw_props p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.name = l.slot_name
+       WHERE l.session_id = ? AND l.kind = 'model' AND l.parent_id IN (SELECT value FROM json_each(?))
+       ORDER BY l.parent_id, p.position`,
+    )
+    .all(sessionId, JSON.stringify([...owners.keys()])) as Array<{
+    parent_id: string;
+    slot_name: string;
+    cdf_category: ModelDecision['category'] | null;
+    description: string | null;
+  }>;
   if (!rows.length) return;
   const opened = files ? undefined : openCapturedSource(db, sessionId);
   if (opened && opened.readiness !== 'ready')
