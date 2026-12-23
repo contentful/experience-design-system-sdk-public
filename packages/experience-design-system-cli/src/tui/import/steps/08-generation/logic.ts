@@ -30,23 +30,24 @@ export function describeGeneration(input: { acceptedCount: number; agent: string
  */
 function componentsRow(components: GenerationProgress['components'], name: string): RunningLine {
   if (!components) return { text: `Starting up ${name}...`, complete: false };
-  const { done, total, current, failed, needsReview = 0, reused = 0 } = components;
+  const { done, total, current, failed, needsReview = 0, reused = 0, waits = 0 } = components;
+  const waited = waits > 0 ? `, ${waits} ${waits === 1 ? 'wait' : 'waits'} for a child` : '';
 
   if (total > 0 && done >= total) {
     if (failed === 0 && needsReview > 0)
       return {
-        text: `Generated ${total} ${componentsLabel(total)}, ${needsReview} ${needsReview === 1 ? 'needs' : 'need'} review`,
+        text: `Generated ${total} ${componentsLabel(total)}, ${needsReview} ${needsReview === 1 ? 'needs' : 'need'} review${waited}`,
         complete: true,
         state: 'warning',
       };
     return failed > 0
       ? {
-          text: `Generated ${total - failed} of ${total} components, ${failed} failed${needsReview > 0 ? `, ${needsReview} ${needsReview === 1 ? 'needs' : 'need'} review` : ''}`,
+          text: `Generated ${total - failed} of ${total} components, ${failed} failed${needsReview > 0 ? `, ${needsReview} ${needsReview === 1 ? 'needs' : 'need'} review` : ''}${waited}`,
           complete: false,
           state: 'failed',
         }
       : {
-          text: `Generated ${total} ${componentsLabel(total)}${reused > 0 ? `, ${reused} reused from earlier runs` : ''}`,
+          text: `Generated ${total} ${componentsLabel(total)}${reused > 0 ? `, ${reused} reused from earlier runs` : ''}${waited}`,
           complete: true,
         };
   }

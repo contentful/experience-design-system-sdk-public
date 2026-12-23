@@ -64,6 +64,17 @@ function applyProgressEvent(
       failed,
     };
   }
+  if (event.kind === 'component:waiting') {
+    if (event.state !== 'suspended') return previous;
+    return {
+      ...previous,
+      done: previous?.done ?? 0,
+      total: event.total || total,
+      current: `${event.name}: waiting for a child`,
+      failed,
+      waits: (previous?.waits ?? 0) + 1,
+    };
+  }
   if (event.kind === 'component:started') {
     return { ...previous, done: previous?.done ?? 0, total: event.total || total, current: event.name, failed };
   }
