@@ -31,6 +31,7 @@ Rules:
 - Every prop the component read returns must have exactly one call: either classify_prop or exclude_prop.
 - Every slot it returns must have exactly one classify_slot call.
 - Valid cdf_type values: string, richtext, token, boolean, record, array
+- A prop whose \`model\` read is \`selected\` carries \`"representation_selection":{"strategy":"component-model","candidateId":"<candidateId>"}\` instead of \`cdf_type\`; see the skill's model section.
 - There is no media or link type: an image, video or asset URL is a content \`string\`, and an object such as \`{ url, alt }\` is a \`record\`.
 - \`richtext\` is only a content property; formatted text in another category is \`string\`.
 - \`record\` (content only) carries \`"fields"\`: a non-empty object mapping each source field name to \`{"$type":"string"|"boolean","$required":<bool>}\`, optionally with \`"$values"\` for a closed set of string choices. \`array\` (content only) carries \`"items":{"$type":"record","$fields":{...}}\` with the same field rules. Use them only when every field fits those rules; see the skill's nested object section otherwise.

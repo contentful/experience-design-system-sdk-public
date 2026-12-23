@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { RepresentationPlan } from '@contentful/experience-design-system-types';
 import { isRemoteComponentId, remoteSysId, remoteSysIdSql } from './components.js';
 import { exportKeySql } from './remote-bindings.js';
 
@@ -109,6 +110,40 @@ export function prepareSlotLinkWrite(
     if (isRemoteComponentId(childId)) ensureRemote.run(sessionId, childId);
     insert.run(sessionId, parentId, slotName, childId, decidedBy);
   };
+}
+
+export function replaceModelLinks(
+  db: DatabaseSync,
+  sessionId: string,
+  ownerId: string,
+  plans: Iterable<Pick<RepresentationPlan, 'models' | 'attachment'>>,
+): void {
+  db.prepare(
+    `WITH RECURSIVE owned(id) AS (
+       SELECT child_id FROM component_links WHERE session_id = :session AND parent_id = :owner AND kind = 'model'
+       UNION SELECT l.child_id FROM component_links l JOIN owned o ON l.parent_id = o.id
+       WHERE l.session_id = :session AND l.kind = 'model')
+     DELETE FROM components WHERE session_id = :session AND component_id IN (SELECT id FROM owned)`,
+  ).run({ session: sessionId, owner: ownerId });
+  const ensure = db.prepare('INSERT OR IGNORE INTO components (session_id, component_id) VALUES (?, ?)');
+  const link = db.prepare(
+    `INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+     VALUES (?, ?, 'model', ?, ?, 'generate')`,
+  );
+  for (const { models, attachment } of plans) {
+    const ids = new Map(models.map((model) => [model.key, model.originalKey]));
+    const linkTo = (parentId: string, slot: string, keys: readonly string[] = []) => {
+      for (const key of keys) {
+        const childId = ids.get(key);
+        if (childId) link.run(sessionId, parentId, slot, childId);
+      }
+    };
+    for (const model of models) ensure.run(sessionId, model.originalKey);
+    if (attachment) linkTo(ownerId, attachment.slot, attachment.definition.$allowedComponents);
+    for (const model of models)
+      for (const [slot, definition] of Object.entries(model.entry.$slots ?? {}))
+        linkTo(model.originalKey, slot, definition.$allowedComponents);
+  }
 }
 
 export function deleteSlotLinks(db: DatabaseSync, sessionId: string, parentId: string, slotName?: string): void {

@@ -12,6 +12,13 @@ import {
   remoteComponentReferences,
 } from '../../persistence/src/session/repositories/component-links.js';
 import { loadRemoteEntities } from '../../persistence/src/session/repositories/remote-entities.js';
+import {
+  countSavedModelInputs,
+  deriveGenerationModels,
+  loadModelInputs,
+} from '../../persistence/src/session/repositories/model-selections.js';
+import { openCapturedSource } from '../../persistence/src/session/repositories/source-evidence-store/reader.js';
+import { boundGraphFiles } from '../../persistence/src/session/repositories/source-type-graphs.js';
 import { buildEmptySessionResponse } from './helpers/build-empty-session-response.js';
 import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
 import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed-components.js';
@@ -34,6 +41,7 @@ const GENERATION_READS: ReadonlyArray<SessionReadOperation['op']> = [
   'source',
   'omissions',
   'candidates',
+  'model',
   'component_usages',
   'imports',
   'importers',
@@ -60,6 +68,7 @@ export async function runGenerateComponentsSession(
 
   const db = openPipelineDb();
   let replies: AgentReplyStore | undefined;
+  let captured: ReturnType<typeof openCapturedSource> | undefined;
   try {
     replies = request.agentReplies && openAgentReplyStore(request.agentReplies);
     const acceptedIds = new Set(request.acceptedIds);
@@ -97,6 +106,18 @@ export async function runGenerateComponentsSession(
     const invoker = createLocalCliAgentInvoker({});
     const concurrency = Math.max(1, Math.min(DEFAULT_COMPONENT_CONCURRENCY, components.length));
     const startedAt = new Date().toISOString();
+    const modelInputs = loadModelInputs(db, request.sessionId).filter((input) => acceptedIds.has(input.componentId));
+    captured =
+      modelInputs.length && countSavedModelInputs(db, request.sessionId, modelInputs)
+        ? openCapturedSource(db, request.sessionId)
+        : undefined;
+    const files = captured?.readiness === 'ready' ? boundGraphFiles(captured.authority) : undefined;
+    const models = deriveGenerationModels(
+      db,
+      request.sessionId,
+      files ?? { unavailable: captured?.readiness === 'unavailable' ? captured.reason : 'not opened' },
+      modelInputs,
+    );
     const order = childrenFirstGroups(
       components.map((component) => component.component_id),
       componentLinkPairs(db, request.sessionId),
@@ -121,6 +142,8 @@ export async function runGenerateComponentsSession(
           startedAt,
           componentKey: keys.get(component.component_id)!,
           componentReferences: references,
+          models: models.get(component.component_id),
+          files,
           replies,
           onProgress: request.onProgress,
         },
@@ -150,6 +173,7 @@ export async function runGenerateComponentsSession(
       emptySession: false,
     };
   } finally {
+    if (captured?.readiness === 'ready') captured.authority.close();
     replies?.close();
     db.close();
   }

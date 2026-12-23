@@ -27,6 +27,8 @@ import type {
 } from '../types.js';
 import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import type { ComponentReferences } from '../../../persistence/src/session/repositories/component-links.js';
+import type { ComponentModels } from '../../../persistence/src/session/repositories/model-selections.js';
+import type { SourceTypeGraphFiles } from '../../../persistence/src/session/repositories/source-type-graphs.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
 import {
@@ -56,6 +58,8 @@ export interface RunOneGenerateComponentOptions {
   startedAt: string;
   componentKey: ComponentKey;
   componentReferences: ComponentReferences;
+  models?: ComponentModels;
+  files?: SourceTypeGraphFiles;
   replies: AgentReplyStore | undefined;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
 }
@@ -84,9 +88,13 @@ export async function runOneGenerateComponent(
     startedAt,
     componentKey,
     componentReferences,
+    models,
+    files,
     replies,
     onProgress,
   } = options;
+  const modelPlans = new Map([...(models?.plans ?? [])].map(([name, derived]) => [name, derived.plan]));
+  const modelWarnings = (models?.warnings ?? []).map((warning) => `${component.name}: ${warning}`);
 
   const { renames } = renameEmptySlots(db, sessionId, component.component_id, component.name, component.slots.length);
   let effectiveSlots = component.slots;
@@ -199,16 +207,26 @@ export async function runOneGenerateComponent(
           calls,
           componentReferences,
           invalidCalls,
+          models?.plans,
         );
         if (calls.length === 0) throw new GenerationPreflightError(['No valid generation tool calls were produced.']);
-        const applied = applyToolCalls(db, sessionId, component.component_id, component.name, calls, warnings, {
-          componentReferences,
-          validateBeforeCommit: () => {
-            const [generated] = loadCDFComponents(db, sessionId, [component.component_id]);
-            if (!generated) throw new Error(`Generated component "${component.name}" was not found.`);
-            validateGeneratedCDF(generated);
+        const applied = applyToolCalls(
+          db,
+          sessionId,
+          component.component_id,
+          component.name,
+          calls,
+          [...modelWarnings, ...warnings],
+          {
+            componentReferences,
+            modelPlans,
+            validateBeforeCommit: () => {
+              const [generated] = loadCDFComponents(db, sessionId, [component.component_id], files);
+              if (!generated) throw new Error(`Generated component "${component.name}" was not found.`);
+              validateGeneratedCDF(generated);
+            },
           },
-        });
+        );
         return { ok: true, value: applied };
       } catch (error) {
         if (!(error instanceof GenerationPreflightError)) throw error;
@@ -261,7 +279,7 @@ export async function runOneGenerateComponent(
   }
 
   if (outcome.status === 'rejected') {
-    const base = loadCDFComponents(db, sessionId, [component.component_id])[0]?.entry ?? {
+    const base = loadCDFComponents(db, sessionId, [component.component_id], files)[0]?.entry ?? {
       $type: 'component' as const,
       $properties: {},
     };

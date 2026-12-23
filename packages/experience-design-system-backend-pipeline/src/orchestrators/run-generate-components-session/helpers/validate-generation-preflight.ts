@@ -7,6 +7,7 @@ import {
   type CDFValidationError,
 } from '@contentful/experience-design-system-types';
 import type { ToolCall } from '../../../agents/types/tool-calls.js';
+import { modelSlotNames } from '../../../persistence/src/session/repositories/model-selections.js';
 import type { RawComponentDefinition } from '../../../steps/extraction/src/types/component.js';
 
 export class GenerationPreflightError extends Error {
@@ -21,6 +22,7 @@ export function validateGenerationCalls(
   calls: ToolCall[],
   allowedComponentNames: Pick<ReadonlySet<string>, 'has'>,
   invalidCalls: string[],
+  models: ReadonlyMap<string, { candidateId: string }> = new Map(),
 ): void {
   const errors = [...invalidCalls];
   const props = new Set(component.props.map((prop) => prop.name));
@@ -28,7 +30,19 @@ export function validateGenerationCalls(
   const tokenKinds = new Set<string>(DESIGN_TOKEN_TYPES);
   for (const call of calls) {
     if (call.tool === 'classify_prop') {
-      if (!call.cdf_type) {
+      const model = models.get(call.prop);
+      if (call.representation_selection) {
+        if (!model)
+          errors.push(`Property "${call.prop}": it has no named model to select; classify it with a cdf_type instead.`);
+        else if (call.representation_selection.candidateId !== model.candidateId)
+          errors.push(
+            `Property "${call.prop}": candidateId must be "${model.candidateId}", the candidateId \`model\` returns.`,
+          );
+      } else if (model) {
+        errors.push(
+          `Property "${call.prop}": it has a named model; select it with representation_selection instead of a cdf_type.`,
+        );
+      } else if (!call.cdf_type) {
         errors.push(`Property "${call.prop}": classification requires a cdf_type.`);
       }
       if (call.cdf_type === 'enum' && !call.values?.length) {
@@ -68,6 +82,7 @@ export function validateGenerationCalls(
 }
 
 export function validateGeneratedCDF(component: { key: string; entry: CDFComponentEntry }): void {
+  const modelSlots = modelSlotNames(component.entry);
   const isolated = {
     key: component.key,
     entry: {
@@ -75,9 +90,9 @@ export function validateGeneratedCDF(component: { key: string; entry: CDFCompone
       ...(component.entry.$slots
         ? {
             $slots: Object.fromEntries(
-              Object.entries(component.entry.$slots).map(([name, { $allowedComponents: _references, ...slot }]) => [
+              Object.entries(component.entry.$slots).map(([name, { $allowedComponents: references, ...slot }]) => [
                 name,
-                slot,
+                modelSlots.has(name) && references ? { ...slot, $allowedComponents: references } : slot,
               ]),
             ),
           }

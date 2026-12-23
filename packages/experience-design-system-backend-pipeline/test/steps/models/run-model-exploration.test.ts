@@ -1,12 +1,6 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { captureComposeAndPublishExtractionSource } from '../../../src/steps/extraction/source-evidence/capture-compose-and-publish.js';
 import * as session from '../../../src/persistence/src/session/repositories/db.js';
-import { deriveComponentId } from '../../../src/persistence/src/session/helpers/components/derive-component-id.js';
-import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { readCommand } from '../../../src/source-evidence/indexed-evidence/read-command.js';
 import { openCapturedSource } from '../../../src/persistence/src/session/repositories/source-evidence-store/reader.js';
 import {
@@ -20,85 +14,18 @@ import {
 } from '../../../src/steps/models/src/services/run-model-exploration.js';
 import type { InvokeAgentOptions } from '../../../src/agents/types/invoker.js';
 import { exploreModels } from '../../../src/orchestrators/run-import-generation/helpers/explore-models.js';
+import { createModelProject, type ModelProject } from './model-project.js';
 
-let root: string;
+let project: ModelProject;
 let dbPath: string;
 let sessionId: string;
-const file = (name: string) => join(root, 'src', name);
-const id = (name: string) => deriveComponentId(name, file(`${name}.tsx`));
-
-const COMPONENTS: Record<string, string[]> = {
-  Hero: ['  title: string;', '  cta: Cta;'],
-  Banner: ['  cta: Cta;'],
-  Card: [
-    "  promo: { kind: 'promo'; headline: string; link: { href: string; tracking: { campaign: string } } };",
-    '  author: { name: string; avatar: { src: string; meta: { alt: string } } };',
-  ],
-  Media: [
-    "  media: { kind: 'video'; video: { src: string; meta: { title: string } } } | { kind: 'image'; image: { src: string; meta: { alt: string } } };",
-  ],
-};
+const id = (name: string) => project.id(name);
 
 beforeAll(async () => {
-  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'model-exploration-')));
-  mkdirSync(join(root, 'src'));
-  writeFileSync(
-    join(root, 'tsconfig.json'),
-    JSON.stringify({
-      compilerOptions: { strict: true, jsx: 'preserve', module: 'ESNext', moduleResolution: 'Bundler', noLib: true },
-      include: ['src'],
-    }),
-  );
-  writeFileSync(
-    file('shapes.ts'),
-    'export interface Cta { label: string; link: { href: string; tracking: { campaign: string } } }\n',
-  );
-  for (const [name, props] of Object.entries(COMPONENTS))
-    writeFileSync(
-      file(`${name}.tsx`),
-      [
-        "import type { Cta } from './shapes';",
-        `export interface ${name}Props {`,
-        ...props,
-        '}',
-        `export function ${name}(props: ${name}Props) {`,
-        '  return <section>{JSON.stringify(props)}</section>;',
-        '}',
-      ].join('\n'),
-    );
-  const filePaths = [...Object.keys(COMPONENTS).map((name) => file(`${name}.tsx`)), file('shapes.ts')];
-  const extraction = await extractReactComponents(filePaths, undefined, { projectRoot: root });
-  mkdirSync(join(root, 'home'));
-  dbPath = join(root, 'home', 'pipeline.db');
-  const db = session.openPipelineDb(dbPath);
-  sessionId = session.getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' }).sessionId;
-  const stepId = session.createStep(db, sessionId, 'analyze extract', {});
-  const { components } = extraction;
-  session.storeRawComponents(db, sessionId, components);
-  await captureComposeAndPublishExtractionSource(
-    db,
-    {
-      sessionId,
-      stepId,
-      components,
-      captureRequest: {
-        projectRoot: root,
-        filePaths,
-        inventory: extraction.sourceInventory,
-        compilerSources: extraction.compilerSources,
-        components: components.map((component) => ({
-          componentId: deriveComponentId(component.name, component.source),
-          name: component.name,
-          sourcePath: component.sourcePath,
-        })),
-      },
-      extractionDiagnostics: extraction.extractionDiagnostics,
-    },
-    {},
-  );
-  db.close();
+  project = await createModelProject('model-exploration-');
+  ({ dbPath, sessionId } = project);
 }, 60000);
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => project.remove());
 
 interface ModelRead {
   models: Array<{ originalKey: string; fields: Record<string, unknown>; slots: Record<string, unknown> }>;

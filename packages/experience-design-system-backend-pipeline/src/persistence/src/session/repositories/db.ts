@@ -4,12 +4,17 @@ import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-c
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import type { StoredPropCandidates } from './representation-candidates.js';
-import { modelLabel } from '@contentful/experience-design-system-types';
+import { modelLabel, type RepresentationPlan } from '@contentful/experience-design-system-types';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
 import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
-import { loadModelInputs, MODEL_SELECTIONS_TABLE_SQL } from './model-selections.js';
+import {
+  attachGeneratedModels,
+  loadModelInputs,
+  modelSlotNames,
+  MODEL_SELECTIONS_TABLE_SQL,
+} from './model-selections.js';
 import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
 import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
@@ -57,6 +62,7 @@ import {
   componentReferences,
   deleteSlotLinks,
   prepareSlotLinkWrite,
+  replaceModelLinks,
   sessionComponentReferences,
   type ComponentReferences,
   type LinkDecider,
@@ -66,6 +72,7 @@ import {
   SOURCE_TYPE_GRAPH_TABLES_SQL,
   replaceSourceTypeGraphs,
   type PreparedSourceTypeGraphs,
+  type SourceTypeGraphFiles,
 } from './source-type-graphs.js';
 import { loadOmissionProof, storedOmissionProof } from '../../../../steps/extraction/src/types/omission-proof.js';
 import { capturedModuleOutcomes } from './captured-modules.js';
@@ -551,6 +558,7 @@ export interface ApplyToolCallsResult {
 
 export interface ApplyToolCallsOptions {
   componentReferences?: ComponentReferences;
+  modelPlans?: ReadonlyMap<string, RepresentationPlan>;
   validateBeforeCommit?: () => void;
 }
 
@@ -743,6 +751,7 @@ export function applyToolCalls(
   db.exec('BEGIN');
   try {
     const references = options.componentReferences ?? sessionComponentReferences(db, sessionId);
+    const selectedModels: RepresentationPlan[] = [];
     for (const call of calls) {
       if (call.tool === 'classify_component') {
         if (call.description !== undefined) {
@@ -790,7 +799,13 @@ export function applyToolCalls(
           warnings.push(`${componentName}: classify_prop '${call.prop}' — prop not found, skipped`);
           continue;
         }
-        if (call.cdf_type === 'token') {
+        if (call.representation_selection) {
+          const plan = options.modelPlans?.get(call.prop);
+          if (!plan) throw new Error(`${componentName}: no model plan for '${call.prop}'`);
+          selectedModels.push(plan);
+          deleteAllowedValues.run(sessionId, componentId, call.prop);
+          deleteTokenPaths.run(sessionId, componentId, call.prop);
+        } else if (call.cdf_type === 'token') {
           // A token property's options list is design token paths, written by
           // map tokens. An enum vocabulary is not part of that definition,
           // whether it is left over from a prior classification or supplied on
@@ -858,6 +873,7 @@ export function applyToolCalls(
       }
     }
 
+    replaceModelLinks(db, sessionId, componentId, selectedModels);
     db.prepare(
       `UPDATE raw_components SET status = 'generated', cdf_schema = NULL, extracted_at = ? WHERE session_id = ? AND component_id = ?`,
     ).run(now, sessionId, componentId);
@@ -1824,8 +1840,10 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
         deleteSlotLinks(db, sessionId, componentId);
         deleteReferenceSignals(db, sessionId, componentId);
         deleteSlots.run(sessionId, componentId);
+        const modelSlots = modelSlotNames(entry);
         let slotPos = 0;
         for (const [slotName, slot] of Object.entries(entry.$slots ?? {})) {
+          if (modelSlots.has(slotName)) continue;
           const isDefault = existingDefaults.get(slotName) ?? 0;
           insertSlotOnUpdate.run(
             sessionId,
@@ -1913,6 +1931,7 @@ export function loadCDFComponents(
   db: DatabaseSync,
   sessionId: string,
   componentIds?: readonly string[],
+  files?: SourceTypeGraphFiles,
 ): Array<SavedCDFComponent> {
   const only = componentIds ? `AND component_id IN (${componentIds.map(() => '?').join(',')})` : '';
   const ids = componentIds ?? [];
@@ -2018,7 +2037,8 @@ export function loadCDFComponents(
   const toTokenPaths = (rows: typeof tokenPaths | undefined): string[] | undefined =>
     rows === undefined ? undefined : rows.map((r) => r.path);
 
-  return components.map(({ component_id, key, description, cdf_schema }) => {
+  const generated: SavedCDFComponent[] = [];
+  const loaded = components.map(({ component_id, key, description, cdf_schema }) => {
     const draft = readGenerationReviewDraft(cdf_schema);
     if (draft) return { componentId: component_id, key, entry: draft.entry };
     const compProps = propsByComponent.get(component_id) ?? [];
@@ -2077,8 +2097,12 @@ export function loadCDFComponents(
     const entry: CDFComponentEntry = { $type: 'component', $properties };
     if (description !== null) entry.$description = description;
     if (Object.keys($slots).length > 0) entry.$slots = $slots;
-    return { componentId: component_id, key, entry };
+    const component = { componentId: component_id, key, entry };
+    generated.push(component);
+    return component;
   });
+  attachGeneratedModels(db, sessionId, generated, files);
+  return loaded;
 }
 
 export type ScopeComponentRow = {
