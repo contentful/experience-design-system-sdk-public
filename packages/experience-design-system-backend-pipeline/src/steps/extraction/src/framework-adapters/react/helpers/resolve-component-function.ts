@@ -6,7 +6,7 @@ import {
   type VariableDeclaration,
 } from 'ts-morph';
 import { getNodeDefinitions } from '../../shared/helpers/tsx-shared.js';
-import { componentWrapper } from '../../../component-facts/collect-input-output.js';
+import { componentWrapper } from './component-wrapper.js';
 
 export type FunctionLike = FunctionDeclaration | ArrowFunction | FunctionExpression;
 

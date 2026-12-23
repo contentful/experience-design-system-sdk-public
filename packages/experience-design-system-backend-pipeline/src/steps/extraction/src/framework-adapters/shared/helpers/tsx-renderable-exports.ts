@@ -1,6 +1,6 @@
 import { Node, type SourceFile } from 'ts-morph';
 import type { ExtractionExclusion } from '../../../types/component.js';
-import { componentWrapper } from '../../../component-facts/collect-input-output.js';
+import { componentWrapper } from '../../react/helpers/component-wrapper.js';
 
 function wrappedComponentName(node: Node | undefined): string | undefined {
   if (Node.isIdentifier(node)) return node.getText();

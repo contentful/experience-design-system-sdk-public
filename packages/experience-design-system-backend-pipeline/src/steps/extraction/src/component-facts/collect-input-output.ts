@@ -12,6 +12,7 @@ import { SourceObservationReader, isWithinSourceBoundary, sourceRealPath } from 
 import { SourceValueBindings } from './source-value-bindings.js';
 import { readIntrinsicChildGrammar } from './intrinsic-child-grammar.js';
 import { compareCodeUnits } from '../../source-closure/compare.js';
+import { componentWrapper } from '../framework-adapters/react/helpers/component-wrapper.js';
 
 type Callable = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration;
 const callable = (node: ts.Node): node is Callable =>
@@ -19,7 +20,6 @@ const callable = (node: ts.Node): node is Callable =>
   ts.isFunctionExpression(node) ||
   ts.isArrowFunction(node) ||
   ts.isMethodDeclaration(node);
-export const componentWrapper = /(^|\.)(forwardRef|memo)$/;
 interface Dependency {
   inputName: string;
   inputPath: string[];
