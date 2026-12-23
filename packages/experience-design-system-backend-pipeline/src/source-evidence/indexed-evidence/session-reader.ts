@@ -33,7 +33,8 @@ const fileEntry = (file: CapturedFileHandle) => ({
   coverage: file.kind,
 });
 
-const FINDINGS_SQL = (alias: string) => `(${alias}.status = 'generated' AND ${alias}.cdf_schema IS NULL)`;
+const FINDINGS_SQL = (alias: string) =>
+  `(${alias}.status = 'generated' AND ${alias}.cdf_schema IS NULL AND (:since IS NULL OR ${alias}.extracted_at >= :since))`;
 
 const TREE_SQL = `
 WITH RECURSIVE
@@ -83,14 +84,15 @@ export class SessionEvidenceReader {
   private constructor(
     private readonly db: DatabaseSync,
     readonly sessionId: string,
+    private readonly generatedSince: string | null,
   ) {}
 
-  static open(dbPath: string, sessionId: string): SessionEvidenceReader {
+  static open(dbPath: string, sessionId: string, generatedSince?: string): SessionEvidenceReader {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       if (!db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId))
         throw new Error(`Unknown session: ${sessionId}`);
-      return new SessionEvidenceReader(db, sessionId);
+      return new SessionEvidenceReader(db, sessionId, generatedSince ?? null);
     } catch (error) {
       db.close();
       throw error;
@@ -240,6 +242,7 @@ export class SessionEvidenceReader {
       id,
       down: direction === 'up' ? 0 : 1,
       up: direction === 'down' ? 0 : 1,
+      since: this.generatedSince,
     }) as Row[];
     const nodeRows = rows.filter((row) => row.direction === 'node');
     if (!nodeRows.find((row) => row.node === id)?.known) throw this.unknownComponent(id);
@@ -285,9 +288,9 @@ export class SessionEvidenceReader {
       .prepare(
         `SELECT status, ${FINDINGS_SQL('c')} AS findings, description,
           component_description_rationale AS description_rationale, props_rationale, slots_rationale
-        FROM raw_components c WHERE session_id = ? AND component_id = ?`,
+        FROM raw_components c WHERE session_id = :session AND component_id = :id`,
       )
-      .get(sessionId, id) as Row | undefined;
+      .get({ session: sessionId, id, since: this.generatedSince }) as Row | undefined;
     if (!row) {
       this.assertComponent(id);
       return { id, findings: false };

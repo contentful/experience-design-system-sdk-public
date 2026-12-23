@@ -96,6 +96,7 @@ export async function runGenerateComponentsSession(
     const readUsage = sessionReadUsage('READ', space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS);
     const invoker = createLocalCliAgentInvoker({});
     const concurrency = Math.max(1, Math.min(DEFAULT_COMPONENT_CONCURRENCY, components.length));
+    const startedAt = new Date().toISOString();
     const order = childrenFirstGroups(
       components.map((component) => component.component_id),
       componentLinkPairs(db, request.sessionId),
@@ -117,6 +118,7 @@ export async function runGenerateComponentsSession(
           readCommand,
           readUsage,
           dbPath: getPipelineDbPath(),
+          startedAt,
           componentKey: keys.get(component.component_id)!,
           componentReferences: references,
           replies,

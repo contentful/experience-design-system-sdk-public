@@ -52,7 +52,7 @@ function runSessionReader(
     operation === 'batch'
       ? SESSION_READ_REGISTRY.validateBatch(JSON.parse(readInput()) as unknown)
       : SESSION_READ_REGISTRY.validate(SESSION_READ_REGISTRY.parseArguments(operation, values));
-  const reader = SessionEvidenceReader.open(dbPath, sessionId);
+  const reader = SessionEvidenceReader.open(dbPath, sessionId, process.env.EDS_GENERATION_STARTED_AT || undefined);
   try {
     return {
       request,

@@ -396,6 +396,14 @@ describe('findings', () => {
     expect(card.links).toEqual([{ kind: 'slot', slotName: 'children', childId: id('Item'), childName: 'Item' }]);
     expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ name: 'Item', findings: true });
   });
+
+  it('reports no findings for a component last generated before the current generation run started', () => {
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '9999-01-01T00:00:00.000Z');
+    expect(read(['findings', id('Item')]).json).toEqual({ id: id('Item'), status: 'generated', findings: false });
+    expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ findings: false });
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '2000-01-01T00:00:00.000Z');
+    expect(read(['findings', id('Item')]).json).toMatchObject({ findings: true });
+  });
 });
 
 describe('the read log', () => {
