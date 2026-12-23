@@ -34,6 +34,8 @@ export function validateGenerationCalls(
       if (call.representation_selection) {
         if (!model)
           errors.push(`Property "${call.prop}": it has no named model to select; classify it with a cdf_type instead.`);
+        else if (call.cdf_category !== 'content')
+          errors.push(`Property "${call.prop}": a model selection is a content slot; use cdf_category "content".`);
         else if (call.representation_selection.candidateId !== model.candidateId)
           errors.push(
             `Property "${call.prop}": candidateId must be "${model.candidateId}", the candidateId \`model\` returns.`,

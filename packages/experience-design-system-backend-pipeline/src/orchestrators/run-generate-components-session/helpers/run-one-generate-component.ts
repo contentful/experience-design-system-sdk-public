@@ -27,7 +27,10 @@ import type {
 } from '../types.js';
 import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import type { ComponentReferences } from '../../../persistence/src/session/repositories/component-links.js';
-import type { ComponentModels } from '../../../persistence/src/session/repositories/model-selections.js';
+import {
+  ModelAttachError,
+  type ComponentModels,
+} from '../../../persistence/src/session/repositories/model-selections.js';
 import type { SourceTypeGraphFiles } from '../../../persistence/src/session/repositories/source-type-graphs.js';
 import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
@@ -221,7 +224,13 @@ export async function runOneGenerateComponent(
             componentReferences,
             modelPlans,
             validateBeforeCommit: () => {
-              const [generated] = loadCDFComponents(db, sessionId, [component.component_id], files);
+              let generated;
+              try {
+                [generated] = loadCDFComponents(db, sessionId, [component.component_id], files);
+              } catch (error) {
+                if (error instanceof ModelAttachError) throw new GenerationPreflightError([error.message]);
+                throw error;
+              }
               if (!generated) throw new Error(`Generated component "${component.name}" was not found.`);
               validateGeneratedCDF(generated);
             },

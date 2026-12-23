@@ -233,6 +233,13 @@ export function modelSlotNames(entry: CDFComponentEntry): Set<string> {
   return new Set(Object.values(entry.$representationPlans ?? {}).flatMap((plan) => plan.attachment?.slot ?? []));
 }
 
+export class ModelAttachError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ModelAttachError';
+  }
+}
+
 export function attachGeneratedModels<T extends { componentId: string; entry: CDFComponentEntry }>(
   db: DatabaseSync,
   sessionId: string,
@@ -263,11 +270,17 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
   try {
     for (const row of rows) {
       const owner = owners.get(row.parent_id)!;
-      const { plan } = deriveModelPlan(db, sessionId, graphFiles, row.parent_id, row.slot_name, {
-        ...(row.cdf_category === null ? {} : { category: row.cdf_category }),
-        ...(row.description === null ? {} : { description: row.description }),
-      });
-      owner.entry = attachComponentModelPlan(owner.entry, plan);
+      try {
+        const { plan } = deriveModelPlan(db, sessionId, graphFiles, row.parent_id, row.slot_name, {
+          ...(row.cdf_category === null ? {} : { category: row.cdf_category }),
+          ...(row.description === null ? {} : { description: row.description }),
+        });
+        owner.entry = attachComponentModelPlan(owner.entry, plan);
+      } catch (error) {
+        throw new ModelAttachError(
+          `Model for '${row.slot_name}' cannot be attached: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
   } finally {
     if (opened?.readiness === 'ready') opened.authority.close();

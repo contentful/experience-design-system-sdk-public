@@ -228,7 +228,7 @@ An object with any field that is not a string, number or boolean (a nested objec
 
 A prop whose `representationCandidates` offer `component-model` holds data a `record` cannot carry, such as a record inside a record. Read `model COMPONENT_ID PROP`:
 
-- `selected: true` with `plan.sdkValid: true`: its model components were named after scope. Select the model: the prop becomes a slot holding them, and their fields are already decided. Copy `candidateId` exactly. Emit no `cdf_type`, `fields`, `items`, `values`, `required` or `default`; `description` describes the slot.
+- `selected: true` with `plan.sdkValid: true`: its model components were named after scope. Select the model: the prop becomes a slot holding them, and their fields are already decided. Copy `candidateId` exactly and use `cdf_category` `content`: the slot holds editor data. Emit no `cdf_type`, `fields`, `items`, `values`, `required` or `default`; `description` describes the slot.
 - Otherwise no model was named. Classify the prop with the complex-type rules, and say in `reason` that no model was named.
 
 ```
