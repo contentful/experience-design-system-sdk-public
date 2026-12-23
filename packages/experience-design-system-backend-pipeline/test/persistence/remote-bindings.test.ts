@@ -28,6 +28,7 @@ import type {
 const local = (id: string, name: string, props: string[] = [], slots: string[] = []): BindableComponent => ({
   component_id: id,
   name,
+  source: `src/${name}.tsx`,
   props: props.map((prop) => ({ name: prop })),
   slots: slots.map((slot) => ({ name: slot })),
 });
@@ -98,6 +99,36 @@ describe('planRemoteBindings', () => {
 
   it('leaves components without a same-name space component unbound', () => {
     expect(planRemoteBindings([local('a', 'Badge')], [remote('card')])).toEqual({ bindings: [], held: [] });
+  });
+
+  it('binds a space component named after a parent-qualified key before matching by name', () => {
+    const plan = planRemoteBindings(
+      [local('a', 'Header'), local('b', 'Header')],
+      [remote('Header'), remote('CardHeader')],
+      (id) => (id === 'b' ? ['card'] : []),
+    );
+    expect(plan.bindings).toEqual([
+      { componentId: 'b', remoteComponentId: 'remote:CardHeader', basis: 'name' },
+      { componentId: 'a', remoteComponentId: 'remote:Header', basis: 'name' },
+    ]);
+  });
+
+  it('holds a collider between two case-variant space components named after its qualified key', () => {
+    const forms = { ...local('a', 'Button'), source: 'src/forms/Button.tsx' };
+    expect(planRemoteBindings([forms], [remote('FormsButton'), remote('formsbutton')])).toEqual({
+      bindings: [],
+      held: [
+        { componentId: 'a', remoteComponentId: 'remote:FormsButton' },
+        { componentId: 'a', remoteComponentId: 'remote:formsbutton' },
+      ],
+    });
+  });
+
+  it('leaves a space component to the local component that has its name', () => {
+    const forms = { ...local('a', 'Button'), source: 'src/forms/Button.tsx' };
+    expect(planRemoteBindings([forms, local('b', 'FormsButton')], [remote('FormsButton')]).bindings).toEqual([
+      { componentId: 'b', remoteComponentId: 'remote:FormsButton', basis: 'name' },
+    ]);
   });
 });
 
