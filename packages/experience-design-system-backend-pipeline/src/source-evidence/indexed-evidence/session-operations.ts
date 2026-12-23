@@ -20,6 +20,13 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     doc: 'read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.',
     run: (session, request) => session.component(request.componentId),
   },
+  validate: {
+    params: { componentId, draft: { type: 'string', nonEmpty: 'Expected draft tool-call lines' } },
+    argv: ['componentId', 'draft'],
+    restLines: true,
+    doc: "run the host's write-time check on a draft without saving it. Pass each tool-call line of the draft as its own single-quoted argument (write ' as '\\''). Prints valid with the warnings the host would log, or the errors it would send back.",
+    run: (session, request) => session.validate(request.componentId, request.draft),
+  },
   signals: {
     params: {
       componentId,

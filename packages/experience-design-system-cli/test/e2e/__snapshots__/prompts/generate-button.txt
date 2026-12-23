@@ -185,6 +185,7 @@ Open domains and falsy defaults stay as declared:
 5. Every `exclude_prop` is for a prop with an `omissionProof`; every other prop, DOM and accessibility props included, is classified.
 6. Defaults are preserved exactly, `null`/`undefined` defaults omitted, and no `required` was inferred.
 7. Uncertain props are present, with the unknown stated in `reason`.
+8. `READ validate COMPONENT_ID 'LINE' 'LINE' ...` passes, with each tool-call line you are about to emit as its own argument. It runs the same check the CLI runs when it saves them, and saves nothing. Fix every error it lists and validate again, then emit exactly the lines that passed. A draft that still fails is held for review, not saved.
 
 Zero output is a failure. If every prop is uncertain, classify each as `{"tool":"classify_prop","prop":"<name>","cdf_type":"string","cdf_category":"content","required":false,"description":"Uncertain classification — review recommended"}`. That licenses classifying instead of dropping, never inventing `values`: the uncertain answer is `string`.
 
@@ -255,6 +256,7 @@ Read tool. In each command below, READ stands for: <READ>
 Run one operation per command, typing the command out in full each time; each prints one JSON line. Only that exact form is allowed: shell variables, loops, pipes, redirects and commands joined with ;, && or || are denied. If a read is denied, fix its form and run it again. COMPONENT_ID is an id from the list:
 ```
 READ component COMPONENT_ID: read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.
+READ validate COMPONENT_ID DRAFT ...: run the host's write-time check on a draft without saving it. Pass each tool-call line of the draft as its own single-quoted argument (write ' as '\''). Prints valid with the warnings the host would log, or the errors it would send back.
 READ signals COMPONENT_ID OFFSET LIMIT [--category CATEGORY]: page the open and resolved signals of one component and of the files it defines or supplies. Pass an @ pointer to read; module-* file signals carry [fromPath, specifier] instead, because module outcomes have no stored record yet, and reference signals carry null.
 READ tree COMPONENT_ID [--down|--up|--both] [--depth DEPTH]: read the lineage of one component in one call: children down, parents up, cycles marked, open signal counts per node.
 READ read POINTER DEPTH: inspect structure; default depth 1. Unexpanded records return evidenceId, kind, count and unread:true, never absence.

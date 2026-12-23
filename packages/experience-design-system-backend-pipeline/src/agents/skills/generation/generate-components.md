@@ -138,6 +138,7 @@ Open domains and falsy defaults stay as declared:
 5. Every `exclude_prop` is for a prop with an `omissionProof`; every other prop, DOM and accessibility props included, is classified.
 6. Defaults are preserved exactly, `null`/`undefined` defaults omitted, and no `required` was inferred.
 7. Uncertain props are present, with the unknown stated in `reason`.
+8. `READ validate COMPONENT_ID 'LINE' 'LINE' ...` passes, with each tool-call line you are about to emit as its own argument. It runs the same check the CLI runs when it saves them, and saves nothing. Fix every error it lists and validate again, then emit exactly the lines that passed. A draft that still fails is held for review, not saved.
 
 Zero output is a failure. If every prop is uncertain, classify each as `{"tool":"classify_prop","prop":"<name>","cdf_type":"string","cdf_category":"content","required":false,"description":"Uncertain classification — review recommended"}`. That licenses classifying instead of dropping, never inventing `values`: the uncertain answer is `string`.
 
