@@ -349,8 +349,13 @@ export class SessionEvidenceReader {
     return readPropCandidates(this.db, this.sessionId, this.componentStore(id), id, name);
   }
 
-  componentUsages(id: string, offset: number, limit: number): unknown {
-    const page = this.componentStore(id).componentUsages(id, offset, limit);
+  componentUsages(id: string, references: 'renders' | 'all', offset: number, limit: number): unknown {
+    const page = this.componentStore(id).componentUsages(
+      id,
+      offset,
+      limit,
+      references === 'all' ? {} : { kinds: ['jsx', 'call'] },
+    );
     return {
       id,
       total: page.total,

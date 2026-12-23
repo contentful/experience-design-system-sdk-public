@@ -318,11 +318,11 @@ describe('omission proofs by component id', () => {
 });
 
 describe('usages by component id', () => {
-  it('pages the usage locations of one component, each resolvable with read_location', () => {
-    const all = read(['component_usages', id('Button')]).json;
-    expect(all).toMatchObject({ id: id('Button'), offset: 0, nextOffset: null });
-    expect(all.total).toBe(9);
-    const card = all.entries.find(
+  it('pages the render sites of one component by default, each resolvable with read_location', () => {
+    const renders = read(['component_usages', id('Button')]).json;
+    expect(renders).toMatchObject({ id: id('Button'), offset: 0, nextOffset: null });
+    expect(renders.total).toBe(2);
+    const card = renders.entries.find(
       (entry: { path: string; startLine: number }) => entry.path === file('Card.tsx') && entry.startLine === 4,
     );
     expect(card).toEqual({
@@ -337,16 +337,27 @@ describe('usages by component id', () => {
     expect(location).toMatchObject({ evidenceKind: 'usage', startLine: 4 });
     expect(location.snippet.text).toContain('<Button label="Open"');
     const first = read(['component_usages', id('Button'), '0', '1']).json;
-    expect(first).toMatchObject({ total: all.total, nextOffset: 1, entries: [all.entries[0]] });
-    expect(read(['component_usages', id('Button'), '1', '1']).json.entries).toEqual([all.entries[1]]);
+    expect(first).toMatchObject({ total: renders.total, nextOffset: 1, entries: [renders.entries[0]] });
+    expect(read(['component_usages', id('Button'), '1', '1']).json.entries).toEqual([renders.entries[1]]);
   });
 
-  it('lists only the declaration of an unused component and the closest ids for an unknown id', () => {
-    expect(read(['component_usages', id('Card')]).json).toMatchObject({
+  it('adds every other reference with --all', () => {
+    const renders = read(['component_usages', id('Button'), '0', '50']).json.entries;
+    const all = read(['component_usages', id('Button'), '--all', '0', '50']).json;
+    expect(all.total).toBe(9);
+    expect(all.entries).toEqual(expect.arrayContaining(renders));
+    expect(read(['component_usages', id('Card')]).json).toMatchObject({ total: 0, entries: [], nextOffset: null });
+    expect(read(['component_usages', id('Card'), '--all']).json).toMatchObject({
       total: 1,
-      nextOffset: null,
       entries: [{ path: file('Card.tsx'), startLine: 3, endLine: 3 }],
     });
+  });
+
+  it('rejects an unknown reference choice, an unknown id and an empty page', () => {
+    expect(read(['component_usages', id('Button'), '--references', 'imports']).json.error).toBe(
+      'Expected renders, all',
+    );
+    expect(read(['component_usages', id('Button'), '--references', '']).json.error).toBe('Expected renders, all');
     expect(read(['component_usages', 'nope']).json.error).toContain('Unknown component id: nope');
     expect(read(['component_usages', id('Button'), '0', '0']).json.error).toBe('Page size must be positive');
   });
