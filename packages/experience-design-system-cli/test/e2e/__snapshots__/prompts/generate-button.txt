@@ -115,7 +115,7 @@ As `token`, the platform would deliver `"0.5rem"`, `SpacingTable["0.5rem"]` is u
 
 Use `exclude_prop` only for a prop that carries an `omissionProof`: the extractor proved from the captured source that the component never needs a value for it. Its `kind` says what was proved (`runtime-callback`: an optional callback the component only calls); cite the kind in `reason`. Without an `omissionProof`, every prop is classified.
 
-DOM and accessibility props (`className`, `style`, `id`, `role`, `tabIndex`, `aria-*`, `data-*`), refs, event handlers, polymorphic `as` and theming overrides are judged like any other prop. Follow each to its consumer and decide whether an editor or designer could meaningfully set it on the rendered component; a used input that is not authorable is still classified, usually `state`, with its consumer in `reason`. Value independence, an unused input, a required input and missing representation support never justify exclusion on their own.
+DOM and accessibility props (`className`, `style`, `id`, `role`, `tabIndex`, `aria-*`, `data-*`), refs, event handlers, polymorphic `as` and theming overrides are judged like any other prop. Follow each to its consumer and decide whether an editor or designer could meaningfully set it on the rendered component; a used input that is not authorable is still classified by rule 9, with its consumer in `reason`. Value independence, an unused input, a required input and missing representation support never justify exclusion on their own.
 
 ## Decision tree
 
