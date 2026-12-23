@@ -454,6 +454,7 @@ export {
   finalizeReviewSession,
   saveGeneratedReviewComponent,
   saveGeneratedReviewDraft,
+  loadGeneratedReviewFamily,
   loadGeneratedReviewMetadata,
   refreshGeneratedReviewCycles,
   refreshGeneratedReviewWarnings,

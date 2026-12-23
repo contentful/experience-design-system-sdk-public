@@ -1,9 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   attachComponentModelPlan,
+  cloneJson,
   deriveEditableRepresentationPlans,
+  jsonEqual,
   jsonValueIssue,
+  modelPlanSelection,
   type CDFComponentEntry,
+  type ModelBinding,
   type PropertyModel,
   type RepresentationPlan,
 } from '@contentful/experience-design-system-types';
@@ -284,5 +288,113 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
     }
   } finally {
     if (opened?.readiness === 'ready') opened.authority.close();
+  }
+}
+
+export interface ModelOwner {
+  componentId: string;
+  prop: string;
+}
+
+export function modelOwner(binding: ModelBinding): ModelOwner {
+  const parsed = JSON.parse(binding.propertyId) as unknown;
+  if (!Array.isArray(parsed) || parsed[0] !== binding.componentId || typeof parsed[1] !== 'string')
+    throw new Error('Model binding names no owner property');
+  return { componentId: binding.componentId, prop: parsed[1] };
+}
+
+const sameNames = (left: object = {}, right: object = {}): boolean =>
+  jsonEqual(Object.keys(left).sort(), Object.keys(right).sort());
+
+const STRUCTURE_KEYS = ['$type', '$values', '$items', '$fields', '$token.kind', '$token.allowed'] as const;
+
+const editorShowsDefault = (value: unknown): boolean =>
+  typeof value === 'boolean' || (typeof value === 'string' && value !== '');
+
+const structural = (value: unknown): unknown =>
+  value === undefined || (Array.isArray(value) && value.length === 0) ? undefined : value;
+
+function reviewedDescription(
+  target: { $description?: string },
+  base: string | undefined,
+  edited: string | undefined,
+  clear: string | undefined,
+): void {
+  if (edited) target.$description = edited;
+  else if (base !== undefined) {
+    if (clear === undefined) delete target.$description;
+    else target.$description = clear;
+  }
+}
+
+function reviewedModelEntry(
+  base: CDFComponentEntry,
+  shown: CDFComponentEntry,
+  draft: CDFComponentEntry,
+): CDFComponentEntry {
+  if (!sameNames(base.$properties, draft.$properties) || !sameNames(base.$slots, draft.$slots))
+    throw new Error(
+      'A model keeps the fields and slots of its source type; only its name, descriptions, field categories and defaults can change',
+    );
+  const entry = cloneJson(base);
+  reviewedDescription(entry, base.$description, draft.$description, '');
+  for (const [name, field] of Object.entries(draft.$properties)) {
+    const target = entry.$properties[name]!;
+    const changed: string[] = STRUCTURE_KEYS.filter(
+      (key) => !jsonEqual(structural(field[key]), structural(target[key])),
+    );
+    if (!!field.$required !== !!target.$required) changed.push('$required');
+    if (changed.length)
+      throw new Error(
+        `Model field '${name}' keeps its source ${changed.join(', ')}; only its description, category and default can change`,
+      );
+    target.$category = field.$category;
+    reviewedDescription(target, target.$description, field.$description, undefined);
+    if (Object.hasOwn(field, '$default')) target.$default = field.$default;
+    else if (field.$category !== 'content' && editorShowsDefault(target.$default)) delete target.$default;
+  }
+  for (const [name, slot] of Object.entries(draft.$slots ?? {})) {
+    const target = entry.$slots![name]!;
+    const current = shown.$slots![name]!;
+    const changed = [
+      ...(!!slot.$required !== !!current.$required ? ['$required'] : []),
+      ...(!jsonEqual(structural(slot.$allowedComponents), structural(current.$allowedComponents))
+        ? ['$allowedComponents']
+        : []),
+    ];
+    if (changed.length)
+      throw new Error(`Model slot '${name}' keeps its source ${changed.join(', ')}; only its description can change`);
+    reviewedDescription(target, target.$description, slot.$description, '');
+  }
+  return entry;
+}
+
+export function saveReviewedModel(
+  db: DatabaseSync,
+  sessionId: string,
+  model: { originalKey: string; key: string; binding: ModelBinding },
+  draft: CDFComponentEntry,
+): void {
+  const owner = modelOwner(model.binding);
+  const opened = openCapturedSource(db, sessionId);
+  if (opened.readiness !== 'ready')
+    throw new Error(`Editing a model needs the captured source, which is unavailable (${opened.reason})`);
+  try {
+    const files = boundGraphFiles(opened.authority);
+    const { candidateId, plan } = deriveModelPlan(db, sessionId, files, owner.componentId, owner.prop);
+    const { edits, renames } = modelPlanSelection(plan);
+    const base = edits[model.originalKey];
+    if (!base) throw new Error(`Model ${model.key} is no longer part of its owner's plan; reload review`);
+    const shown = plan.models.find((generated) => generated.originalKey === model.originalKey)!.entry;
+    edits[model.originalKey] = reviewedModelEntry(base, shown, draft);
+    if (model.key !== renames[model.originalKey]) {
+      const own = new Set(Object.values(renames));
+      if (loadTakenComponentNames(db, sessionId).has(model.key) && !own.has(model.key))
+        throw new Error(`Component name '${model.key}' is already taken`);
+      renames[model.originalKey] = model.key;
+    }
+    saveModelSelection(db, sessionId, files, owner.componentId, owner.prop, { candidateId, edits, renames });
+  } finally {
+    opened.authority.close();
   }
 }
