@@ -18,7 +18,6 @@ export function buildArgs(
   promptViaStdin = false,
   bedrock = false,
   conversation?: { id?: string; newSession?: boolean },
-  readableDirectories: readonly string[] = [],
   tools?: readonly string[],
   strictMcpConfig = false,
   grant?: readonly string[],
@@ -29,7 +28,7 @@ export function buildArgs(
 
   switch (agent) {
     case 'claude':
-      return buildClaudeArgs(modelArg, promptArg, conversation, readableDirectories, tools, strictMcpConfig, grant);
+      return buildClaudeArgs(modelArg, promptArg, conversation, tools, strictMcpConfig, grant);
     case 'codex':
       return buildCodexArgs(modelArg, promptArg, bedrock, conversation);
     case 'opencode':

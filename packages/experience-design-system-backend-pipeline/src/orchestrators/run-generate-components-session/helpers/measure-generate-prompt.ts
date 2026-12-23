@@ -1,4 +1,3 @@
-import type { ComponentSourceRef } from '../../../agents/types/prompts.js';
 import type { AgentRunTrace } from '../../../agents/types/agent-run.js';
 import type { AgentAttemptSummary, GeneratePromptSizes } from '../types.js';
 
@@ -8,14 +7,10 @@ import type { AgentAttemptSummary, GeneratePromptSizes } from '../types.js';
 
 export interface MeasureGeneratePromptInput {
   prompt: string;
-  rawComponentsInline: string;
+  componentKeysInline: string;
+  readToolUsageInline: string;
   props: ReadonlyArray<{ name: string; type: string }>;
   slotCount: number;
-  sourceRef: ComponentSourceRef;
-  existingComponentsInline: string | undefined;
-  /** The small index that points at the space's token and component files. The files themselves are not in the prompt. */
-  spaceInventoryIndexInline: string | undefined;
-  spaceCandidatesInline?: string;
   componentAllowlistInline: string;
   tokensInline: string | undefined;
   tokenMapInline: string | undefined;
@@ -24,19 +19,9 @@ export interface MeasureGeneratePromptInput {
 }
 
 export function measureGeneratePrompt(input: MeasureGeneratePromptInput): GeneratePromptSizes {
-  const siblings = input.sourceRef.siblingFiles ?? [];
-  const source = {
-    main_chars: input.sourceRef.content?.length ?? 0,
-    sibling_files: siblings.length,
-    sibling_chars: siblings.reduce((sum, file) => sum + file.content.length, 0),
-    truncated_siblings: input.sourceRef.truncatedSiblingCount ?? 0,
-  };
   const named: Record<string, number> = {
-    component: input.rawComponentsInline.length,
-    source: source.main_chars + source.sibling_chars,
-    existing_components: input.existingComponentsInline?.length ?? 0,
-    space_inventory_index: input.spaceInventoryIndexInline?.length ?? 0,
-    space_candidates: input.spaceCandidatesInline?.length ?? 0,
+    component_keys: input.componentKeysInline.length,
+    read_tool: input.readToolUsageInline.length,
     allowlist: input.componentAllowlistInline.length,
     tokens: input.tokensInline?.length ?? 0,
     token_names: input.tokenMapInline?.length ?? 0,
@@ -44,7 +29,7 @@ export function measureGeneratePrompt(input: MeasureGeneratePromptInput): Genera
   const counted = Object.values(named).reduce((sum, chars) => sum + chars, 0);
   // Instructions, the skill text and the framing around each input.
   const sections = { ...named, instructions_and_framing: Math.max(0, input.prompt.length - counted) };
-  const [largest = 'component'] = Object.entries(sections).sort(([, a], [, b]) => b - a)[0] ?? [];
+  const [largest = 'component_keys'] = Object.entries(sections).sort(([, a], [, b]) => b - a)[0] ?? [];
 
   const longest = input.props.reduce<{ name: string; chars: number } | null>(
     (best, prop) => (!best || prop.type.length > best.chars ? { name: prop.name, chars: prop.type.length } : best),
@@ -55,7 +40,6 @@ export function measureGeneratePrompt(input: MeasureGeneratePromptInput): Genera
     sections,
     largest_section: largest,
     component: { props: input.props.length, slots: input.slotCount, longest_prop_type: longest },
-    source,
     space: input.space,
   };
 }

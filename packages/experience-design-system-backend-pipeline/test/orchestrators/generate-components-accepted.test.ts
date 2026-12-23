@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import * as sessionDb from '../../src/persistence/src/session/repositories/db.js';
@@ -19,15 +19,19 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
-const inventories = vi.hoisted(() => [] as Array<string | undefined>);
+const contexts = vi.hoisted(
+  () =>
+    [] as Array<{
+      readUsage: string;
+      componentKey: { id: string; key: string; file: string };
+      space: { components: number; tokens: number } | null;
+    }>,
+);
 const generated = vi.hoisted(() => [] as string[]);
 
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js', () => ({
-  runOneGenerateComponent: async (
-    context: { spaceInventory?: { directory: string } },
-    component: { name: string; source: string },
-  ) => {
-    inventories.push(context.spaceInventory?.directory);
+  runOneGenerateComponent: async (context: (typeof contexts)[number], component: { name: string; source: string }) => {
+    contexts.push(context);
     generated.push(`${component.name}:${component.source}`);
     return { componentName: component.name, failed: false, renamedSlotsCount: 0 };
   },
@@ -112,22 +116,49 @@ describe('which components generation runs for', () => {
     expect(response.results.map((result) => result.componentName)).toEqual(['Card']);
   });
 
-  it('writes the space inventory in the stable folder it is given, not beside this run', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'space-inventory-root-'));
-    inventories.length = 0;
+  it('gives each component its export key and the read tool, adding the space reads only for a connected space', async () => {
+    contexts.length = 0;
+    await runGenerateComponentsSession({ sessionId, acceptedIds: [idOf('Card')], agent: 'codex', promptOverrides: [] });
     replaceRemoteEntities(db, sessionId, spaceWithComponents(['remote-card']));
+    await runGenerateComponentsSession({ sessionId, acceptedIds: [idOf('Card')], agent: 'codex', promptOverrides: [] });
 
-    await runGenerateComponentsSession({
-      sessionId,
-      acceptedIds: [idOf('Card')],
-      agent: 'codex',
-      promptOverrides: [],
-      spaceInventoryRoot: join(dir, 'stable'),
-    });
-    rmSync(dir, { recursive: true, force: true });
+    const [offline, connected] = contexts;
+    expect(offline!.componentKey).toEqual({ id: idOf('Card'), key: 'Card', file: 'Card' });
+    expect(offline!.space).toBeNull();
+    expect(offline!.readUsage).toContain('READ component COMPONENT_ID');
+    expect(offline!.readUsage).not.toContain('READ remote_similar');
+    expect(offline!.readUsage).not.toContain('batch');
+    expect(connected!.space).toEqual({ components: 1, tokens: 0 });
+    expect(connected!.readUsage).toContain('READ remote_similar');
+    expect(connected!.readUsage).toContain('READ remote_diff');
+  });
 
-    expect(inventories.map((directory) => directory && dirname(directory))).toEqual([
-      join(dir, 'stable', 'space-inventory'),
-    ]);
+  it('leaves out the space reads for a connected space with no components or tokens', async () => {
+    contexts.length = 0;
+    replaceRemoteEntities(db, sessionId, spaceWithComponents([]));
+    await runGenerateComponentsSession({ sessionId, acceptedIds: [idOf('Card')], agent: 'codex', promptOverrides: [] });
+
+    expect(contexts[0]!.space).toBeNull();
+    expect(contexts[0]!.readUsage).not.toContain('READ remote_similar');
+    expect(contexts[0]!.readUsage).not.toContain('READ tokens');
+  });
+
+  it('writes no space inventory for a connected space', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'generation-cwd-'));
+    const cwd = process.cwd();
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['remote-card']));
+    process.chdir(dir);
+    try {
+      await runGenerateComponentsSession({
+        sessionId,
+        acceptedIds: [idOf('Card')],
+        agent: 'codex',
+        promptOverrides: [],
+      });
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      process.chdir(cwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

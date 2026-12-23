@@ -77,7 +77,6 @@ export async function runImportGeneration(
       promptOverrides: appendGeneratePromptOverride(input),
       skillPath: input.componentsSkillPath,
       ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
-      ...(input.spaceInventoryRoot ? { spaceInventoryRoot: input.spaceInventoryRoot } : {}),
       onProgress: (event) => onProgress({ kind: 'components', event }),
     });
   } catch (error) {

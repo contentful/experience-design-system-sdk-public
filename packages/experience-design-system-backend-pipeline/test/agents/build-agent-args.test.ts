@@ -2,13 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { buildArgs } from '../../src/agents/helpers/build-agent-args.js';
 
 describe('buildArgs', () => {
-  it('grants Claude read access to each readable directory without consuming the prompt', () => {
-    const args = buildArgs('claude', 'Generate Card', undefined, false, false, undefined, ['/runs/import-1']);
-
-    expect(args.slice(0, 2)).toEqual(['--print', '--add-dir=/runs/import-1']);
-    expect(args.at(-1)).toBe('Generate Card');
-  });
-
   it('limits Claude to the named built-in tools, passed as one value, and to no MCP servers', () => {
     const args = buildArgs(
       'claude',
@@ -17,7 +10,6 @@ describe('buildArgs', () => {
       false,
       false,
       undefined,
-      [],
       ['Read', 'Grep', 'Glob'],
       true,
     );
@@ -28,7 +20,7 @@ describe('buildArgs', () => {
 
   it('replaces the Claude tool list with the read command grant when one is given', () => {
     const grant = ['--tools=Bash', '--allowedTools=Bash(eds read:*)', '--permission-mode', 'dontAsk'];
-    const args = buildArgs('claude', 'Generate Card', undefined, false, false, undefined, [], ['Read'], true, grant);
+    const args = buildArgs('claude', 'Generate Card', undefined, false, false, undefined, ['Read'], true, grant);
 
     expect(args.slice(0, 6)).toEqual(['--print', ...grant, '--strict-mcp-config']);
     expect(args).not.toContain('--tools=Read');
@@ -36,7 +28,7 @@ describe('buildArgs', () => {
 
   it('replaces Copilot allow-all-tools with the read command grant when one is given', () => {
     const grant = ['--allow-tool=shell(eds read)'];
-    const args = buildArgs('copilot', 'Generate Card', undefined, false, false, undefined, [], undefined, false, grant);
+    const args = buildArgs('copilot', 'Generate Card', undefined, false, false, undefined, undefined, false, grant);
 
     expect(args).toContain('--allow-tool=shell(eds read)');
     expect(args).not.toContain('--allow-all-tools');

@@ -8,7 +8,7 @@ import {
 } from '@contentful/experience-design-system-component-comparison';
 import { isRemoteComponentId, remoteComponentId } from '../../persistence/src/session/repositories/components.js';
 import { loadRemoteComponent } from '../../persistence/src/session/repositories/remote-entities.js';
-import { rankComponentsByName } from '../../orchestrators/run-generate-components-session/helpers/recommend-space-candidates.js';
+import { rankComponentsByName } from './rank-components-by-name.js';
 import { simplifyNameForComparison } from '../../steps/generation/src/helpers/existing-entities/simplify-name-for-comparison.js';
 import type { ExistingComponent } from '../../steps/generation/src/types/existing-entities.js';
 import { allowedValuesByProp, closest, compact, componentLinks, type Row } from './session-rows.js';

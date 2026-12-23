@@ -15,7 +15,7 @@ import type { AgentCallReply } from '../../src/agents/services/run-agent-call.js
 import type { AgentReplyStore } from '../../src/persistence/src/agent-replies/agent-reply-store.js';
 import type { GenerateComponentsProgress } from '../../src/orchestrators/run-generate-components-session/types.js';
 
-const buildPrompt = vi.hoisted(() => vi.fn(async (_options: { rawComponentsInline?: string }) => 'Generate Card'));
+const buildPrompt = vi.hoisted(() => vi.fn(async (_options: Record<string, unknown>) => 'Generate Card'));
 vi.mock('../../src/agents/prompts/build-prompt.js', () => ({ buildPrompt }));
 
 const databases: DatabaseSync[] = [];
@@ -75,8 +75,11 @@ function setup(
         verbose: false,
         skillPathOverride: undefined,
         skillContentOverride: undefined,
-        existingContentfulEntities: undefined,
-        spaceInventory: undefined,
+        space: null,
+        readCommand: 'node /eds/read.mjs',
+        readUsage: 'READ component COMPONENT_ID: read one component by id.',
+        dbPath: '/eds/pipeline.db',
+        componentKey: { id: component.component_id, key: component.name, file: component.source },
         componentReferences: new Map([['Card', [component.component_id]]]),
         replies,
         onProgress: (event) => events.push(event),
@@ -136,13 +139,19 @@ describe('generation agent preflight', () => {
     });
   });
 
-  it('gives the agent the component as compact JSON', async () => {
+  it('names the component by id, export key and file, and puts none of its data in the prompt', async () => {
     buildPrompt.mockClear();
-    const { run } = setup([output(propCall())]);
+    const { db, sessionId, run } = setup([output(propCall())]);
     await run();
 
-    const inline = buildPrompt.mock.calls[0]![0].rawComponentsInline!;
-    expect(inline).toBe(JSON.stringify(JSON.parse(inline)));
+    const [component] = loadRawComponents(db, sessionId);
+    const options = buildPrompt.mock.calls[0]![0];
+    expect(options.componentKeysInline).toBe(
+      JSON.stringify([{ id: component!.component_id, key: 'Card', file: 'src/Card.tsx' }]),
+    );
+    expect(options).toMatchObject({ readToolCommand: 'node /eds/read.mjs', componentName: 'Card' });
+    expect(options).not.toHaveProperty('rawComponentsInline');
+    expect(options).not.toHaveProperty('componentSourceRefs');
   });
 
   it('reports the prompt size when the agent call fails', async () => {
@@ -189,12 +198,17 @@ describe('generation agent preflight', () => {
       'continue Card after compact',
     ]);
     const isolated = {
-      tools: ['Read', 'Grep', 'Glob'],
+      readCommand: 'node /eds/read.mjs',
       strictMcpConfig: true,
-      env: expect.objectContaining({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' }),
+      env: expect.objectContaining({
+        CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+        EDS_PIPELINE_DB_PATH: '/eds/pipeline.db',
+        EDS_AGENT_CALL_ID: expect.stringMatching(/^components:[0-9a-f]{12}:1$/),
+      }),
     };
     expect(invoke.mock.calls[0]![0]).toMatchObject(isolated);
     expect(invoke.mock.calls[1]![0]).toMatchObject(isolated);
+    expect(invoke.mock.calls[0]![0]).not.toHaveProperty('tools');
     expect(invoke.mock.calls[1]![0]).not.toHaveProperty('conversation');
     expect(invoke.mock.calls[2]![0]).toMatchObject({ conversation });
     expect(invoke.mock.calls[3]![0]).toMatchObject({ conversation });

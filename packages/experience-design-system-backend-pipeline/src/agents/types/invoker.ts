@@ -85,7 +85,6 @@ export interface InvokeAgentOptions {
   conversation?: AgentConversation;
   assignment?: AgentAssignment;
   relatedBatch?: RelatedBatchHandoff;
-  readableDirectories?: readonly string[];
   tools?: readonly string[];
   strictMcpConfig?: boolean;
   env?: Readonly<Record<string, string>>;

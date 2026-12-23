@@ -144,6 +144,8 @@ describe('reading a component by id', () => {
     expect(json.props.map((prop: { name: string }) => prop.name)).toContain('tone');
     expect(Object.keys(json)).not.toEqual(expect.arrayContaining(['cdfSchema']));
     expect(json).not.toHaveProperty('extractedAt');
+    expect(json.slots.length).toBeGreaterThan(0);
+    for (const slot of json.slots) expect(slot).not.toHaveProperty('required');
     expect(json.links).toEqual([
       { kind: 'slot', slotName: 'children', childId: id('Item'), decidedBy: 'host', childName: 'Item' },
     ]);

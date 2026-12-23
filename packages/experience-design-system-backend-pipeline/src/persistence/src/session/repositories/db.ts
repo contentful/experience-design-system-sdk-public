@@ -1596,6 +1596,21 @@ export async function loadComponentSourceRef(
   return ref;
 }
 
+export interface ComponentKey {
+  id: string;
+  key: string;
+  file: string;
+}
+
+export function loadComponentKeys(db: DatabaseSync, sessionId: string): ComponentKey[] {
+  return db
+    .prepare(
+      `SELECT c.component_id AS id, ${exportKeySql('c')} AS key, c.source AS file FROM raw_components c WHERE c.session_id = ? ORDER BY c.rowid`,
+    )
+    .all(sessionId)
+    .map((row) => ({ ...row })) as unknown as ComponentKey[];
+}
+
 export async function loadComponentSourceRefs(db: DatabaseSync, sessionId: string): Promise<ComponentSourceRef[]> {
   const rows = db
     .prepare(
