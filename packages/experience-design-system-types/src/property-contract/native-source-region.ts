@@ -3,7 +3,7 @@ import { cloneJson } from './json-value.js';
 import type { LogicalSourceNode } from './logical-source-graph.js';
 import { sourceDiscriminatedUnion } from './discriminated-union-source.js';
 import { authoringPresence, sourceAllowsNull } from './authoring-presence.js';
-import { isFullBooleanDomain } from './source-representation.js';
+import { isFullBooleanDomain, textNumberUnion } from './source-representation.js';
 
 export function scalarUnionVariants(
   node: LogicalSourceNode,
@@ -18,19 +18,6 @@ export function scalarUnionVariants(
     members.push(member);
   }
   return members.length > 1 ? members : undefined;
-}
-
-export function textNumberUnion(
-  node: Pick<LogicalSourceNode, 'kind' | 'alternatives'>,
-  nodes: ReadonlyMap<string, Pick<LogicalSourceNode, 'kind'>>,
-): boolean {
-  if (node.kind !== 'union') return false;
-  const kinds = new Set(
-    (node.alternatives ?? [])
-      .map((id) => nodes.get(id)?.kind)
-      .filter((kind) => !['null', 'undefined', 'never'].includes(kind ?? '')),
-  );
-  return kinds.size === 2 && kinds.has('string') && kinds.has('number');
 }
 
 export function nativeSourceRegion(

@@ -77,7 +77,12 @@ function recordNeedsModel(
   const node = nodes.get(nodeId);
   if (!node || seen.has(nodeId)) return false;
   seen.add(nodeId);
-  if (node.indexSignatures?.length && !node.fields?.length) return true;
+  if (node.indexSignatures?.length && !node.fields?.length)
+    return node.indexSignatures.every(
+      (signature) =>
+        nativeSourceRegion(signature.valueNodeId, nodes, 'item') ||
+        recordNeedsModel(signature.valueNodeId, nodes, seen),
+    );
   if (sourceRecordFields(node, nodes)?.some((field) => !nativeSourceRegion(field.nodeId, nodes, 'field'))) return true;
   return [
     ...(['array', 'tuple'].includes(node.kind) ? (node.items ?? []) : []),

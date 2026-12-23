@@ -1,5 +1,5 @@
 import { discriminatedUnionTag } from './discriminated-union.js';
-import { validateTargetDefinition, type TargetDefinition } from './target-definition.js';
+import { textDefault, validateTargetDefinition, type TargetDefinition } from './target-definition.js';
 import { childPath, jsonEqual, own, type JsonValue, type PropertyIssue } from './json-value.js';
 import {
   validateSourceGraph,
@@ -7,7 +7,7 @@ import {
   type PropertySourceGraph,
   type SourceGraphNode,
 } from './property-model.js';
-import { finiteSourceValueDomain } from './source-representation.js';
+import { finiteSourceValueDomain, textNumberUnion } from './source-representation.js';
 import { authoringPresence, sourceAllowsNull } from './authoring-presence.js';
 import { reconstructAuthoringValue } from './authoring-default.js';
 
@@ -93,7 +93,11 @@ export function validateDiscriminatedUnionSourceDefinition(
   graph: PropertySourceGraph,
   nodeId = graph.rootId,
 ): PropertyIssue[] {
-  const validation = validateTargetDefinition(definition);
+  const validation = validateTargetDefinition(
+    own(definition, 'defaultValue')
+      ? { ...definition, defaultValue: textDefault(definition, definition.defaultValue!) }
+      : definition,
+  );
   const issues = [...validation.issues, ...validateSourceGraph(graph)];
   if (issues.length) return issues;
   if (graph.coverage !== 'complete-within-declared-bound' || graph.omittedCount)
@@ -139,6 +143,7 @@ export function validateDiscriminatedUnionSourceDefinition(
           id,
         ),
       );
+    if (desired.type === 'String' && textNumberUnion(node, nodes)) return;
     if (node.kind === 'reference' && node.alternatives?.length === 1) {
       match(desired, node.alternatives[0]!, path, next, expectedRequired);
       return;
