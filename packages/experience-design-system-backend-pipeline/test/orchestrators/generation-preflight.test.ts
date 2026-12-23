@@ -90,6 +90,7 @@ function setup(
         componentReferences: new Map([['Card', [component.component_id]]]),
         replies,
         onProgress: (event) => events.push(event),
+        waitFor: () => ({ state: 'settled' }),
       },
       component,
       0,

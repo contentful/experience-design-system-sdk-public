@@ -532,12 +532,45 @@ describe('findings', () => {
     expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ name: 'Item', findings: true });
   });
 
-  it('reports no findings for a component last generated before the current generation run started', () => {
+  it('reports a component accepted for the current run as pending until it is generated in it', () => {
     vi.stubEnv('EDS_GENERATION_STARTED_AT', '9999-01-01T00:00:00.000Z');
-    expect(read(['findings', id('Item')]).json).toEqual({ id: id('Item'), status: 'generated', findings: false });
+    expect(read(['findings', id('Item')]).json).toEqual({ id: id('Item'), findings: false, pending: true });
     expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ findings: false });
     vi.stubEnv('EDS_GENERATION_STARTED_AT', '2000-01-01T00:00:00.000Z');
     expect(read(['findings', id('Item')]).json).toMatchObject({ findings: true });
+  });
+
+  it('offers the wait line on a pending component only when the runner can resume the call', () => {
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '9999-01-01T00:00:00.000Z');
+    vi.stubEnv('EDS_GENERATION_WAIT', '1');
+    expect(read(['findings', id('Item')]).json).toEqual({
+      id: id('Item'),
+      findings: false,
+      pending: true,
+      next: `End your turn with {"wait":"${id('Item')}"} if you need its decisions.`,
+    });
+  });
+
+  it('answers a held component and one outside the run as settled, not pending', () => {
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '9999-01-01T00:00:00.000Z');
+    vi.stubEnv('EDS_GENERATION_WAIT', '1');
+    const db = session.openPipelineDb(dbPath);
+    try {
+      db.prepare(
+        "UPDATE raw_components SET status = 'held', cdf_schema = '{}' WHERE session_id = ? AND component_id = ?",
+      ).run(sessionId, id('Item'));
+      db.prepare("UPDATE raw_components SET status = 'extracted' WHERE session_id = ? AND component_id = ?").run(
+        sessionId,
+        id('Card'),
+      );
+      expect(read(['findings', id('Item')]).json).toEqual({ id: id('Item'), status: 'held', findings: false });
+      expect(read(['findings', id('Card')]).json).toEqual({ id: id('Card'), status: 'extracted', findings: false });
+    } finally {
+      db.prepare(
+        "UPDATE raw_components SET status = 'generated', cdf_schema = NULL WHERE session_id = ? AND component_id IN (?, ?)",
+      ).run(sessionId, id('Item'), id('Card'));
+      db.close();
+    }
   });
 });
 

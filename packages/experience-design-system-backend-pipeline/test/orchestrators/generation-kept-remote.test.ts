@@ -184,6 +184,7 @@ it('writes a kept space component back as the definition apply already has', asy
       componentReferences: new Map(),
       replies: undefined,
       onProgress: undefined,
+      waitFor: () => ({ state: 'settled' }),
     },
     button!,
     0,

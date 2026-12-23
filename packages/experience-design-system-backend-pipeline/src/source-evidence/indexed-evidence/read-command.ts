@@ -54,12 +54,11 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 
 function openSessionReader(dbPath: string, sessionId: string): SessionEvidenceReader {
   const referenceIds = process.env.EDS_GENERATION_REFERENCE_IDS;
-  return SessionEvidenceReader.open(
-    dbPath,
-    sessionId,
-    process.env.EDS_GENERATION_STARTED_AT || undefined,
-    referenceIds ? (JSON.parse(referenceIds) as string[]) : undefined,
-  );
+  return SessionEvidenceReader.open(dbPath, sessionId, {
+    generatedSince: process.env.EDS_GENERATION_STARTED_AT || undefined,
+    referenceIds: referenceIds ? (JSON.parse(referenceIds) as string[]) : undefined,
+    waits: process.env.EDS_GENERATION_WAIT === '1',
+  });
 }
 
 const attemptedRequest = (op: string, args: readonly string[]): unknown =>

@@ -66,4 +66,18 @@ describe('generation UI adapter', () => {
 
     expect(seen.at(-1)?.components).toMatchObject({ done: 2, total: 2, reused: 1 });
   });
+
+  it('counts each suspension of a parent once, not its resume or a cycle answer', async () => {
+    const seen: GenerationProgress[] = [];
+    backend.runImportGeneration.mockImplementation(async (_request, onProgress) => {
+      const waiting = { kind: 'component:waiting', index: 1, total: 2, name: 'Card', childId: 'button' };
+      for (const state of ['suspended', 'resumed', 'cycle', 'suspended'])
+        onProgress({ kind: 'components', event: { ...waiting, state } });
+      return success;
+    });
+
+    await runGeneration(input, (progress) => seen.push(progress));
+
+    expect(seen.at(-1)?.components).toMatchObject({ done: 0, waits: 2, current: 'Card: waiting for a child' });
+  });
 });

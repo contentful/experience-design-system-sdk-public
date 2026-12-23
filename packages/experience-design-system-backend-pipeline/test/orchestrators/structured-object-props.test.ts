@@ -108,6 +108,7 @@ function setup(outputs: ReturnType<typeof output>[], db = openPipelineDb(':memor
         componentReferences: new Map([['PromoCard', [component.component_id]]]),
         replies: undefined,
         onProgress: () => {},
+        waitFor: () => ({ state: 'settled' }),
       },
       component,
       0,
