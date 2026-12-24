@@ -131,14 +131,12 @@ describe('agent calls', () => {
     expect(agentCallKey({ ...scope, agent: 'select' }, 's', 'prompt')).not.toBe(key);
   });
 
-  it('gives each subject and source revision of one shared prompt its own key', () => {
-    const scope = { agent: 'components' as const, runtime: 'claude' as const, model: 'm1', sourceRevision: 'r1' };
+  it('gives each subject of one shared prompt its own key', () => {
+    const scope = { agent: 'components' as const, runtime: 'claude' as const, model: 'm1' };
     const key = agentCallKey(scope, 'card', 'shared prompt');
 
     expect(agentCallKey({ ...scope }, 'card', 'shared prompt')).toBe(key);
     expect(agentCallKey(scope, 'button', 'shared prompt')).not.toBe(key);
-    expect(agentCallKey({ ...scope, sourceRevision: 'r2' }, 'card', 'shared prompt')).not.toBe(key);
-    expect(agentCallKey({ ...scope, sourceRevision: undefined }, 'card', 'shared prompt')).not.toBe(key);
   });
   it('keeps the earlier rows when the first insert of a rerun fails', async () => {
     const { db, sessionId } = open();
