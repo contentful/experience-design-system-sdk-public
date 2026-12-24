@@ -46,7 +46,7 @@ function owner(count = 8): RawComponentDefinition & { component_id: string } {
         used: { ...limits, maxObservations: 0 },
         omissions: [],
         inputOutput: {
-          schemaVersion: 2,
+          schemaVersion: 3,
           semantics: 'bounded-source-dependencies',
           componentDeclarationId: 'surface-declaration',
           coverage: 'complete-within-declared-bound',
@@ -70,6 +70,7 @@ function owner(count = 8): RawComponentDefinition & { component_id: string } {
             via: [],
             conditions: [],
             strength: 'exact',
+            transformed: false,
             reasons: [],
           })),
           summaries: names.map((name) => ({

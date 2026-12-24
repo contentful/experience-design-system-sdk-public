@@ -59,6 +59,7 @@ export function publishCapturedExtraction(
       components: prepared.components,
       sourceTypeGraphs: prepared.sourceTypeGraphs,
       representationCandidates: prepared.representationCandidates,
+      propForwards: prepared.propForwards.rows,
       cycles: [],
       capturedSource,
       capturedSignals: prepared.capturedSignals,
