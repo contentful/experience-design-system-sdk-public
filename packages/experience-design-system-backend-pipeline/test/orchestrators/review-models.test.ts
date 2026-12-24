@@ -394,6 +394,19 @@ describe('review of generated models', () => {
     expect(document()).toEqual(before);
   });
 
+  it('previews a rejected model as unattached while its owner is still under review', () => {
+    const reviewed = rows().map((entry) =>
+      entry.key === 'HeroCta' ? { ...entry, status: 'rejected' as const } : entry,
+    );
+    const preview = withDb((db) => buildCDF(loadReviewedCDFComponents(db, project.sessionId, reviewed), []))!;
+    expect(preview).not.toHaveProperty('HeroCta');
+    expect(preview).not.toHaveProperty('HeroCtaLink');
+    expect((preview as Record<string, CDFComponentEntry>).Hero!.$properties.cta).toMatchObject({
+      $category: 'unattached',
+    });
+    expect(preview).toHaveProperty('BannerCta');
+  });
+
   it('refuses a changed requiredness or allowed list on a model slot', () => {
     const model = row('HeroCta');
     const optional = structuredClone(model.entry);
