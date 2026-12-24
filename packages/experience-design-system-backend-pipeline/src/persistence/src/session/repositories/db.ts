@@ -3,7 +3,11 @@ import { assertCapturedSourceReadable } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
 import { readGenerationReviewDraft } from './generation-review-drafts.js';
+import type { StoredPropCandidates } from './representation-candidates.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
+import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
+import { PROP_FORWARDS_TABLE_SQL, writePropForwards, type PropForward } from './prop-forwards.js';
+import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -54,6 +58,12 @@ import {
   type LinkDecider,
 } from './component-links.js';
 import { capturedImportOutcomes, fileSignalRows, storeFileSignals } from './file-signals.js';
+import {
+  SOURCE_TYPE_GRAPH_TABLES_SQL,
+  replaceSourceTypeGraphs,
+  type PreparedSourceTypeGraphs,
+} from './source-type-graphs.js';
+import { storedOmissionProof } from '../../../../steps/extraction/src/types/omission-proof.js';
 import { capturedModuleOutcomes } from './captured-modules.js';
 
 // Tokens — repositories/tokens/{read,write}.ts and services/tokens/*
@@ -97,13 +107,14 @@ CREATE TABLE IF NOT EXISTS ${table} (
   component_description_rationale  TEXT,
   props_rationale                  TEXT,
   slots_rationale                  TEXT,
+  name_qualifier                   TEXT,
   PRIMARY KEY (session_id, component_id),
   FOREIGN KEY (session_id, component_id) REFERENCES components(session_id, component_id) ON DELETE CASCADE
 );
 `;
 
 const RAW_COMPONENTS_COLUMNS =
-  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, review_reasons, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale';
+  'session_id, component_id, name, source, framework, extracted_at, status, cdf_schema, description, extraction_confidence, review_reasons, needs_review, reject_reason, component_description_rationale, props_rationale, slots_rationale, name_qualifier';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -177,7 +188,7 @@ CREATE TABLE IF NOT EXISTS raw_prop_allowed_values (
   PRIMARY KEY (session_id, component_id, prop_name, position),
   FOREIGN KEY (session_id, component_id, prop_name) REFERENCES raw_props(session_id, component_id, name) ON DELETE CASCADE
 );
-
+${PROP_FORWARDS_TABLE_SQL}
 CREATE TABLE IF NOT EXISTS raw_slots (
   session_id   TEXT NOT NULL,
   component_id TEXT NOT NULL,
@@ -191,6 +202,9 @@ CREATE TABLE IF NOT EXISTS raw_slots (
 );
 
 ${COMPONENT_LINKS_TABLE_SQL}
+${REMOTE_ENTITIES_TABLES_SQL}
+${REMOTE_BINDINGS_TABLE_SQL}
+${SOURCE_TYPE_GRAPH_TABLES_SQL}
 CREATE TABLE IF NOT EXISTS raw_token_groups (
   session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   path         TEXT NOT NULL,
@@ -378,6 +392,21 @@ function applyDbMigrations(db: DatabaseSync): void {
   if (!rebuiltPropCols.some((c) => c.name === 'source_shape')) {
     db.exec('ALTER TABLE raw_props ADD COLUMN source_shape TEXT');
   }
+  if (!rebuiltPropCols.some((c) => c.name === 'omission_proof_json')) {
+    db.exec('ALTER TABLE raw_props ADD COLUMN omission_proof_json TEXT');
+  }
+  for (const [column, type] of [
+    ['source_root_id', 'TEXT'],
+    ['source_required', 'INTEGER'],
+    ['source_file_id', 'TEXT'],
+    ['source_start_offset', 'INTEGER'],
+    ['source_end_offset', 'INTEGER'],
+    ['source_location_json', 'TEXT'],
+    ['source_reuses_json', 'TEXT'],
+    ['representation_candidates_json', 'TEXT'],
+    ['source_defaults_json', 'TEXT'],
+  ])
+    if (!rebuiltPropCols.some((c) => c.name === column)) db.exec(`ALTER TABLE raw_props ADD COLUMN ${column} ${type}`);
 
   const tokenPathCols = db.prepare('PRAGMA table_info(raw_prop_token_paths)').all() as Array<{ name: string }>;
   if (tokenPathCols.length > 0 && !tokenPathCols.some((c) => c.name === 'source')) {
@@ -400,6 +429,9 @@ function applyDbMigrations(db: DatabaseSync): void {
   }
   if (!rawCompColNames.has('slots_rationale')) {
     db.exec('ALTER TABLE raw_components ADD COLUMN slots_rationale TEXT');
+  }
+  if (!rawCompColNames.has('name_qualifier')) {
+    db.exec('ALTER TABLE raw_components ADD COLUMN name_qualifier TEXT');
   }
   const rawComponentsDdl = db
     .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'raw_components'`)
@@ -896,6 +928,9 @@ export function storeRawComponents(
     preserveCDF?: boolean;
     preserveStatus?: boolean;
     withinTransaction?: boolean;
+    sourceTypeGraphs?: PreparedSourceTypeGraphs;
+    representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
+    propForwards?: readonly PropForward[];
   },
 ): void {
   const now = new Date().toISOString();
@@ -907,8 +942,8 @@ export function storeRawComponents(
   const insertIdentity = prepareComponentInsert(db);
   const insertProp = db.prepare(
     `INSERT INTO raw_props
-       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (session_id, component_id, name, type, required, category, default_value, description, token_reference, position, source_start_line, source_end_line, source_shape, omission_proof_json, source_root_id, source_required, source_file_id, source_start_offset, source_end_offset, source_location_json, source_reuses_json, representation_candidates_json, source_defaults_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertAllowedValue = db.prepare(
     `INSERT INTO raw_prop_allowed_values (session_id, component_id, prop_name, position, value)
@@ -986,6 +1021,9 @@ export function storeRawComponents(
     }
 
     deleteComponents(db, sessionId, 'local');
+    profileImportSync('raw-components.store.type-graphs', () =>
+      replaceSourceTypeGraphs(db, sessionId, options?.sourceTypeGraphs),
+    );
 
     const componentIds = components.map((comp) => deriveComponentId(comp.name, comp.source));
     for (const [index, comp] of components.entries()) {
@@ -1003,8 +1041,11 @@ export function storeRawComponents(
         comp.needsReview ? 1 : 0,
       );
 
+      const sourceGraphs = options?.sourceTypeGraphs?.props.get(componentId);
+      const candidates = options?.representationCandidates?.get(componentId);
       for (let i = 0; i < comp.props.length; i++) {
         const prop = comp.props[i]!;
+        const sourceGraph = sourceGraphs?.get(prop.name);
         insertProp.run(
           sessionId,
           componentId,
@@ -1019,6 +1060,16 @@ export function storeRawComponents(
           prop.sourceStartLine ?? null,
           prop.sourceEndLine ?? null,
           prop.sourceShape ? JSON.stringify(prop.sourceShape) : null,
+          storedOmissionProof(prop.omissionProof),
+          sourceGraph?.rootId ?? null,
+          sourceGraph ? (sourceGraph.required ? 1 : 0) : null,
+          sourceGraph?.fileId ?? null,
+          sourceGraph?.startOffset ?? null,
+          sourceGraph?.endOffset ?? null,
+          sourceGraph?.locationJson ?? null,
+          sourceGraph?.reusesJson ?? null,
+          candidates?.get(prop.name)?.candidates ?? null,
+          candidates?.get(prop.name)?.defaults ?? null,
         );
         if (prop.allowedValues) {
           prop.allowedValues.forEach((v, j) => insertAllowedValue.run(sessionId, componentId, prop.name, j, v));
@@ -1030,6 +1081,10 @@ export function storeRawComponents(
         insertSlot.run(sessionId, componentId, slot.name, slot.isDefault ? 1 : 0, slot.description ?? null, i);
       }
     }
+
+    profileImportSync('raw-components.store.prop-forwards', () =>
+      writePropForwards(db, sessionId, options?.propForwards ?? []),
+    );
 
     const references = componentReferences(components.map((comp, index) => [comp.name, componentIds[index]!]));
     for (const [index, comp] of components.entries())
@@ -1539,7 +1594,7 @@ export async function loadComponentSourceRef(
 export async function loadComponentSourceRefs(db: DatabaseSync, sessionId: string): Promise<ComponentSourceRef[]> {
   const rows = db
     .prepare(
-      `SELECT component_id, name, source FROM raw_components WHERE session_id = ? AND status = 'generated' ORDER BY rowid`,
+      `SELECT c.component_id, ${exportKeySql('c')} AS name, c.source FROM raw_components c WHERE c.session_id = ? AND c.status = 'generated' ORDER BY c.rowid`,
     )
     .all(sessionId) as Array<{
     component_id: string;
@@ -1840,12 +1895,12 @@ export function loadCDFComponents(
   const ids = componentIds ?? [];
   const components = db
     .prepare(
-      `SELECT component_id, name, description, cdf_schema FROM raw_components
-       WHERE session_id = ? AND status = 'generated' ${only} ORDER BY rowid`,
+      `SELECT c.component_id, ${exportKeySql('c')} AS key, c.description, c.cdf_schema FROM raw_components c
+       WHERE c.session_id = ? AND c.status = 'generated' ${only} ORDER BY c.rowid`,
     )
     .all(sessionId, ...ids) as Array<{
     component_id: string;
-    name: string;
+    key: string;
     description: string | null;
     cdf_schema: string | null;
   }>;
@@ -1940,9 +1995,9 @@ export function loadCDFComponents(
   const toTokenPaths = (rows: typeof tokenPaths | undefined): string[] | undefined =>
     rows === undefined ? undefined : rows.map((r) => r.path);
 
-  return components.map(({ component_id, name, description, cdf_schema }) => {
+  return components.map(({ component_id, key, description, cdf_schema }) => {
     const draft = readGenerationReviewDraft(cdf_schema);
-    if (draft) return { componentId: component_id, key: name, entry: draft.entry };
+    if (draft) return { componentId: component_id, key, entry: draft.entry };
     const compProps = propsByComponent.get(component_id) ?? [];
 
     const $properties: CDFComponentEntry['$properties'] = {};
@@ -1999,7 +2054,7 @@ export function loadCDFComponents(
     const entry: CDFComponentEntry = { $type: 'component', $properties };
     if (description !== null) entry.$description = description;
     if (Object.keys($slots).length > 0) entry.$slots = $slots;
-    return { componentId: component_id, key: name, entry };
+    return { componentId: component_id, key, entry };
   });
 }
 
@@ -2197,11 +2252,8 @@ export function seedCDFFromPreviewResponse(
   for (const item of removedItems) {
     if (!item.fullProperties) continue;
 
-    const localComponent = db
-      .prepare(`SELECT component_id FROM raw_components WHERE session_id = ? AND name = ?`)
-      .get(sessionId, item.id ?? item.name) as { component_id: string } | undefined;
-
-    if (!localComponent) continue;
+    const componentId = boundComponentId(db, sessionId, item.id ?? item.name);
+    if (!componentId) continue;
 
     const contentProps = new Set(item.contentProperties);
     const designProps = new Set(item.designProperties);
@@ -2209,7 +2261,7 @@ export function seedCDFFromPreviewResponse(
     for (const [propName, propSummary] of Object.entries(item.fullProperties)) {
       const cdfType = mapContentfulTypeToCdfType(propSummary.type);
       const cdfCategory = resolveCdfCategory(propSummary.category, propName, contentProps, designProps);
-      const result = updateStmt.run(cdfType, cdfCategory, sessionId, localComponent.component_id, propName);
+      const result = updateStmt.run(cdfType, cdfCategory, sessionId, componentId, propName);
       totalSeeded += Number(result.changes);
     }
   }
@@ -2239,11 +2291,8 @@ export function seedDefaultsFromChangedItems(
   for (const { current } of changedItems) {
     if (!current.fullProperties) continue;
 
-    const localComponent = db
-      .prepare(`SELECT component_id FROM raw_components WHERE session_id = ? AND name = ?`)
-      .get(sessionId, current.id ?? current.name) as { component_id: string } | undefined;
-
-    if (!localComponent) continue;
+    const componentId = boundComponentId(db, sessionId, current.id ?? current.name);
+    if (!componentId) continue;
 
     const contentProps = new Set(current.contentProperties);
     const designProps = new Set(current.designProperties);
@@ -2252,13 +2301,13 @@ export function seedDefaultsFromChangedItems(
       if (propSummary.default !== undefined && propSummary.default !== null) {
         const defaultStr =
           typeof propSummary.default === 'string' ? propSummary.default : JSON.stringify(propSummary.default);
-        const result = updateDefaultStmt.run(defaultStr, sessionId, localComponent.component_id, propName);
+        const result = updateDefaultStmt.run(defaultStr, sessionId, componentId, propName);
         totalSeeded += Number(result.changes);
       }
 
       const cdfType = mapContentfulTypeToCdfType(propSummary.type);
       const cdfCategory = resolveCdfCategory(propSummary.category, propName, contentProps, designProps);
-      const result = updateCDFStmt.run(cdfType, cdfCategory, sessionId, localComponent.component_id, propName);
+      const result = updateCDFStmt.run(cdfType, cdfCategory, sessionId, componentId, propName);
       totalSeeded += Number(result.changes);
     }
   }
@@ -2344,6 +2393,9 @@ export interface ExtractionCompletionWrite {
   components: RawComponentDefinition[];
   cycles: Array<SlotCycle & { suggestedBreak?: SlotEdge | null }>;
   outputs: Record<string, string>;
+  sourceTypeGraphs?: PreparedSourceTypeGraphs;
+  representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
+  propForwards?: readonly PropForward[];
   capturedSource?: SealedCapturedSource;
   capturedSignals?: readonly CapturedSignalStatus[];
 }
@@ -2360,6 +2412,9 @@ export function writePreparedExtractionCompletion(
       preserveStatus: true,
       preserveCDF: true,
       withinTransaction: true,
+      sourceTypeGraphs: input.sourceTypeGraphs,
+      representationCandidates: input.representationCandidates,
+      propForwards: input.propForwards,
     }),
   );
   const source = input.capturedSource;

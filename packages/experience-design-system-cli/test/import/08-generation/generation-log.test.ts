@@ -7,7 +7,6 @@ const input: GenerationInput = {
   decisions: { accepted: ['Card', 'Hero', 'Tile'], rejected: [] },
   tokensPath: '',
   tokenSessionId: null,
-  existingEntitiesPath: null,
   agent: 'claude',
   promptOverrides: [],
   hasTokens: false,

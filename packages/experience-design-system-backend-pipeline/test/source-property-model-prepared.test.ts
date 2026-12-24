@@ -1,11 +1,10 @@
-import { performance } from 'node:perf_hooks';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RawComponentDefinition } from '../src/steps/extraction/src/types/component.js';
 import * as factsValidation from '../src/persistence/src/session/repositories/component-facts-validation.js';
 import {
   prepareSourcePropertyModels,
-  sourcePropertyModel,
-} from '../src/steps/generation/src/services/property/source-property-model.js';
+  serializeRepresentationCandidates,
+} from '../src/persistence/src/session/repositories/representation-candidates.js';
 
 function owner(count = 8): RawComponentDefinition & { component_id: string } {
   const location = {
@@ -47,7 +46,7 @@ function owner(count = 8): RawComponentDefinition & { component_id: string } {
         used: { ...limits, maxObservations: 0 },
         omissions: [],
         inputOutput: {
-          schemaVersion: 2,
+          schemaVersion: 3,
           semantics: 'bounded-source-dependencies',
           componentDeclarationId: 'surface-declaration',
           coverage: 'complete-within-declared-bound',
@@ -71,6 +70,7 @@ function owner(count = 8): RawComponentDefinition & { component_id: string } {
             via: [],
             conditions: [],
             strength: 'exact',
+            transformed: false,
             reasons: [],
           })),
           summaries: names.map((name) => ({
@@ -137,15 +137,13 @@ afterEach(() => vi.restoreAllMocks());
 it('builds every property from one admitted owner read and reuses immutable models across reviews', () => {
   const component = owner();
   expect(factsValidation.readComponentFacts(component.componentFacts).status).toBe('available');
-  const originals = component.sourceCandidates!.map(({ name }) =>
-    sourcePropertyModel(component, name, component.component_id),
-  );
   const read = vi.spyOn(factsValidation, 'readComponentFacts');
   const prepared = prepareSourcePropertyModels(component, component.component_id);
   const firstReview = prepared.propertyNames.map((name) => prepared.model(name));
   const secondReview = prepared.propertyNames.map((name) => prepared.model(name));
-  expect(firstReview).toEqual(originals);
-  expect(secondReview).toEqual(originals);
+  expect(firstReview).toHaveLength(component.sourceCandidates!.length);
+  expect(firstReview.every(Boolean)).toBe(true);
+  expect(secondReview).toEqual(firstReview);
   expect(read).toHaveBeenCalledTimes(1);
   expect(secondReview[0]).toBe(firstReview[0]);
   expect(() => {
@@ -188,23 +186,48 @@ it.each(['corrupt', 'unsupported', 'saved-status'] as const)(
     expect(prepared.model('value0')!.source.useEvidence).toEqual([
       { reference: 'witness-value0', status: 'unresolved' },
     ]);
-    expect(prepared.model('value0')).toEqual(sourcePropertyModel(component, 'value0', component.component_id));
   },
 );
 
-it('records a generic large-owner before/after preparation benchmark', () => {
-  const component = owner(180);
-  const started = performance.now();
-  const before = component.sourceCandidates!.map(({ name }) =>
-    sourcePropertyModel(component, name, component.component_id),
+it('gives unavailable component evidence with a non-array witness list no use evidence instead of throwing', () => {
+  const component = owner();
+  Object.assign(component.componentFacts!, { schemaVersion: 99 });
+  Object.assign(component.componentFacts!.sourceObservations!.inputOutput!, { witnesses: { length: 1 } });
+  expect(prepareSourcePropertyModels(component, component.component_id).model('value0')!.source.useEvidence).toEqual(
+    [],
   );
-  const standaloneMs = performance.now() - started;
-  const preparing = performance.now();
-  const prepared = prepareSourcePropertyModels(component, component.component_id);
-  const preparingMs = performance.now() - preparing;
-  const reviewing = performance.now();
-  const after = prepared.propertyNames.map((name) => prepared.model(name));
-  const reuseMs = performance.now() - reviewing;
-  expect(after).toEqual(before);
-  console.log(JSON.stringify({ properties: before.length, standaloneMs, preparingMs, reuseMs }));
+  expect(serializeRepresentationCandidates(component, component.component_id).size).toBe(8);
+});
+
+it('skips malformed witnesses of unavailable component evidence instead of throwing', () => {
+  const component = owner();
+  Object.assign(component.componentFacts!, { schemaVersion: 99 });
+  (component.componentFacts!.sourceObservations!.inputOutput!.witnesses as unknown[]).unshift(null, { id: () => 0 });
+  expect(prepareSourcePropertyModels(component, component.component_id).model('value0')!.source.useEvidence).toEqual([
+    { reference: 'witness-value0', status: 'unresolved' },
+  ]);
+  expect(serializeRepresentationCandidates(component, component.component_id).size).toBe(8);
+});
+
+it('uses a facts read passed by the caller instead of validating the facts again', () => {
+  const component = owner();
+  const read = vi.spyOn(factsValidation, 'readComponentFacts');
+  const models = prepareSourcePropertyModels(component, component.component_id, {
+    status: 'available',
+    facts: component.componentFacts!,
+  });
+  expect(read).not.toHaveBeenCalled();
+  expect(models.model('value0')!.source.useEvidence).toEqual([
+    { reference: 'witness-value0', status: 'output-flow-found' },
+  ]);
+  expect(serializeRepresentationCandidates(component, component.component_id, { status: 'corrupt' })).toBeDefined();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('withholds output-flow evidence when the caller reports unavailable facts', () => {
+  const component = owner();
+  for (const status of ['corrupt', 'unsupported', 'unknown-legacy'] as const)
+    expect(
+      prepareSourcePropertyModels(component, component.component_id, { status }).model('value0')!.source.useEvidence,
+    ).toEqual([{ reference: 'witness-value0', status: 'unresolved' }]);
 });

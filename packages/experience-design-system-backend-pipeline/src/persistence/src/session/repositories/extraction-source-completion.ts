@@ -16,11 +16,14 @@ import {
 } from '../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readSourceInventory } from '../../../../steps/extraction/source-evidence/discovery-validation.js';
 import { readSourceReferences } from '../../../../steps/extraction/src/component-facts/source-reference-validation.js';
-import { readComponentFacts } from './component-facts-validation.js';
+import { readComponentFacts, type ComponentFactsRead } from './component-facts-validation.js';
 import { bindSavedSourceReferences } from './source-reference-binding.js';
-import type { CapturedLocationBinder } from './captured-file-lookup.js';
+import { createCapturedLocationBinder, type CapturedLocationBinder } from './captured-file-lookup.js';
 import { deriveComponentId } from '../helpers/components/derive-component-id.js';
+import { serializeRepresentationCandidates, type StoredPropCandidates } from './representation-candidates.js';
 import { splitCapturedObservationStatus, type CapturedSignalStatus } from './component-signals.js';
+import { prepareSourceTypeGraphs, type PreparedSourceTypeGraphs } from './source-type-graphs.js';
+import { preparePropForwards, type PreparedPropForwards } from './prop-forwards.js';
 import type { ExtractionDiagnostics } from '../../../../steps/extraction/src/candidates/types.js';
 
 export interface ExtractionSourceCompletionInput {
@@ -50,6 +53,9 @@ export type ExtractionSourceCompletionSource =
 export interface PreparedExtractionSourceCompletion {
   components: RawComponentDefinition[];
   candidateDigests: Record<string, string>;
+  sourceTypeGraphs: PreparedSourceTypeGraphs;
+  propForwards: PreparedPropForwards;
+  representationCandidates: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
   observations: NonNullable<SharedSource['observations']>;
   referenceIndexes: StoredSourceReferenceIndex[];
   capturedSignals: CapturedSignalStatus[];
@@ -91,9 +97,11 @@ export function prepareExtractionSourceCompletion(
   source: ExtractionSourceCompletionSource,
 ): PreparedExtractionSourceCompletion {
   const unavailableComponentFacts = new Map<number, RawComponentDefinition['componentFacts']>();
+  const factsReads: ComponentFactsRead[] = [];
   const bindingComponents: RawComponentDefinition[] = profileImportSync('extraction.bind.validate-facts', () =>
     input.components.map((component, index) => {
       const read = readComponentFacts(component.componentFacts);
+      factsReads.push(read);
       if (read.status === 'available') return { ...component, componentFacts: read.facts! };
       if (component.componentFacts === undefined) return component;
       unavailableComponentFacts.set(index, component.componentFacts);
@@ -120,7 +128,16 @@ export function prepareExtractionSourceCompletion(
           throw new Error('Invalid completed source reference index');
         }
         currentImportWorkTiming()?.count('recordCount');
-        return [bindSavedSourceReferences(index, capturedLocations)];
+        return [
+          {
+            index: bindSavedSourceReferences(index, capturedLocations),
+            owner: {
+              componentId: deriveComponentId(component.name, component.source),
+              name: component.name,
+              source: component.source,
+            },
+          },
+        ];
       }),
     ),
   );
@@ -129,18 +146,28 @@ export function prepareExtractionSourceCompletion(
       ? bindSourceCandidatesToCapture(bindingComponents, source.capture.files)
       : withinCurrent(() => stampSourceCandidatesWithBindings(bindingComponents, source.bindings)),
   );
+  const bindLocation = createCapturedLocationBinder(capturedLocations);
+  const provenComponents = withinCurrent(() =>
+    boundComponents.map((component) =>
+      component.props.some((prop) => prop.omissionProof)
+        ? {
+            ...component,
+            props: component.props.map((prop) =>
+              prop.omissionProof
+                ? {
+                    ...prop,
+                    omissionProof: { ...prop.omissionProof, calls: prop.omissionProof.calls.map(bindLocation) },
+                  }
+                : prop,
+            ),
+          }
+        : component,
+    ),
+  );
   const stored = splitCapturedObservationStatus({
     rejected: input.observations.rejected,
     callerCoverage: input.observations.callerCoverage,
     referenceIndexes,
-    owners: new Map(
-      input.components.flatMap((component) => {
-        const index = component.componentFacts?.sourceObservations?.referenceIndex;
-        return index
-          ? [[index.componentDeclarationId, { name: component.name, source: component.source }] as const]
-          : [];
-      }),
-    ),
   });
   const candidateDigests = profileImportSync('extraction.bind.candidate-digests', () =>
     Object.fromEntries(
@@ -150,13 +177,44 @@ export function prepareExtractionSourceCompletion(
       ]),
     ),
   );
-  return {
-    components: boundComponents.map((component, index) =>
-      unavailableComponentFacts.has(index)
-        ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
-        : component,
+  const components = provenComponents.map((component, index) =>
+    unavailableComponentFacts.has(index)
+      ? { ...component, componentFacts: unavailableComponentFacts.get(index) }
+      : component,
+  );
+  const sourceTypeGraphs = profileImportSync('extraction.bind.type-graphs', () =>
+    withinCurrent(() => prepareSourceTypeGraphs(boundComponents, bindLocation)),
+  );
+  const propForwards = profileImportWork('extraction.prop-forwards', () => {
+    const prepared = preparePropForwards(input.components, factsReads);
+    currentImportWorkTiming()?.count('recordCount', prepared.rows.length);
+    currentImportWorkTiming()?.count('unresolvedForwards', prepared.unresolved);
+    currentImportWorkTiming()?.count('transformedForwards', prepared.transformed);
+    return prepared;
+  });
+  const representationCandidates = profileImportSync('extraction.representation-candidates', () =>
+    withinCurrent(
+      () =>
+        new Map(
+          components.map((component, index) => {
+            const componentId = deriveComponentId(component.name, component.source);
+            const read = factsReads[index]!;
+            const boundRead =
+              read.status === 'available' ? { status: read.status, facts: component.componentFacts } : read;
+            return [
+              componentId,
+              serializeRepresentationCandidates(component, componentId, boundRead, bindLocation),
+            ] as const;
+          }),
+        ),
     ),
+  );
+  return {
+    components,
     candidateDigests,
+    sourceTypeGraphs,
+    propForwards,
+    representationCandidates,
     observations: withStoryEvidence(
       {
         ...(input.observations.composition ? { composition: input.observations.composition } : {}),

@@ -1,5 +1,4 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { withTransaction } from './shared/with-transaction.js';
 
 export const COMPONENTS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS components (
@@ -10,9 +9,15 @@ CREATE TABLE IF NOT EXISTS components (
 ) WITHOUT ROWID;
 `;
 
-export const remoteComponentId = (sysId: string): string => `remote:${sysId}`;
+const REMOTE_ID_PREFIX = 'remote:';
 
-export const isRemoteComponentId = (componentId: string): boolean => componentId.startsWith('remote:');
+export const remoteComponentId = (sysId: string): string => `${REMOTE_ID_PREFIX}${sysId}`;
+
+export const remoteSysId = (componentId: string): string => componentId.slice(REMOTE_ID_PREFIX.length);
+
+export const remoteSysIdSql = (column: string): string => `substr(${column}, ${REMOTE_ID_PREFIX.length + 1})`;
+
+export const isRemoteComponentId = (componentId: string): boolean => componentId.startsWith(REMOTE_ID_PREFIX);
 
 export function prepareComponentInsert(db: DatabaseSync): (sessionId: string, componentId: string) => void {
   const insert = db.prepare('INSERT INTO components (session_id, component_id) VALUES (?, ?)');
@@ -23,17 +28,4 @@ export function prepareComponentInsert(db: DatabaseSync): (sessionId: string, co
 
 export function deleteComponents(db: DatabaseSync, sessionId: string, origin: 'local' | 'remote'): void {
   db.prepare('DELETE FROM components WHERE session_id = ? AND origin = ?').run(sessionId, origin);
-}
-
-export function replaceRemoteComponents(db: DatabaseSync, sessionId: string, sysIds: Iterable<string>): void {
-  const ids = JSON.stringify([...new Set(sysIds)].map(remoteComponentId));
-  withTransaction(db, () => {
-    db.prepare(
-      "DELETE FROM components WHERE session_id = ? AND origin = 'remote' AND component_id NOT IN (SELECT value FROM json_each(?))",
-    ).run(sessionId, ids);
-    db.prepare('INSERT OR IGNORE INTO components (session_id, component_id) SELECT ?, value FROM json_each(?)').run(
-      sessionId,
-      ids,
-    );
-  });
 }

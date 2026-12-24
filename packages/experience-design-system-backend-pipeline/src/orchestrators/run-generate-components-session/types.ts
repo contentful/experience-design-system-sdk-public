@@ -1,4 +1,3 @@
-import type { ExistingContentfulEntities } from '../../steps/generation/src/types/existing-entities.js';
 import type { AgentContextBudget, AgentRunTrace } from '../../agents/types/agent-run.js';
 
 export type GenerateComponentsProgress =
@@ -107,9 +106,7 @@ export interface RunGenerateComponentsSessionRequest {
   verbose?: boolean;
   skillPath?: string;
 
-  existingEntitiesPath?: string | null;
-
-  existingContentfulEntities?: ExistingContentfulEntities | null;
+  spaceInventoryRoot?: string;
 
   onProgress?: (event: GenerateComponentsProgress) => void;
 }

@@ -1,6 +1,9 @@
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { extname } from 'node:path';
-import type { RawComponentDefinition } from '@contentful/experience-design-system-backend-pipeline';
+import type {
+  FetchedContentfulEntities,
+  RawComponentDefinition,
+} from '@contentful/experience-design-system-backend-pipeline';
 
 export interface ImportBreakdown {
   files: { count: number; bytes: number; unreadable: number; by_extension: Record<string, Bucket> };
@@ -14,7 +17,7 @@ export interface ImportBreakdown {
     props_by_category: Record<string, number>;
     props_by_type: Record<string, number>;
   };
-  space?: { file_bytes: number; components: number; tokens: number; tokens_by_type: Record<string, number> };
+  space?: { components: number; tokens: number; tokens_by_type: Record<string, number> };
 }
 
 interface Bucket {
@@ -44,32 +47,20 @@ function propKind(type: string): string {
   return 'other';
 }
 
-async function readSpace(path: string): Promise<ImportBreakdown['space']> {
-  try {
-    const raw = await readFile(path, 'utf8');
-    const parsed = JSON.parse(raw) as { components?: unknown[]; tokens?: Array<{ type?: string }> };
-    const tokens = parsed.tokens ?? [];
-    const tokensByType: Record<string, number> = {};
-    for (const token of tokens) add(tokensByType, token.type ?? 'unknown');
-    return {
-      file_bytes: Buffer.byteLength(raw),
-      components: parsed.components?.length ?? 0,
-      tokens: tokens.length,
-      tokens_by_type: tokensByType,
-    };
-  } catch {
-    return undefined;
-  }
+function countSpace(space: FetchedContentfulEntities): NonNullable<ImportBreakdown['space']> {
+  const tokensByType: Record<string, number> = {};
+  for (const token of space.tokens) add(tokensByType, token.type ?? 'unknown');
+  return { components: space.components.length, tokens: space.tokens.length, tokens_by_type: tokensByType };
 }
 
 export async function readImportBreakdown({
   filePaths,
   components,
-  existingEntitiesPath,
+  space,
 }: {
   filePaths: string[];
   components: RawComponentDefinition[];
-  existingEntitiesPath: string | null;
+  space: FetchedContentfulEntities | undefined;
 }): Promise<ImportBreakdown> {
   const sizes = await Promise.all(
     filePaths.map((path) =>
@@ -106,7 +97,6 @@ export async function readImportBreakdown({
     }
   }
 
-  const space = existingEntitiesPath ? await readSpace(existingEntitiesPath) : undefined;
   return {
     files: {
       count: filePaths.length,
@@ -124,6 +114,6 @@ export async function readImportBreakdown({
       props_by_category: byCategory,
       props_by_type: byType,
     },
-    ...(space ? { space } : {}),
+    ...(space ? { space: countSpace(space) } : {}),
   };
 }

@@ -2,8 +2,6 @@ import { resolve } from 'node:path';
 import { checkAgentAuth } from '../../agents/services/check-agent-auth.js';
 import { parsePromptOverrides, resolvePromptOverride } from '../../agents/index.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
-import { readExistingContentfulEntitiesFromSession } from '../../steps/generation/src/controller/existing-entities/read-from-session.js';
-import { summarizeForMapTokens } from '../../steps/generation/src/controller/existing-entities/summarize-for-map-tokens.js';
 import { runMapTokens, MapTokensRunFailure } from '../../steps/generation/src/controller/map-tokens/run-map-tokens.js';
 import {
   runGenerateComponentsSession,
@@ -78,7 +76,7 @@ export async function runImportGeneration(
       ...(input.agentModel ? { agentModel: input.agentModel } : {}),
       promptOverrides: appendGeneratePromptOverride(input),
       skillPath: input.componentsSkillPath,
-      existingEntitiesPath: input.existingEntitiesPath,
+      ...(input.spaceInventoryRoot ? { spaceInventoryRoot: input.spaceInventoryRoot } : {}),
       onProgress: (event) => onProgress({ kind: 'components', event }),
     });
   } catch (error) {
@@ -154,7 +152,7 @@ export async function runImportGeneration(
 
 async function buildMapTokensOptions(
   input: ImportGenerationInput,
-): Promise<{ skillContentOverride?: string; skillPathOverride?: string; existingEntitiesInline?: string }> {
+): Promise<{ skillContentOverride?: string; skillPathOverride?: string }> {
   const { overrides: parsed, errors } = parsePromptOverrides(input.promptOverrides);
   if (errors.length > 0) throw new Error(errors.join('; '));
   const mapOverride = parsed.get('map-tokens');
@@ -166,10 +164,6 @@ async function buildMapTokensOptions(
     prompt.skillPathOverride = resolve(mapOverride.value);
   }
 
-  if (input.existingEntitiesPath) {
-    const entities = await readExistingContentfulEntitiesFromSession({ path: input.existingEntitiesPath });
-    if (entities) return { ...prompt, existingEntitiesInline: JSON.stringify(summarizeForMapTokens({ entities })) };
-  }
   return prompt;
 }
 

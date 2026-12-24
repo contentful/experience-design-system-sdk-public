@@ -48,7 +48,12 @@ function tokensIn(
   return Object.entries(node).flatMap(([key, child]) => (key.startsWith('$') ? [] : tokensIn(child, [...path, key])));
 }
 
-export async function startFakeContentful(): Promise<FakeContentful> {
+export interface FakeSpace {
+  components: Array<Record<string, unknown>>;
+  tokens: Array<Record<string, unknown>>;
+}
+
+export async function startFakeContentful(space?: FakeSpace): Promise<FakeContentful> {
   const requests: string[] = [];
   const previewed: Array<Record<string, unknown>> = [];
   const pushed: Array<Record<string, unknown>> = [];
@@ -83,6 +88,10 @@ export async function startFakeContentful(): Promise<FakeContentful> {
     };
 
     if (path === '/users/me') return send(200, { sys: { type: 'User', id: 'user-1' } });
+    if (space && request.method === 'GET' && path.endsWith('/components'))
+      return send(200, { items: space.components, pages: {} });
+    if (space && request.method === 'GET' && path.endsWith('/design_tokens'))
+      return send(200, { items: space.tokens, pages: {} });
     if (path.endsWith('/design_systems/preflight')) return send(200, {});
     if (path.endsWith('/imports/preview')) {
       const document = await readBody(request);

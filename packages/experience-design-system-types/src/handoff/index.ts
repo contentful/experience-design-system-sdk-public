@@ -26,7 +26,6 @@ const ExtractionSchema = z.object({
   tokensPath: z.string(),
   tokenSessionId: z.nullable(z.string()),
   tokenCount: z.number(),
-  existingEntitiesPath: z.nullable(z.string()),
   /** Never 'running': the wizard starts its background cache check only once this has settled. */
   existingEntitiesStatus: z.enum(['idle', 'complete', 'failed']),
   /** The only phases the scope gate can start from. */

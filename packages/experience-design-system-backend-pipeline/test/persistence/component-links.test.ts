@@ -18,7 +18,8 @@ import {
   componentReferences,
   sessionSlotTargetNames,
 } from '../../src/persistence/src/session/repositories/component-links.js';
-import { replaceRemoteComponents } from '../../src/persistence/src/session/repositories/components.js';
+import { replaceRemoteEntities } from '../../src/persistence/src/session/repositories/remote-entities.js';
+import { spaceWithComponents } from '../helpers/space-entities.js';
 import {
   loadUnresolvedSlotChildren,
   replaceComponentSignals,
@@ -68,7 +69,7 @@ describe('component links', () => {
     );
     const setStatus = db.prepare('UPDATE raw_components SET status = ? WHERE session_id = ? AND name = ?');
     for (const status of statuses) setStatus.run(status, sessionId, status);
-    replaceRemoteComponents(db, sessionId, ['hero-id']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id']));
     expect([...sessionSlotTargetNames(db, sessionId)].sort()).toEqual([
       'accepted',
       'extracted',
@@ -134,7 +135,7 @@ describe('component links', () => {
 
   it('keeps who decided an unchanged review child and records a typed unknown name as a reference signal', () => {
     storeRawComponents(db, sessionId, [component('Card', ['Button']), component('Button'), component('Badge')]);
-    replaceRemoteComponents(db, sessionId, ['hero-id']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id']));
     storeCDFComponents(db, sessionId, [
       {
         componentId: id('Card'),
@@ -202,7 +203,7 @@ describe('component links', () => {
 
   it('keeps links to space components that a later fetch still returns', () => {
     storeRawComponents(db, sessionId, [component('Card', [])]);
-    replaceRemoteComponents(db, sessionId, ['hero-id', 'old-id']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id', 'old-id']));
     applyToolCalls(
       db,
       sessionId,
@@ -211,7 +212,7 @@ describe('component links', () => {
       [{ tool: 'classify_slot', slot: 'children', allowed_components: ['hero-id', 'old-id'] }],
       [],
     );
-    replaceRemoteComponents(db, sessionId, ['hero-id', 'new-id']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id', 'new-id']));
     expect(links()).toEqual([
       {
         parent_id: id('Card'),
@@ -257,7 +258,7 @@ describe('component links migration', () => {
     let db = openPipelineDb(path);
     const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
     storeRawComponents(db, sessionId, [component('Card', []), component('Button')]);
-    replaceRemoteComponents(db, sessionId, ['hero-id']);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id']));
     db.exec(`
       CREATE TABLE raw_slot_allowed_components (
         session_id TEXT NOT NULL, component_id TEXT NOT NULL, slot_name TEXT NOT NULL,

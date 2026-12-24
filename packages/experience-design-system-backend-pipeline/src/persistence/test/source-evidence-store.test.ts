@@ -64,13 +64,13 @@ function file(id: string, owner = 'owner-a', kind: 'full' | 'excerpts' | 'unavai
     componentRefs: owner ? [{ componentId: owner, name: owner, roles: ['definition'] }] : [],
   };
 }
-function capture(files: CapturedSourceFile[]): SourceCapture {
+function capture(files: CapturedSourceFile[], resolution: SourceCapture['resolution'] = []): SourceCapture {
   const payload = {
     schemaVersion: 1 as const,
     projectRoot: '/example',
     files,
     compilerContexts: [],
-    resolution: [],
+    resolution,
     diagnostics: [],
     bounds: {
       limits: {
@@ -140,7 +140,7 @@ describe('captured source record authority', () => {
     const index = join(fixture.writer.directory, 'record-index.sqlite');
     chmodSync(index, 0o600);
     const legacy = new DatabaseSync(index);
-    legacy.exec(`DROP TABLE input_inventory_proof; DROP TABLE input_file_bounds; DROP TABLE files; DROP TABLE owners;
+    legacy.exec(`DROP TABLE input_inventory_proof; DROP TABLE files; DROP TABLE owner_roles;
       DROP TABLE owner_refs; DROP TABLE edges; DROP TABLE contexts; DROP TABLE configs; DROP TABLE evidence;
       DROP TABLE unreachable_records; PRAGMA user_version=1;`);
     legacy.close();
@@ -731,13 +731,181 @@ describe('captured source record authority', () => {
       used: { nodes: 1, references: 1, files: 0, depth: 0 },
     };
     const fixture = publish(capture([first, second]), {
-      referenceIndexes: [storedReferenceIndex(index as SourceReferenceIndex).index],
+      referenceIndexes: [storedReferenceIndex(index as SourceReferenceIndex, 'owner-a').index],
     });
     try {
       expect(fixture.authority.readOwner('owner-a').entries.map((entry) => entry.fileId)).toEqual(['one']);
       expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(1);
     } finally {
       fixture.authority.close();
+    }
+  });
+  it('pages the usages of one component by component id through the owner index', () => {
+    const files = [file('one'), file('two', 'owner-b')];
+    const at = (target: CapturedSourceFile, start: number) => ({
+      fileId: target.fileId,
+      canonicalPath: target.canonicalPath,
+      textHash: target.textHash,
+      startLine: 1,
+      endLine: 1,
+      startOffset: start,
+      endOffset: start + 1,
+      binding: 'verified' as const,
+    });
+    const identity = (location: ReturnType<typeof at>) =>
+      `${location.canonicalPath}:${location.textHash}:${location.startOffset}:${location.endOffset}`;
+    const index = (
+      componentId: string,
+      declaration: ReturnType<typeof at>,
+      uses: ReturnType<typeof at>[],
+      kinds: string[] = [],
+      untargeted: ReturnType<typeof at>[] = [],
+    ) =>
+      storedReferenceIndex(
+        {
+          schemaVersion: 1,
+          semantics: 'lexical-reference-observations',
+          componentDeclarationId: identity(declaration),
+          declaration,
+          files: [],
+          references: [
+            ...uses.map((location, position) => ({
+              id: `${identity(location)}:${kinds[position] ?? 'value'}`,
+              kind: kinds[position] ?? 'value',
+              location,
+              expression: 'example',
+              owner: null,
+              ancestors: [],
+              conditions: [],
+              targets: [{ declarationId: identity(declaration), location: declaration, conditions: [] }],
+              inputs: [],
+              history: [],
+              arguments: [],
+              reasons: [],
+            })),
+            ...untargeted.map((location, position) => ({
+              id: `${identity(location)}:${position ? 'jsx' : 'call'}`,
+              kind: position ? 'jsx' : 'call',
+              location,
+              expression: 'example',
+              owner: null,
+              ancestors: [],
+              conditions: [],
+              targets: [],
+              inputs: [],
+              history: [],
+              arguments: [],
+              reasons: ['target-unresolved'],
+            })),
+          ],
+          summaries: [],
+          omissions: [],
+          coverage: 'partial',
+          limits: { maxNodes: 100, maxReferences: 100, maxDepth: 10 },
+          used: { nodes: 1, references: uses.length + untargeted.length, files: 0, depth: 0 },
+        } as SourceReferenceIndex,
+        componentId,
+      ).index;
+    const buttonUses = [at(files[1]!, 4), at(files[1]!, 8), at(files[0]!, 6)];
+    const fixture = publish(capture(files), {
+      referenceIndexes: [
+        index('button', at(files[0]!, 0), buttonUses, ['jsx', 'value', 'call'], [at(files[0]!, 10), at(files[0]!, 12)]),
+        index('card', at(files[1]!, 0), [at(files[0]!, 2)]),
+      ],
+    });
+    const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
+    let queries: string[];
+    let renders: ReturnType<typeof fixture.authority.componentUsages>;
+    try {
+      const first = fixture.authority.componentUsages('button', 0, 2);
+      expect(first).toMatchObject({ offset: 0, total: 3, nextOffset: 2 });
+      expect(first.entries).toEqual(
+        buttonUses
+          .slice(0, 2)
+          .map((location, ordinal) => ({ ...location, evidenceKind: 'usage', evidenceOrdinal: ordinal })),
+      );
+      expect(fixture.authority.componentUsages('button', 2, 2)).toMatchObject({
+        entries: [{ ...buttonUses[2], evidenceKind: 'usage', evidenceOrdinal: 2 }],
+        nextOffset: null,
+      });
+      expect(fixture.authority.componentUsages('card').entries.map((entry) => entry.startOffset)).toEqual([2]);
+      expect(fixture.authority.componentUsages('missing')).toEqual({
+        entries: [],
+        offset: 0,
+        total: 0,
+        nextOffset: null,
+      });
+      renders = fixture.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] });
+      expect(renders).toMatchObject({ total: 2, nextOffset: 1 });
+      expect(renders.entries).toEqual([{ ...buttonUses[0], evidenceKind: 'usage', evidenceOrdinal: 0 }]);
+      expect(
+        fixture.authority
+          .componentUsages('button', 1, 1, { kinds: ['jsx', 'call'] })
+          .entries.map((entry) => entry.evidenceOrdinal),
+      ).toEqual([2]);
+      expect(
+        fixture.authority
+          .componentUsages('button', 0, 20, { kinds: ['jsx', 'call'] })
+          .entries.map((entry) => entry.startOffset),
+      ).toEqual([4, 6]);
+      expect(
+        fixture.authority.readBoundedRecord(
+          fixture.authority.readObservationPage('referenceIndexes').entries[0]!.value,
+        ),
+      ).toMatchObject({ references: { length: 5 } });
+      expect(fixture.authority.componentUsages('button', 0, 20, { kinds: ['import'] })).toMatchObject({
+        entries: [],
+        total: 0,
+      });
+      expect(fixture.authority.componentStories('button')).toMatchObject({ entries: [], total: 0 });
+      expect(fixture.authority.readObservationPage('referenceIndexes').total).toBe(2);
+      queries = [
+        ...new Set(
+          prepared.mock.calls.map(([sql]) => sql).filter((sql) => /kind='(usage|story)' AND owner=\?/.test(sql)),
+        ),
+      ];
+    } finally {
+      prepared.mockRestore();
+      fixture.authority.close();
+    }
+    expect(queries).toHaveLength(6);
+    const lookup = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
+    try {
+      expect(lookup.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
+      for (const sql of queries) {
+        const filtered = sql.includes('json_each');
+        const plan = lookup
+          .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+          .all(...['"button"', ...(filtered ? ['["jsx"]'] : []), ...(sql.includes('LIMIT') ? [20, 0] : [])])
+          .map((row) => String(row.detail));
+        expect(plan[0]).toMatch(/^SEARCH evidence USING (COVERING )?INDEX evidence_owner \(kind=\? AND owner=\?\)$/);
+        expect(plan.filter((detail) => /TEMP B-TREE|^SCAN evidence/.test(detail))).toEqual([]);
+        if (!filtered) expect(plan).toHaveLength(1);
+      }
+    } finally {
+      lookup.close();
+    }
+    const path = join(fixture.writer.directory, 'record-index.sqlite');
+    chmodSync(path, 0o600);
+    const old = new DatabaseSync(path);
+    old.exec(`ALTER TABLE evidence DROP COLUMN reference_kind;
+      INSERT INTO evidence VALUES(99,'usage','"button"',NULL,NULL,'{}');
+      PRAGMA user_version=8;`);
+    old.close();
+    chmodSync(path, 0o400);
+    const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+    if (reopened.readiness !== 'ready') throw new Error(reopened.reason);
+    try {
+      expect(reopened.authority.componentUsages('button', 0, 1, { kinds: ['jsx', 'call'] })).toEqual(renders);
+      expect(reopened.authority.componentUsages('button')).toMatchObject({ total: 3 });
+    } finally {
+      reopened.authority.close();
+    }
+    const rebuilt = new DatabaseSync(path, { readOnly: true });
+    try {
+      expect(rebuilt.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
+    } finally {
+      rebuilt.close();
     }
   });
   it('lists the components in one file with their roles, filtered by role, through indexes only', () => {
@@ -787,7 +955,7 @@ describe('captured source record authority', () => {
       prepared.mockRestore();
       const index = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
       try {
-        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(6);
+        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
         for (const sql of queries) {
           const plan = index
             .prepare(`EXPLAIN QUERY PLAN ${sql}`)
@@ -797,8 +965,8 @@ describe('captured source record authority', () => {
                 : ['"/example/applying.ts"', 20, 0]),
             )
             .map((row) => String(row.detail));
-          expect(plan.join('\n')).toContain('file_owners');
-          expect(plan.join('\n')).toContain('owner_files');
+          expect(plan.join('\n')).toContain('SEARCH r USING PRIMARY KEY (file_ordinal=?)');
+          expect(plan.join('\n')).toContain('SEARCH o USING PRIMARY KEY (file_ordinal=? AND ref_ordinal=?');
           expect(plan.filter((detail) => /^SCAN /.test(detail))).toEqual([]);
         }
       } finally {
@@ -809,6 +977,191 @@ describe('captured source record authority', () => {
       fixture.authority.close();
     }
   });
+  describe('keyed lookups', () => {
+    const byJson = (left: unknown, right: unknown) => JSON.stringify(left).localeCompare(JSON.stringify(right));
+    function linkedSource() {
+      const button = file('button');
+      button.componentRefs = [{ componentId: 'button', name: 'Button', roles: ['definition'] }];
+      const card = file('card');
+      card.componentRefs = [
+        { componentId: 'button', name: 'Button', roles: ['application', 'reference'] },
+        { componentId: 'card', name: 'Card', roles: ['definition'] },
+        { componentId: 'shadow', name: 'Button', roles: ['reference'] },
+        { componentId: 'unused', name: 'Unused', roles: [] },
+      ];
+      const page = file('page', '');
+      return capture(
+        [button, card, page],
+        [
+          { fromFileId: 'card', specifier: './button', outcome: 'resolved', targetFileId: 'button' },
+          { fromFileId: 'card', specifier: './gone', outcome: 'unresolved' },
+          { fromFileId: 'page', specifier: './button', outcome: 'resolved', targetFileId: 'button' },
+          { fromFileId: 'page', specifier: './card', outcome: 'resolved', targetFileId: 'card' },
+          { fromFileId: 'page', specifier: 'react', outcome: 'external' },
+          { fromFileId: 'page', specifier: './page', outcome: 'cycle', targetFileId: 'page' },
+        ],
+      );
+    }
+    function lookups(authority: ReturnType<typeof publish>['authority']) {
+      const names = ['Button', 'Card', 'Unused', 'Missing'];
+      const ids = ['button', 'card', 'page', 'missing'];
+      return {
+        symbols: names.map((name) =>
+          authority
+            .findSymbol(name, 0, 100)
+            .entries.map((entry) => ({ componentId: entry.componentId, role: entry.role, fileId: entry.file.fileId }))
+            .sort(byJson),
+        ),
+        importers: ids.map((id) => authority.importers(id, 0, 100).entries),
+        owners: ['button', 'card', 'unused'].map((id) => ({
+          definition: authority.ownerFile(id)?.fileId ?? null,
+          files: authority.readOwner(id, 0, 100).entries.map((entry) => entry.fileId),
+        })),
+        pathOwners: ['/example/card.ts', '/example/page.ts'].map((path) => authority.pathOwners(path).entries),
+        bounds: authority
+          .pageFiles(0, 100)
+          .entries.map((entry) => authority.fullFileBounds(entry))
+          .map(({ lines, codeUnits }) => [lines, codeUnits]),
+        imports: authority.importOutcomes(['resolved', 'external', 'excluded']),
+      };
+    }
+
+    it('return the rows a scan of the captured files and edges gives', () => {
+      const source = linkedSource();
+      const fixture = publish(source);
+      try {
+        const scanned = {
+          symbols: ['Button', 'Card', 'Unused', 'Missing'].map((name) =>
+            source.files
+              .flatMap((entry) =>
+                entry.componentRefs
+                  .filter((ref) => ref.name === name)
+                  .flatMap((ref) =>
+                    ref.roles.map((role) => ({ componentId: ref.componentId, role, fileId: entry.fileId })),
+                  ),
+              )
+              .sort(byJson),
+          ),
+          importers: ['button', 'card', 'page', 'missing'].map((id) =>
+            source.resolution.flatMap((edge, ordinal) =>
+              edge.targetFileId === id
+                ? [{ ordinal, recordId: expect.stringMatching(/^[a-f0-9]{64}$/), fromFileId: edge.fromFileId }]
+                : [],
+            ),
+          ),
+          imports: source.resolution.flatMap((edge) =>
+            ['resolved', 'external', 'excluded'].includes(edge.outcome)
+              ? []
+              : [
+                  {
+                    path: `/example/${edge.fromFileId}.ts`,
+                    outcome: edge.outcome,
+                    pointer: expect.stringMatching(/^[a-f0-9]{64}$/),
+                  },
+                ],
+          ),
+        };
+        const found = lookups(fixture.authority);
+        expect(found.symbols).toEqual(scanned.symbols);
+        expect(found.symbols[0]).toHaveLength(4);
+        expect(found.importers).toEqual(scanned.importers);
+        expect(found.imports).toEqual(scanned.imports);
+        expect(found.owners).toEqual([
+          { definition: 'button', files: ['button', 'card'] },
+          { definition: 'card', files: ['card'] },
+          { definition: null, files: ['card'] },
+        ]);
+        expect(found.bounds).toEqual([
+          [3, 21],
+          [3, 21],
+          [3, 21],
+        ]);
+        expect(fixture.authority.importers('button', 1, 1)).toMatchObject({
+          entries: [{ ordinal: 2, fromFileId: 'page' }],
+          total: 2,
+          nextOffset: null,
+        });
+      } finally {
+        fixture.authority.close();
+      }
+    });
+
+    it('read through indexes without scanning a lookup table', () => {
+      const fixture = publish(linkedSource());
+      const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
+      let queries: string[];
+      try {
+        lookups(fixture.authority);
+        queries = [
+          ...new Set(
+            prepared.mock.calls
+              .map(([sql]) => sql)
+              .filter((sql) => /owner_refs|owner_roles|FROM edges/.test(sql) && !sql.startsWith('CREATE')),
+          ),
+        ];
+      } finally {
+        prepared.mockRestore();
+        fixture.authority.close();
+      }
+      expect(queries.length).toBeGreaterThanOrEqual(8);
+      const index = new DatabaseSync(join(fixture.writer.directory, 'record-index.sqlite'), { readOnly: true });
+      try {
+        expect(index.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
+        const scans = queries.flatMap((sql) =>
+          index
+            .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+            .all()
+            .map((row) => String(row.detail))
+            .filter((detail) => /^SCAN (?!json_each)/.test(detail))
+            .map((detail) => `${detail} in ${sql}`),
+        );
+        expect(scans.filter((scan) => !scan.includes('e.outcome'))).toEqual([]);
+      } finally {
+        index.close();
+      }
+    });
+
+    it('rebuilds a version 6 lookup on open and returns the same rows', () => {
+      const fixture = publish(linkedSource());
+      const expected = JSON.stringify(lookups(fixture.authority));
+      fixture.authority.close();
+      const path = join(fixture.writer.directory, 'record-index.sqlite');
+      chmodSync(path, 0o600);
+      const old = new DatabaseSync(path);
+      old.exec(`DROP TABLE owner_roles;
+        CREATE TABLE owners (owner TEXT, file_ordinal INTEGER, ref_ordinal INTEGER, role TEXT, name TEXT);
+        CREATE TABLE input_file_bounds (record_id TEXT PRIMARY KEY, code_units INTEGER NOT NULL, lines INTEGER NOT NULL) WITHOUT ROWID;
+        PRAGMA user_version=6;`);
+      old.close();
+      chmodSync(path, 0o400);
+      const reopened = openCapturedSource(fixture.db, fixture.sessionId, fixture.descriptor.handle);
+      if (reopened.readiness !== 'ready') throw new Error(reopened.reason);
+      try {
+        expect(JSON.stringify(lookups(reopened.authority))).toBe(expected);
+      } finally {
+        reopened.authority.close();
+      }
+      const check = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(check.prepare('PRAGMA user_version').get()!.user_version).toBe(9);
+        expect(
+          check
+            .prepare("SELECT name FROM sqlite_master WHERE name IN ('owners','input_file_bounds','owner_roles')")
+            .all()
+            .map((row) => row.name),
+        ).toEqual(['owner_roles']);
+      } finally {
+        check.close();
+      }
+    });
+
+    it('rejects an owner reference that repeats a role', () => {
+      const repeated = file('repeated');
+      repeated.componentRefs = [{ componentId: 'card', name: 'Card', roles: ['reference', 'reference'] }];
+      expect(() => publish(capture([repeated]))).toThrow('Invalid captured owner reference');
+    });
+  });
+
   it('finalizes reference lookups larger than the record index page cache', () => {
     const owner = file('one');
     const location = {
@@ -838,6 +1191,7 @@ describe('captured source record authority', () => {
       reasons: ['unresolved'],
     }));
     const index = {
+      componentId: 'owner-a',
       schemaVersion: 1,
       semantics: 'lexical-reference-observations',
       componentDeclarationId: identity,

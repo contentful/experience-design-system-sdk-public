@@ -9,8 +9,9 @@ import {
   storeDTCGTokens,
   storeRawComponents,
   loadCDFComponents,
-  replaceRemoteComponents,
+  replaceRemoteEntities,
 } from '../../src/index.js';
+import { spaceWithComponents } from '../helpers/space-entities.js';
 import * as reviewApi from '../../src/orchestrators/review-generated-session/review-generated-session.js';
 import {
   finalizeReviewSession,
@@ -329,7 +330,7 @@ describe('the review session and the pipeline database', () => {
           sessionId,
           'Dropped',
         );
-        replaceRemoteComponents(db, sessionId, ['hero-id']);
+        replaceRemoteEntities(db, sessionId, spaceWithComponents(['hero-id']));
       } finally {
         db.close();
       }

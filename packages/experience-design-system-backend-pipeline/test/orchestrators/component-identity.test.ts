@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import {
+  loadRemoteEntities,
+  replaceRemoteEntities,
+} from '../../src/persistence/src/session/repositories/remote-entities.js';
+import { spaceWithComponents } from '../helpers/space-entities.js';
 import type { DatabaseSync } from 'node:sqlite';
 import * as sessionDb from '../../src/persistence/src/session/repositories/db.js';
 import { runGenerateComponentsSession } from '../../src/orchestrators/run-generate-components-session/run-generate-components-session.js';
@@ -16,9 +21,11 @@ import {
 import { storeGenerationReviewDraft } from '../../src/persistence/src/session/repositories/generation-review-drafts.js';
 import {
   alignComponentIds,
+  bindRemoteComponents,
   resolveComponentIds,
 } from '../../src/persistence/src/session/services/component-identity.js';
 import { annotatePreview } from '../../src/steps/apply/src/helpers/annotate-preview.js';
+import { loadReviewSessionState } from '../../src/orchestrators/review-generated-session/review-generated-session.js';
 
 vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
   createLocalCliAgentInvoker: () => ({}),
@@ -26,11 +33,28 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
+const preflightFailures = vi.hoisted(() => new Set<string>());
+
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js', () => ({
   runOneGenerateComponent: async (
     { db, sessionId }: { db: DatabaseSync; sessionId: string },
     component: { name: string; component_id: string },
   ) => {
+    if (preflightFailures.has(component.name)) {
+      storeGenerationReviewDraft(db, sessionId, component.component_id, {
+        entry: { $type: 'component', $properties: {} },
+        error: 'Unknown slot',
+        agentOutput: '',
+      });
+      return {
+        componentName: component.name,
+        failed: true,
+        error: 'Unknown slot',
+        failureKind: 'preflight',
+        reviewRequired: true,
+        renamedSlotsCount: 0,
+      };
+    }
     storeCDFComponents(db, sessionId, [
       {
         componentId: component.component_id,
@@ -86,10 +110,17 @@ it('aligns a retained review draft and its known references while preserving unk
       agentOutput: 'example',
       allowedComponentNames: ['Card', 'Panel', 'Missing'],
     });
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['card', 'panel']));
+    bindRemoteComponents(
+      db,
+      sessionId,
+      loadRawComponents(db, sessionId),
+      loadRemoteEntities(db, sessionId)!.components,
+    );
     alignComponentIds(db, sessionId, ['card', 'panel']);
     const retained = db
       .prepare('SELECT cdf_schema FROM raw_components WHERE session_id = ? AND name = ?')
-      .get(sessionId, 'panel') as { cdf_schema: string };
+      .get(sessionId, 'Panel') as { cdf_schema: string };
     expect(JSON.parse(retained.cdf_schema).allowedComponentNames).toEqual(['card', 'panel', 'Missing']);
     expect(loadCDFComponents(db, sessionId)[0]).toMatchObject({
       key: 'panel',
@@ -130,13 +161,10 @@ describe('one persisted component ID', () => {
           acceptedIds,
           agent: 'codex',
           promptOverrides: [],
-          existingContentfulEntities: {
-            components: ['card', 'panel'].map((id) => ({ sys: { id }, name: id })),
-            tokens: [],
-          } as never,
         });
+      replaceRemoteEntities(db, sessionId, spaceWithComponents(['card', 'panel']));
       const document = () => buildCDF(loadCDFComponents(db, sessionId), []);
-      expect((await generate()).results.map((r) => r.componentName)).toEqual(['Card', 'Panel', 'Badge']);
+      expect((await generate()).results.map((r) => r.componentName)).toEqual(['card', 'panel', 'Badge']);
       expect(Object.keys(document()!).filter((key) => key !== '$schema')).toEqual(['card', 'panel', 'Badge']);
       expect(document()).toHaveProperty('panel.$slots.children.$allowedComponents', ['card']);
       expect(loadRawComponents(db, sessionId).map((c) => c.component_id)).toEqual(joinIds);
@@ -164,6 +192,7 @@ describe('one persisted component ID', () => {
       ]);
       expect(document()).toHaveProperty('panel.$slots.children.$allowedComponents', ['card']);
       expect((await generate()).results.map((r) => r.componentName)).toEqual(['card', 'panel', 'Badge']);
+      expect(loadRawComponents(db, sessionId).map((c) => c.name)).toEqual(['Card', 'Panel', 'Badge', 'Rejected']);
       expect(document()).toHaveProperty('panel.$slots.children.$allowedComponents', ['card']);
     } finally {
       open.mockRestore();
@@ -202,4 +231,75 @@ describe('one persisted component ID', () => {
       ['Badge', 'new'],
     ]);
   });
+});
+
+it('reports a preflight failure under the exported key so review shows one entry for a bound component', async () => {
+  const db = openPipelineDb(':memory:');
+  const open = vi.spyOn(sessionDb, 'openPipelineDb').mockReturnValue(db);
+  const close = vi.spyOn(db, 'close').mockImplementation(() => {});
+  preflightFailures.add('Card');
+  try {
+    const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    storeRawComponents(db, sessionId, [
+      { name: 'Card', source: 'src/Card.tsx', framework: 'react', props: [], slots: [] },
+    ]);
+    replaceRemoteEntities(db, sessionId, spaceWithComponents(['card']));
+    const { results } = await runGenerateComponentsSession({
+      sessionId,
+      acceptedIds: loadRawComponents(db, sessionId).map((c) => c.component_id),
+      agent: 'codex',
+      promptOverrides: [],
+    });
+    const state = loadReviewSessionState({
+      extractSessionId: sessionId,
+      generationIssues: results.map((r) => ({ componentName: r.componentName, error: r.error ?? '' })),
+    });
+    expect(state.entries.map((e) => e.key)).toEqual(['card']);
+  } finally {
+    preflightFailures.clear();
+    open.mockRestore();
+    close.mockRestore();
+    db.close();
+  }
+});
+
+it('generates same-name components into distinct exported keys and reports each under its key', async () => {
+  const db = openPipelineDb(':memory:');
+  const open = vi.spyOn(sessionDb, 'openPipelineDb').mockReturnValue(db);
+  const close = vi.spyOn(db, 'close').mockImplementation(() => {});
+  try {
+    const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
+    storeRawComponents(
+      db,
+      sessionId,
+      ['src/Button.tsx', 'src/forms/Button.tsx'].map((source) => ({
+        name: 'Button',
+        source,
+        framework: 'react' as const,
+        props: [],
+        slots: [],
+      })),
+    );
+    const request = {
+      sessionId,
+      acceptedIds: loadRawComponents(db, sessionId).map((c) => c.component_id),
+      agent: 'codex',
+      promptOverrides: [],
+    };
+    const first = await runGenerateComponentsSession(request);
+    expect(first.results.map((r) => r.componentName)).toEqual(['Button', 'FormsButton']);
+    expect(Object.keys(buildCDF(loadCDFComponents(db, sessionId), [])!).filter((key) => key !== '$schema')).toEqual([
+      'Button',
+      'FormsButton',
+    ]);
+    expect((await runGenerateComponentsSession(request)).results.map((r) => r.componentName)).toEqual([
+      'Button',
+      'FormsButton',
+    ]);
+    expect(loadRawComponents(db, sessionId).map((c) => c.name)).toEqual(['Button', 'Button']);
+  } finally {
+    open.mockRestore();
+    close.mockRestore();
+    db.close();
+  }
 });

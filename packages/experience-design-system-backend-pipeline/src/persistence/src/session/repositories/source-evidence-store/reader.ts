@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { SourceEvidenceHandle } from '../db.js';
 import type { EvidenceValue } from '../../../../../source-evidence/indexed-evidence/types.js';
 import type { SourceFactLocation } from '../../../../../steps/extraction/src/candidates/types.js';
+import type { SourceCompilerReference } from '../../../../../steps/extraction/src/types/source-references.js';
 import { canonicalSourceFactPath } from '../../../../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { ExactSourceCodec, recordId } from './exact-codec.js';
 import {
@@ -271,7 +272,7 @@ export class CapturedSourceReader {
   }
   readOwner(componentId: string, offset = 0, limit = 20): CapturedPage<CapturedFileHandle> {
     return this.pageFilesWhere(
-      'WHERE EXISTS(SELECT 1 FROM owner_refs o WHERE o.file_ordinal=f.ordinal AND o.owner=?)',
+      'WHERE f.ordinal IN (SELECT file_ordinal FROM owner_refs WHERE owner=?)',
       [lookupKey(componentId)],
       offset,
       limit,
@@ -306,8 +307,9 @@ export class CapturedSourceReader {
     this.assertCurrent();
     for (const roles of [['definition'], ['binding', 'supplied-source']]) {
       const row = this.lookupStatement(
-        `SELECT f.* FROM files f JOIN owners o ON o.file_ordinal=f.ordinal
-        WHERE o.owner=? AND o.role IN (${roles.map(() => '?').join(',')}) ORDER BY f.ordinal LIMIT 1`,
+        `SELECT f.* FROM owner_refs r JOIN owner_roles o USING(file_ordinal,ref_ordinal)
+        JOIN files f ON f.ordinal=r.file_ordinal
+        WHERE r.owner=? AND o.role IN (${roles.map(() => '?').join(',')}) ORDER BY f.ordinal LIMIT 1`,
       ).get(lookupKey(componentId), ...roles.map(lookupKey));
       if (row) return this.currentResult(this.lookup.file(row));
     }
@@ -317,26 +319,37 @@ export class CapturedSourceReader {
     ).get(lookupKey(sourcePath), lookupKey(sourcePath));
     return this.currentResult(row ? this.lookup.file(row) : undefined);
   }
-  outgoing(
+  outgoing(fileId: string, offset = 0, limit = 20) {
+    return this.edgePage('from_id', fileId, offset, limit, (row) => ({
+      targetFileId: row.target_id === null ? null : lookupString(row.target_id),
+    }));
+  }
+  importers(fileId: string, offset = 0, limit = 20) {
+    return this.edgePage('target_id', fileId, offset, limit, (row) => ({ fromFileId: lookupString(row.from_id) }));
+  }
+  importOutcomes(settled: readonly string[]): Array<{ path: string; outcome: string; pointer: string }> {
+    if (this.closed) throw new Error('Captured source reader is closed');
+    this.signal?.throwIfAborted();
+    return this.lookup.importOutcomes(settled);
+  }
+  private edgePage<T extends Record<string, unknown>>(
+    column: 'from_id' | 'target_id',
     fileId: string,
-    offset = 0,
-    limit = 20,
-  ): CapturedPage<{ ordinal: number; recordId: string; targetFileId: string | null }> {
+    offset: number,
+    limit: number,
+    map: (row: Record<string, unknown>) => T,
+  ): CapturedPage<{ ordinal: number; recordId: string } & T> {
     this.assertCurrent();
     limits(offset, limit);
     const total = Number(
-      this.lookupStatement('SELECT count(*) AS n FROM edges WHERE from_id=?').get(lookupKey(fileId))!.n,
+      this.lookupStatement(`SELECT count(*) AS n FROM edges WHERE ${column}=?`).get(lookupKey(fileId))!.n,
     );
-    const entries: Array<{ ordinal: number; recordId: string; targetFileId: string | null }> = [];
+    const entries: Array<{ ordinal: number; recordId: string } & T> = [];
     let bytes = 0;
     for (const row of this.lookupStatement(
-      'SELECT * FROM edges WHERE from_id=? ORDER BY ordinal LIMIT ? OFFSET ?',
+      `SELECT * FROM edges WHERE ${column}=? ORDER BY ordinal LIMIT ? OFFSET ?`,
     ).iterate(lookupKey(fileId), limit, offset)) {
-      const entry = {
-        ordinal: Number(row.ordinal),
-        recordId: String(row.record_id),
-        targetFileId: row.target_id === null ? null : lookupString(row.target_id),
-      };
+      const entry = { ordinal: Number(row.ordinal), recordId: String(row.record_id), ...map(row) };
       const size = Buffer.byteLength(JSON.stringify(entry));
       if (
         size > SOURCE_PAGE_BYTES - 4096 &&
@@ -440,19 +453,27 @@ export class CapturedSourceReader {
       evidenceOrdinal: Number(row.ordinal),
     };
   }
-  ownerEvidence(
-    owner: string,
+  componentStories(componentId: string, offset = 0, limit = 20) {
+    return this.pageRows(
+      "FROM evidence WHERE kind='story' AND owner=?",
+      [lookupKey(componentId)],
+      'ordinal,kind,payload_json',
+      offset,
+      limit,
+      CapturedSourceReader.evidenceEntry,
+    );
+  }
+  componentUsages(
+    componentId: string,
     offset = 0,
     limit = 20,
-    options: { includeStories?: boolean; includeUsages?: boolean } = {},
-  ): CapturedPage<{ evidenceKind: string; evidenceOrdinal: number } & Record<string, unknown>> {
-    const kinds = JSON.stringify([
-      ...(options.includeUsages ? ['usage'] : []),
-      ...(options.includeStories ? ['story'] : []),
-    ]);
+    { kinds }: { kinds?: readonly SourceCompilerReference['kind'][] } = {},
+  ) {
     return this.pageRows(
-      'FROM evidence WHERE kind IN (SELECT value FROM json_each(?)) AND owner=?',
-      [kinds, lookupKey(owner)],
+      kinds
+        ? "FROM evidence WHERE kind='usage' AND owner=? AND reference_kind IN (SELECT value FROM json_each(?))"
+        : "FROM evidence WHERE kind='usage' AND owner=?",
+      kinds ? [lookupKey(componentId), JSON.stringify(kinds)] : [lookupKey(componentId)],
       'ordinal,kind,payload_json',
       offset,
       limit,
@@ -484,21 +505,22 @@ export class CapturedSourceReader {
   }
   findSymbol(name: string, offset = 0, limit = 20) {
     return this.pageRows(
-      'FROM owners o JOIN files f ON f.ordinal=o.file_ordinal WHERE o.name=?',
+      `FROM owner_refs r JOIN owner_roles o USING(file_ordinal,ref_ordinal)
+        JOIN files f ON f.ordinal=r.file_ordinal WHERE r.name=?`,
       [lookupKey(name)],
-      'o.owner,o.role,f.*',
+      'r.owner,o.role,f.*',
       offset,
       limit,
       (row) => ({ componentId: lookupString(row.owner), role: lookupString(row.role), file: this.lookup.file(row) }),
     );
   }
   pathOwners(path: string, { role, offset = 0, limit = 20 }: { role?: string; offset?: number; limit?: number } = {}) {
-    const refRoles = 'o.owner=r.owner AND o.file_ordinal=r.file_ordinal AND o.ref_ordinal=r.ref_ordinal';
+    const refRoles = 'o.file_ordinal=r.file_ordinal AND o.ref_ordinal=r.ref_ordinal';
     return this.pageRows(
       `FROM (SELECT r.owner, r.name, r.ref_ordinal AS ordinal,
-          (SELECT json_group_array(json(o.role)) FROM owners o WHERE ${refRoles}) AS roles
+          (SELECT json_group_array(json(o.role)) FROM owner_roles o WHERE ${refRoles}) AS roles
         FROM owner_refs r JOIN files f ON f.ordinal=r.file_ordinal
-        WHERE f.canonical_path=?${role === undefined ? '' : ` AND EXISTS(SELECT 1 FROM owners o WHERE ${refRoles} AND o.role=?)`})`,
+        WHERE f.canonical_path=?${role === undefined ? '' : ` AND EXISTS(SELECT 1 FROM owner_roles o WHERE ${refRoles} AND o.role=?)`})`,
       [lookupKey(canonicalSourceFactPath(path)), ...(role === undefined ? [] : [lookupKey(role)])],
       'owner,name,roles',
       offset,
@@ -643,7 +665,7 @@ export class CapturedSourceReader {
     this.assertCurrent();
     this.fileRoot(file);
     if (file.kind !== 'full') return this.currentResult({ full: false, lines: 0, codeUnits: 0 });
-    const bounds = this.lookup.fullFileBounds(file.recordId);
+    const bounds = this.lookup.fullFileBounds(file.ordinal);
     if (bounds) return this.currentResult({ full: true, ...bounds });
     let codeUnits = 0;
     let lines = 1;
@@ -739,7 +761,7 @@ export class CapturedSourceReader {
   }
 }
 
-export type SealedCapturedSource = Pick<CapturedSourceReader, 'codec' | 'observations' | 'capture'>;
+export type SealedCapturedSource = Pick<CapturedSourceReader, 'codec' | 'observations' | 'capture' | 'importOutcomes'>;
 
 export function openCapturedSource(
   db: DatabaseSync,

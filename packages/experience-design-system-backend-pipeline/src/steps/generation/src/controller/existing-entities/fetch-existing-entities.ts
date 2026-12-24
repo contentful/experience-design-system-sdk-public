@@ -1,5 +1,3 @@
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { buildContentfulManagementClient } from '../client/build-contentful-management-client.js';
 import {
   ExistingEntitiesRequestError,
@@ -10,44 +8,36 @@ import {
   describeExistingEntitiesFailure,
   type ExistingEntitiesFailureDetails,
 } from '../../helpers/existing-entities/describe-fetch-failure.js';
-import type { ExistingContentfulEntities } from '../../types/existing-entities.js';
+import type { FetchedContentfulEntities } from '../../types/existing-entities.js';
 
-export interface FetchAndPersistExistingEntitiesRequest {
+export interface FetchExistingEntitiesRequest {
   cmaToken: string;
   host?: string;
   spaceId: string;
   environmentId: string;
-  outDir: string;
 }
 
-export interface FetchAndPersistSuccess {
+export interface FetchExistingEntitiesSuccess {
   ok: true;
-  path: string;
   durationMs: number;
-  entities: ExistingContentfulEntities;
+  entities: FetchedContentfulEntities;
 }
 
-export type ExistingEntitiesFetchStage = 'client' | ExistingEntitiesRequest | 'write';
+export type ExistingEntitiesFetchStage = 'client' | ExistingEntitiesRequest | 'store';
 
-export interface FetchAndPersistFailure extends ExistingEntitiesFailureDetails {
+export interface FetchExistingEntitiesFailure extends ExistingEntitiesFailureDetails {
   ok: false;
   durationMs: number;
   stage: ExistingEntitiesFetchStage;
   error: string;
 }
 
-export type FetchAndPersistResult = FetchAndPersistSuccess | FetchAndPersistFailure;
+export type FetchExistingEntitiesResult = FetchExistingEntitiesSuccess | FetchExistingEntitiesFailure;
 
-/**
- * Pre-generation sync: fetch existing Components + DesignTokens from the
- * target space/env, then persist them to `<outDir>/.existing-entities.json`
- * for `readExistingContentfulEntitiesFromSession` to read on later steps.
- */
-export async function fetchAndPersistExistingContentfulEntities(
-  request: FetchAndPersistExistingEntitiesRequest,
-): Promise<FetchAndPersistResult> {
+export async function fetchExistingContentfulEntities(
+  request: FetchExistingEntitiesRequest,
+): Promise<FetchExistingEntitiesResult> {
   const t0 = Date.now();
-  let stage: ExistingEntitiesFetchStage = 'client';
   try {
     const client = buildContentfulManagementClient({
       cmaToken: request.cmaToken,
@@ -57,10 +47,7 @@ export async function fetchAndPersistExistingContentfulEntities(
       spaceId: request.spaceId,
       environmentId: request.environmentId,
     });
-    stage = 'write';
-    const path = join(request.outDir, '.existing-entities.json');
-    await writeFile(path, JSON.stringify(entities, null, 2), 'utf8');
-    return { ok: true, path, durationMs: Date.now() - t0, entities };
+    return { ok: true, durationMs: Date.now() - t0, entities };
   } catch (error) {
     const failure = error instanceof ExistingEntitiesRequestError ? error.failure : error;
     const details = describeExistingEntitiesFailure(failure);
@@ -71,7 +58,7 @@ export async function fetchAndPersistExistingContentfulEntities(
     return {
       ok: false,
       durationMs: Date.now() - t0,
-      stage: error instanceof ExistingEntitiesRequestError ? error.request : stage,
+      stage: error instanceof ExistingEntitiesRequestError ? error.request : 'client',
       error: apiSummary ?? (failure instanceof Error ? failure.message : String(failure)),
       ...details,
     };

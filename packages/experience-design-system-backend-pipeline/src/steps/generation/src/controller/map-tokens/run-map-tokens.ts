@@ -17,6 +17,8 @@ import {
   replaceRawTokenNamePaths,
   updateStep,
 } from '../../../../../persistence/src/session/repositories/db.js';
+import { loadRemoteTokens } from '../../../../../persistence/src/session/repositories/remote-entities.js';
+import { summarizeForMapTokens } from '../existing-entities/summarize-for-map-tokens.js';
 import { binaryExists } from '../../../../../agents/helpers/resolution/binary-exists.js';
 import { applyMapTokenPropCalls } from './apply-map-token-prop-calls.js';
 import { countMappableProps } from '../../helpers/map-tokens/count-mappable-props.js';
@@ -120,6 +122,9 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
     const generatedCdf = Object.fromEntries(cdfEntries.map((c) => [c.key, c.entry]));
     const tokenTree = rebuildDTCGTree(groups, tokens);
     const componentSourceRefs = await loadComponentSourceRefs(db, sessionId);
+    const spaceTokens = loadRemoteTokens(db, sessionId);
+    const existingTokensInline =
+      spaceTokens.length > 0 ? JSON.stringify(summarizeForMapTokens({ entities: { tokens: spaceTokens } })) : undefined;
 
     const buildMapPrompt = (): Promise<string> =>
       buildPrompt({
@@ -129,7 +134,7 @@ export async function runMapTokens(request: MapTokensRunRequest): Promise<MapTok
         tokenTree,
         componentSourceRefs,
         outDir: process.cwd(),
-        existingTokensInline: request.existingEntitiesInline,
+        existingTokensInline,
         ...(request.skillContentOverride !== undefined ? { skillContentOverride: request.skillContentOverride } : {}),
         ...(request.skillContentOverride === undefined && request.skillPathOverride
           ? { skillPathOverride: resolve(request.skillPathOverride) }

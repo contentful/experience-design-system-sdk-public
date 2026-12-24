@@ -16,12 +16,10 @@ describe('the import breakdown', () => {
     const css = join(dir, 'card.css');
     await writeFile(tsx, 'x'.repeat(100));
     await writeFile(css, 'y'.repeat(40));
-    const entitiesPath = join(dir, 'entities.json');
-    const entities = JSON.stringify({
+    const space = {
       components: [{ sys: { id: 'c1' } }],
       tokens: [{ type: 'color' }, { type: 'color' }, { type: 'dimension' }],
-    });
-    await writeFile(entitiesPath, entities);
+    } as never;
 
     const breakdown = await readImportBreakdown({
       filePaths: [tsx, css, join(dir, 'missing.tsx')],
@@ -40,7 +38,7 @@ describe('the import breakdown', () => {
         },
         { name: 'Bare' } as never,
       ],
-      existingEntitiesPath: entitiesPath,
+      space,
     });
 
     expect(breakdown).toEqual({
@@ -60,7 +58,7 @@ describe('the import breakdown', () => {
         props_by_category: { content: 1, design: 1, none: 2 },
         props_by_type: { string: 1, 'literal union': 1, function: 1, node: 1 },
       },
-      space: { file_bytes: entities.length, components: 1, tokens: 3, tokens_by_type: { color: 2, dimension: 1 } },
+      space: { components: 1, tokens: 3, tokens_by_type: { color: 2, dimension: 1 } },
     });
   });
 
@@ -78,7 +76,7 @@ describe('the import breakdown', () => {
           slots: [],
         } as never,
       ],
-      existingEntitiesPath: null,
+      space: undefined,
     });
 
     expect(breakdown.components.props_by_type).toEqual({ 'literal union': 1, other: 1 });

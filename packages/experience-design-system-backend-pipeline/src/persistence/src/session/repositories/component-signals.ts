@@ -5,6 +5,7 @@ import type { SealedCapturedSource } from './source-evidence-store/reader.js';
 import { recordId } from './source-evidence-store/exact-codec.js';
 import { requiredField } from './source-evidence-store/source-lookup.js';
 import { signalId } from './shared/signal-id.js';
+import { exportKeySql } from './remote-bindings.js';
 import type {
   SourceCallerCoverage,
   SourceCallSiteRejection,
@@ -22,7 +23,7 @@ export const CAPTURED_SIGNAL_CATEGORIES = [
   'observation',
   'omission',
 ] as const;
-export const COMPONENT_SIGNAL_CATEGORIES = [...CAPTURED_SIGNAL_CATEGORIES, 'reference'] as const;
+export const COMPONENT_SIGNAL_CATEGORIES = [...CAPTURED_SIGNAL_CATEGORIES, 'reference', 'binding'] as const;
 export type ComponentSignalCategory = (typeof COMPONENT_SIGNAL_CATEGORIES)[number];
 export type ComponentSignalCertainty = 'ambiguous' | 'unknown';
 
@@ -65,13 +66,15 @@ export interface CapturedObservationStatus {
 export function splitCapturedObservationStatus(input: {
   rejected: readonly SourceCallSiteRejection[];
   callerCoverage?: SourceCallerCoverage;
-  referenceIndexes: readonly SourceReferenceIndex[];
-  owners: ReadonlyMap<string, { name: string; source: string }>;
+  referenceIndexes: ReadonlyArray<{
+    index: SourceReferenceIndex;
+    owner: { componentId: string; name: string; source: string };
+  }>;
 }): CapturedObservationStatus {
   const statuses: CapturedSignalStatus[] = [];
   const indexPositions = new Map<string, number>();
   const referencePaths = new Map<string, ReadonlyArray<string | number>>();
-  input.referenceIndexes.forEach((index, position) => {
+  input.referenceIndexes.forEach(({ index }, position) => {
     indexPositions.set(index.componentDeclarationId, position);
     index.references.forEach((reference, ordinal) =>
       referencePaths.set(reference.id, ['referenceIndexes', position, 'references', ordinal]),
@@ -102,10 +105,8 @@ export function splitCapturedObservationStatus(input: {
       certainty: 'unknown',
     });
   }
-  const referenceIndexes = input.referenceIndexes.map((index, position) => {
-    const stored = storedReferenceIndex(index);
-    const owner = input.owners.get(index.componentDeclarationId);
-    if (!owner) throw new Error('Reference index has no owning component');
+  const referenceIndexes = input.referenceIndexes.map(({ index, owner }, position) => {
+    const stored = storedReferenceIndex(index, owner.componentId);
     for (const reason of stored.omissions)
       statuses.push({
         category: 'omission',
@@ -313,7 +314,7 @@ export interface UnresolvedSlotChild {
 export function loadUnresolvedSlotChildren(db: DatabaseSync, sessionId: string): UnresolvedSlotChild[] {
   return db
     .prepare(
-      `SELECT s.component_id AS componentId, p.name AS key, s.slot_name AS slotName, s.subject_name AS name
+      `SELECT s.component_id AS componentId, ${exportKeySql('p')} AS key, s.slot_name AS slotName, s.subject_name AS name
        FROM component_signals s
        JOIN raw_components p ON p.session_id = s.session_id AND p.component_id = s.component_id
        WHERE s.session_id = ? AND s.category = 'reference' AND p.status = 'generated'

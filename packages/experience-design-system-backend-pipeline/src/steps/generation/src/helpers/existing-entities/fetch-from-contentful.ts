@@ -1,5 +1,5 @@
 import type { PlainClientAPI } from 'contentful-management';
-import type { ExistingContentfulEntities } from '../../types/existing-entities.js';
+import type { FetchedContentfulEntities } from '../../types/existing-entities.js';
 
 export interface FetchExistingEntitiesParams {
   spaceId: string;
@@ -65,7 +65,7 @@ async function fetchByCursor<T>(
 export async function fetchExistingContentfulEntitiesFromContentful(
   client: PlainClientAPI,
   params: FetchExistingEntitiesParams,
-): Promise<ExistingContentfulEntities> {
+): Promise<FetchedContentfulEntities> {
   const components = await fetchEach('components', () => fetchByCursor(client.component.getMany, params));
   const tokens = await fetchEach('design tokens', () => fetchByCursor(client.designToken.getMany, params));
   return { components, tokens };

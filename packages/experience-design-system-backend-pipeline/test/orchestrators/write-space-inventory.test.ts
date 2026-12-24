@@ -2,7 +2,16 @@ import { mkdtemp, readdir, readFile, rm, writeFile, mkdir } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ExistingContentfulEntities } from '../../src/steps/generation/src/types/existing-entities.js';
+import { readFileSync } from 'node:fs';
+import { openPipelineDb, getOrCreateSession } from '../../src/persistence/src/session/repositories/db.js';
+import {
+  loadRemoteEntities,
+  replaceRemoteEntities,
+} from '../../src/persistence/src/session/repositories/remote-entities.js';
+import type {
+  ExistingContentfulEntities,
+  FetchedContentfulEntities,
+} from '../../src/steps/generation/src/types/existing-entities.js';
 import { writeSpaceInventory } from '../../src/orchestrators/run-generate-components-session/helpers/write-space-inventory.js';
 
 const directories: string[] = [];
@@ -96,5 +105,28 @@ describe('writeSpaceInventory', () => {
     expect(await listFiles(base)).toEqual(files.map((file) => join('space-inventory', file)));
     const index = JSON.parse(await readFile(join(inventory.directory, 'index.json'), 'utf8'));
     expect(index.tokens.files.reduce((sum: number, file: { count: number }) => sum + file.count, 0)).toBe(3);
+  });
+
+  it('writes the same files from the stored space rows as from the fetched response', async () => {
+    const fetched = JSON.parse(
+      readFileSync(new URL('../persistence/fixtures/space-response.json', import.meta.url), 'utf8'),
+    ) as FetchedContentfulEntities;
+    const db = openPipelineDb(':memory:');
+    const { sessionId } = getOrCreateSession(db, undefined, undefined, { command: 'analyze extract' });
+    replaceRemoteEntities(db, sessionId, fetched);
+    const read = async (entities: ExistingContentfulEntities) => {
+      const base = await tempDir();
+      const inventory = await writeSpaceInventory(base, entities);
+      const files = await listFiles(inventory.directory);
+      const contents = await Promise.all(files.map((file) => readFile(join(inventory.directory, file), 'utf8')));
+      return {
+        indexInline: inventory.indexInline.replaceAll(base, '<base>'),
+        files: Object.fromEntries(files.map((file, i) => [file, contents[i]!.replaceAll(base, '<base>')])),
+      };
+    };
+
+    const fromResponse = await read(fetched as unknown as ExistingContentfulEntities);
+    expect(Object.keys(fromResponse.files)).toHaveLength(4);
+    expect(await read(loadRemoteEntities(db, sessionId)!)).toEqual(fromResponse);
   });
 });

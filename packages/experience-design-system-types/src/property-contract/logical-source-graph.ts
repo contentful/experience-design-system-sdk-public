@@ -38,8 +38,12 @@ export interface LogicalSourceGraph {
   coverage: PropertyModel['source']['graph']['coverage'];
 }
 
+type LogicalGraphInput = Pick<PropertyModel, 'identity'> & {
+  source: Pick<PropertyModel['source'], 'graph' | 'default'>;
+};
+
 export function sourceDefaultAtPath(
-  model: Pick<PropertyModel, 'source'>,
+  model: Pick<LogicalGraphInput, 'source'>,
   path: LogicalSourceNode['path'],
 ): DefaultIntent | undefined {
   if (model.source.default?.state !== 'value' || !own(model.source.default, 'value')) return;
@@ -80,7 +84,11 @@ export function sourceDefaultAtPath(
   return { action: 'set', value: cloneJson(value) };
 }
 
-export function prepareLogicalSourceGraph(model: Pick<PropertyModel, 'identity' | 'source'>): LogicalSourceGraph {
+export function prepareLogicalSourceGraph(
+  model: LogicalGraphInput,
+  defaultAt: (path: LogicalSourceNode['path']) => DefaultIntent | undefined = (path) =>
+    sourceDefaultAtPath(model, path),
+): LogicalSourceGraph {
   const source = model.source.graph;
   const invalid = validateSourceGraph(source);
   if (invalid.length) throw new Error(invalid.map((issue) => issue.message).join('; '));
@@ -160,7 +168,7 @@ export function prepareLogicalSourceGraph(model: Pick<PropertyModel, 'identity' 
       ...(request.declarations ? { declarations: cloneJson(request.declarations) } : {}),
       ...(request.branchConditions?.length ? { branchConditions: cloneJson(request.branchConditions) } : {}),
     };
-    const intent = sourceDefaultAtPath(model, request.path.slice(rootPath.length));
+    const intent = defaultAt(request.path.slice(rootPath.length));
     if (intent) node.defaultIntent = intent;
     nodes.push(node);
     if (sharedReference || boundedOccurrence) {
