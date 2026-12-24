@@ -143,7 +143,7 @@ function withModelRows(components: SavedCDFComponent[]): GeneratedReviewEntry[] 
 export function loadGeneratedReviewFamily(sessionId: string, ownerId: string): GeneratedReviewEntry[] {
   const db = openPipelineDb();
   try {
-    return withModelRows(loadCDFComponents(db, sessionId, [ownerId]));
+    return withModelRows(loadCDFComponents(db, sessionId, [ownerId], { includeHeld: true }));
   } finally {
     db.close();
   }

@@ -477,6 +477,13 @@ describe('an owner held on its first generation', () => {
     expect(unbound((document() as Record<string, CDFComponentEntry>).HeroCta)).toEqual(reviewed.HeroCta);
   });
 
+  it('returns the held owner family with a model edit, as review reloads it', () => {
+    save(row('HeroCta'), row('HeroCta').entry, 'HeroButton');
+    const family = loadGeneratedReviewFamily(project.sessionId, project.id('Hero'));
+    expect(family.map((entry) => entry.key)).toEqual(['Hero', 'HeroButton', 'HeroCtaLink']);
+    expect(family).toEqual(rows().filter((entry) => entry.key.startsWith('Hero')));
+  });
+
   it('keeps a model slot description edited on the held owner', () => {
     const owner = row('Hero');
     save(owner, {
