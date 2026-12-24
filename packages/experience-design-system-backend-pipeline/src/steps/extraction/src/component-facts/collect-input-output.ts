@@ -12,6 +12,7 @@ import { SourceObservationReader, isWithinSourceBoundary, sourceRealPath } from 
 import { SourceValueBindings } from './source-value-bindings.js';
 import { readIntrinsicChildGrammar } from './intrinsic-child-grammar.js';
 import { compareCodeUnits } from '../../source-closure/compare.js';
+import { componentWrapper } from '../framework-adapters/react/helpers/component-wrapper.js';
 
 type Callable = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration;
 const callable = (node: ts.Node): node is Callable =>
@@ -28,6 +29,7 @@ interface Dependency {
   conditions: SourceInputOutputWitness['conditions'];
   enclosing?: SourceOutputDestination[];
   sinks?: OutputSink[];
+  transformed?: boolean;
 }
 interface OutputSink {
   kind: SourceInputOutputWitness['kind'];
@@ -70,6 +72,10 @@ const joinResults = (values: Value[]): Value =>
         ...join(values),
         memberOriginsUnavailable: values.some((value) => value.fields || value.memberOriginsUnavailable),
       };
+const transformed = (value: Value): Value => ({
+  ...value,
+  dependencies: value.dependencies.map((dependency) => ({ ...dependency, transformed: true })),
+});
 function uncertain(value: Value, reason: string): Value {
   return {
     ...value,
@@ -227,6 +233,7 @@ export function collectInputOutput(
         via: dependency.via,
         conditions,
         strength: reasons.length ? 'unknown' : dependency.via.length > 1 ? 'inferred' : 'exact',
+        transformed: dependency.transformed === true,
         reasons,
       };
       const key = JSON.stringify(witness);
@@ -298,6 +305,7 @@ export function collectInputOutput(
       value = { ...empty(), targets: [{ node: declaration, conditions: context.conditions }] };
     if (!value && ts.isVariableDeclaration(declaration) && declaration.initializer)
       value = evaluate(declaration.initializer, next);
+    if (!value && ts.isExportAssignment(declaration)) value = evaluate(declaration.expression, next);
     if (!value && ts.isBindingElement(declaration)) {
       const owner = declaration.parent.parent;
       if (ts.isParameter(owner) || ts.isVariableDeclaration(owner) || ts.isBindingElement(owner)) {
@@ -651,28 +659,35 @@ export function collectInputOutput(
         site.operatorToken.kind <= ts.SyntaxKind.LastAssignment
       )
         return uncertain(evaluate(site.right, next), 'assignment-expression');
-      return join([evaluate(site.left, next), evaluate(site.right, next)]);
+      return transformed(join([evaluate(site.left, next), evaluate(site.right, next)]));
     }
+    if (ts.isCallExpression(site) && site.arguments[0] && componentWrapper.test(site.expression.getText()))
+      return evaluate(site.arguments[0], next);
     if (ts.isCallExpression(site)) {
       const target = evaluate(site.expression, next);
-      const arguments_ = site.arguments.map((argument) => evaluate(argument, { ...next, context: 'referenced' }));
+      const arguments_ = site.arguments.map((argument) =>
+        transformed(evaluate(argument, { ...next, context: 'referenced' })),
+      );
       const results = (target.targets ?? []).map((route) =>
         invoke(route.node, arguments_, site, { ...next, conditions: [...next.conditions, ...route.conditions] }),
       );
       if (!results.length || target.reasons.length) {
         omitted('call-result-unavailable', site);
-        results.push(uncertain(join([target, ...arguments_]), 'call-result-unavailable'));
+        results.push(uncertain(transformed(join([target, ...arguments_])), 'call-result-unavailable'));
       }
       return joinResults(results);
     }
-    if (ts.isObjectLiteralExpression(site)) return object(site, next);
+    if (ts.isObjectLiteralExpression(site)) return transformed(object(site, next));
     if (ts.isArrayLiteralExpression(site)) {
       const fields = new Map(site.elements.map((element, index) => [String(index), evaluate(element, next)]));
-      return { ...join([...fields.values()]), fields };
+      return transformed({ ...join([...fields.values()]), fields });
     }
-    if (ts.isJsxElement(site) || ts.isJsxSelfClosingElement(site) || ts.isJsxFragment(site)) return jsx(site, next);
-    if (ts.isTemplateExpression(site)) return join(site.templateSpans.map((span) => evaluate(span.expression, next)));
-    if (ts.isPrefixUnaryExpression(site) || ts.isPostfixUnaryExpression(site)) return evaluate(site.operand, next);
+    if (ts.isJsxElement(site) || ts.isJsxSelfClosingElement(site) || ts.isJsxFragment(site))
+      return transformed(jsx(site, next));
+    if (ts.isTemplateExpression(site))
+      return transformed(join(site.templateSpans.map((span) => evaluate(span.expression, next))));
+    if (ts.isPrefixUnaryExpression(site) || ts.isPostfixUnaryExpression(site))
+      return transformed(evaluate(site.operand, next));
     if (
       [
         ts.SyntaxKind.TrueKeyword,
