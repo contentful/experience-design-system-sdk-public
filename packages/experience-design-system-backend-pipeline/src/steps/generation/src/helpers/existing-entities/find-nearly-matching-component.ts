@@ -2,7 +2,7 @@ import { countCharacterEdits } from './count-character-edits.js';
 import type { ExistingComponent } from '../../types/existing-entities.js';
 import { simplifyNameForComparison } from './simplify-name-for-comparison.js';
 
-const MAX_CHARACTER_EDITS_FOR_LIKELY_MATCH = 2;
+export const MAX_CHARACTER_EDITS_FOR_LIKELY_MATCH = 2;
 
 /**
  * Find the space Component whose name is closest to `codebaseName`, within

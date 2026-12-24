@@ -21,7 +21,7 @@ export interface ImportWorld {
   remove(): Promise<void>;
 }
 
-export async function createWorld(): Promise<ImportWorld> {
+export async function createWorld(settings: Record<string, unknown> = {}): Promise<ImportWorld> {
   const root = await mkdtemp(join(tmpdir(), 'e2e-import-'));
   const projectDir = join(root, 'project');
   const outDir = join(root, 'out');
@@ -30,7 +30,7 @@ export async function createWorld(): Promise<ImportWorld> {
   await cp(FIXTURE_PROJECT, projectDir, { recursive: true });
   await mkdir(outDir, { recursive: true });
   await mkdir(home, { recursive: true });
-  await writeFile(join(home, 'config.json'), JSON.stringify({ contentfulBaseDir: outDir }));
+  await writeFile(join(home, 'config.json'), JSON.stringify({ contentfulBaseDir: outDir, ...settings }));
 
   const restoreEnv = setEnv({
     EDS_HOME: home,

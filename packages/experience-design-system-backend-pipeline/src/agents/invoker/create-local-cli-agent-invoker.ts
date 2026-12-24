@@ -1,4 +1,5 @@
 import { checkAgentAuth } from '../services/check-agent-auth.js';
+import { resolveBedrock } from '../helpers/bedrock/resolve-bedrock.js';
 import { runAgent } from '../services/run-agent.js';
 import { createCodexAppServerRuntime } from '../services/codex-app-server/runtime.js';
 import type { AgentInvoker, CreateLocalCliAgentInvokerOptions, PersistentAgentLifetime } from '../types/invoker.js';
@@ -13,7 +14,7 @@ export function createLocalCliAgentInvoker(
     : undefined;
   return {
     invoke(invokeOptions) {
-      if (persistent && invokeOptions.agent === 'codex' && !(invokeOptions.bedrock ?? process.env.EDS_BEDROCK === '1'))
+      if (persistent && invokeOptions.agent === 'codex' && !resolveBedrock(invokeOptions.bedrock))
         return persistent.invoke(invokeOptions);
       return runAgent({ ...invokeOptions, preserveConversation: true, onDebugEvent });
     },

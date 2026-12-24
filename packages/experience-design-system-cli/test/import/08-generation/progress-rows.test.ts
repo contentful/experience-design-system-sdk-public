@@ -14,3 +14,13 @@ it('shows a finished run with failures as failed, not as generated', () => {
   expect(row).toMatchObject({ text: 'Generated 8 of 10 components, 2 failed' });
   expect(lineState(row!)).toBe('failed');
 });
+
+it('says how many finished components were reused from an earlier run', () => {
+  const [all] = progressRows(progress({ done: 6, total: 6, current: 'Text', failed: 0, reused: 6 }), 'claude');
+  const [some] = progressRows(progress({ done: 6, total: 6, current: 'Text', failed: 0, reused: 1 }), 'claude');
+  const [none] = progressRows(progress({ done: 6, total: 6, current: 'Text', failed: 0 }), 'claude');
+
+  expect(all).toMatchObject({ text: 'Generated 6 components, 6 reused from earlier runs', complete: true });
+  expect(some).toMatchObject({ text: 'Generated 6 components, 1 reused from earlier runs' });
+  expect(none).toMatchObject({ text: 'Generated 6 components' });
+});

@@ -66,6 +66,7 @@ At the **scope gate** you confirm or override the selected list. In the **final 
 | [`@contentful/experience-design-system-cli`](packages/experience-design-system-cli/)                            | The CLI: interactive TUI and wizard to review, generate, validate, and push component definitions |
 | [`@contentful/experience-design-system-backend-pipeline`](packages/experience-design-system-backend-pipeline/) | The logic behind the CLI: extraction, composition, selection, generation and apply                |
 | [`@contentful/experience-design-system-client`](packages/experience-design-system-client/)                      | Generated client for the Experience Design System Integrations API                                |
+| [`@contentful/experience-design-system-component-comparison`](packages/experience-design-system-component-comparison/) | Compares a proposed component definition with a current one                                       |
 | [`@contentful/experience-design-system-types`](packages/experience-design-system-types/)                        | Shared types and schemas for the CDF and DTCG data formats                                        |
 
 ## Settings and defaults

@@ -198,12 +198,15 @@ export {
   buildUserAgent,
   invokeAgentWithOutput,
   type InvokeAgentWithOutputResult,
+  acceptReply,
+  runAgentCall,
   OutputFormatter,
   formatToolCall,
 } from './agents/index.js';
 export { AGENT_NAMES, type AgentName } from './agents/types/agent-name.js';
 export { DEFAULT_AGENT_NAME, DEFAULT_MODELS } from './agents/constants/models.js';
 export { AGENT_BINARIES } from './agents/constants/binaries.js';
+export { ISOLATED_AGENT_ENV } from './agents/constants/isolated-agent-env.js';
 export { isAgentName } from './agents/helpers/resolution/is-agent-name.js';
 export { agentSupportsBedrock } from './agents/helpers/bedrock/agent-supports-bedrock.js';
 export { checkAgentAuth } from './agents/services/check-agent-auth.js';
@@ -299,7 +302,14 @@ export {
 } from './persistence/src/index.js';
 export type { RawComponentWithId } from './persistence/src/index.js';
 export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
-export { replaceRemoteEntities, sessionSlotTargetNames } from './persistence/src/index.js';
+export { readCommand, type ReadCommandOutput } from './source-evidence/indexed-evidence/read-command.js';
+export {
+  replaceRemoteEntities,
+  sessionSlotTargetNames,
+  agentCallRecorder,
+  openAgentReplyStore,
+  type AgentReplyStoreLocation,
+} from './persistence/src/index.js';
 export { storeCDFComponents, loadCDFComponents, loadScopeComponents } from './persistence/src/index.js';
 export {
   loadUnresolvedSlotChildren,

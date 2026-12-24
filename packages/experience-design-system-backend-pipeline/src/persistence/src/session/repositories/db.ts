@@ -6,6 +6,9 @@ import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import type { StoredPropCandidates } from './representation-candidates.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
+import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
+import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
+import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
 import { PROP_FORWARDS_TABLE_SQL, writePropForwards, type PropForward } from './prop-forwards.js';
 import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
@@ -146,6 +149,8 @@ CREATE TABLE IF NOT EXISTS steps (
 );
 
 ${COMPONENTS_TABLE_SQL}
+${AGENT_CALLS_TABLE_SQL}
+${AGENT_READS_TABLE_SQL}
 ${rawComponentsTableSql('raw_components')}
 ${componentSignalsTableSql('component_signals')}
 CREATE TABLE IF NOT EXISTS file_signals (
@@ -279,9 +284,7 @@ export function openPipelineDb(dbPath?: string): DatabaseSync {
   mkdirSync(dirname(path), { recursive: true });
   try {
     const db = new DatabaseSync(path);
-    db.exec('PRAGMA busy_timeout = 5000');
-    db.exec('PRAGMA journal_mode = WAL');
-    db.exec('PRAGMA synchronous = NORMAL');
+    applySqlitePragmas(db);
     db.exec(SCHEMA);
     initializeCapturedSourceStore(db);
     applyDbMigrations(db);
@@ -296,6 +299,11 @@ export function openPipelineDb(dbPath?: string): DatabaseSync {
 }
 
 function applyDbMigrations(db: DatabaseSync): void {
+  const agentCallCols = db.prepare('PRAGMA table_info(agent_calls)').all() as Array<{ name: string }>;
+  if (!agentCallCols.some((c) => c.name === 'reused')) {
+    db.exec('ALTER TABLE agent_calls ADD COLUMN reused INTEGER NOT NULL DEFAULT 0 CHECK (reused IN (0, 1))');
+  }
+
   const cols = db.prepare('PRAGMA table_info(raw_slots)').all() as Array<{
     name: string;
   }>;

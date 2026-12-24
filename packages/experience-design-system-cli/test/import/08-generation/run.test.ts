@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImportGenerationResult } from '@contentful/experience-design-system-backend-pipeline';
 import { runGeneration } from '../../../src/tui/import/steps/08-generation/run.js';
-import type { GenerationInput } from '../../../src/tui/import/steps/08-generation/types.js';
+import type { GenerationInput, GenerationProgress } from '../../../src/tui/import/steps/08-generation/types.js';
 
 const backend = vi.hoisted(() => ({ runImportGeneration: vi.fn() }));
 vi.mock('@contentful/experience-design-system-backend-pipeline', async (load) => ({
@@ -51,5 +51,19 @@ describe('generation UI adapter', () => {
     const error = { ok: false, step: 'generate components', message: 'Agent timed out' };
     backend.runImportGeneration.mockResolvedValue(error);
     expect(await runGeneration(input, () => {})).toBe(error);
+  });
+
+  it('counts the components whose reply was reused', async () => {
+    const seen: GenerationProgress[] = [];
+    backend.runImportGeneration.mockImplementation(async (_request, onProgress) => {
+      const completed = { kind: 'component:completed', total: 2, classified: 1, excluded: 0, slots: 0, warnings: [] };
+      onProgress({ kind: 'components', event: { ...completed, index: 0, name: 'Button', reused: true } });
+      onProgress({ kind: 'components', event: { ...completed, index: 1, name: 'Card', reused: false } });
+      return success;
+    });
+
+    await runGeneration(input, (progress) => seen.push(progress));
+
+    expect(seen.at(-1)?.components).toMatchObject({ done: 2, total: 2, reused: 1 });
   });
 });

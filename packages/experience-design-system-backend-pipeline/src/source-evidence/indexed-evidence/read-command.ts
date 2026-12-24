@@ -1,0 +1,223 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
+import { parseAgentCallId } from '../../agents/services/run-agent-call.js';
+import { shellArgument } from '../../helpers/shell-argument.js';
+import { recordAgentReads, type AgentRead } from '../../persistence/src/session/repositories/agent-reads.js';
+import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
+import { runEvidenceReader } from './read.js';
+import {
+  MAX_READ_OPERATIONS,
+  READ_SEPARATOR,
+  SESSION_READ_REGISTRY,
+  sessionOperationUsageLines,
+} from './session-operations.js';
+import { SessionEvidenceReader } from './session-reader.js';
+
+export interface ReadCommandOutput {
+  stdout: string;
+  stderr: string;
+  exitCode: 0 | 1;
+}
+
+type ReadLog = Pick<AgentRead, 'op' | 'args' | 'bytes' | 'ms'>;
+
+const line = (value: unknown): string => JSON.stringify(value) + '\n';
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+interface WorkPlan {
+  assignment: unknown;
+  reads: string[][];
+}
+
+const WORK_BUNDLES: Record<string, (reader: SessionEvidenceReader, subjectId: string) => WorkPlan> = {
+  components: (reader, id) => {
+    const { omissions, ...assignment } = reader.assignment(id);
+    return { assignment, reads: [['component', id], ['source', id], ...(omissions ? [['omissions', id]] : [])] };
+  },
+};
+
+const workBundle = (agent: string) => (Object.hasOwn(WORK_BUNDLES, agent) ? WORK_BUNDLES[agent] : undefined);
+
+const runnerCall = () => parseAgentCallId(process.env.EDS_AGENT_CALL_ID ?? '');
+
+function planWork(reader: SessionEvidenceReader, values: readonly string[]): WorkPlan {
+  if (values.length) throw new Error('Unexpected trailing arguments; work takes no arguments');
+  const call = runnerCall();
+  if (!call) throw new Error('work needs a runner call');
+  const bundle = workBundle(call.agent);
+  if (!bundle)
+    throw new Error(
+      `No work bundle for agent ${call.agent}; bundles exist for ${Object.keys(WORK_BUNDLES).join(', ')}`,
+    );
+  return bundle(reader, call.subjectId);
+}
+
+function operationSegments(args: readonly string[]): string[][] {
+  const segments: string[][] = [[]];
+  for (const arg of args) {
+    if (arg === READ_SEPARATOR) segments.push([]);
+    else segments.at(-1)!.push(arg);
+  }
+  if (segments.some((segment) => !segment.length))
+    throw new Error(`Empty operation; write one operation between each ${READ_SEPARATOR}`);
+  if (segments.filter(([operation]) => operation === 'work').length > 1)
+    throw new Error('Expected at most one work per command');
+  return segments;
+}
+
+const tooMany = (): Error => new Error(`Expected at most ${MAX_READ_OPERATIONS} operations per command`);
+
+function timed(op: string, args: readonly string[], run: () => { request: unknown; result: unknown }) {
+  const started = performance.now();
+  let request: unknown = { op, args };
+  let frame: Record<string, unknown>;
+  try {
+    const answer = run();
+    request = answer.request;
+    frame = { op, args, result: answer.result };
+  } catch (error) {
+    frame = { op, args, error: message(error) };
+  }
+  const text = line(frame);
+  return {
+    text,
+    ok: 'result' in frame,
+    log: { op, args: request, bytes: Buffer.byteLength(text), ms: performance.now() - started },
+  };
+}
+
+function runOperation(reader: SessionEvidenceReader, [operation, ...values]: readonly string[]) {
+  const request = SESSION_READ_REGISTRY.validate(SESSION_READ_REGISTRY.parseArguments(operation, values));
+  return { request, result: SESSION_READ_REGISTRY.dispatch(reader, request) };
+}
+
+function runFramed(
+  sessionId: string,
+  dbPath: string,
+  args: readonly string[],
+): ReadCommandOutput & { logs: ReadLog[] } {
+  const segments = operationSegments(args);
+  if (segments.length > MAX_READ_OPERATIONS) throw tooMany();
+  const reader = SessionEvidenceReader.open(dbPath, sessionId);
+  const frames: Array<ReturnType<typeof timed>> = [];
+  try {
+    const workValues = segments.find(([operation]) => operation === 'work')?.slice(1);
+    let plan: WorkPlan | undefined;
+    const work =
+      workValues &&
+      timed('work', workValues, () => {
+        plan = planWork(reader, workValues);
+        return { request: { op: 'work' }, result: { assignment: plan.assignment } };
+      });
+    if (segments.length - (work ? 1 : 0) + (plan?.reads.length ?? 0) > MAX_READ_OPERATIONS) throw tooMany();
+    for (const [operation, ...values] of segments) {
+      if (operation !== 'work') {
+        frames.push(timed(operation!, values, () => runOperation(reader, [operation!, ...values])));
+        continue;
+      }
+      frames.push(work!);
+      for (const [op, ...rest] of plan?.reads ?? [])
+        frames.push(timed(op!, rest, () => runOperation(reader, [op!, ...rest])));
+    }
+  } finally {
+    reader.close();
+  }
+  return {
+    stdout: frames.map((frame) => frame.text).join(''),
+    stderr: '',
+    exitCode: frames.some((frame) => frame.ok) ? 0 : 1,
+    logs: frames.map((frame) => frame.log),
+  };
+}
+
+function runSessionReader(
+  sessionId: string,
+  dbPath: string,
+  args: readonly string[],
+): { request: unknown; result: unknown } {
+  const [operation, ...values] = args;
+  if (operation === 'help') {
+    if (values.length) throw new Error('Unexpected trailing arguments; help takes no arguments');
+    const call = runnerCall();
+    const work = call !== undefined && workBundle(call.agent) !== undefined;
+    const command = [process.execPath, process.argv[1] ?? 'read.mjs'].map(shellArgument).join(' ');
+    return {
+      request: { op: 'help' },
+      result: {
+        usage: [...SESSION_READ_REGISTRY.usage(command), ...sessionOperationUsageLines(command, work)],
+      },
+    };
+  }
+  const reader = SessionEvidenceReader.open(dbPath, sessionId);
+  try {
+    return runOperation(reader, args);
+  } finally {
+    reader.close();
+  }
+}
+
+export interface ReadCommandIo {
+  write?: (output: ReadCommandOutput) => void;
+  readInput?: () => string;
+}
+
+function answer(run: () => unknown): ReadCommandOutput {
+  try {
+    return { stdout: line(run()), stderr: '', exitCode: 0 };
+  } catch (error) {
+    return { stdout: '', stderr: line({ error: message(error) }), exitCode: 1 };
+  }
+}
+
+function sessionRead(
+  sessionId: string,
+  dbPath: string,
+  args: readonly string[],
+): ReadCommandOutput & { logs: ReadLog[] } {
+  if (args.includes(READ_SEPARATOR) || args[0] === 'work') {
+    try {
+      return runFramed(sessionId, dbPath, args);
+    } catch (error) {
+      return { stdout: '', stderr: line({ error: message(error) }), exitCode: 1, logs: [] };
+    }
+  }
+  const started = performance.now();
+  let request: unknown = { op: args[0], args: args.slice(1) };
+  const output = answer(() => {
+    const run = runSessionReader(sessionId, dbPath, args);
+    request = run.request;
+    return run.result;
+  });
+  const log = { op: String(args[0] ?? ''), args: request, bytes: Buffer.byteLength(output.stdout || output.stderr) };
+  return { ...output, logs: args[0] === 'help' ? [] : [{ ...log, ms: performance.now() - started }] };
+}
+
+export function readCommand(
+  args: readonly string[],
+  { write, readInput = () => readFileSync(0, 'utf8') }: ReadCommandIo = {},
+): ReadCommandOutput {
+  const sessionId = process.env.EDS_SESSION_ID;
+  const dbPath = getPipelineDbPath();
+  if (!sessionId || !existsSync(dbPath)) {
+    const output = answer(() => {
+      if (sessionId) throw new Error(`Session database not found: ${dbPath}`);
+      return runEvidenceReader(args, readInput);
+    });
+    write?.(output);
+    return output;
+  }
+  const { logs, ...output } = sessionRead(sessionId, dbPath, args);
+  write?.(output);
+  try {
+    const callId = process.env.EDS_AGENT_CALL_ID || null;
+    recordAgentReads(
+      dbPath,
+      logs.map((log) => ({ sessionId, callId, ...log })),
+    );
+  } catch (error) {
+    const warning = line({ warning: `Read log not written: ${message(error)}` });
+    write?.({ stdout: '', stderr: warning, exitCode: output.exitCode });
+    output.stderr += warning;
+  }
+  return output;
+}

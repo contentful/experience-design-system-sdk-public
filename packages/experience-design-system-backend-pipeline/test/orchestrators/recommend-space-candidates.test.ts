@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { ExistingContentfulEntities } from '../../src/steps/generation/src/types/existing-entities.js';
-import { recommendSpaceCandidates } from '../../src/orchestrators/run-generate-components-session/helpers/recommend-space-candidates.js';
+import {
+  rankComponentsByName,
+  recommendSpaceCandidates,
+} from '../../src/orchestrators/run-generate-components-session/helpers/recommend-space-candidates.js';
+import { simplifyNameForComparison } from '../../src/steps/generation/src/helpers/existing-entities/simplify-name-for-comparison.js';
 
 const entities = (tokens: Array<[string, string]>, components: string[] = []) =>
   ({
     tokens: tokens.map(([name, type], i) => ({ sys: { id: `t-${i}` }, name, type })),
-    components: components.map((name, i) => ({ sys: { id: `c-${i}` }, name })),
+    components: components.map((name, i) => ({
+      sys: { id: `c-${i}` },
+      name,
+      nameKey: simplifyNameForComparison(name),
+    })),
   }) as unknown as ExistingContentfulEntities;
 
 describe('recommendSpaceCandidates', () => {
@@ -57,6 +65,17 @@ describe('recommendSpaceCandidates', () => {
     expect(result.components.map((component) => component.name)).toEqual(['Button', 'IconButton', 'PrimaryButton']);
   });
 
+  it('recommends a name within two edits ahead of one sharing more words', () => {
+    const result = recommendSpaceCandidates({
+      entities: entities([], ['Primary Button Group', 'PrimaryButtons']),
+      componentName: 'PrimaryButton',
+      props: [],
+      sources: [],
+    });
+
+    expect(result.components.map((component) => component.name)).toEqual(['PrimaryButtons', 'Primary Button Group']);
+  });
+
   it('recommends nothing when no space entity shares a word with the component or its design props', () => {
     const result = recommendSpaceCandidates({
       entities: entities([['elevation.high', 'shadow']], ['Hero']),
@@ -66,5 +85,20 @@ describe('recommendSpaceCandidates', () => {
     });
 
     expect(result).toEqual({ components: [], tokens: {}, referencedInSource: [] });
+  });
+
+  it('ranks likely matches first, then shared words, then edits', () => {
+    const names = ['Chip', 'ProductCard', 'Cards', 'Card List'].map((name) => ({
+      name,
+      nameKey: simplifyNameForComparison(name),
+    }));
+    expect(
+      rankComponentsByName(names, 'Card').map((match) => [match.component.name, match.edits, match.sharedWords]),
+    ).toEqual([
+      ['Cards', 0, 0],
+      ['Card List', 4, 1],
+      ['ProductCard', 7, 1],
+      ['Chip', 3, 0],
+    ]);
   });
 });

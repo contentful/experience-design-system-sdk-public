@@ -66,6 +66,12 @@ export type CapturedSourceTextPage = CapturedPage<{
   text: string;
 }>;
 
+export interface CapturedLinePage {
+  ranges: Array<{ startLine: number; endLine: number; text: string }>;
+  nextLine: number | null;
+  nextColumn: number | null;
+}
+
 export class CapturedSourceReader {
   readonly handle: Readonly<CapturedSourceHandle>;
   readonly codec: ExactSourceCodec;
@@ -319,13 +325,28 @@ export class CapturedSourceReader {
     ).get(lookupKey(sourcePath), lookupKey(sourcePath));
     return this.currentResult(row ? this.lookup.file(row) : undefined);
   }
+  filesById(fileIds: readonly string[]): Map<string, CapturedFileHandle> {
+    this.assertCurrent();
+    const files = new Map<string, CapturedFileHandle>();
+    for (const row of this.lookupStatement(
+      'SELECT * FROM files WHERE file_id IN (SELECT value FROM json_each(?)) ORDER BY ordinal',
+    ).iterate(JSON.stringify(fileIds.map(lookupKey)))) {
+      const file = this.lookup.file(row);
+      if (!files.has(file.fileId)) files.set(file.fileId, file);
+    }
+    return this.currentResult(files);
+  }
   outgoing(fileId: string, offset = 0, limit = 20) {
     return this.edgePage('from_id', fileId, offset, limit, (row) => ({
+      outcome: String(row.outcome),
       targetFileId: row.target_id === null ? null : lookupString(row.target_id),
     }));
   }
   importers(fileId: string, offset = 0, limit = 20) {
-    return this.edgePage('target_id', fileId, offset, limit, (row) => ({ fromFileId: lookupString(row.from_id) }));
+    return this.edgePage('target_id', fileId, offset, limit, (row) => ({
+      outcome: String(row.outcome),
+      fromFileId: lookupString(row.from_id),
+    }));
   }
   importOutcomes(settled: readonly string[]): Array<{ path: string; outcome: string; pointer: string }> {
     if (this.closed) throw new Error('Captured source reader is closed');
@@ -419,13 +440,14 @@ export class CapturedSourceReader {
     offset: number,
     limit: number,
     map: (row: Record<string, unknown>) => T,
+    order = 'ordinal',
   ): CapturedPage<T> {
     this.assertCurrent();
     limits(offset, limit);
     const total = Number(this.lookupStatement(`SELECT count(*) AS n ${from}`).get(...bindings)!.n);
     const entries: T[] = [];
     let bytes = 0;
-    for (const row of this.lookupStatement(`SELECT ${select} ${from} ORDER BY ordinal LIMIT ? OFFSET ?`).iterate(
+    for (const row of this.lookupStatement(`SELECT ${select} ${from} ORDER BY ${order} LIMIT ? OFFSET ?`).iterate(
       ...bindings,
       limit,
       offset,
@@ -467,17 +489,27 @@ export class CapturedSourceReader {
     componentId: string,
     offset = 0,
     limit = 20,
-    { kinds }: { kinds?: readonly SourceCompilerReference['kind'][] } = {},
+    {
+      kinds,
+      includeStories = false,
+    }: { kinds?: readonly SourceCompilerReference['kind'][]; includeStories?: boolean } = {},
   ) {
     return this.pageRows(
-      kinds
-        ? "FROM evidence WHERE kind='usage' AND owner=? AND reference_kind IN (SELECT value FROM json_each(?))"
-        : "FROM evidence WHERE kind='usage' AND owner=?",
+      [
+        "FROM evidence WHERE kind='usage' AND owner=?",
+        ...(kinds ? ['AND reference_kind IN (SELECT value FROM json_each(?))'] : []),
+        ...(includeStories
+          ? []
+          : ["AND NOT EXISTS(SELECT 1 FROM evidence s WHERE s.kind='story' AND s.file_ref=evidence.file_ref)"]),
+      ].join(' '),
       kinds ? [lookupKey(componentId), JSON.stringify(kinds)] : [lookupKey(componentId)],
-      'ordinal,kind,payload_json',
+      'ordinal,kind,payload_json,reference_kind',
       offset,
       limit,
-      CapturedSourceReader.evidenceEntry,
+      (row) =>
+        Object.assign(CapturedSourceReader.evidenceEntry(row), {
+          referenceKind: String(row.reference_kind) as SourceCompilerReference['kind'],
+        }),
     );
   }
   storyPropEvidence(componentId: string, name: string, offset = 0, limit = 20) {
@@ -512,6 +544,28 @@ export class CapturedSourceReader {
       offset,
       limit,
       (row) => ({ componentId: lookupString(row.owner), role: lookupString(row.role), file: this.lookup.file(row) }),
+      'f.ordinal, r.ref_ordinal, o.role',
+    );
+  }
+  ownerFiles(
+    componentId: string,
+    { roles, offset = 0, limit = 20 }: { roles?: readonly string[]; offset?: number; limit?: number } = {},
+  ) {
+    const owner = lookupKey(componentId);
+    const member =
+      roles === undefined
+        ? 'SELECT file_ordinal FROM owner_refs WHERE owner=?'
+        : `SELECT r.file_ordinal FROM owner_refs r JOIN owner_roles o USING(file_ordinal,ref_ordinal)
+          WHERE r.owner=? AND o.role IN (${roles.map(() => '?').join(',')})`;
+    return this.pageRows(
+      `FROM (SELECT f.*, (SELECT json_group_array(DISTINCT json(o.role)) FROM owner_refs r
+          JOIN owner_roles o USING(file_ordinal,ref_ordinal) WHERE r.owner=? AND r.file_ordinal=f.ordinal) AS roles
+        FROM files f WHERE f.ordinal IN (${member}))`,
+      [owner, owner, ...(roles ?? []).map(lookupKey)],
+      '*',
+      offset,
+      limit,
+      (row) => ({ file: this.lookup.file(row), roles: (JSON.parse(String(row.roles)) as string[]).sort() }),
     );
   }
   pathOwners(path: string, { role, offset = 0, limit = 20 }: { role?: string; offset?: number; limit?: number } = {}) {
@@ -661,6 +715,65 @@ export class CapturedSourceReader {
       nextOffset: offset + entries.length < total ? offset + entries.length : null,
     });
   }
+  readLines(file: CapturedFileHandle, start: number, end: number, maxCodeUnits: number, column = 0): CapturedLinePage {
+    this.assertCurrent();
+    if (!Number.isSafeInteger(start) || start < 1 || !(end >= start) || !(maxCodeUnits > 0))
+      throw new Error('Invalid captured line range');
+    if (!Number.isSafeInteger(column) || column < 0) throw new Error('Invalid captured line column');
+    const ranges: CapturedLinePage['ranges'] = [];
+    let remaining = maxCodeUnits,
+      nextLine: number | null = null,
+      nextColumn: number | null = null,
+      skip = column,
+      scannedUnits = 0;
+    const emit = (line: number, text: string): boolean => {
+      const last = ranges.at(-1);
+      const joined = last?.endLine === line - 1;
+      const cost = text.length + (joined ? 1 : 0);
+      if (cost > remaining) {
+        if (ranges.length) nextLine = line;
+        else {
+          const cut = remaining > 1 && /[\ud800-\udbff]/.test(text[remaining - 1]!) ? remaining - 1 : remaining;
+          ranges.push({ startLine: line, endLine: line, text: text.slice(0, cut) });
+          nextLine = line;
+          nextColumn = (line === start ? column : 0) + cut;
+        }
+        return false;
+      }
+      remaining -= cost;
+      if (joined && last) {
+        last.endLine = line;
+        last.text += '\n' + text;
+      } else ranges.push({ startLine: line, endLine: line, text });
+      return true;
+    };
+    ranges: for (const range of this.ranges(file)) {
+      if (range.startLine > end) break;
+      if (range.endLine !== null && range.endLine < start) continue;
+      let line = range.startLine,
+        current = '';
+      for (const chunk of this.textChunks(range.text)) {
+        scannedUnits += chunk.length;
+        let cursor = 0;
+        for (let index = chunk.indexOf('\n'); ; index = chunk.indexOf('\n', cursor)) {
+          const stop = index === -1 ? chunk.length : index;
+          if (line >= start && current.length <= remaining) {
+            const from = line === start ? cursor + Math.min(skip, stop - cursor) : cursor;
+            skip -= from - cursor;
+            current += chunk.slice(from, Math.min(stop, from + remaining + 1 - current.length));
+          }
+          if (index === -1) break;
+          if (line >= start && !emit(line, current)) break ranges;
+          current = '';
+          cursor = index + 1;
+          if (++line > end) break ranges;
+        }
+      }
+      if (line >= start && !emit(line, current)) break;
+    }
+    this.codec.access?.fileScan(file.fileId, file.displayPath, scannedUnits);
+    return this.currentResult({ ranges, nextLine, nextColumn });
+  }
   fullFileBounds(file: CapturedFileHandle): { full: boolean; lines: number; codeUnits: number } {
     this.assertCurrent();
     this.fileRoot(file);
@@ -676,6 +789,13 @@ export class CapturedSourceReader {
       }
     this.codec.access?.fileScan(file.fileId, file.displayPath, codeUnits);
     return this.currentResult({ full: true, lines, codeUnits });
+  }
+  lineRange(file: CapturedFileHandle, start: number, end: number): { startLine: number; endLine: number } | undefined {
+    this.assertCurrent();
+    if (file.kind !== 'full') return this.currentResult(undefined);
+    const startLine = this.lineAtOffset(file, start);
+    const endLine = this.lineAtOffset(file, end);
+    return this.currentResult(startLine && endLine ? { startLine, endLine } : undefined);
   }
   private lineAtOffset(file: CapturedFileHandle, offset: number): number | undefined {
     let starts = this.lineStarts.get(file.recordId);

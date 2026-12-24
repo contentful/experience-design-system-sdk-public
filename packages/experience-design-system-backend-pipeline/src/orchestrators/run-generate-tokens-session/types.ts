@@ -1,5 +1,6 @@
 import type { AgentName } from '../../agents/types/agent-name.js';
 import type { AgentDebugEvent } from '../../agents/types/agent-run.js';
+import type { AgentReplyStoreLocation } from '../../persistence/src/agent-replies/agent-reply-store.js';
 
 /**
  * Structured progress events emitted during token generation. Mirrors the
@@ -32,6 +33,7 @@ export interface RunGenerateTokensSessionRequest {
   skillPath?: string;
   /** When true: enable Bedrock env for the token agent (gated on agentSupportsBedrock). */
   bedrock?: boolean;
+  agentReplies?: AgentReplyStoreLocation;
   /** Fires when a structured progress event occurs. */
   onProgress?: (event: GenerateTokensProgress) => void;
   /** Fires exactly once with the newly-minted token session id, as early as possible. Awaited. */

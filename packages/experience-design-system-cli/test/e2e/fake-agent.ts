@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setEnv } from './env.js';
@@ -11,6 +11,7 @@ import { setEnv } from './env.js';
 export interface FakeAgent {
   /** What the pipeline was asked to run, one skill name per call, in order. */
   calls(): Promise<string[]>;
+  prompts(): Promise<Array<{ skill: string; prompt: string }>>;
   stop(): Promise<void>;
 }
 
@@ -50,6 +51,8 @@ process.stdin.on('end', () => {
   if (process.env.FAKE_AGENT_DUMP) writeFileSync(process.env.FAKE_AGENT_DUMP + '/prompt-' + Date.now() + '-' + process.pid + '.txt', prompt);
   const skill = pickSkill(prompt);
   if (skill) {
+    if (process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS !== '1') note('without isolation');
+    if (process.env.FAKE_AGENT_PROMPTS) writeFileSync(process.env.FAKE_AGENT_PROMPTS + '/' + skill.name + '-' + process.pid + '.txt', prompt);
     skill(prompt);
     return answer();
   }
@@ -140,11 +143,24 @@ export async function startFakeAgent(): Promise<FakeAgent> {
   await writeFile(binary, `#!${process.execPath}${SCRIPT}`, { mode: 0o755 });
   await chmod(binary, 0o755);
   await writeFile(callsFile, '');
+  const promptsDir = join(dir, 'prompts');
+  await mkdir(promptsDir);
 
-  const restoreEnv = setEnv({ EDS_AGENT_BINARY_CLAUDE: binary, FAKE_AGENT_CALLS: callsFile });
+  const restoreEnv = setEnv({
+    EDS_AGENT_BINARY_CLAUDE: binary,
+    FAKE_AGENT_CALLS: callsFile,
+    FAKE_AGENT_PROMPTS: promptsDir,
+  });
 
   return {
     calls: async () => (await readFile(callsFile, 'utf8')).split('\n').filter(Boolean),
+    prompts: async () =>
+      Promise.all(
+        (await readdir(promptsDir)).map(async (file) => ({
+          skill: file.slice(0, file.indexOf('-')),
+          prompt: await readFile(join(promptsDir, file), 'utf8'),
+        })),
+      ),
     stop: async () => {
       restoreEnv();
       await rm(dir, { recursive: true, force: true });

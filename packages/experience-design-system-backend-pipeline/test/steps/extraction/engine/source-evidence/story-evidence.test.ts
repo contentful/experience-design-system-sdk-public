@@ -118,7 +118,9 @@ describe('story evidence', () => {
       if (opened.readiness !== 'ready') throw new Error(opened.reason);
       try {
         expect(
-          opened.authority.componentUsages(componentId, 0, 100).entries.map((entry) => entry.evidenceKind),
+          opened.authority
+            .componentUsages(componentId, 0, 100, { includeStories: true })
+            .entries.map((entry) => entry.evidenceKind),
         ).not.toContain('story');
         const included = opened.authority.componentStories(componentId, 0, 2);
         expect(included.total).toBe(3);

@@ -2,13 +2,14 @@
 
 ## Overview
 
-An Nx monorepo with four packages. The CLI is the developer-facing ingestion tool: run it against a component library to produce curated, validated artifacts, then push them into Contentful Experience Orchestration (ExO) from the terminal.
+An Nx monorepo with five packages. The CLI is the developer-facing ingestion tool: run it against a component library to produce curated, validated artifacts, then push them into Contentful Experience Orchestration (ExO) from the terminal.
 
 | Package                                                 | Purpose                                                                                                                                                              |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@contentful/experience-design-system-cli`              | The published CLI: an Ink TUI (`experiences import`, or bare `experiences`). Owns screens and user interaction, and calls the backend pipeline in-process            |
 | `@contentful/experience-design-system-backend-pipeline` | All pipeline logic (extraction, composition, selection, generation, apply), persistence (session database, run history, credentials), agent invocation, analytics |
 | `@contentful/experience-design-system-client`           | Generated API client for the Experience Design System Integrations API (from `openapi.json`), used by the apply step                                                 |
+| `@contentful/experience-design-system-component-comparison` | Compares a proposed component definition with a current one (props, allowed values, tokens, slots and slot children); used by the read command's space diff          |
 | `@contentful/experience-design-system-types`            | Shared types, Zod schemas and validation for CDF and DTCG, the sources-API shapes, and the `ImportHandoff` type passed between wizard stages                         |
 
 ## System Context
@@ -91,11 +92,15 @@ Entry points (under `src/`):
 - **Apply:** `steps/apply/src/controller/endpoint/apply-components-endpoint.ts`; the HTTP wrapper (retry, polling) is `helpers/api-client/api-client.ts`.
 - **Orchestration:** `orchestrators/*/run-*-session.ts` tie steps and the session database together.
 
-**Key dependencies:** `ts-morph` (compiles customer sources at run time), `@vue/compiler-sfc` and `svelte` (SFC parsing), `node:sqlite` (`DatabaseSync`), `zod`, `ajv`, `contentful-management`, `@segment/analytics-node`, and the client and types packages.
+**Key dependencies:** `ts-morph` (compiles customer sources at run time), `@vue/compiler-sfc` and `svelte` (SFC parsing), `node:sqlite` (`DatabaseSync`), `zod`, `ajv`, `contentful-management`, `@segment/analytics-node`, and the client, types and component comparison packages.
 
 ### `experience-design-system-client`
 
 TypeScript client for the Integrations API, generated from `openapi.json` with `@hey-api/openapi-ts` (`pnpm codegen`; script in `bin/generate.ts`, output in `src/generated/`). Its only consumer is the apply step's `ApiClient`.
+
+### `experience-design-system-component-comparison`
+
+`compareComponents(proposed, current)` (`src/compare-components.ts`) compares two component definitions given as plain data: props added or removed, and for paired props their types side by side plus category, required, allowed-value and token differences, and the same for slots and slot children. It has no dependencies. The backend pipeline's `remote_diff` read op calls it to compare a discovered component with a space component.
 
 ### `experience-design-system-types`
 
