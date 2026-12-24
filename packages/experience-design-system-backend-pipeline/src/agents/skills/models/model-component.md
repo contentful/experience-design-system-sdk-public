@@ -4,7 +4,7 @@ Some inputs of the assigned component hold nested data that a native property ca
 
 ## Find what you need
 
-Read before you write. Start with `READ work`. It returns your assignment (the component `id`, its `key`, and the `inputs` to name) and the `model` read of each input, up to 8; read `model` yourself for any input past the eighth. Read more only when a judgment needs it, and join several reads in one command with `+`.
+Read before you write. Start with `READ work`. It returns your assignment (the component `id`, its `key`, and the `inputs` to name) and the `model` read of each input, up to 7; read `model` yourself for any input past the seventh. Read more only when a judgment needs it, and join several reads in one command with `+`.
 
 - `model COMPONENT_ID INPUT` returns the derived models (`originalKey`, `fields`, `slots`), how each source node lands in them (`sourceNodes`), and the slot that attaches the outer model to the component.
 - `component COMPONENT_ID` shows the component's other props and slots, for naming context.

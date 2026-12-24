@@ -422,3 +422,32 @@ describe('model exploration after scope', () => {
     }
   });
 });
+
+describe('work for a component with more inputs than one command holds', () => {
+  let grid: ModelProject;
+  beforeAll(async () => {
+    grid = await createModelProject('model-work-cap-', {
+      Grid: Array.from({ length: 9 }, (_, index) => `  p${index}: { href: string; tracking: { campaign: string } };`),
+    });
+  }, 60000);
+  afterAll(() => grid.remove());
+
+  it('lists every input and runs seven model reads, so one more read still fits', () => {
+    const env = {
+      EDS_SESSION_ID: grid.sessionId,
+      EDS_PIPELINE_DB_PATH: grid.dbPath,
+      EDS_AGENT_CALL_ID: `model-component:${grid.id('Grid')}:1`,
+    };
+    const work = readWork(env);
+    expect(work.assignment.inputs).toHaveLength(9);
+    expect(work.frames).toHaveLength(7);
+    const joined = readAs(env, ['work', '+', 'component', grid.id('Grid')])
+      .trim()
+      .split('\n');
+    expect(joined.map((frame) => (JSON.parse(frame) as { op: string }).op)).toEqual([
+      'work',
+      ...Array.from({ length: 7 }, () => 'model'),
+      'component',
+    ]);
+  });
+});

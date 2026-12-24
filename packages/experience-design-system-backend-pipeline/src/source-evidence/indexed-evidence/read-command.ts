@@ -69,6 +69,8 @@ interface WorkPlan {
   reads: string[][];
 }
 
+const MODEL_WORK_READS = MAX_READ_OPERATIONS - 1;
+
 interface WorkBundle {
   reads: string;
   plan: (reader: SessionEvidenceReader, subjectId: string) => WorkPlan;
@@ -83,13 +85,13 @@ const WORK_BUNDLES = {
     },
   },
   'model-component': {
-    reads: `the model read of each input to name (up to ${MAX_READ_OPERATIONS})`,
+    reads: `the model read of each input to name (up to ${MODEL_WORK_READS})`,
     plan: (reader, id) => {
       const { key } = reader.assignment(id);
       const inputs = reader.derivableModelInputs(id);
       return {
         assignment: { id, key, inputs },
-        reads: inputs.slice(0, MAX_READ_OPERATIONS).map((name) => ['model', id, name]),
+        reads: inputs.slice(0, MODEL_WORK_READS).map((name) => ['model', id, name]),
       };
     },
   },

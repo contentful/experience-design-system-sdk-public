@@ -795,7 +795,7 @@ describe('work', () => {
       expect.stringContaining('in one command (work counts its reads), with +'),
     ]);
     expect(lines('model-component:abc:1')).toEqual([
-      expect.stringContaining(' work: your assignment and the model read of each input to name (up to 8).'),
+      expect.stringContaining(' work: your assignment and the model read of each input to name (up to 7).'),
       expect.stringContaining('in one command (work counts its reads), with +'),
     ]);
     for (const callId of [`select:${id('Card')}:1`, undefined])
