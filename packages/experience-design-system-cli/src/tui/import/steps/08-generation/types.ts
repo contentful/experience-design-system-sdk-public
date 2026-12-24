@@ -18,6 +18,19 @@ export interface GenerationProgress {
     failed: number;
     needsReview?: number;
     reused?: number;
+    waits?: number;
+    forwardReruns?: number;
+    forwardWarnings?: number;
+  } | null;
+  models?: {
+    done: number;
+    total: number;
+    current: string;
+    explored: number;
+    held: number;
+    saved: number;
+    warnings: string[];
+    finished: boolean;
   } | null;
   mapTokens: 'idle' | 'running' | 'complete';
   /** Whether token mapping will run at all; unknown until the generated components have been looked at. */

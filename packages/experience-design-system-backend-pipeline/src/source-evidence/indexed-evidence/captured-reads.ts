@@ -1,15 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { CapturedSourceReader } from '../../persistence/src/session/repositories/source-evidence-store/reader.js';
-import {
-  loadSourceGraphFromRow,
-  PROP_SOURCE_GRAPH_COLUMNS,
-  type PropSourceGraphRow,
-} from '../../persistence/src/session/repositories/source-type-graphs.js';
+import { boundGraphFiles } from '../../persistence/src/session/repositories/source-type-graphs.js';
 import {
   expandRepresentationCandidates,
-  type StoredRepresentationCandidates,
-  type StoredSourceDefaults,
+  loadStoredPropSource,
 } from '../../persistence/src/session/repositories/representation-candidates.js';
+import { deriveModelPlan } from '../../persistence/src/session/repositories/model-selections.js';
 
 const SNIPPET_LINES = 40;
 const SNIPPET_CODE_UNITS = 16384;
@@ -21,33 +17,71 @@ export function readPropCandidates(
   componentId: string,
   name: string,
 ): Candidates {
-  const row = db
-    .prepare(
-      `SELECT representation_candidates_json, source_defaults_json, ${PROP_SOURCE_GRAPH_COLUMNS} FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?`,
-    )
-    .get(sessionId, componentId, name) as
-    | (PropSourceGraphRow & { representation_candidates_json: string | null; source_defaults_json: string | null })
-    | undefined;
-  if (!row) throw new Error('Expected one exact source input');
-  if (row.representation_candidates_json === null && row.source_root_id === null)
-    throw new Error(
-      'Source graph unavailable for this input; re-run extraction if this session predates stored source graphs',
-    );
-  const graph =
-    row.representation_candidates_json === null
-      ? undefined
-      : loadSourceGraphFromRow(db, sessionId, row, {
-          fileById: (fileId) => reader.fileById(fileId),
-          bindLocation: (location) => reader.bindLocation(location),
-        });
-  if (!graph) throw new Error('Representation candidates were not stored for this input; re-run extraction');
-  return expandRepresentationCandidates(
-    JSON.parse(row.representation_candidates_json!) as StoredRepresentationCandidates,
-    row.source_defaults_json === null ? null : (JSON.parse(row.source_defaults_json) as StoredSourceDefaults),
-    componentId,
+  const { stored, defaults, graph } = loadStoredPropSource(db, sessionId, boundGraphFiles(reader), componentId, name);
+  return expandRepresentationCandidates(stored, defaults, componentId, name, graph);
+}
+
+export function readPropModel(
+  db: DatabaseSync,
+  sessionId: string,
+  reader: CapturedSourceReader,
+  componentId: string,
+  name: string,
+): unknown {
+  const { candidateId, selected, plan } = deriveModelPlan(db, sessionId, boundGraphFiles(reader), componentId, name);
+  return {
+    id: componentId,
     name,
-    graph,
-  );
+    candidateId,
+    selected,
+    plan: {
+      id: plan.id,
+      attachment: plan.attachment,
+      sdkValid: plan.sdkValid,
+      issues: plan.issues,
+      requirements: plan.requirements,
+      ...(plan.branchSelections ? { branchSelections: plan.branchSelections } : {}),
+    },
+    models: plan.models.map(({ key, originalKey, nodeId, entry }) => ({
+      key,
+      originalKey,
+      nodeId,
+      ...(entry.$description === undefined ? {} : { description: entry.$description }),
+      fields: entry.$properties,
+      slots: entry.$slots ?? {},
+    })),
+    sourceNodes: plan.mappings.map(
+      ({
+        nodeId,
+        sourceNodeId,
+        path,
+        required,
+        readonly,
+        disposition,
+        componentKey,
+        field,
+        slot,
+        targetNodeId,
+        reason,
+        variant,
+        branchConditions,
+      }) => ({
+        nodeId,
+        sourceNodeId,
+        path,
+        required,
+        readonly,
+        disposition,
+        ...(componentKey === undefined ? {} : { componentKey }),
+        ...(field === undefined ? {} : { field }),
+        ...(slot === undefined ? {} : { slot }),
+        ...(targetNodeId === undefined ? {} : { targetNodeId }),
+        ...(reason === undefined ? {} : { reason }),
+        ...(variant === undefined ? {} : { variant }),
+        ...(branchConditions === undefined ? {} : { branchConditions }),
+      }),
+    ),
+  };
 }
 
 type Candidates = ReturnType<typeof expandRepresentationCandidates>;

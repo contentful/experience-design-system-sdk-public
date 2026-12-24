@@ -96,6 +96,10 @@ export interface SourceTypeGraphFiles {
   bindLocation: CapturedLocationBinder;
 }
 
+export function boundGraphFiles(reader: SourceTypeGraphFiles): SourceTypeGraphFiles {
+  return { fileById: (fileId) => reader.fileById(fileId), bindLocation: (location) => reader.bindLocation(location) };
+}
+
 export function capturedSourceTypeGraphFiles(files: SourceCapture['files']): SourceTypeGraphFiles {
   const byId = new Map(files.map((file) => [file.fileId, file]));
   return { fileById: (fileId) => byId.get(fileId), bindLocation: createCapturedLocationBinder(files) };

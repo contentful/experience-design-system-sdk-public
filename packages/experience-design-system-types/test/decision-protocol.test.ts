@@ -13,3 +13,29 @@ it('accepts a decision whose keys all belong to its tool', () => {
     warnings: [],
   });
 });
+
+const modelSelection = {
+  tool: 'classify_prop',
+  prop: 'cta',
+  cdf_category: 'content',
+  representation_selection: { strategy: 'component-model', candidateId: 'candidate-1' },
+  description: 'Call to action',
+  reason: 'The saved model holds the nested link.',
+};
+
+it('accepts a model selection by candidate id alone', () => {
+  expect(normalizeClassificationCalls([modelSelection])).toEqual({ calls: [modelSelection], warnings: [] });
+});
+
+it('rejects a model selection that also selects a native definition', () => {
+  expect(normalizeClassificationCalls([{ ...modelSelection, cdf_type: 'record' }]).warnings).toEqual([
+    'decision 1: property:cta: Model selection cannot also select a native property definition',
+  ]);
+});
+
+it('rejects a model selection without a reason', () => {
+  const { reason: _reason, ...unexplained } = modelSelection;
+  expect(normalizeClassificationCalls([unexplained]).warnings).toEqual([
+    'decision 1: property:cta: Model selection requires a source-grounded reason',
+  ]);
+});

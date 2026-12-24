@@ -17,7 +17,7 @@ export function stripUnsupportedSlotFields(entry: CDFComponentEntry): CDFCompone
       ]),
     ),
   };
-  if (entry.$description !== undefined) result.$description = entry.$description;
+  if (entry.$description) result.$description = entry.$description;
   if (entry.$model) {
     const { sourceNodeId: _sourceNodeId, ...binding } = entry.$model;
     result.$model = binding;
@@ -25,6 +25,7 @@ export function stripUnsupportedSlotFields(entry: CDFComponentEntry): CDFCompone
   if (entry.$slots !== undefined)
     result.$slots = Object.fromEntries(
       Object.entries(entry.$slots).map(([key, { $sourceInput: _sourceInput, ...definition }]) => {
+        if (definition.$description === '') delete definition.$description;
         if (definition.$modelBinding) {
           const { sourceNodeId: _sourceNodeId, ...binding } = definition.$modelBinding;
           definition.$modelBinding = binding;

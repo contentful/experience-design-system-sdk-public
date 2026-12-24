@@ -30,23 +30,39 @@ export function describeGeneration(input: { acceptedCount: number; agent: string
  */
 function componentsRow(components: GenerationProgress['components'], name: string): RunningLine {
   if (!components) return { text: `Starting up ${name}...`, complete: false };
-  const { done, total, current, failed, needsReview = 0, reused = 0 } = components;
+  const {
+    done,
+    total,
+    current,
+    failed,
+    needsReview = 0,
+    reused = 0,
+    waits = 0,
+    forwardReruns = 0,
+    forwardWarnings = 0,
+  } = components;
+  const waited =
+    (waits > 0 ? `, ${waits} ${waits === 1 ? 'wait' : 'waits'} for a child` : '') +
+    (forwardReruns > 0 ? `, ${forwardReruns} ${forwardReruns === 1 ? 'rerun' : 'reruns'} for a forwarded prop` : '') +
+    (forwardWarnings > 0
+      ? `, ${forwardWarnings} forwarded ${forwardWarnings === 1 ? 'prop differs' : 'props differ'} from the child`
+      : '');
 
   if (total > 0 && done >= total) {
     if (failed === 0 && needsReview > 0)
       return {
-        text: `Generated ${total} ${componentsLabel(total)}, ${needsReview} ${needsReview === 1 ? 'needs' : 'need'} review`,
+        text: `Generated ${total} ${componentsLabel(total)}, ${needsReview} ${needsReview === 1 ? 'needs' : 'need'} review${waited}`,
         complete: true,
         state: 'warning',
       };
     return failed > 0
       ? {
-          text: `Generated ${total - failed} of ${total} components, ${failed} failed${needsReview > 0 ? `, ${needsReview} ${needsReview === 1 ? 'needs' : 'need'} review` : ''}`,
+          text: `Generated ${total - failed} of ${total} components, ${failed} failed${needsReview > 0 ? `, ${needsReview} ${needsReview === 1 ? 'needs' : 'need'} review` : ''}${waited}`,
           complete: false,
           state: 'failed',
         }
       : {
-          text: `Generated ${total} ${componentsLabel(total)}${reused > 0 ? `, ${reused} reused from earlier runs` : ''}`,
+          text: `Generated ${total} ${componentsLabel(total)}${reused > 0 ? `, ${reused} reused from earlier runs` : ''}${waited}`,
           complete: true,
         };
   }
@@ -58,6 +74,32 @@ function componentsRow(components: GenerationProgress['components'], name: strin
   };
 }
 
+const inputsLabel = (count: number): string => `${count} input${count === 1 ? '' : 's'}`;
+
+function finishedModelsText({ explored, held, saved, warnings }: NonNullable<GenerationProgress['models']>): string {
+  const counts = [
+    ...(explored > 0 ? [`Named models for ${inputsLabel(explored)}`] : []),
+    ...(saved > 0 ? [`${inputsLabel(saved)} named earlier`] : []),
+    ...(held > 0 ? [`${inputsLabel(held)} held without names`] : []),
+  ];
+  const text = counts.length ? counts.join(', ') : 'No models named';
+  const [first, ...rest] = warnings;
+  return first ? `${text}: ${first}${rest.length ? ` (${rest.length} more in the log)` : ''}` : text;
+}
+
+function modelsRow(models: NonNullable<GenerationProgress['models']>, name: string): RunningLine {
+  const { done, total, current, held, warnings, finished } = models;
+  if (finished)
+    return held > 0 || warnings.length
+      ? { text: finishedModelsText(models), complete: true, state: 'warning' }
+      : { text: finishedModelsText(models), complete: true };
+  return {
+    text: current ? `Naming models: ${current}` : `Naming models via ${name}...`,
+    complete: false,
+    progress: { done, total },
+  };
+}
+
 /** `rowMs` is how long each finished row took, by position (see `trackFinished`). */
 export function progressRows(
   progress: GenerationProgress,
@@ -65,8 +107,8 @@ export function progressRows(
   rowMs: ReadonlyArray<number | undefined> = [],
 ): RunningLine[] {
   const name = capitalize(agent);
-  const { components, mapTokens } = progress;
-  const rows: RunningLine[] = [componentsRow(components, name)];
+  const { components, mapTokens, models } = progress;
+  const rows: RunningLine[] = [...(models ? [modelsRow(models, name)] : []), componentsRow(components, name)];
   if (mapTokens !== 'idle') {
     rows.push({
       text: mapTokens === 'running' ? `Mapping token restrictions via ${name}...` : 'Token restrictions ready',

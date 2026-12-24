@@ -19,6 +19,7 @@ import {
   type TargetPropertyType,
 } from './target-definition.js';
 import { finiteSourceValueDomain, isSourceBoundRepresentation } from './source-representation.js';
+import { textDefault, textNumberUnion } from './text-number.js';
 import { authoringPresence, sourceAllowsNull } from './authoring-presence.js';
 import { projectSourceDefault, reconstructAuthoringValue } from './authoring-default.js';
 import { validateRepresentationProposal, type RepresentationProposalDraft } from './representation-proposal.js';
@@ -662,6 +663,11 @@ export function validateSourceDomain(
     const sourceValues = omitNull
       ? node.domain.declaredValues.filter((value) => value !== null)
       : node.domain.declaredValues;
+    if (target.type === 'String' && !target.values?.length && textNumberUnion(node, nodes)) {
+      if (target.required !== undefined && expectedRequired !== target.required)
+        issues.push({ path, message: 'Representation does not preserve authoring requiredness' });
+      return;
+    }
     if (domainOwner && target.values?.length) {
       const complete =
         graph.coverage === 'complete-within-declared-bound' &&
@@ -986,12 +992,14 @@ export function projectProperty(
         defaults(field, t.fields![key]!, childPath(childPath(path, 'fields'), key));
   };
   defaults(representation, target, '');
+  const sourceTarget = cloneJson(target);
+  if (own(target, 'defaultValue')) target.defaultValue = textDefault(target, target.defaultValue!);
   const validation = validateTargetDefinition(target);
   issues.push(...validation.issues);
   if (validation.valid) {
     const domainIssues = isSourceBoundRepresentation(target.type)
       ? []
-      : validateSourceDomain(authoringSourceGraph(model), target, model.nullHandling);
+      : validateSourceDomain(authoringSourceGraph(model), sourceTarget, model.nullHandling);
     issues.push(...domainIssues);
     if (domainIssues.length) unsupported = true;
   }

@@ -4,6 +4,7 @@ import type { LogicalSourceNode } from './logical-source-graph.js';
 import { sourceDiscriminatedUnion } from './discriminated-union-source.js';
 import { authoringPresence, sourceAllowsNull } from './authoring-presence.js';
 import { isFullBooleanDomain } from './source-representation.js';
+import { textNumberUnion } from './text-number.js';
 
 export function scalarUnionVariants(
   node: LogicalSourceNode,
@@ -65,6 +66,7 @@ export function nativeSourceRegion(
       }
       return { $type: 'DiscriminatedUnion', $required: presence, discriminator: union.discriminator, members };
     }
+    if (textNumberUnion(node, nodes)) return { $type: 'string', $required: presence };
     const scalar = values[0]?.kind;
     if (
       !values.length ||

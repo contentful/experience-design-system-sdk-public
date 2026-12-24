@@ -52,6 +52,18 @@ type ReadLog = Pick<AgentRead, 'op' | 'args' | 'bytes' | 'ms'>;
 const line = (value: unknown): string => JSON.stringify(value) + '\n';
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+function openSessionReader(dbPath: string, sessionId: string): SessionEvidenceReader {
+  const referenceIds = process.env.EDS_GENERATION_REFERENCE_IDS;
+  return SessionEvidenceReader.open(dbPath, sessionId, {
+    generatedSince: process.env.EDS_GENERATION_STARTED_AT || undefined,
+    referenceIds: referenceIds ? (JSON.parse(referenceIds) as string[]) : undefined,
+    waits: process.env.EDS_GENERATION_WAIT === '1',
+  });
+}
+
+const attemptedRequest = (op: string, args: readonly string[]): unknown =>
+  op === 'validate' ? { op, args: args.slice(0, 1), draft: args.slice(1).join('\n') } : { op, args };
+
 interface WorkPlan {
   assignment: unknown;
   reads: string[][];
@@ -97,7 +109,7 @@ const tooMany = (): Error => new Error(`Expected at most ${MAX_READ_OPERATIONS} 
 
 function timed(op: string, args: readonly string[], run: () => { request: unknown; result: unknown }) {
   const started = performance.now();
-  let request: unknown = { op, args };
+  let request: unknown = attemptedRequest(op, args);
   let frame: Record<string, unknown>;
   try {
     const answer = run();
@@ -126,7 +138,7 @@ function runFramed(
 ): ReadCommandOutput & { logs: ReadLog[] } {
   const segments = operationSegments(args);
   if (segments.length > MAX_READ_OPERATIONS) throw tooMany();
-  const reader = SessionEvidenceReader.open(dbPath, sessionId);
+  const reader = openSessionReader(dbPath, sessionId);
   const frames: Array<ReturnType<typeof timed>> = [];
   try {
     const workValues = segments.find(([operation]) => operation === 'work')?.slice(1);
@@ -176,7 +188,7 @@ function runSessionReader(
       },
     };
   }
-  const reader = SessionEvidenceReader.open(dbPath, sessionId);
+  const reader = openSessionReader(dbPath, sessionId);
   try {
     return runOperation(reader, args);
   } finally {
@@ -197,6 +209,12 @@ function answer(run: () => unknown): ReadCommandOutput {
   }
 }
 
+function draftSize(key: string, value: unknown): unknown {
+  return key === 'draft' && typeof value === 'string'
+    ? { lines: value ? value.split('\n').length : 0, bytes: Buffer.byteLength(value) }
+    : value;
+}
+
 function sessionRead(
   sessionId: string,
   dbPath: string,
@@ -210,7 +228,7 @@ function sessionRead(
     }
   }
   const started = performance.now();
-  let request: unknown = { op: args[0], args: args.slice(1) };
+  let request: unknown = attemptedRequest(String(args[0] ?? ''), args.slice(1));
   const output = answer(() => {
     const run = runSessionReader(sessionId, dbPath, args);
     request = run.request;
@@ -240,7 +258,12 @@ export function readCommand(
     const callId = process.env.EDS_AGENT_CALL_ID || null;
     recordAgentReads(
       dbPath,
-      logs.map((log) => ({ sessionId, callId, ...log })),
+      logs.map((log) => ({
+        sessionId,
+        callId,
+        ...log,
+        args: JSON.parse(JSON.stringify(log.args, draftSize)) as unknown,
+      })),
     );
   } catch (error) {
     const warning = line({ warning: `Read log not written: ${message(error)}` });

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { CDFComponentEntry } from '@contentful/experience-design-system-types';
 import {
+  loadGeneratedReviewFamily,
   saveGeneratedReviewComponent,
   saveGeneratedReviewDraft,
 } from '@contentful/experience-design-system-backend-pipeline';
+import { modelFamilyOwner, replaceModelFamily } from './review-models.js';
 import { collectTokenSuggestions } from './token-suggestions.js';
 import type {
   CdfReviewEntry,
@@ -105,7 +107,7 @@ export function useReviewEditor({
     if (draftValue.trim() === '') return;
     try {
       const entry = saveGeneratedReviewDraft(extractSessionId, current, draftValue);
-      const next = components.map((component, index) =>
+      const saved = components.map((component, index) =>
         index === selectedIdx
           ? {
               ...component,
@@ -114,6 +116,8 @@ export function useReviewEditor({
             }
           : component,
       );
+      const owner = modelFamilyOwner(components, current);
+      const next = owner ? replaceModelFamily(saved, owner, loadGeneratedReviewFamily(extractSessionId, owner)) : saved;
       setComponents(next);
       setDraftValue('');
       setSaveError(null);
@@ -140,11 +144,16 @@ export function useReviewEditor({
         [propName]: { ...prop, '$token.allowed': allowed },
       },
     };
+    try {
+      saveGeneratedReviewComponent(extractSessionId, current, nextEntry);
+    } catch (error: unknown) {
+      setSaveError(String(error));
+      return;
+    }
     const next = components.map((component, index) =>
       index === selectedIdx ? { ...component, entry: nextEntry } : component,
     );
     setComponents(next);
-    saveGeneratedReviewComponent(extractSessionId, current, nextEntry);
     pushHistorySnapshot(next, `token-review:${propName}`);
     onTokenSaved(next);
   };

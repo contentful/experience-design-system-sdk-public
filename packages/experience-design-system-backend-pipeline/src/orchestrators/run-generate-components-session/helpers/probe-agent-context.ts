@@ -18,8 +18,7 @@ export async function probeAgentContext(
   options: {
     agent: AgentName;
     model: string | undefined;
-    readableDirectories?: readonly string[];
-    tools?: readonly string[];
+    readCommand?: string;
     strictMcpConfig?: boolean;
     env?: Readonly<Record<string, string>>;
     purpose?: string;

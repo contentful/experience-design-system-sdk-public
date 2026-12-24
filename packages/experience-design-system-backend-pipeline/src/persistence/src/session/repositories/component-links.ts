@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { RepresentationPlan } from '@contentful/experience-design-system-types';
 import { isRemoteComponentId, remoteSysId, remoteSysIdSql } from './components.js';
 import { exportKeySql } from './remote-bindings.js';
 
@@ -60,19 +61,33 @@ export function remoteComponentReferences(
   ]);
 }
 
-export function sessionComponentReferences(db: DatabaseSync, sessionId: string): Map<string, string[]> {
+export function componentLinkPairs(db: DatabaseSync, sessionId: string): Array<[parent: string, child: string]> {
+  const rows = db
+    .prepare('SELECT DISTINCT parent_id, child_id FROM component_links WHERE session_id = ?')
+    .all(sessionId) as Array<{ parent_id: string; child_id: string }>;
+  return rows.map((row) => [row.parent_id, row.child_id]);
+}
+
+export function sessionComponentReferences(
+  db: DatabaseSync,
+  sessionId: string,
+  componentIds?: Iterable<string>,
+): Map<string, string[]> {
+  const selected = componentIds === undefined ? null : JSON.stringify([...componentIds]);
   const local = db
     .prepare(
       `SELECT name, component_id FROM (
-         SELECT name, component_id, rowid AS position, 0 AS bound FROM raw_components WHERE session_id = ?
+         SELECT name, component_id, rowid AS position, 0 AS bound FROM raw_components WHERE session_id = :session
          UNION ALL
          SELECT key, component_id, position, 1 FROM (
            SELECT ${exportKeySql('c')} AS key, c.name, c.component_id, c.rowid AS position
-           FROM raw_components c WHERE c.session_id = ?
+           FROM raw_components c WHERE c.session_id = :session
          ) WHERE key <> name
-       ) ORDER BY bound, position`,
+       )
+       WHERE :selected IS NULL OR component_id IN (SELECT value FROM json_each(:selected))
+       ORDER BY bound, position`,
     )
-    .all(sessionId, sessionId) as Array<{ name: string; component_id: string }>;
+    .all({ session: sessionId, selected }) as Array<{ name: string; component_id: string }>;
   return componentReferences(
     local.map((row) => [row.name, row.component_id]),
     remoteComponentReferences(db, sessionId),
@@ -83,7 +98,7 @@ export function sessionSlotTargetNames(db: DatabaseSync, sessionId: string): Set
   const rows = db
     .prepare(
       `SELECT ${exportKeySql('c')} AS name FROM raw_components c
-       WHERE c.session_id = ? AND c.status IN ('extracted', 'accepted', 'generated')
+       WHERE c.session_id = ? AND c.status IN ('extracted', 'accepted', 'generated', 'held')
        UNION SELECT ${remoteSysIdSql('component_id')} FROM components WHERE session_id = ? AND origin = 'remote'`,
     )
     .all(sessionId, sessionId) as Array<{ name: string }>;
@@ -102,6 +117,33 @@ export function prepareSlotLinkWrite(
     if (isRemoteComponentId(childId)) ensureRemote.run(sessionId, childId);
     insert.run(sessionId, parentId, slotName, childId, decidedBy);
   };
+}
+
+export function replaceModelLinks(
+  db: DatabaseSync,
+  sessionId: string,
+  ownerId: string,
+  plans: Iterable<Pick<RepresentationPlan, 'models' | 'attachment'>>,
+): void {
+  db.prepare(
+    `DELETE FROM components WHERE session_id = ? AND component_id IN (
+       SELECT child_id FROM component_links WHERE session_id = ? AND parent_id = ? AND kind = 'model')`,
+  ).run(sessionId, sessionId, ownerId);
+  const ensure = db.prepare('INSERT OR IGNORE INTO components (session_id, component_id) VALUES (?, ?)');
+  const link = db.prepare(
+    `INSERT OR IGNORE INTO component_links (session_id, parent_id, kind, slot_name, child_id, decided_by)
+     VALUES (?, ?, 'model', ?, ?, 'generate')`,
+  );
+  for (const { models, attachment } of plans) {
+    if (!attachment) continue;
+    const ids = new Map(models.map((model) => [model.key, model.originalKey]));
+    for (const key of attachment.definition.$allowedComponents ?? []) {
+      const rootId = ids.get(key);
+      if (!rootId) continue;
+      ensure.run(sessionId, rootId);
+      link.run(sessionId, ownerId, attachment.slot, rootId);
+    }
+  }
 }
 
 export function deleteSlotLinks(db: DatabaseSync, sessionId: string, parentId: string, slotName?: string): void {

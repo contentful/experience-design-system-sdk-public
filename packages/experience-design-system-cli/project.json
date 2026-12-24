@@ -101,6 +101,7 @@
           "cp -r packages/experience-design-system-backend-pipeline/src/agents/skills/consensus packages/experience-design-system-cli/skills/",
           "cp packages/experience-design-system-backend-pipeline/src/agents/skills/generation/*.md packages/experience-design-system-cli/skills/",
           "cp packages/experience-design-system-backend-pipeline/src/agents/skills/selection/*.md packages/experience-design-system-cli/skills/",
+          "cp packages/experience-design-system-backend-pipeline/src/agents/skills/models/*.md packages/experience-design-system-cli/skills/",
           "cp -r packages/experience-design-system-backend-pipeline/prompts packages/experience-design-system-cli/prompts"
         ]
       },
@@ -111,6 +112,7 @@
         "{workspaceRoot}/packages/experience-design-system-backend-pipeline/src/agents/skills/consensus/**/*",
         "{workspaceRoot}/packages/experience-design-system-backend-pipeline/src/agents/skills/generation/*.md",
         "{workspaceRoot}/packages/experience-design-system-backend-pipeline/src/agents/skills/selection/*.md",
+        "{workspaceRoot}/packages/experience-design-system-backend-pipeline/src/agents/skills/models/*.md",
         "{workspaceRoot}/packages/experience-design-system-backend-pipeline/prompts/**/*"
       ]
     }

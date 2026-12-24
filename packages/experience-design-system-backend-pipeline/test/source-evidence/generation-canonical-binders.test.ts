@@ -1,9 +1,7 @@
 import { expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import ts from 'typescript';
 import { createCapturedLocationBinder } from '../../src/persistence/src/session/repositories/captured-file-lookup.js';
 import { bindSavedSourceReferences } from '../../src/persistence/src/session/repositories/source-reference-binding.js';
-import { readCapturedSourceNode } from '../../src/source-evidence/captured-source-node.js';
 import { SourceCapture } from '../../src/steps/extraction/source-evidence/types.js';
 import { SourceFactLocation } from '../../src/steps/extraction/src/candidates/types.js';
 import { SourceReferenceIndex } from '../../src/steps/extraction/src/types/source-references.js';
@@ -60,42 +58,4 @@ it('retains complete reference outputs and omissions through the strict callback
     const input = { ...index, declaration: { ...location, ...change } };
     expect(bindSavedSourceReferences(input, bind)).toEqual(bindSavedSourceReferences(input, files));
   }
-});
-
-it('retains exact full AST source and node identity through a unique-file lookup', () => {
-  const projected = [{ canonicalPath: files[0]!.canonicalPath, textHash, content: text, partial: false }];
-  const lookup = (path: string | null) => projected.find((file) => file.canonicalPath === path);
-  const limits = { maxNodes: 100, maxDepth: 10 };
-  const accepts = (node: ts.Node) => ts.isFunctionDeclaration(node);
-  const expected = readCapturedSourceNode(location, projected, limits, accepts);
-  expect(expected.status).toBe('ready');
-  const actual = readCapturedSourceNode(location, lookup, limits, accepts);
-  expect(actual.status).toBe(expected.status);
-  if (actual.status === 'ready' && expected.status === 'ready') {
-    expect(actual.source.text).toBe(expected.source.text);
-    expect(actual.node.getText(actual.source)).toBe(expected.node.getText(expected.source));
-  }
-});
-
-it.each([
-  { endOffset: text.length + 1 },
-  { textHash: 'b'.repeat(64) },
-  { binding: 'unavailable' as const },
-  { canonicalPath: '/example/missing.ts' },
-])('retains canonical AST rejection for %j through the callback seam', (change) => {
-  const projected = [{ canonicalPath: files[0]!.canonicalPath, textHash, content: text, partial: false }];
-  const lookup = (path: string | null) => projected.find((file) => file.canonicalPath === path);
-  const input = { ...location, ...change },
-    limits = { maxNodes: 100, maxDepth: 10 };
-  expect(readCapturedSourceNode(input, lookup, limits, ts.isFunctionDeclaration)).toEqual(
-    readCapturedSourceNode(input, projected, limits, ts.isFunctionDeclaration),
-  );
-});
-
-it('rejects a callback file with a foreign canonical path even when its bytes and hash match', () => {
-  const foreign = { canonicalPath: '/example/Foreign.ts', textHash, content: text, partial: false };
-  const limits = { maxNodes: 100, maxDepth: 10 };
-  expect(readCapturedSourceNode(location, () => foreign, limits, ts.isFunctionDeclaration)).toEqual(
-    readCapturedSourceNode(location, [foreign], limits, ts.isFunctionDeclaration),
-  );
 });

@@ -1,25 +1,14 @@
-import { storeGenerationReviewDraft } from '../../../persistence/src/session/repositories/generation-review-drafts.js';
 import { agentCallRecorder, type AgentCallScope } from '../../../persistence/src/session/repositories/agent-calls.js';
 import type { AgentReplyStore } from '../../../persistence/src/agent-replies/agent-reply-store.js';
-import { buildGenerationReviewDraft } from './build-generation-review-draft.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentName } from '../../../agents/types/agent-name.js';
 import type { AgentInvoker, InvokeAgentOptions } from '../../../agents/types/invoker.js';
-import { buildPrompt } from '../../../agents/prompts/build-prompt.js';
+import type { AgentConversation } from '../../../agents/types/agent-run.js';
 import { ISOLATED_AGENT_ENV } from '../../../agents/constants/isolated-agent-env.js';
 import { describeAgentFailure } from '../../../agents/helpers/metadata/describe-agent-failure.js';
 import { invokeAgentWithOutput } from '../../../agents/services/invoke-agent-with-output.js';
-import { runAgentCall } from '../../../agents/services/run-agent-call.js';
-import { parseToolCalls } from '../../../agents/parsers/parse-tool-calls.js';
-import {
-  applyToolCalls,
-  loadCDFComponents,
-  loadComponentSourceRef,
-  renameEmptySlots,
-  type RawComponentWithId,
-} from '../../../persistence/src/session/repositories/db.js';
-import { summarizeForGenerateAgent } from '../../../steps/generation/src/controller/existing-entities/summarize-for-generate.js';
-import type { ExistingContentfulEntities } from '../../../steps/generation/src/types/existing-entities.js';
+import { agentCallId, runAgentCall, type AgentCallReply } from '../../../agents/services/run-agent-call.js';
+import { renameEmptySlots, type RawComponentWithId } from '../../../persistence/src/session/repositories/db.js';
 import type {
   AgentAttemptSummary,
   ComponentDiagnostics,
@@ -27,23 +16,33 @@ import type {
   GeneratedComponentResult,
   GenerateComponentsProgress,
 } from '../types.js';
-import type { SpaceInventory } from './write-space-inventory.js';
 import { compactAndContinue, isContextOverflow, probeAgentContext } from './probe-agent-context.js';
 import type { ComponentReferences } from '../../../persistence/src/session/repositories/component-links.js';
-import { measureGeneratePrompt, summarizeAttempt } from './measure-generate-prompt.js';
-import { recommendSpaceCandidates } from './recommend-space-candidates.js';
+import type { ComponentModels } from '../../../persistence/src/session/repositories/model-selections.js';
+import type { SourceTypeGraphFiles } from '../../../persistence/src/session/repositories/source-type-graphs.js';
+import { measureGeneratePrompt, summarizeAttempt, type GeneratePrompt } from './measure-generate-prompt.js';
 import { buildFailedComponentResult } from './build-failed-component-result.js';
 import {
-  GenerationPreflightError,
-  validateGeneratedCDF,
-  validateGenerationCalls,
-} from './validate-generation-preflight.js';
-import { stripPropProvenance } from '../../../agents/prompts/helpers/strip-prop-provenance.js';
-
-const GENERATION_TOOLS = ['Read', 'Grep', 'Glob'] as const;
+  applyGenerationReply,
+  holdGenerationReply,
+  parseGenerationReply,
+  parseGenerationWait,
+} from './apply-generation-reply.js';
+import type { WaitTurn } from './run-generation-pool.js';
+import { componentFindings } from '../../../source-evidence/indexed-evidence/session-reader.js';
 
 const DEFAULT_TIMEOUT_MS = Number(process.env['EDS_AGENT_TIMEOUT_MS'] ?? 5 * 60 * 1000);
 const RETRY_BACKOFF_MS = Number(process.env['EDS_RETRY_BACKOFF_MS'] ?? 5_000);
+const MAX_SUSPENSIONS = 2;
+const RESUMABLE_AGENTS: ReadonlySet<AgentName> = new Set(['claude']);
+
+export const resumeMessage = (answer: unknown): string =>
+  `${JSON.stringify(answer)}\nContinue and reply with the complete tool calls.`;
+
+export interface GenerationFollowUp {
+  message: string;
+  conversation: AgentConversation | undefined;
+}
 
 export interface RunOneGenerateComponentOptions {
   db: DatabaseSync;
@@ -51,16 +50,19 @@ export interface RunOneGenerateComponentOptions {
   invoker: AgentInvoker;
   agent: AgentName;
   model: string | undefined;
-  tokensInline: string | undefined;
-  tokenMapInline: string | undefined;
   verbose: boolean;
-  skillPathOverride: string | undefined;
-  skillContentOverride: string | undefined;
-  existingContentfulEntities: ExistingContentfulEntities | null | undefined;
-  spaceInventory: SpaceInventory | undefined;
+  prompt: GeneratePrompt;
+  readCommand: string;
+  dbPath: string;
+  startedAt: string;
   componentReferences: ComponentReferences;
+  models?: ComponentModels;
+  files?: SourceTypeGraphFiles;
   replies: AgentReplyStore | undefined;
+  sourceRevision?: string;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
+  waitFor: (childId: string) => WaitTurn;
+  followUp?: GenerationFollowUp;
 }
 
 export async function runOneGenerateComponent(
@@ -75,16 +77,19 @@ export async function runOneGenerateComponent(
     invoker,
     agent,
     model,
-    tokensInline,
-    tokenMapInline,
     verbose,
-    skillPathOverride,
-    skillContentOverride,
-    existingContentfulEntities,
-    spaceInventory,
+    prompt: { text: prompt, inputs: promptInputs },
+    readCommand,
+    dbPath,
+    startedAt,
     componentReferences,
+    models,
+    files,
     replies,
+    sourceRevision,
     onProgress,
+    waitFor,
+    followUp,
   } = options;
 
   const { renames } = renameEmptySlots(db, sessionId, component.component_id, component.name, component.slots.length);
@@ -101,73 +106,12 @@ export async function runOneGenerateComponent(
       });
     }
   }
-  effectiveSlots = effectiveSlots.map((slot) =>
-    slot.allowedComponents
-      ? { ...slot, allowedComponents: slot.allowedComponents.filter((name) => componentReferences.has(name)) }
-      : slot,
-  );
 
-  const rawComponentsInline = JSON.stringify([
-    {
-      name: component.name,
-      source: component.source,
-      framework: component.framework,
-      props: component.props.map(stripPropProvenance),
-      slots: effectiveSlots,
-    },
-  ]);
-  const sourceRef = await loadComponentSourceRef(
-    component.name,
-    component.source,
-    component.props.map((p) => p.name),
-    component.props.map((p) => p.type),
-  );
-  const likelyMatch = existingContentfulEntities
-    ? summarizeForGenerateAgent(existingContentfulEntities, component.name).likelyMatch
-    : undefined;
-  const existingComponentsInline = likelyMatch ? JSON.stringify({ likelyMatch }) : undefined;
-  const componentAllowlistInline = JSON.stringify([...componentReferences.keys()].sort());
-  const spaceCandidatesInline = existingContentfulEntities
-    ? JSON.stringify(
-        recommendSpaceCandidates({
-          entities: existingContentfulEntities,
-          componentName: component.name,
-          props: component.props,
-          sources: [sourceRef.content ?? '', ...(sourceRef.siblingFiles ?? []).map((file) => file.content)],
-        }),
-      )
-    : undefined;
-  const prompt = await buildPrompt({
-    skill: 'components',
-    mode: 'autonomous',
-    rawComponentsInline,
-    tokensInline,
-    tokenMapInline,
-    outDir: process.cwd(),
-    componentName: component.name,
-    componentSourceRefs: [sourceRef],
-    skillPathOverride,
-    skillContentOverride,
-    existingComponentsInline,
-    spaceInventoryIndexInline: spaceInventory?.indexInline,
-    spaceCandidatesInline,
-    componentAllowlistInline,
-  });
   const promptSizes = measureGeneratePrompt({
     prompt,
-    rawComponentsInline,
+    ...promptInputs,
     props: component.props,
     slotCount: effectiveSlots.length,
-    sourceRef,
-    existingComponentsInline,
-    spaceInventoryIndexInline: spaceInventory?.indexInline,
-    spaceCandidatesInline,
-    componentAllowlistInline,
-    tokensInline,
-    tokenMapInline,
-    space: existingContentfulEntities
-      ? { components: existingContentfulEntities.components.length, tokens: existingContentfulEntities.tokens.length }
-      : null,
   });
   const attempts: AgentAttemptSummary[] = [];
   let contextProbe: ContextProbe | undefined;
@@ -176,20 +120,56 @@ export async function runOneGenerateComponent(
     attempts: [...attempts],
     ...(contextProbe ? { context_probe: contextProbe } : {}),
   });
-  const readableDirectories = spaceInventory ? [spaceInventory.directory] : undefined;
-
   const maxAttempts = 2;
-  const scope: AgentCallScope = { sessionId, agent: 'components', runtime: agent, model };
+  const target = {
+    componentId: component.component_id,
+    name: component.name,
+    props: component.props,
+    slots: effectiveSlots,
+  };
+  const scope: AgentCallScope = { sessionId, agent: 'components', runtime: agent, model, sourceRevision };
   const call = async (options: Omit<InvokeAgentOptions, 'onOutput'>) =>
     (await invokeAgentWithOutput(invoker, options, verbose)).result;
+  const waits = RESUMABLE_AGENTS.has(agent);
+  let suspensions = 0;
+  const waitEnv = (): Record<string, string> =>
+    waits && suspensions < MAX_SUSPENSIONS ? { EDS_GENERATION_WAIT: '1' } : {};
+  const answerWait = async (childId: string): Promise<unknown> => {
+    const turn: WaitTurn = suspensions < MAX_SUSPENSIONS ? waitFor(childId) : { state: 'settled' };
+    const waiting = { kind: 'component:waiting' as const, index, total, name: component.name, childId };
+    if (turn.state === 'cycle') {
+      onProgress?.({ ...waiting, state: 'cycle' });
+      return { id: childId, pending: false, reason: 'cycle' };
+    }
+    if (turn.state === 'suspended') {
+      suspensions++;
+      onProgress?.({ ...waiting, state: 'suspended' });
+      await turn.resumed;
+      onProgress?.({ ...waiting, state: 'resumed' });
+    } else if (suspensions >= MAX_SUSPENSIONS) onProgress?.({ ...waiting, state: 'limit' });
+    try {
+      return (
+        componentFindings(db, sessionId, childId, { since: startedAt, waits: false }) ?? {
+          id: childId,
+          findings: false,
+        }
+      );
+    } catch (error) {
+      return { id: childId, error: error instanceof Error ? error.message : String(error) };
+    }
+  };
+  const recordCall = agentCallRecorder(db, scope);
+  const followUpCalls: AgentCallReply[] = [];
+  const callPrompt = followUp ? `${prompt}\n\n${followUp.message}` : prompt;
   const outcome = await runAgentCall({
     subjectId: component.component_id,
-    prompt,
+    prompt: callPrompt,
     maxAttempts,
     retryBackoffMs: RETRY_BACKOFF_MS,
-    record: agentCallRecorder(db, scope),
-    reuse: replies?.reuse(scope),
-    invoke: async (attemptPrompt, attempt) => {
+    record: followUp ? (reply) => void followUpCalls.push(reply) : recordCall,
+    reuse: followUp || sourceRevision === undefined ? undefined : replies?.reuse(scope),
+    callEnv: { sessionId, agent: 'components', dbPath },
+    invoke: async (attemptPrompt, attempt, callEnv) => {
       onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
       const purpose = attempt > 1 ? `generate ${component.name} (attempt ${attempt})` : `generate ${component.name}`;
       const callOptions = {
@@ -197,12 +177,25 @@ export async function runOneGenerateComponent(
         model,
         purpose,
         timeoutMs: DEFAULT_TIMEOUT_MS,
-        tools: GENERATION_TOOLS,
+        readCommand,
         strictMcpConfig: true,
-        env: ISOLATED_AGENT_ENV,
-        ...(readableDirectories ? { readableDirectories } : {}),
+        env: {
+          ...ISOLATED_AGENT_ENV,
+          ...callEnv,
+          EDS_GENERATION_STARTED_AT: startedAt,
+          EDS_GENERATION_REFERENCE_IDS: JSON.stringify([...new Set([...componentReferences.values()].flat())]),
+        },
       };
-      let result = await call({ ...callOptions, prompt: attemptPrompt });
+      const withWaits = () => ({ ...callOptions, env: { ...callOptions.env, ...waitEnv() } });
+      let result =
+        followUp?.conversation && attempt === 1
+          ? await call({
+              ...withWaits(),
+              conversation: followUp.conversation,
+              prompt: followUp.message,
+              purpose: `recheck ${component.name}`,
+            })
+          : await call({ ...withWaits(), prompt: attemptPrompt });
       attempts.push(summarizeAttempt(attempt, result));
 
       if (result.exitCode !== 0 && isContextOverflow(agent, result)) {
@@ -210,10 +203,9 @@ export async function runOneGenerateComponent(
           agent,
           model,
           purpose: `context probe for ${component.name}`,
-          tools: GENERATION_TOOLS,
+          readCommand,
           strictMcpConfig: true,
-          env: ISOLATED_AGENT_ENV,
-          ...(readableDirectories ? { readableDirectories } : {}),
+          env: { ...ISOLATED_AGENT_ENV, ...callEnv },
         });
         if (result.conversation) {
           const continued = await compactAndContinue(call, {
@@ -226,38 +218,26 @@ export async function runOneGenerateComponent(
           result = untraced;
         }
       }
+      for (let answered = 0; waits && answered <= MAX_SUSPENSIONS; answered++) {
+        const childId = result.exitCode === 0 && result.conversation ? parseGenerationWait(result.stdout) : undefined;
+        if (!childId) break;
+        const answer = await answerWait(childId);
+        const resumed = await call({
+          ...withWaits(),
+          conversation: result.conversation!,
+          prompt: resumeMessage(answer),
+          purpose: attempt > 1 ? `resume ${component.name} (attempt ${attempt})` : `resume ${component.name}`,
+        });
+        attempts.push(summarizeAttempt(attempt, resumed));
+        const { trace: _resumeOnly, ...untraced } = resumed;
+        result = untraced;
+      }
       return result;
     },
-    parse: (stdout) => {
-      const invalidCalls: string[] = [];
-      const { calls, warnings } = parseToolCalls(stdout, (message) => invalidCalls.push(message));
-      return { calls, warnings, invalidCalls };
-    },
-    validate: ({ calls, warnings, invalidCalls }) => {
-      try {
-        validateGenerationCalls(
-          { props: component.props, slots: effectiveSlots },
-          calls,
-          componentReferences,
-          invalidCalls,
-        );
-        if (calls.length === 0) throw new GenerationPreflightError(['No valid generation tool calls were produced.']);
-        const applied = applyToolCalls(db, sessionId, component.component_id, component.name, calls, warnings, {
-          componentReferences,
-          validateBeforeCommit: () => {
-            const [generated] = loadCDFComponents(db, sessionId, [component.component_id]);
-            if (!generated) throw new Error(`Generated component "${component.name}" was not found.`);
-            validateGeneratedCDF(generated);
-          },
-        });
-        return { ok: true, value: applied };
-      } catch (error) {
-        if (!(error instanceof GenerationPreflightError)) throw error;
-        return { ok: false, feedback: error.message };
-      }
-    },
+    parse: parseGenerationReply,
+    validate: (reply) => applyGenerationReply(db, sessionId, target, reply, componentReferences, { models, files }),
     retryPrompt: (feedback) =>
-      `${prompt}\n\n${feedback}\nRegenerate the complete component tool calls, correcting these errors. Use only properties and slots from the supplied extracted component and component names from the allowlist.`,
+      `${callPrompt}\n\n${feedback}\nRegenerate the complete component tool calls, correcting these errors. Use only the properties and slots the component read returns and component names from the allowlist.`,
     onRejected: (feedback, attempt) =>
       onProgress?.({
         kind: 'component:preflight-failed',
@@ -270,13 +250,8 @@ export async function runOneGenerateComponent(
       }),
   });
 
-  if (outcome.status === 'timed-out') {
-    const error = `timed out after ${DEFAULT_TIMEOUT_MS / 60000} minutes`;
-    onProgress?.({ kind: 'component:failed', index, total, name: component.name, error });
-    return { ...buildFailedComponentResult(component.name, error, renames.length), diagnostics: diagnostics() };
-  }
-
   if (outcome.status === 'accepted') {
+    followUpCalls.forEach(recordCall);
     const applied = outcome.value;
     onProgress?.({
       kind: 'component:completed',
@@ -298,30 +273,31 @@ export async function runOneGenerateComponent(
       failed: false,
       renamedSlotsCount: renames.length,
       diagnostics: diagnostics(),
+      ...(outcome.last.result.conversation ? { conversation: outcome.last.result.conversation } : {}),
     };
   }
 
-  if (outcome.status === 'rejected') {
-    const base = loadCDFComponents(db, sessionId, [component.component_id])[0]?.entry ?? {
-      $type: 'component' as const,
-      $properties: {},
-    };
-    storeGenerationReviewDraft(db, sessionId, component.component_id, {
-      entry: buildGenerationReviewDraft(outcome.last.result.stdout, base, component.props),
-      error: outcome.feedback,
-      agentOutput: outcome.last.result.stdout,
-      allowedComponentNames: [...componentReferences.keys()],
-    });
-    onProgress?.({ kind: 'component:review-required', index, total, name: component.name, error: outcome.feedback });
-    return {
-      ...buildFailedComponentResult(component.name, outcome.feedback, renames.length),
-      failureKind: 'preflight',
-      reviewRequired: true,
-      diagnostics: diagnostics(),
-    };
-  }
-
-  const lastError = `${describeAgentFailure(outcome.last.result)} (initial task: ${outcome.last.prompt.length} characters)`;
-  onProgress?.({ kind: 'component:failed', index, total, name: component.name, error: lastError });
-  return { ...buildFailedComponentResult(component.name, lastError, renames.length), diagnostics: diagnostics() };
+  const reason =
+    outcome.status === 'rejected'
+      ? outcome.feedback
+      : outcome.status === 'timed-out'
+        ? `timed out after ${DEFAULT_TIMEOUT_MS / 60000} minutes`
+        : `${describeAgentFailure(outcome.last.result)} (initial task: ${outcome.last.prompt.length} characters)`;
+  if (followUp)
+    return { ...buildFailedComponentResult(component.name, reason, renames.length), diagnostics: diagnostics() };
+  holdGenerationReply(
+    db,
+    sessionId,
+    target,
+    outcome.status === 'rejected' ? outcome.last.result.stdout : undefined,
+    { reason, callId: agentCallId(scope.agent, component.component_id, outcome.last.attempt) },
+    files,
+  );
+  onProgress?.({ kind: 'component:review-required', index, total, name: component.name, error: reason });
+  return {
+    ...buildFailedComponentResult(component.name, reason, renames.length),
+    ...(outcome.status === 'rejected' ? { failureKind: 'preflight' as const } : {}),
+    reviewRequired: true,
+    diagnostics: diagnostics(),
+  };
 }

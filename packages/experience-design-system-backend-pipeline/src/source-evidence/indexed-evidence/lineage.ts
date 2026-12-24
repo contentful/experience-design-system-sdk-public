@@ -16,13 +16,16 @@ export interface LineageEdge {
 
 export interface ComponentTree {
   root: string;
-  nodes: Record<string, { name?: string; openSignals: number }>;
+  nodes: Record<string, { name?: string; openSignals: number; findings?: boolean }>;
   down?: LineageEdge[];
   up?: LineageEdge[];
   truncated?: true;
 }
 
-function strongComponents(start: string, next: ReadonlyMap<string, readonly string[]>): Map<string, number> {
+export function strongComponents(
+  starts: Iterable<string>,
+  next: ReadonlyMap<string, readonly string[]>,
+): Map<string, number> {
   const index = new Map<string, number>();
   const low = new Map<string, number>();
   const group = new Map<string, number>();
@@ -36,32 +39,36 @@ function strongComponents(start: string, next: ReadonlyMap<string, readonly stri
     stack.push(node);
     onStack.add(node);
   };
-  visit(start);
-  const work: Array<[string, number]> = [[start, 0]];
-  while (work.length) {
-    const frame = work[work.length - 1]!;
-    const [node, position] = frame;
-    const targets = next.get(node) ?? [];
-    if (position < targets.length) {
-      frame[1]++;
-      const target = targets[position]!;
-      if (!index.has(target)) {
-        visit(target);
-        work.push([target, 0]);
-      } else if (onStack.has(target)) low.set(node, Math.min(low.get(node)!, index.get(target)!));
-      continue;
+  const work: Array<[string, number]> = [];
+  for (const start of starts) {
+    if (index.has(start)) continue;
+    visit(start);
+    work.push([start, 0]);
+    while (work.length) {
+      const frame = work[work.length - 1]!;
+      const [node, position] = frame;
+      const targets = next.get(node) ?? [];
+      if (position < targets.length) {
+        frame[1]++;
+        const target = targets[position]!;
+        if (!index.has(target)) {
+          visit(target);
+          work.push([target, 0]);
+        } else if (onStack.has(target)) low.set(node, Math.min(low.get(node)!, index.get(target)!));
+        continue;
+      }
+      work.pop();
+      const caller = work[work.length - 1]?.[0];
+      if (caller !== undefined) low.set(caller, Math.min(low.get(caller)!, low.get(node)!));
+      if (low.get(node) !== index.get(node)) continue;
+      let member: string;
+      do {
+        member = stack.pop()!;
+        onStack.delete(member);
+        group.set(member, groups);
+      } while (member !== node);
+      groups++;
     }
-    work.pop();
-    const caller = work[work.length - 1]?.[0];
-    if (caller !== undefined) low.set(caller, Math.min(low.get(caller)!, low.get(node)!));
-    if (low.get(node) !== index.get(node)) continue;
-    let member: string;
-    do {
-      member = stack.pop()!;
-      onStack.delete(member);
-      group.set(member, groups);
-    } while (member !== node);
-    groups++;
   }
   return group;
 }
@@ -85,7 +92,7 @@ export function walkLineage(
         queue.push(target);
       }
   }
-  const group = strongComponents(root, next);
+  const group = strongComponents([root], next);
   const edges = links
     .filter((link) => depths.has(near(link)) && depths.get(near(link))! < maximumDepth)
     .map((link): LineageEdge => {

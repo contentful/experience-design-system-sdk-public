@@ -165,7 +165,7 @@ function domain(type: Type): SourceTypeNode['domain'] {
         openness = 'unknown';
       } else values.push(value);
     } else if (part.isBooleanLiteral()) values.push(part.getText() === 'true');
-    else if (part.isString() || part.isNumber() || part.isBoolean())
+    else if (part.isString() || part.isTemplateLiteral() || part.isNumber() || part.isBoolean())
       openness = openness === 'unknown' ? 'unknown' : 'open';
     else openness = 'unknown';
   }
@@ -358,7 +358,7 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
   const visit = function* (request: Request): Generator<Request, string | undefined, string | undefined> {
     const { type: t, at, required: req, keys, path, syntax } = request;
     const { facts: nullability, syntaxDeclarations } = sourceNullability(t, at, syntax);
-    const renderContract = renderableSourceContract(syntax);
+    const renderContract = renderableSourceContract(syntax, t);
     const structural =
       t.isObject() || t.isIntersection() || (t.isUnion() && t.getUnionTypes().some((part) => part.isObject()));
     const context = JSON.stringify(nullability);
@@ -431,7 +431,7 @@ function buildNativeSource(type: Type, fallback: Node, required: boolean, keyPat
       path: [...path, { kind, key }],
       syntax: childSyntax,
     });
-    if (t.isString() || t.isStringLiteral()) node.kind = 'string';
+    if (t.isString() || t.isStringLiteral() || t.isTemplateLiteral()) node.kind = 'string';
     else if (t.isNumber() || t.isNumberLiteral()) node.kind = 'number';
     else if (t.isBoolean() || t.isBooleanLiteral()) node.kind = 'boolean';
     else if (t.isNull() || t.isUndefined() || t.isNever())

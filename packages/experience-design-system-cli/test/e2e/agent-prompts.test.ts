@@ -72,9 +72,11 @@ describe('agent prompts', () => {
     } finally {
       db.close();
     }
-    await expect(only('generateComponents', '"name":"Button","source"')).toMatchFileSnapshot(
-      '__snapshots__/prompts/generate-button.txt',
+    const generate = new Set(
+      prompts.filter((entry) => entry.skill === 'generateComponents').map((entry) => entry.prompt),
     );
+    expect(generate.size).toBe(1);
+    await expect(normalize([...generate][0]!)).toMatchFileSnapshot('__snapshots__/prompts/generate-components.txt');
     await expect(only('generateTokens')).toMatchFileSnapshot('__snapshots__/prompts/tokens.txt');
     await expect(only('mapTokens')).toMatchFileSnapshot('__snapshots__/prompts/map-tokens.txt');
   }, 90_000);

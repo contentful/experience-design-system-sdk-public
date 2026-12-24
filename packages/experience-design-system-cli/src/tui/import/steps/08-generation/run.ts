@@ -23,12 +23,14 @@ export async function runGeneration(
     },
     (event) => {
       progress =
-        event.kind === 'components'
-          ? {
-              ...progress,
-              components: applyProgressEvent(event.event, progress.components, input.decisions.accepted.length),
-            }
-          : { ...progress, mapTokens: event.state, mapTokensEligible: event.eligible };
+        event.kind === 'models'
+          ? { ...progress, models: applyModelsEvent(event.event, progress.models) }
+          : event.kind === 'components'
+            ? {
+                ...progress,
+                components: applyProgressEvent(event.event, progress.components, input.decisions.accepted.length),
+              }
+            : { ...progress, mapTokens: event.state, mapTokensEligible: event.eligible };
       onProgress(progress);
     },
   );
@@ -36,6 +38,34 @@ export async function runGeneration(
     return { ok: false, step: result.step, message: agentAuthMessage(input.agent, result.authStatus) };
   }
   return result;
+}
+
+type ModelsEvent = Extract<Parameters<Parameters<typeof runImportGeneration>[1]>[0], { kind: 'models' }>['event'];
+
+function applyModelsEvent(event: ModelsEvent, previous: GenerationProgress['models']): GenerationProgress['models'] {
+  if (event.kind === 'started')
+    return { done: 0, total: event.total, current: '', explored: 0, held: 0, saved: 0, warnings: [], finished: false };
+  if (event.kind === 'component')
+    return {
+      done: event.done,
+      total: event.total,
+      current: event.name,
+      explored: event.explored,
+      held: event.held,
+      saved: 0,
+      warnings: [],
+      finished: false,
+    };
+  return {
+    done: previous?.total ?? 0,
+    total: previous?.total ?? 0,
+    current: previous?.current ?? '',
+    explored: event.explored,
+    held: event.held,
+    saved: event.saved,
+    warnings: event.warnings,
+    finished: true,
+  };
 }
 
 function applyProgressEvent(
@@ -62,6 +92,32 @@ function applyProgressEvent(
       total: event.total || total,
       current: `${event.name}: generation preflight failed${event.attempt < event.maxAttempts ? ', regenerating' : ''}`,
       failed,
+    };
+  }
+  if (event.kind === 'component:waiting') {
+    if (event.state !== 'suspended') return previous;
+    return {
+      ...previous,
+      done: previous?.done ?? 0,
+      total: event.total || total,
+      current: `${event.name}: waiting for a child`,
+      failed,
+      waits: (previous?.waits ?? 0) + 1,
+    };
+  }
+  if (event.kind === 'component:review-cleared') {
+    if (!previous) return previous;
+    return { ...previous, needsReview: Math.max(0, (previous.needsReview ?? 0) - 1) };
+  }
+  if (event.kind === 'component:forward-mismatch') {
+    const counter = event.state === 'rerun' ? 'forwardReruns' : 'forwardWarnings';
+    return {
+      ...previous,
+      done: previous?.done ?? 0,
+      total: previous?.total ?? total,
+      current: previous?.current ?? event.name,
+      failed,
+      [counter]: (previous?.[counter] ?? 0) + 1,
     };
   }
   if (event.kind === 'component:started') {

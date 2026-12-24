@@ -53,7 +53,7 @@ const HELP_SECTIONS: HelpSection[] = [
     entries: [
       { keys: 'c', label: 'Cycle list' },
       { keys: 'd', label: 'Show slot dependencies' },
-      { keys: 'l', label: "Where it's used, what it contains" },
+      { keys: 'l', label: "Where it's used, what it contains, possible models" },
       { keys: 'x', label: 'Review flags' },
     ],
   },
@@ -194,6 +194,7 @@ export function ScopeGateScreen({
           <LineagePanel
             read={gate.lineage}
             title={gate.lineageTitle}
+            models={gate.lineageModels}
             labelOf={gate.scopeLabel}
             width={columnPlan.main}
             maxLines={gate.lineageLines}

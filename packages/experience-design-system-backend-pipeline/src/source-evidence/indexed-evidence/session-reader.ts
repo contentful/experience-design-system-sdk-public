@@ -10,18 +10,30 @@ import type {
 import { exportKeySql } from '../../persistence/src/session/repositories/remote-bindings.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readOmissionProof } from '../../steps/extraction/src/types/omission-proof.js';
-import { readEvidenceLocation, readPropCandidates, readStoryPropEvidence, slimCandidates } from './captured-reads.js';
+import {
+  readEvidenceLocation,
+  readPropCandidates,
+  readPropModel,
+  readStoryPropEvidence,
+  slimCandidates,
+} from './captured-reads.js';
 import { IndexedEvidenceReader } from './read.js';
 import { RemoteReader } from './remote-reader.js';
 import { allowedValuesByProp, closest, compact, componentLinks, paged, sqlPage, type Row } from './session-rows.js';
 import { walkLineage, type ComponentTree, type LineageLink } from './lineage.js';
 import type { TreeDirection } from './types.js';
+import {
+  checkGenerationDraft,
+  type GenerationDraftCheck,
+} from '../../orchestrators/run-generate-components-session/helpers/apply-generation-reply.js';
 
 const TREE_EDGE_CAP = 1000;
 const STORE_PAGE = 100;
 export const SOURCE_PAGE_CODE_UNITS = 32768;
 const OWN_FILE_ROLES = ['definition', 'supplied-source'];
-const COMPONENT_COLUMNS = 'name, source, framework, description, extraction_confidence, needs_review, reject_reason';
+const COMPONENT_COLUMNS = `name, source, framework, description, extraction_confidence, needs_review, reject_reason,
+  (SELECT b.remote_component_id FROM remote_bindings b
+    WHERE b.session_id = raw_components.session_id AND b.component_id = raw_components.component_id) AS remote`;
 const PROP_COLUMNS = `name, type, required, category, default_value, description, token_reference, source_shape,
   omission_proof_json, source_start_line, source_end_line, source_file_id,
   EXISTS (SELECT 1 FROM json_each(representation_candidates_json, '$.candidates')
@@ -38,6 +50,78 @@ const fileEntry = (file: CapturedFileHandle) => ({
   pointer: `@${file.recordId}`,
   ...(file.kind === 'full' ? {} : { coverage: file.kind }),
 });
+
+const FINDINGS_SQL = (alias: string) =>
+  `(${alias}.status = 'generated' AND ${alias}.cdf_schema IS NULL AND (:since IS NULL OR ${alias}.extracted_at >= :since))`;
+const PENDING_SQL = (alias: string) =>
+  `(:since IS NOT NULL AND ${alias}.status = 'generated' AND ${alias}.cdf_schema IS NULL AND (${alias}.extracted_at IS NULL OR ${alias}.extracted_at < :since))`;
+
+export interface FindingsRun {
+  since: string | null;
+  waits: boolean;
+}
+
+export function componentFindings(
+  db: DatabaseSync,
+  sessionId: string,
+  id: string,
+  { since, waits }: FindingsRun,
+): unknown {
+  const row = db
+    .prepare(
+      `SELECT status, ${FINDINGS_SQL('c')} AS findings, ${PENDING_SQL('c')} AS pending, description,
+        component_description_rationale AS description_rationale, props_rationale, slots_rationale
+      FROM raw_components c WHERE session_id = :session AND component_id = :id`,
+    )
+    .get({ session: sessionId, id, since }) as Row | undefined;
+  if (!row) return undefined;
+  if (row.pending === 1)
+    return {
+      id,
+      findings: false,
+      pending: true,
+      ...(waits ? { next: `End your turn with {"wait":"${id}"} if you need its decisions.` } : {}),
+    };
+  if (row.findings !== 1) return { id, status: row.status, findings: false };
+  const values = allowedValuesByProp(db, sessionId, id);
+  const props = (
+    db
+      .prepare(
+        `SELECT name, cdf_type, cdf_category, cdf_token_kind, cdf_structure AS cdf_structure_json, required, description,
+          rationale FROM raw_props WHERE session_id = ? AND component_id = ? ORDER BY position`,
+      )
+      .all(sessionId, id) as Row[]
+  ).map((prop) => ({
+    ...compact(prop),
+    required: prop.required === 1,
+    ...(values.has(String(prop.name)) ? { values: values.get(String(prop.name)) } : {}),
+  }));
+  const slots = (
+    db
+      .prepare(
+        'SELECT name, required, description, rationale FROM raw_slots WHERE session_id = ? AND component_id = ? ORDER BY position',
+      )
+      .all(sessionId, id) as Row[]
+  ).map((slot) => ({ ...compact(slot), required: slot.required === 1 }));
+  const links = componentLinks(db, sessionId, id)
+    .filter((link) => link.decided_by === 'generate')
+    .map(({ decided_by: _decidedBy, ...link }) => compact({ ...link, slot_name: link.slot_name || null }));
+  const rationale = compact({
+    description: row.description_rationale,
+    props: row.props_rationale,
+    slots: row.slots_rationale,
+  });
+  return {
+    id,
+    status: row.status,
+    findings: true,
+    ...(row.description === null ? {} : { description: row.description }),
+    ...(Object.keys(rationale).length ? { rationale } : {}),
+    props,
+    slots,
+    links,
+  };
+}
 
 interface PropRow {
   source_shape: string | null;
@@ -67,16 +151,17 @@ nodes(node) AS (SELECT :id UNION SELECT node FROM down UNION SELECT node FROM up
 SELECT 'node' AS direction, n.node, NULL AS parent_id, NULL AS kind, NULL AS slot_name, NULL AS child_id,
   c.component_id IS NOT NULL AS known, COALESCE(rc.name, r.name) AS name,
   (SELECT count(*) FROM component_signals s
-    WHERE s.session_id = :session AND s.component_id = n.node AND s.resolved_by IS NULL) AS open_signals
+    WHERE s.session_id = :session AND s.component_id = n.node AND s.resolved_by IS NULL) AS open_signals,
+  ${FINDINGS_SQL('rc')} AS findings
 FROM nodes n
 LEFT JOIN components c ON c.session_id = :session AND c.component_id = n.node
 LEFT JOIN raw_components rc ON rc.session_id = :session AND rc.component_id = n.node
 LEFT JOIN remote_components r ON r.session_id = :session AND r.component_id = n.node
 UNION ALL
-SELECT 'down', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL FROM component_links
+SELECT 'down', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL, NULL FROM component_links
 WHERE session_id = :session AND parent_id IN (SELECT node FROM down)
 UNION ALL
-SELECT 'up', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL FROM component_links
+SELECT 'up', NULL, parent_id, kind, slot_name, child_id, NULL, NULL, NULL, NULL FROM component_links
 WHERE session_id = :session AND child_id IN (SELECT node FROM up)`;
 
 const SIGNALS_FROM = `
@@ -90,6 +175,12 @@ FROM (
 )
 WHERE :category IS NULL OR category = :category`;
 
+export interface SessionReaderRun {
+  generatedSince?: string;
+  referenceIds?: readonly string[];
+  waits?: boolean;
+}
+
 export class SessionEvidenceReader {
   private store?: CapturedSourceReader;
   private storeUnavailable?: string;
@@ -97,15 +188,23 @@ export class SessionEvidenceReader {
   private spaceReader?: RemoteReader;
   private constructor(
     private readonly db: DatabaseSync,
+    private readonly dbPath: string,
     readonly sessionId: string,
+    private readonly generatedSince: string | null,
+    private readonly referenceIds: readonly string[] | undefined,
+    private readonly waits: boolean,
   ) {}
 
-  static open(dbPath: string, sessionId: string): SessionEvidenceReader {
+  static open(
+    dbPath: string,
+    sessionId: string,
+    { generatedSince, referenceIds, waits = false }: SessionReaderRun = {},
+  ): SessionEvidenceReader {
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       if (!db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId))
         throw new Error(`Unknown session: ${sessionId}`);
-      return new SessionEvidenceReader(db, sessionId);
+      return new SessionEvidenceReader(db, dbPath, sessionId, generatedSince ?? null, referenceIds, waits);
     } catch (error) {
       db.close();
       throw error;
@@ -151,7 +250,7 @@ export class SessionEvidenceReader {
         `SELECT c.component_id AS id, COALESCE(rc.name, r.name) AS name FROM components c
         LEFT JOIN raw_components rc ON rc.session_id = c.session_id AND rc.component_id = c.component_id
         LEFT JOIN remote_components r ON r.session_id = c.session_id AND r.component_id = c.component_id
-        WHERE c.session_id = ?`,
+        WHERE c.session_id = ? AND (c.origin = 'remote' OR rc.component_id IS NOT NULL)`,
       )
       .all(this.sessionId) as Array<{ id: string; name: string | null }>;
     const candidates = rows.map((row) => ({ key: row.id, label: row.name ? `${row.id} (${row.name})` : row.id }));
@@ -163,7 +262,14 @@ export class SessionEvidenceReader {
   }
 
   private assertComponent(id: string): void {
-    if (!this.db.prepare('SELECT 1 FROM components WHERE session_id = ? AND component_id = ?').get(this.sessionId, id))
+    if (
+      !this.db
+        .prepare(
+          `SELECT 1 FROM components c WHERE c.session_id = ? AND c.component_id = ? AND (c.origin = 'remote'
+           OR EXISTS (SELECT 1 FROM raw_components r WHERE r.session_id = c.session_id AND r.component_id = c.component_id))`,
+        )
+        .get(this.sessionId, id)
+    )
       throw this.unknownComponent(id);
   }
 
@@ -177,6 +283,17 @@ export class SessionEvidenceReader {
       offset = page.nextOffset;
     }
     return files;
+  }
+
+  validate(id: string, draft: string): GenerationDraftCheck {
+    const db = new DatabaseSync(this.dbPath);
+    try {
+      db.exec('PRAGMA busy_timeout = 5000');
+      db.exec('PRAGMA foreign_keys = ON');
+      return checkGenerationDraft(db, this.sessionId, id, draft, this.referenceIds);
+    } finally {
+      db.close();
+    }
   }
 
   component(id: string): unknown {
@@ -291,6 +408,7 @@ export class SessionEvidenceReader {
       id,
       down: direction === 'up' ? 0 : 1,
       up: direction === 'down' ? 0 : 1,
+      since: this.generatedSince,
     }) as Row[];
     const nodeRows = rows.filter((row) => row.direction === 'node');
     if (!nodeRows.find((row) => row.node === id)?.known) throw this.unknownComponent(id);
@@ -314,7 +432,11 @@ export class SessionEvidenceReader {
         .sort((a, b) => String(a.node).localeCompare(String(b.node)))
         .map((row) => [
           String(row.node),
-          { ...(row.name === null ? {} : { name: String(row.name) }), openSignals: Number(row.open_signals) },
+          {
+            ...(row.name === null ? {} : { name: String(row.name) }),
+            openSignals: Number(row.open_signals),
+            ...(row.findings === null ? {} : { findings: Number(row.findings) === 1 }),
+          },
         ]),
     );
     const truncated = walks.some(([, walk]) => walk.edges.length > TREE_EDGE_CAP);
@@ -324,6 +446,15 @@ export class SessionEvidenceReader {
       ...Object.fromEntries(walks.map(([side, walk]) => [side, walk.edges.slice(0, TREE_EDGE_CAP)])),
       ...(truncated ? { truncated: true } : {}),
     };
+  }
+
+  findings(id: string): unknown {
+    const found = componentFindings(this.db, this.sessionId, id, { since: this.generatedSince, waits: this.waits });
+    if (found === undefined) {
+      this.assertComponent(id);
+      return { id, findings: false };
+    }
+    return found;
   }
 
   files(id: string, offset: number, limit: number): unknown {
@@ -396,6 +527,10 @@ export class SessionEvidenceReader {
 
   candidates(id: string, name: string): unknown {
     return slimCandidates(readPropCandidates(this.db, this.sessionId, this.componentStore(id), id, name));
+  }
+
+  model(id: string, name: string): unknown {
+    return readPropModel(this.db, this.sessionId, this.componentStore(id), id, name);
   }
 
   componentUsages(

@@ -196,6 +196,11 @@ describe('remote reads', () => {
     });
   });
 
+  it('names the space component a discovered component is bound to', () => {
+    expect(read(['component', ids.link!])).toMatchObject({ id: ids.link, remote: 'remote:lnk' });
+    expect(read(['component', ids.Button!])).not.toHaveProperty('remote');
+  });
+
   it('answers unknown and ambiguous keys with the candidates', () => {
     expect(read(['remote', 'remote:btx'])).toContain(
       'Unknown space component: remote:btx. Closest: remote:btn (Button)',

@@ -23,7 +23,14 @@ export const CAPTURED_SIGNAL_CATEGORIES = [
   'observation',
   'omission',
 ] as const;
-export const COMPONENT_SIGNAL_CATEGORIES = [...CAPTURED_SIGNAL_CATEGORIES, 'reference', 'binding'] as const;
+export const COMPONENT_SIGNAL_CATEGORIES = [
+  ...CAPTURED_SIGNAL_CATEGORIES,
+  'reference',
+  'binding',
+  'review',
+  'hold',
+  'forward',
+] as const;
 export type ComponentSignalCategory = (typeof COMPONENT_SIGNAL_CATEGORIES)[number];
 export type ComponentSignalCertainty = 'ambiguous' | 'unknown';
 
@@ -317,7 +324,7 @@ export function loadUnresolvedSlotChildren(db: DatabaseSync, sessionId: string):
       `SELECT s.component_id AS componentId, ${exportKeySql('p')} AS key, s.slot_name AS slotName, s.subject_name AS name
        FROM component_signals s
        JOIN raw_components p ON p.session_id = s.session_id AND p.component_id = s.component_id
-       WHERE s.session_id = ? AND s.category = 'reference' AND p.status = 'generated'
+       WHERE s.session_id = ? AND s.category = 'reference' AND p.status IN ('generated', 'held')
        ORDER BY p.name, s.slot_name, s.subject_name`,
     )
     .all(sessionId) as unknown as UnresolvedSlotChild[];

@@ -42,6 +42,7 @@ export function useGeneration(input: GenerationInput | undefined): GenerationSta
         input,
         result,
         rows: lastProgress ? progressRows(lastProgress, input.agent, rowMs) : [],
+        modelWarnings: lastProgress?.models?.warnings ?? [],
       });
       void finishDebugRun({ summary, outputs: data, status, exitMethod: result.ok ? 'saved' : 'discarded' });
       setState({ status: 'done', result });

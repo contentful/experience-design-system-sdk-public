@@ -151,8 +151,6 @@ export function normalizeClassificationCalls(values: readonly unknown[]): Normal
             Object.keys(selection).some((key) => !['strategy', 'candidateId'].includes(key))
           )
             throw new Error('Invalid model representation selection');
-          if (!call.source_revision?.trim() || !call.source_node_id?.trim())
-            throw new Error('Model selection requires the current source revision and property root node');
           if (!call.reason?.trim()) throw new Error('Model selection requires a source-grounded reason');
           if (
             [
@@ -177,7 +175,7 @@ export function normalizeClassificationCalls(values: readonly unknown[]): Normal
             throw new Error('Invalid representation type');
           if (own(rec, 'token_kind') && rec.cdf_type !== 'token')
             throw new Error('Token kind requires token representation');
-          if (own(rec, 'values') && rec.cdf_type === 'token')
+          if (own(rec, 'values') && rec.values !== null && rec.cdf_type === 'token')
             throw new Error('Token options require a token mapping decision');
           const issues = parseClassificationMetadata(rec, call);
           if (issues.length) throw new Error(issues.join('; '));

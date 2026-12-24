@@ -15,7 +15,7 @@ const FAILING_FIELDS: ReadonlyArray<readonly [string, string]> = [
   ['Invalid representation type', 'cdf_type'],
   ['Token kind requires token representation', 'token_kind ($token.kind)'],
   ['Token options require a token mapping decision', 'values ($values)'],
-  ['values must be an array', 'values ($values)'],
+  ['values must be an array or null', 'values ($values)'],
   ['Invalid or conflicting default intent', 'default_intent'],
 ];
 const UNKNOWN_FIELD = /Unknown decision field: (.+)$/;

@@ -14,6 +14,7 @@ import { selectSkillSections } from './helpers/select-skill-sections.js';
 import { buildComponentsPreamble } from './preambles/build-components-preamble.js';
 import { buildDebateSelectContext, buildDebateSelectPreamble } from './preambles/build-debate-select-preamble.js';
 import { buildMapTokensPreamble } from './preambles/build-map-tokens-preamble.js';
+import { buildModelComponentPreamble } from './preambles/build-model-component-preamble.js';
 import { buildSelectPreamble } from './preambles/build-select-preamble.js';
 import { buildTokensPreamble } from './preambles/build-tokens-preamble.js';
 import { runSourceAnalysis } from '../../source-analysis/run.js';
@@ -32,7 +33,7 @@ const PREAMBLE_BUILDERS: Record<Skill, (options: PromptOptions, inputBlock: stri
   'debate-select': buildDebateSelectPreamble,
   'explore-components': buildStructuredStagePreamble,
   'explore-inventory': buildStructuredStagePreamble,
-  'explore-model': buildStructuredStagePreamble,
+  'model-component': buildModelComponentPreamble,
   tier: buildStructuredStagePreamble,
   verify: buildStructuredStagePreamble,
   check: buildStructuredStagePreamble,
@@ -51,7 +52,6 @@ export async function buildPrompt(options: PromptOptions): Promise<string> {
     [
       'explore-components',
       'explore-inventory',
-      'explore-model',
       'tier',
       'verify',
       'check',

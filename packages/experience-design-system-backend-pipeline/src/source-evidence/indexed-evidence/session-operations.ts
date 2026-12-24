@@ -17,8 +17,15 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
   component: {
     params: { componentId },
     argv: ['componentId'],
-    doc: 'read one component by id: its extracted row, props with allowed values, slots, child links and the pointer to its definition file.',
+    doc: 'read one component by id: its extracted row, the remote: id of the space component it is bound to, props with allowed values, slots, child links and the pointer to its definition file.',
     run: (session, request) => session.component(request.componentId),
+  },
+  validate: {
+    params: { componentId, draft: { type: 'string', nonEmpty: 'Expected draft tool-call lines' } },
+    argv: ['componentId', 'draft'],
+    restLines: true,
+    doc: "run the host's write-time check on a draft without saving it. Pass each tool-call line of the draft as its own single-quoted argument (write ' as '\\''). Prints valid with the warnings the host would log, or the errors it would send back.",
+    run: (session, request) => session.validate(request.componentId, request.draft),
   },
   signals: {
     params: {
@@ -41,11 +48,17 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     check: ({ depth }) => {
       if (depth === 0) throw new Error('Depth must be positive');
     },
-    doc: 'read the lineage of one component in one call: children down, parents up, cycles marked, open signal counts per node.',
+    doc: 'read the lineage of one component in one call: children down, parents up, cycles marked, and per node the open signal count and whether its findings exist.',
     run: (session, request) => {
       const { root: _root, ...tree } = session.tree(request.componentId, request.direction!, request.depth);
       return tree;
     },
+  },
+  findings: {
+    params: { componentId },
+    argv: ['componentId'],
+    doc: "read what generation decided for one component once it is generated: its description, each prop's CDF type, category, token kind, structure, required and values, each slot's required and description, the reasons, and the slot links it chose. findings is false until the component is generated, and stays false when it failed or is held for review. pending is true while it is still being generated in this run.",
+    run: (session, request) => session.findings(request.componentId),
   },
   files: {
     params: { componentId, ...page },
@@ -127,6 +140,12 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     doc: 'read the representation alternatives stored at extraction for one input of one component.',
     run: (session, request) => session.candidates(request.componentId, request.name),
   },
+  model: {
+    params: { componentId, name: sourceInputName },
+    argv: ['componentId', 'name'],
+    doc: 'read the model plan of one input of one component whose stored candidates offer a component model (a record with a field a native record cannot hold): the plan id and root slot, each model component with its fields and slots (one per owner, never shared), and where each source node lands. A saved selection applies its renames and edits. An input that native holds has no model.',
+    run: (session, request) => session.model(request.componentId, request.name),
+  },
   component_stories: {
     params: { componentId, includeStories, ...page },
     argv: ['componentId', 'includeStories', 'offset', 'limit'],
@@ -186,7 +205,7 @@ export const SESSION_OPERATIONS: ReadOperationSpecs<SessionEvidenceReader, Sessi
     params: { componentId, ...page },
     argv: ['componentId', 'offset', 'limit'],
     check: positivePage,
-    doc: 'page the props of one component that extraction proved are not editor fields: the proof kind and each call with its file and startLine/endLine to pass to source. A call whose file is not in the capture shows file status not-captured and has no lines. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.',
+    doc: 'page the props of one component that extraction proved are not editor fields: the proof kind and each use (a guarded call or a hand-off to an intrinsic handler) with its file and startLine/endLine to pass to source. A use whose file is not in the capture shows file status not-captured and has no lines. A runtime-callback proof omits only the editor field; keep the source input and its wiring. An unreadable proof shows status invalid.',
     run: (session, request) => session.omissions(request.componentId, request.offset!, request.limit!),
   },
 };

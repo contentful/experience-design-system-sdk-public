@@ -18,7 +18,7 @@ import {
   seedCDFFromPreviewResponse,
   seedDefaultsFromChangedItems,
 } from '../../src/persistence/src/session/repositories/db.js';
-import { storeGenerationReviewDraft } from '../../src/persistence/src/session/repositories/generation-review-drafts.js';
+import { holdComponent } from '../../src/persistence/src/session/repositories/held-components.js';
 import {
   alignComponentIds,
   bindRemoteComponents,
@@ -41,10 +41,10 @@ vi.mock('../../src/orchestrators/run-generate-components-session/helpers/run-one
     component: { name: string; component_id: string },
   ) => {
     if (preflightFailures.has(component.name)) {
-      storeGenerationReviewDraft(db, sessionId, component.component_id, {
-        entry: { $type: 'component', $properties: {} },
-        error: 'Unknown slot',
-        agentOutput: '',
+      holdComponent(db, sessionId, component.component_id, {
+        draft: { $type: 'component', $properties: {} },
+        reason: 'Unknown slot',
+        callId: `components:${component.component_id}:1`,
       });
       return {
         componentName: component.name,
@@ -94,7 +94,7 @@ it.each([
   expect([...resolveComponentIds(generated, existing).values()]).toEqual(expected);
 });
 
-it('aligns a retained review draft and its known references while preserving unknown references', () => {
+it('aligns the known references of a held draft while preserving unknown references', () => {
   const db = openPipelineDb(':memory:');
   try {
     const { sessionId } = getOrCreateSession(db, 'new', undefined, { command: 'analyze extract' });
@@ -104,11 +104,10 @@ it('aligns a retained review draft and its known references while preserving unk
       ['Card', 'Panel'].map((name) => ({ name, source: name, framework: 'react', props: [], slots: [] })),
     );
     const panel = loadRawComponents(db, sessionId).find((component) => component.name === 'Panel')!;
-    storeGenerationReviewDraft(db, sessionId, panel.component_id, {
-      entry: { $type: 'component', $properties: {}, $slots: { invented: { $allowedComponents: ['Card', 'Missing'] } } },
-      error: 'Unknown reference',
-      agentOutput: 'example',
-      allowedComponentNames: ['Card', 'Panel', 'Missing'],
+    holdComponent(db, sessionId, panel.component_id, {
+      draft: { $type: 'component', $properties: {}, $slots: { invented: { $allowedComponents: ['Card', 'Missing'] } } },
+      reason: 'Unknown reference',
+      callId: `components:${panel.component_id}:1`,
     });
     replaceRemoteEntities(db, sessionId, spaceWithComponents(['card', 'panel']));
     bindRemoteComponents(
@@ -118,11 +117,7 @@ it('aligns a retained review draft and its known references while preserving unk
       loadRemoteEntities(db, sessionId)!.components,
     );
     alignComponentIds(db, sessionId, ['card', 'panel']);
-    const retained = db
-      .prepare('SELECT cdf_schema FROM raw_components WHERE session_id = ? AND name = ?')
-      .get(sessionId, 'Panel') as { cdf_schema: string };
-    expect(JSON.parse(retained.cdf_schema).allowedComponentNames).toEqual(['card', 'panel', 'Missing']);
-    expect(loadCDFComponents(db, sessionId)[0]).toMatchObject({
+    expect(loadCDFComponents(db, sessionId, undefined, { includeHeld: true })[0]).toMatchObject({
       key: 'panel',
       entry: {
         $slots: { invented: { $allowedComponents: ['card', 'Missing'] } },

@@ -14,6 +14,7 @@ import {
   createStep,
   getOrCreateSession,
   loadRawComponents,
+  loadScopeComponents,
   openPipelineDb,
 } from '../src/persistence/src/session/repositories/db.js';
 import { publishCapturedExtraction, readSavedSource } from './helpers/captured-extraction.js';
@@ -240,6 +241,27 @@ it('stores representation candidates at extraction equal to on-demand derivation
     expect(sourceRevision(graph)).toBe(extracted.identity.sourceRevision);
     expect(expanded).toEqual(extracted);
   }
+});
+
+it('stores a model candidate only for a record a native record cannot hold', async () => {
+  const { db, sessionId, saved, handle } = await storedFixture(`
+export function Surface(props: {
+  flat: { label: string; count: number };
+  nested: { label: string; detail: { flag: boolean } };
+  rows: Array<{ label: string }>;
+}) { return <span>{props.flat.label}{props.nested.label}{props.rows.length}</span>; }`);
+  const rows = storedCandidates(db, sessionId, saved as RawComponentDefinition & { component_id: string }, handle);
+  const strategies = Object.fromEntries(
+    rows.map(({ name, stored }) => [
+      name,
+      stored.candidates.map((candidate: { strategy: string }) => candidate.strategy),
+    ]),
+  );
+  expect(strategies).toEqual({ flat: ['native'], nested: ['component-model'], rows: ['native'] });
+  for (const { expanded, extracted } of rows) expect(expanded).toEqual(extracted);
+  expect(loadScopeComponents(db, sessionId).map(({ name, models }) => ({ name, models }))).toEqual([
+    { name: 'Surface', models: [{ property: 'nested', name: 'Surface.nested' }] },
+  ]);
 });
 
 it('stores the source revision only when the stored graph cannot rebuild it', () => {

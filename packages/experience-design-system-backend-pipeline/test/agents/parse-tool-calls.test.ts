@@ -28,6 +28,37 @@ describe('parseToolCalls', () => {
     ]);
   });
 
+  it('accepts null values and a clear default intent, and rejects a null default', () => {
+    const parsed = parseToolCalls(
+      '{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","values":null,"default_intent":{"action":"clear"}}',
+    );
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.calls).toEqual([
+      {
+        tool: 'classify_prop',
+        prop: 'tone',
+        cdf_type: 'string',
+        cdf_category: 'design',
+        values: null,
+        default_intent: { action: 'clear' },
+      },
+    ]);
+    expect(
+      parseToolCalls(
+        '{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","default":null}',
+      ).warnings,
+    ).toEqual(['decision 1: property:tone: /$default: Expected string']);
+    expect(
+      parseToolCalls(
+        '{"tool":"classify_prop","prop":"tone","cdf_type":"string","cdf_category":"design","default":"a","default_intent":{"action":"clear"}}',
+      ).warnings,
+    ).toEqual(['decision 1: property:tone: Invalid or conflicting default intent [field: default_intent]']);
+    expect(
+      parseToolCalls('{"tool":"classify_prop","prop":"gap","cdf_type":"token","cdf_category":"design","values":null}')
+        .warnings,
+    ).toEqual([]);
+  });
+
   it('rejects malformed optional companions rather than accepting a truncated decision', () => {
     for (const companion of [{ required: 'yes' }, { description: 0 }, { reason: false }, { source_revision: 1 }]) {
       const parsed = parseToolCalls(
@@ -89,7 +120,7 @@ describe('parseToolCalls', () => {
     const issues = warnings[0]!.split('; ');
     expect(issues.slice(0, 2)).toEqual([
       'decision 1: property:tone: Invalid or conflicting default intent [field: default_intent]',
-      'values must be an array [field: values ($values)]',
+      'values must be an array or null [field: values ($values)]',
     ]);
   });
 

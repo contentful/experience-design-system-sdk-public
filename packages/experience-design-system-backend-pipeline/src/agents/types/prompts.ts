@@ -16,7 +16,7 @@ export type Skill =
   | 'debate-select'
   | 'explore-components'
   | 'explore-inventory'
-  | 'explore-model'
+  | 'model-component'
   | 'tier'
   | 'verify'
   | 'check'
@@ -92,7 +92,7 @@ export interface PromptOptions {
   generatedCdf?: GeneratedCdf;
   /** For map-tokens skill: the full DTCG token tree. Flattened internally to a path+`$type` index, with `$value` stripped. */
   tokenTree?: Record<string, unknown>;
-  /** Component source file references — consumption evidence for the components skill, explicit-restriction evidence (comments, allowlists) for map-tokens. */
+  /** Component source file references: explicit-restriction evidence (comments, allowlists) for map-tokens. */
   componentSourceRefs?: ComponentSourceRef[];
   /** Deduplicated saved source snapshot, included in full. */
   sharedSource?: SharedSource;
@@ -100,12 +100,9 @@ export interface PromptOptions {
   skillPathOverride?: string;
   /** Inline prompt instructions, taking precedence over the bundled skill or path override. */
   skillContentOverride?: string;
-  /** JSON-serialized summary of existing space Components. */
-  existingComponentsInline?: string;
   /** JSON-serialized summary of existing space DesignTokens. */
   existingTokensInline?: string;
-  spaceInventoryIndexInline?: string;
-  spaceCandidatesInline?: string;
+  space?: { components: number; tokens: number };
   /** JSON-serialized hard allowlist for generated slot allowed-components references. */
   componentAllowlistInline?: string;
   /** Optional path identifying the model already imported into the target space; context only. */

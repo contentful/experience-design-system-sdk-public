@@ -102,6 +102,7 @@ export function useScopeGate({
   const groupedItems = useMemo(() => sidebarItems(components, projectPath), [components, projectPath]);
   const labelById = useMemo(() => new Map(groupedItems.map((item) => [item.key, item.label])), [groupedItems]);
   const labelOf = (id: string): string => labelById.get(id) ?? id;
+  const modelsById = useMemo(() => new Map(components.map((c) => [c.componentId, c.models ?? []])), [components]);
   const graph = useMemo(() => buildScopeGraph(components), [components]);
   const { cycles: slotCycles, cycleParticipants, cycleUnits, closures } = graph;
   const hasCycles = slotCycles.length > 0;
@@ -582,6 +583,7 @@ export function useScopeGate({
     lineageLines,
     lineage,
     lineageTitle: lineageKey === undefined ? '' : labelOf(lineageKey),
+    lineageModels: lineageKey === undefined ? [] : (modelsById.get(lineageKey) ?? []),
     scopeLabel: (id: string) => labelById.get(id),
     // token column
     safeTokensCursor,

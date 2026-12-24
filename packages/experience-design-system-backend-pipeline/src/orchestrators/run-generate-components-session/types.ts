@@ -1,4 +1,4 @@
-import type { AgentContextBudget, AgentRunTrace } from '../../agents/types/agent-run.js';
+import type { AgentContextBudget, AgentConversation, AgentRunTrace } from '../../agents/types/agent-run.js';
 import type { AgentReplyStoreLocation } from '../../persistence/src/agent-replies/agent-reply-store.js';
 
 export type GenerateComponentsProgress =
@@ -39,6 +39,21 @@ export type GenerateComponentsProgress =
       error: string;
     }
   | {
+      kind: 'component:waiting';
+      index: number;
+      total: number;
+      name: string;
+      childId: string;
+      state: 'suspended' | 'resumed' | 'cycle' | 'limit';
+    }
+  | {
+      kind: 'component:forward-mismatch';
+      name: string;
+      state: 'rerun' | 'warning';
+      message: string;
+    }
+  | { kind: 'component:review-cleared'; name: string }
+  | {
       kind: 'component:slot-renamed';
       componentName: string;
       oldName: string;
@@ -52,7 +67,6 @@ export interface GeneratePromptSizes {
   sections: Record<string, number>;
   largest_section: string;
   component: { props: number; slots: number; longest_prop_type: { name: string; chars: number } | null };
-  source: { main_chars: number; sibling_files: number; sibling_chars: number; truncated_siblings: number };
   /** How many components and tokens the target space has, or null when it was not looked up. */
   space: { components: number; tokens: number } | null;
 }
@@ -88,6 +102,7 @@ export interface GeneratedComponentResult {
   error?: string;
   renamedSlotsCount: number;
   diagnostics?: ComponentDiagnostics;
+  conversation?: AgentConversation;
 }
 
 export interface RunGenerateComponentsSessionRequest {
@@ -107,8 +122,6 @@ export interface RunGenerateComponentsSessionRequest {
 
   verbose?: boolean;
   skillPath?: string;
-
-  spaceInventoryRoot?: string;
 
   agentReplies?: AgentReplyStoreLocation;
 

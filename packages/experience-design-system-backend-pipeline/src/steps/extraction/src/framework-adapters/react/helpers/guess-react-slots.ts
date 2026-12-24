@@ -2,6 +2,7 @@ import { Node, type ParameterDeclaration, type Symbol as MorphSymbol, type Type 
 import { shouldBeSlot } from '../../../helpers/evidence/slot-detection.js';
 import type { RawPropDefinition, RawSlotDefinition } from '../../../types/component.js';
 import { getTypeReferenceName } from '../../shared/helpers/tsx-node-utils.js';
+import { reactElementDeclaration } from '../../../candidates/renderable-source-contract.js';
 
 const REACT_ELEMENT_GENERIC_TEST = /(?:React\.)?ReactElement\s*<\s*[A-Za-z_$][\w$.]*/;
 const FC_TYPE_NAMES = new Set(['FC', 'FunctionComponent', 'VFC', 'VoidFunctionComponent']);
@@ -27,6 +28,27 @@ export function collectRenderPropSlots(propsType: Type): RenderPropSlot[] {
       const slotName = property.getName().replace(/^render/, '');
       return { propName: property.getName(), slotName: slotName.charAt(0).toLowerCase() + slotName.slice(1) };
     });
+}
+
+function isElementType(type: Type): boolean {
+  const parts = (type.isUnion() ? type.getUnionTypes() : [type]).filter(
+    (part) => !part.isNull() && !part.isUndefined(),
+  );
+  return (
+    parts.length > 0 && parts.every((part) => reactElementDeclaration(part.getArrayElementType() ?? part) !== undefined)
+  );
+}
+
+export function collectElementPropNames(propsType: Type): Set<string> {
+  return new Set(
+    propsType
+      .getProperties()
+      .filter((property) => {
+        const declaration = property.getValueDeclaration() ?? property.getDeclarations()[0];
+        return declaration && isElementType(property.getTypeAtLocation(declaration));
+      })
+      .map((property) => property.getName()),
+  );
 }
 
 function wrapsChildren(typeNode: Node | undefined): boolean {
@@ -64,6 +86,7 @@ export function guessReactSlots(
   props: RawPropDefinition[],
   hasChildren: boolean,
   renderPropSlots: readonly RenderPropSlot[],
+  elementPropNames: ReadonlySet<string> = new Set(),
 ): { props: RawPropDefinition[]; slots: GuessedSlot[] } {
   const slots: GuessedSlot[] = [
     ...(hasChildren ? [{ name: 'children', isDefault: true }] : []),
@@ -75,7 +98,7 @@ export function guessReactSlots(
   const renderPropNames = new Set(renderPropSlots.map(({ propName }) => propName));
   for (const prop of props) {
     if (slotNames.has(prop.name) || renderPropNames.has(prop.name)) continue;
-    const isElementSlot = REACT_ELEMENT_GENERIC_TEST.test(prop.type);
+    const isElementSlot = REACT_ELEMENT_GENERIC_TEST.test(prop.type) || elementPropNames.has(prop.name);
     if (!isElementSlot && !shouldBeSlot(prop.name, prop.type)) continue;
     slots.push({
       name: prop.name,

@@ -94,3 +94,46 @@ describe('accepting and rejecting one of two same-name components', () => {
     });
   });
 });
+
+describe('model rows', () => {
+  const binding = (prop: string) => ({ componentId: 'hero', propertyId: JSON.stringify(['hero', prop]) });
+  const graph = [
+    comp('Page', [['hero', ['Hero']]]),
+    comp('Hero', [
+      ['cta', ['HeroCta']],
+      ['badge', ['HeroBadge']],
+    ]),
+    comp('HeroCta', [['link', ['HeroCtaLink']]]),
+    comp('HeroCtaLink'),
+    comp('HeroBadge'),
+  ];
+  const rows = [
+    { componentId: 'page', key: 'Page', status: 'accepted' as const },
+    { componentId: 'hero', key: 'Hero', status: 'accepted' as const },
+    { componentId: 'm1', key: 'HeroCta', status: 'accepted' as const, entry: { $model: binding('cta') } },
+    { componentId: 'm2', key: 'HeroCtaLink', status: 'accepted' as const, entry: { $model: binding('cta') } },
+    { componentId: 'm3', key: 'HeroBadge', status: 'accepted' as const, entry: { $model: binding('badge') } },
+  ];
+
+  it('rejects only the models of the same prop and leaves the owner and its ancestors alone', () => {
+    const next = rejectFrom(rows, rows[3]!, graph);
+    expect(next.map((row) => [row.key, row.status])).toEqual([
+      ['Page', 'accepted'],
+      ['Hero', 'accepted'],
+      ['HeroCta', 'rejected'],
+      ['HeroCtaLink', 'rejected'],
+      ['HeroBadge', 'accepted'],
+    ]);
+  });
+
+  it('accepts the models again when the owner is accepted', () => {
+    const rejected = rejectFrom(rows, rows[2]!, graph);
+    expect(acceptFrom(rejected, rows[1]!, graph).every((row) => row.status === 'accepted')).toBe(true);
+  });
+
+  it('accepts every model of the prop when one of them is accepted again', () => {
+    const rejected = rejectFrom(rows, rows[3]!, graph);
+    const next = acceptFrom(rejected, rows[3]!, graph);
+    expect(next.map((row) => [row.key, row.status])).toEqual(rows.map((row) => [row.key, 'accepted']));
+  });
+});

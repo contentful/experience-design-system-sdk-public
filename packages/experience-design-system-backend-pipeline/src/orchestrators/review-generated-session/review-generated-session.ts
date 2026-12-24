@@ -1,9 +1,14 @@
-import { rejectGeneratedComponents, type SavedCDFComponent } from '../../persistence/src/session/repositories/db.js';
 import {
-  loadGenerationReviewIssues,
-  readGenerationReviewDraft,
+  rejectGeneratedComponents,
+  unattachModelProp,
+  type SavedCDFComponent,
+} from '../../persistence/src/session/repositories/db.js';
+import {
+  loadHeldComponentIssues,
+  releaseHeldComponents,
   type StoredGenerationIssue,
-} from '../../persistence/src/session/repositories/generation-review-drafts.js';
+} from '../../persistence/src/session/repositories/held-components.js';
+import { withTransaction } from '../../persistence/src/session/repositories/shared/with-transaction.js';
 import { deriveComponentId } from '../../persistence/src/session/helpers/components/derive-component-id.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ToolCall } from '../../agents/types/tool-calls.js';
@@ -21,6 +26,7 @@ import {
   withUnresolvedSlotChildren,
 } from '../../persistence/src/session/repositories/component-signals.js';
 import { sessionSlotTargetNames } from '../../persistence/src/session/repositories/component-links.js';
+import { modelOwner, saveReviewedModel } from '../../persistence/src/session/repositories/model-selections.js';
 import {
   loadCDFComponents,
   loadRawComponents,
@@ -57,7 +63,7 @@ export function loadReviewSessionState({
   let storedIssues: StoredGenerationIssue[] = [];
   try {
     const unresolved = loadUnresolvedSlotChildren(db, extractSessionId);
-    cdfComponents = loadCDFComponents(db, extractSessionId).map(
+    cdfComponents = loadCDFComponents(db, extractSessionId, undefined, { includeHeld: true }).map(
       (component) =>
         withUnresolvedSlotChildren(
           [component],
@@ -69,7 +75,7 @@ export function loadReviewSessionState({
       kind: token.$type,
     }));
     slotCycles = loadSlotCycles(db, extractSessionId);
-    storedIssues = loadGenerationReviewIssues(db, extractSessionId);
+    storedIssues = loadHeldComponentIssues(db, extractSessionId);
   } finally {
     db.close();
   }
@@ -83,12 +89,7 @@ export function loadReviewSessionState({
     };
   }
 
-  const entries: GeneratedReviewEntry[] = cdfComponents.map(({ componentId, key, entry }) => ({
-    componentId,
-    key,
-    entry,
-    status: 'needs-review' as const,
-  }));
+  const entries = withModelRows(cdfComponents);
   for (const issue of storedIssues) {
     const existing = entries.find((component) => component.componentId === issue.componentId);
     if (existing) existing.generationError = issue.error;
@@ -116,6 +117,32 @@ export function loadReviewSessionState({
   };
 }
 
+function withModelRows(components: SavedCDFComponent[]): GeneratedReviewEntry[] {
+  return components.flatMap(({ componentId, key, entry }): GeneratedReviewEntry[] => {
+    const { $representationPlans: plans, ...owner } = entry;
+    return [
+      { componentId, key, entry: owner, status: 'needs-review' },
+      ...Object.values(plans ?? {}).flatMap((plan) =>
+        plan.models.map((model) => ({
+          componentId: model.originalKey,
+          key: model.key,
+          entry: model.entry,
+          status: 'needs-review' as const,
+        })),
+      ),
+    ];
+  });
+}
+
+export function loadGeneratedReviewFamily(sessionId: string, ownerId: string): GeneratedReviewEntry[] {
+  const db = openPipelineDb();
+  try {
+    return withModelRows(loadCDFComponents(db, sessionId, [ownerId]));
+  } finally {
+    db.close();
+  }
+}
+
 /** Recheck retained proposals against the current edits, including restored history. */
 export function refreshGeneratedReviewWarnings(
   sessionId: string,
@@ -135,15 +162,20 @@ function revalidateReviewWarnings(
   components: GeneratedReviewEntry[],
 ): GeneratedReviewEntry[] {
   const raw = new Map(loadRawComponents(db, sessionId).map((item) => [item.component_id, item]));
-  const rows = db
-    .prepare('SELECT component_id, cdf_schema FROM raw_components WHERE session_id = ?')
-    .all(sessionId) as Array<{ component_id: string; cdf_schema: string | null }>;
-  const drafts = new Map(rows.map((row) => [row.component_id, readGenerationReviewDraft(row.cdf_schema)]));
+  const held = new Set(
+    (
+      db
+        .prepare("SELECT component_id FROM raw_components WHERE session_id = ? AND status = 'held'")
+        .all(sessionId) as Array<{
+        component_id: string;
+      }>
+    ).map((row) => row.component_id),
+  );
   const knownNames = sessionSlotTargetNames(db, sessionId);
+  for (const component of components) if (component.entry.$model) knownNames.add(component.key);
   return components.map((component) => {
-    const draft = drafts.get(component.componentId);
     const source = raw.get(component.componentId);
-    if (!draft) {
+    if (!held.has(component.componentId)) {
       if (component.generationError && !component.generationError.startsWith(UNRESOLVED_SLOT_REFERENCE))
         return component;
       const errors = validateSlotReferences([component], knownNames);
@@ -167,12 +199,7 @@ function revalidateReviewWarnings(
       for (const [slot, definition] of Object.entries(component.entry.$slots ?? {})) {
         calls.push({ tool: 'classify_slot', slot, allowed_components: definition.$allowedComponents });
       }
-      validateGenerationCalls(
-        source,
-        calls,
-        draft.allowedComponentNames ? new Set(draft.allowedComponentNames) : knownNames,
-        [],
-      );
+      validateGenerationCalls(source, calls, knownNames, []);
     } catch (error) {
       if (!(error instanceof GenerationPreflightError)) throw error;
       generationError = error.message;
@@ -181,10 +208,19 @@ function revalidateReviewWarnings(
   });
 }
 
+function rejectedModelProps(rows: readonly GeneratedReviewEntry[]) {
+  const props = new Map<string, ReturnType<typeof modelOwner>>();
+  for (const row of rows)
+    if (row.status === 'rejected' && row.entry.$model)
+      props.set(row.entry.$model.propertyId, modelOwner(row.entry.$model));
+  return props.values();
+}
+
 export function finalizeReviewSession(
   extractSessionId: string,
-  components: GeneratedReviewEntry[],
+  reviewed: GeneratedReviewEntry[],
 ): ReviewFinalizeCounts {
+  const components = reviewed.filter((component) => !component.entry.$model);
   const accepted = components.filter((component) => component.status === 'accepted').length;
   const rejectedIds = components
     .filter((component) => component.status === 'rejected')
@@ -193,14 +229,21 @@ export function finalizeReviewSession(
     .filter((component) => component.status === 'needs-review')
     .map((component) => component.componentId);
   const toReject = [...rejectedIds, ...unresolvedIds];
+  const acceptedIds = components
+    .filter((component) => component.status === 'accepted')
+    .map((component) => component.componentId);
 
-  if (toReject.length > 0) {
-    const db = openPipelineDb();
-    try {
+  const db = openPipelineDb();
+  try {
+    withTransaction(db, () => {
       rejectGeneratedComponents(db, extractSessionId, toReject);
-    } finally {
-      db.close();
-    }
+      storeCDFComponents(db, extractSessionId, releaseHeldComponents(db, extractSessionId, acceptedIds));
+      const rejectedOwners = new Set(toReject);
+      for (const { componentId, prop } of rejectedModelProps(reviewed))
+        if (!rejectedOwners.has(componentId)) unattachModelProp(db, extractSessionId, componentId, prop);
+    });
+  } finally {
+    db.close();
   }
 
   return {
@@ -210,14 +253,41 @@ export function finalizeReviewSession(
   };
 }
 
+function assertNoPropertyOverModelSlot(
+  db: DatabaseSync,
+  sessionId: string,
+  componentId: string,
+  entry: CDFComponentEntry,
+): void {
+  const clash = (
+    db
+      .prepare(
+        `SELECT DISTINCT l.slot_name FROM component_links l
+         JOIN raw_components c ON c.session_id = l.session_id AND c.component_id = l.parent_id AND c.status <> 'held'
+         WHERE l.session_id = ? AND l.parent_id = ? AND l.kind = 'model'`,
+      )
+      .all(sessionId, componentId) as Array<{ slot_name: string }>
+  ).find(({ slot_name: slot }) => entry.$slots?.[slot] && Object.hasOwn(entry.$properties, slot));
+  if (clash)
+    throw new Error(
+      `'${clash.slot_name}' is both a model slot and a property; remove the slot to keep the property, or remove the property`,
+    );
+}
+
 export function saveGeneratedReviewComponent(
   sessionId: string,
-  component: Pick<GeneratedReviewEntry, 'componentId' | 'key'>,
+  component: Pick<GeneratedReviewEntry, 'componentId' | 'key'> & { entry?: CDFComponentEntry },
   entry: CDFComponentEntry,
+  key = component.key,
 ): void {
   const db = openPipelineDb();
   try {
-    storeCDFComponents(db, sessionId, [{ componentId: component.componentId, key: component.key, entry }]);
+    const binding = component.entry?.$model;
+    if (binding) saveReviewedModel(db, sessionId, { originalKey: component.componentId, key, binding }, entry);
+    else {
+      assertNoPropertyOverModelSlot(db, sessionId, component.componentId, entry);
+      storeCDFComponents(db, sessionId, [{ componentId: component.componentId, key: component.key, entry }]);
+    }
   } finally {
     db.close();
   }
@@ -225,19 +295,17 @@ export function saveGeneratedReviewComponent(
 
 export function saveGeneratedReviewDraft(
   sessionId: string,
-  component: Pick<GeneratedReviewEntry, 'componentId' | 'key'>,
+  component: Pick<GeneratedReviewEntry, 'componentId' | 'key'> & { entry?: CDFComponentEntry },
   draft: string,
 ): CDFComponentEntry {
   const parsed = JSON.parse(draft) as Record<string, unknown>;
   const keys = Object.keys(parsed);
-  const entry =
-    keys.length === 1 && typeof parsed[keys[0]] === 'object' && parsed[keys[0]] !== null
-      ? (parsed[keys[0]] as CDFComponentEntry)
-      : (parsed as unknown as CDFComponentEntry);
+  const wrapped = keys.length === 1 && typeof parsed[keys[0]] === 'object' && parsed[keys[0]] !== null;
+  const entry = wrapped ? (parsed[keys[0]] as CDFComponentEntry) : (parsed as unknown as CDFComponentEntry);
   if (entry.$type !== 'component' || typeof entry.$properties !== 'object' || entry.$properties === null) {
     throw new Error('Invalid CDF entry: must have $type: "component" and $properties object');
   }
-  saveGeneratedReviewComponent(sessionId, component, entry);
+  saveGeneratedReviewComponent(sessionId, component, entry, wrapped ? keys[0] : component.key);
   return entry;
 }
 

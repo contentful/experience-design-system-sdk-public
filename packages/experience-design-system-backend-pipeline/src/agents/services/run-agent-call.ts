@@ -26,7 +26,7 @@ export interface AgentCallReply extends AgentCallAttempt {
 }
 
 export interface AgentReplyReuse {
-  find(prompt: string): string | undefined;
+  find(subjectId: string, prompt: string): string | undefined;
   keep(reply: AgentCallReply): void;
 }
 
@@ -62,11 +62,15 @@ export interface RunAgentCallOptions<P, V> {
   callEnv?: AgentCallEnvScope;
 }
 
+export function agentCallId(agent: Skill, subjectId: string, attempt: number): string {
+  return `${agent}:${subjectId}:${attempt}`;
+}
+
 function agentCallEnv(scope: AgentCallEnvScope, subjectId: string, attempt: number): Record<string, string> {
   return {
     EDS_SESSION_ID: scope.sessionId,
     EDS_PIPELINE_DB_PATH: scope.dbPath,
-    EDS_AGENT_CALL_ID: `${scope.agent}:${subjectId}:${attempt}`,
+    EDS_AGENT_CALL_ID: agentCallId(scope.agent, subjectId, attempt),
   };
 }
 
@@ -133,7 +137,7 @@ export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Pr
 function reuseStoredReply<P, V>(options: RunAgentCallOptions<P, V>): AgentCallOutcome<V> | undefined {
   const { subjectId, prompt, parse, validate, record, reuse } = options;
   const startedAt = Date.now();
-  const stdout = reuse?.find(prompt);
+  const stdout = reuse?.find(subjectId, prompt);
   if (stdout === undefined) return undefined;
   let check: AgentReplyCheck<V>;
   try {

@@ -7,6 +7,7 @@ import {
   runGenerateComponentsSession,
   type RunGenerateComponentsSessionResponse,
 } from '../run-generate-components-session/run-generate-components-session.js';
+import { exploreModels } from './helpers/explore-models.js';
 import { prepareMapTokens } from './helpers/prepare-map-tokens.js';
 import { saveDecisions } from './helpers/save-decisions.js';
 import type {
@@ -24,6 +25,7 @@ const MAX_DIAGNOSED_COMPONENTS = 5;
 export interface ImportGenerationDeps {
   checkAgentAuth: typeof checkAgentAuth;
   saveDecisions: typeof saveDecisions;
+  exploreModels: typeof exploreModels;
   runGenerate: typeof runGenerateComponentsSession;
   runMapTokens: typeof runMapTokens;
   prepareMapTokens: typeof prepareMapTokens;
@@ -32,6 +34,7 @@ export interface ImportGenerationDeps {
 const realDeps: ImportGenerationDeps = {
   checkAgentAuth,
   saveDecisions,
+  exploreModels,
   runGenerate: runGenerateComponentsSession,
   runMapTokens,
   prepareMapTokens,
@@ -67,6 +70,14 @@ export async function runImportGeneration(
     };
   }
 
+  try {
+    const models = await deps.exploreModels(input, (event) => onProgress({ kind: 'models', event }));
+    if (models.explored || models.held || models.saved || models.warnings.length)
+      onProgress({ kind: 'models', event: { kind: 'done', ...models } });
+  } catch (error) {
+    return fail('name models', errorMessage(error));
+  }
+
   let generated: RunGenerateComponentsSessionResponse;
   try {
     generated = await deps.runGenerate({
@@ -77,7 +88,6 @@ export async function runImportGeneration(
       promptOverrides: appendGeneratePromptOverride(input),
       skillPath: input.componentsSkillPath,
       ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
-      ...(input.spaceInventoryRoot ? { spaceInventoryRoot: input.spaceInventoryRoot } : {}),
       onProgress: (event) => onProgress({ kind: 'components', event }),
     });
   } catch (error) {
@@ -91,7 +101,7 @@ export async function runImportGeneration(
   if (!generated.allOk) {
     const failures = generated.results.filter((r) => r.failed && r.failureKind !== 'preflight');
     const [firstFailure] = failures;
-    if (firstFailure) {
+    if (firstFailure && failures.length === generated.results.length) {
       const diagnosed = failures
         .slice(0, MAX_DIAGNOSED_COMPONENTS)
         .flatMap((r) => (r.diagnostics ? [{ component: r.componentName, ...r.diagnostics }] : []));
@@ -137,10 +147,10 @@ export async function runImportGeneration(
       sessionId: input.sessionId,
       acceptedCount: accepted.length,
       generatedCount,
-      ...(generated.results.some((result) => result.failed && result.failureKind === 'preflight')
+      ...(generated.results.some((result) => result.reviewRequired)
         ? {
             generationIssues: generated.results
-              .filter((result) => result.failed && result.failureKind === 'preflight')
+              .filter((result) => result.reviewRequired)
               .map((result) => ({
                 componentName: result.componentName,
                 error: result.error ?? 'Generation preflight failed',

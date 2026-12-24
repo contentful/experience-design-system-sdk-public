@@ -344,7 +344,7 @@ describe('runAgentCall', () => {
     });
 
     expect(outcome).toMatchObject({ status: 'accepted', value: 2, reused: true });
-    expect(find).toHaveBeenCalledWith('task');
+    expect(find).toHaveBeenCalledWith('c1', 'task');
     expect(agent.invoke).not.toHaveBeenCalled();
     expect(keep).not.toHaveBeenCalled();
     expect(

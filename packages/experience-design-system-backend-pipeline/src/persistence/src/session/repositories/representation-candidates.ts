@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 import {
   cloneJson,
   freezeJson,
@@ -12,11 +13,18 @@ import {
   type LogicalSourceNode,
   type PropertyModel,
   type JsonValue,
+  type CDFFieldDefinition,
 } from '@contentful/experience-design-system-types';
 import type { RawComponentDefinition } from '../../../../steps/extraction/src/types/component.js';
 import type { SourceCandidate, SourceFactLocation } from '../../../../steps/extraction/src/candidates/types.js';
 import type { CapturedLocationBinder } from './captured-file-lookup.js';
-import { bindSourceTypeGraph } from './source-type-graphs.js';
+import {
+  bindSourceTypeGraph,
+  loadSourceGraphFromRow,
+  PROP_SOURCE_GRAPH_COLUMNS,
+  type PropSourceGraphRow,
+  type SourceTypeGraphFiles,
+} from './source-type-graphs.js';
 import { readComponentFacts, type ComponentFactsRead } from './component-facts-validation.js';
 
 type SourceUseEvidence = NonNullable<PropertyModel['source']['useEvidence']>;
@@ -251,6 +259,11 @@ export interface StoredRepresentationCandidates {
   invalid?: string[];
 }
 
+export function offersModel(stored: StoredRepresentationCandidates): boolean {
+  const strategies = stored.candidates.map((candidate) => candidate.strategy);
+  return strategies.includes('component-model') && !strategies.includes('native');
+}
+
 function storedRepresentationCandidates(
   prepared: AnalysisRepresentationCandidates,
   model: PropertyModel,
@@ -265,6 +278,83 @@ function storedRepresentationCandidates(
   };
 }
 
+function storedIdentity(
+  stored: StoredRepresentationCandidates,
+  componentId: string,
+  key: string,
+  graph: PropertyModel['source']['graph'],
+): PropertyModel['identity'] {
+  return {
+    componentId,
+    propertyId: JSON.stringify([componentId, key]),
+    key,
+    sourceRevision: stored.sourceRevision ?? sourceRevision(graph),
+    nodeId: graph.rootId,
+  };
+}
+
+export interface StoredPropSource {
+  stored: StoredRepresentationCandidates;
+  defaults: StoredSourceDefaults | null;
+  graph: PropertyModel['source']['graph'];
+  typeText: string;
+  defaultExpression: string | null;
+  shapeJson: string | null;
+}
+
+export function loadStoredPropSource(
+  db: DatabaseSync,
+  sessionId: string,
+  files: SourceTypeGraphFiles,
+  componentId: string,
+  name: string,
+): StoredPropSource {
+  const row = db
+    .prepare(
+      `SELECT type, default_value, source_shape, representation_candidates_json, source_defaults_json, ${PROP_SOURCE_GRAPH_COLUMNS} FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?`,
+    )
+    .get(sessionId, componentId, name) as
+    | (PropSourceGraphRow & {
+        type: string;
+        default_value: string | null;
+        source_shape: string | null;
+        representation_candidates_json: string | null;
+        source_defaults_json: string | null;
+      })
+    | undefined;
+  if (!row) throw new Error('Expected one exact source input');
+  if (row.representation_candidates_json === null && row.source_root_id === null)
+    throw new Error(
+      'Source graph unavailable for this input; re-run extraction if this session predates stored source graphs',
+    );
+  const graph =
+    row.representation_candidates_json === null ? undefined : loadSourceGraphFromRow(db, sessionId, row, files);
+  if (!graph) throw new Error('Representation candidates were not stored for this input; re-run extraction');
+  return {
+    stored: JSON.parse(row.representation_candidates_json!) as StoredRepresentationCandidates,
+    defaults: row.source_defaults_json === null ? null : (JSON.parse(row.source_defaults_json) as StoredSourceDefaults),
+    graph,
+    typeText: row.type,
+    defaultExpression: row.default_value,
+    shapeJson: row.source_shape,
+  };
+}
+
+export function storedPropertyModel(source: StoredPropSource, componentId: string, key: string): PropertyModel {
+  const { paths: _paths, ...sourceDefault } = source.defaults ?? {};
+  return {
+    identity: storedIdentity(source.stored, componentId, key, source.graph),
+    source: {
+      typeText: source.typeText,
+      graph: source.graph,
+      shape: source.shapeJson === null ? null : (JSON.parse(source.shapeJson) as CDFFieldDefinition),
+      ...(source.defaults ? { default: { expression: source.defaultExpression ?? '', ...sourceDefault } } : {}),
+      observations: [],
+    },
+    defaultIntent: { action: 'absent' },
+  };
+}
+
 export function expandRepresentationCandidates(
   stored: StoredRepresentationCandidates,
   defaults: StoredSourceDefaults | null,
@@ -272,13 +362,7 @@ export function expandRepresentationCandidates(
   key: string,
   graph: PropertyModel['source']['graph'],
 ): AnalysisRepresentationCandidates {
-  const identity = {
-    componentId,
-    propertyId: JSON.stringify([componentId, key]),
-    key,
-    sourceRevision: stored.sourceRevision ?? sourceRevision(graph),
-    nodeId: graph.rootId,
-  };
+  const identity = storedIdentity(stored, componentId, key, graph);
   const common = {
     identity,
     profileDigest: representationProfileDigest(),
