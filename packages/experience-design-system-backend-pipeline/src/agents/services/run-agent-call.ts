@@ -1,4 +1,5 @@
 import type { AgentRunResult } from '../types/agent-run.js';
+import type { Skill } from '../types/prompts.js';
 
 export type AgentReplyCheck<V> = { ok: true; value: V } | { ok: false; feedback: string };
 
@@ -7,6 +8,12 @@ export interface AgentCallAttempt {
   prompt: string;
   result: AgentRunResult;
   durationMs: number;
+}
+
+interface AgentCallEnvScope {
+  sessionId: string;
+  agent: Skill;
+  dbPath: string;
 }
 
 export type AgentAttemptStatus = 'accepted' | 'rejected' | 'failed' | 'timed-out';
@@ -19,7 +26,7 @@ export interface AgentCallReply extends AgentCallAttempt {
 }
 
 export interface AgentReplyReuse {
-  find(prompt: string): string | undefined;
+  find(subjectId: string, prompt: string): string | undefined;
   keep(reply: AgentCallReply): void;
 }
 
@@ -40,7 +47,11 @@ export interface RunAgentCallOptions<P, V> {
   subjectId: string;
   prompt: string;
   maxAttempts: number;
-  invoke: (prompt: string, attempt: number) => Promise<AgentRunResult>;
+  invoke: (
+    prompt: string,
+    attempt: number,
+    env: Readonly<Record<string, string>> | undefined,
+  ) => Promise<AgentRunResult>;
   parse: (stdout: string) => P;
   validate: (parsed: P) => AgentReplyCheck<V>;
   retryPrompt?: (feedback: string) => string;
@@ -48,6 +59,19 @@ export interface RunAgentCallOptions<P, V> {
   onRejected?: (feedback: string, attempt: number) => void;
   record?: (reply: AgentCallReply) => void;
   reuse?: AgentReplyReuse;
+  callEnv?: AgentCallEnvScope;
+}
+
+export function agentCallId(agent: Skill, subjectId: string, attempt: number): string {
+  return `${agent}:${subjectId}:${attempt}`;
+}
+
+function agentCallEnv(scope: AgentCallEnvScope, subjectId: string, attempt: number): Record<string, string> {
+  return {
+    EDS_SESSION_ID: scope.sessionId,
+    EDS_PIPELINE_DB_PATH: scope.dbPath,
+    EDS_AGENT_CALL_ID: agentCallId(scope.agent, subjectId, attempt),
+  };
 }
 
 export function acceptReply<P>(parsed: P): AgentReplyCheck<P> {
@@ -66,6 +90,7 @@ export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Pr
     onRejected,
     record,
     reuse,
+    callEnv,
   } = options;
   let prompt = options.prompt;
 
@@ -74,7 +99,7 @@ export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Pr
 
   for (let attempt = 1; ; attempt++) {
     const startedAt = Date.now();
-    const result = await invoke(prompt, attempt);
+    const result = await invoke(prompt, attempt, callEnv && agentCallEnv(callEnv, subjectId, attempt));
     const last: AgentCallAttempt = { attempt, prompt, result, durationMs: Date.now() - startedAt };
     const call: AgentCallRecord = { subjectId, last };
     const settle = (status: AgentAttemptStatus) => record?.({ ...last, subjectId, callPrompt: options.prompt, status });
@@ -112,7 +137,7 @@ export async function runAgentCall<P, V>(options: RunAgentCallOptions<P, V>): Pr
 function reuseStoredReply<P, V>(options: RunAgentCallOptions<P, V>): AgentCallOutcome<V> | undefined {
   const { subjectId, prompt, parse, validate, record, reuse } = options;
   const startedAt = Date.now();
-  const stdout = reuse?.find(prompt);
+  const stdout = reuse?.find(subjectId, prompt);
   if (stdout === undefined) return undefined;
   let check: AgentReplyCheck<V>;
   try {

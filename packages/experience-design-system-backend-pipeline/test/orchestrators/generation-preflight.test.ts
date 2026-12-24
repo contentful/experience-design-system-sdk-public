@@ -14,11 +14,15 @@ import type { AgentInvoker } from '../../src/agents/types/invoker.js';
 import type { AgentCallReply } from '../../src/agents/services/run-agent-call.js';
 import type { AgentReplyStore } from '../../src/persistence/src/agent-replies/agent-reply-store.js';
 import type { GenerateComponentsProgress } from '../../src/orchestrators/run-generate-components-session/types.js';
-
-const buildPrompt = vi.hoisted(() => vi.fn(async (_options: { rawComponentsInline?: string }) => 'Generate Card'));
-vi.mock('../../src/agents/prompts/build-prompt.js', () => ({ buildPrompt }));
+import { generatePrompt } from '../helpers/generate-prompt.js';
 
 const databases: DatabaseSync[] = [];
+const heldEntries = (db: DatabaseSync, sessionId: string) =>
+  loadCDFComponents(db, sessionId, undefined, { includeHeld: true });
+const holdState = (db: DatabaseSync) => ({
+  component: db.prepare('SELECT status, needs_review FROM raw_components').get(),
+  signals: db.prepare("SELECT reason, pointer, resolved_by FROM component_signals WHERE category = 'hold'").all(),
+});
 afterEach(() => {
   for (const db of databases.splice(0)) db.close();
   vi.useRealTimers();
@@ -70,16 +74,16 @@ function setup(
         invoker: { invoke, checkAuth: async () => 'ok' },
         agent,
         model: undefined,
-        tokensInline: undefined,
-        tokenMapInline: undefined,
         verbose: false,
-        skillPathOverride: undefined,
-        skillContentOverride: undefined,
-        existingContentfulEntities: undefined,
-        spaceInventory: undefined,
+        prompt: generatePrompt('Generate Card'),
+        readCommand: 'node /eds/read.mjs',
+        dbPath: '/eds/pipeline.db',
+        startedAt: '2026-01-01T00:00:00.000Z',
         componentReferences: new Map([['Card', [component.component_id]]]),
         replies,
+        sourceRevision: 'unchanged source',
         onProgress: (event) => events.push(event),
+        waitFor: () => ({ state: 'settled' }),
       },
       component,
       0,
@@ -136,15 +140,6 @@ describe('generation agent preflight', () => {
     });
   });
 
-  it('gives the agent the component as compact JSON', async () => {
-    buildPrompt.mockClear();
-    const { run } = setup([output(propCall())]);
-    await run();
-
-    const inline = buildPrompt.mock.calls[0]![0].rawComponentsInline!;
-    expect(inline).toBe(JSON.stringify(JSON.parse(inline)));
-  });
-
   it('reports the prompt size when the agent call fails', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     const failure = { exitCode: 1, stdout: '', stderr: 'Prompt is too long', timedOut: false };
@@ -189,12 +184,17 @@ describe('generation agent preflight', () => {
       'continue Card after compact',
     ]);
     const isolated = {
-      tools: ['Read', 'Grep', 'Glob'],
+      readCommand: 'node /eds/read.mjs',
       strictMcpConfig: true,
-      env: expect.objectContaining({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' }),
+      env: expect.objectContaining({
+        CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+        EDS_PIPELINE_DB_PATH: '/eds/pipeline.db',
+        EDS_AGENT_CALL_ID: expect.stringMatching(/^components:[0-9a-f]{12}:1$/),
+      }),
     };
     expect(invoke.mock.calls[0]![0]).toMatchObject(isolated);
     expect(invoke.mock.calls[1]![0]).toMatchObject(isolated);
+    expect(invoke.mock.calls[0]![0]).not.toHaveProperty('tools');
     expect(invoke.mock.calls[1]![0]).not.toHaveProperty('conversation');
     expect(invoke.mock.calls[2]![0]).toMatchObject({ conversation });
     expect(invoke.mock.calls[3]![0]).toMatchObject({ conversation });
@@ -263,7 +263,7 @@ describe('generation agent preflight', () => {
     expect(result.error).toContain('$token.kind');
     expect(result.error).toContain('Token kind requires token representation');
     expect(result.reviewRequired).toBe(true);
-    expect(loadCDFComponents(db, sessionId)[0]?.entry.$properties.label).toEqual({
+    expect(heldEntries(db, sessionId)[0]?.entry.$properties.label).toEqual({
       $type: 'string',
       $category: 'content',
       '$token.kind': '',
@@ -286,7 +286,7 @@ describe('generation agent preflight', () => {
     const { db, sessionId, events, run } = setup([first, last]);
     const result = await run();
     expect(result).toMatchObject({ failed: true, failureKind: 'preflight', reviewRequired: true });
-    const entry = loadCDFComponents(db, sessionId)[0]!.entry;
+    const entry = heldEntries(db, sessionId)[0]!.entry;
     expect(entry.$properties.label.$description).toBe('Last attempt');
     expect(entry.$slots?.invented?.$description).toBe('Last slot');
     expect(events.at(-1)?.kind).toBe('component:review-required');
@@ -302,7 +302,7 @@ describe('generation agent preflight', () => {
   ])('retains invalid classification details for manual repair: %j', async ({ call, expected }) => {
     const { db, sessionId, run } = setup([output(call), output(call)]);
     expect((await run()).reviewRequired).toBe(true);
-    expect(loadCDFComponents(db, sessionId)[0]?.entry.$properties.label).toMatchObject(expected);
+    expect(heldEntries(db, sessionId)[0]?.entry.$properties.label).toMatchObject(expected);
   });
 
   it('keeps unknown allowed-component references in the review proposal', async () => {
@@ -313,9 +313,50 @@ describe('generation agent preflight', () => {
     });
     const { db, sessionId, run } = setup([invalid, invalid]);
     await run();
-    expect(loadCDFComponents(db, sessionId)[0]?.entry.$slots?.children.$allowedComponents).toEqual([
-      'MissingComponent',
-    ]);
+    expect(heldEntries(db, sessionId)[0]?.entry.$slots?.children.$allowedComponents).toEqual(['MissingComponent']);
+  });
+
+  it('holds a component that still fails after its retries, with the reason as a hold signal on the last call', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const invalid = output(propCall({ token_kind: '' }));
+    const { db, sessionId, run } = setup([invalid, invalid]);
+    const result = await run();
+    const [component] = loadRawComponents(db, sessionId);
+
+    expect(holdState(db)).toEqual({
+      component: { status: 'held', needs_review: 0 },
+      signals: [{ reason: result.error, pointer: `components:${component!.component_id}:2`, resolved_by: null }],
+    });
+    expect(loadCDFComponents(db, sessionId)).toEqual([]);
+  });
+
+  it.each([
+    ['times out', { exitCode: 0, stdout: '', stderr: '', timedOut: true }, /^timed out after/],
+    ['exits with an error', { exitCode: 1, stdout: '', stderr: 'boom', timedOut: false }, /agent exited with code 1/],
+  ])('holds a component whose agent %s instead of failing the run', async (_case, failure, reason) => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const { db, sessionId, events, run } = setup([failure, failure]);
+    const pending = run();
+    await vi.runAllTimersAsync();
+    const result = await pending;
+
+    expect(result).toMatchObject({ failed: true, reviewRequired: true });
+    expect(result).not.toHaveProperty('failureKind');
+    expect(holdState(db).component).toEqual({ status: 'held', needs_review: 0 });
+    expect(holdState(db).signals).toEqual([expect.objectContaining({ reason: expect.stringMatching(reason) })]);
+    expect(heldEntries(db, sessionId)).toHaveLength(1);
+    expect(events.at(-1)?.kind).toBe('component:review-required');
+  });
+
+  it('releases a held component when a later generation succeeds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const invalid = output(propCall({ token_kind: '' }));
+    const { db, invoke, run } = setup([invalid, invalid]);
+    await run();
+    invoke.mockResolvedValueOnce(output(propCall()));
+    expect((await run()).failed).toBe(false);
+
+    expect(holdState(db)).toEqual({ component: { status: 'generated', needs_review: 0 }, signals: [] });
   });
 
   it('replaces a retained draft after a later successful generation and clears its warning', async () => {

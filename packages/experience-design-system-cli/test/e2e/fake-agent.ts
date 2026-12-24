@@ -18,6 +18,7 @@ export interface FakeAgent {
 // Plain CommonJS, because it is written to a file with no extension and run by node.
 const SCRIPT = String.raw`
 const { appendFileSync, writeFileSync } = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const args = process.argv.slice(2);
 const note = (skill) => process.env.FAKE_AGENT_CALLS && appendFileSync(process.env.FAKE_AGENT_CALLS, skill + '\n');
@@ -82,23 +83,21 @@ function mapTokens() {
   note('map-tokens');
 }
 
-// Generation: one component per call, with its props and slots in the prompt. Each prop is classified from its own data:
-// a fixed set of values is a string with values, colour and size props are design tokens, the rest are plain strings.
 function generateComponents(prompt) {
   note('generate-components');
-  const blocks = [...prompt.matchAll(/\x60\x60\x60json\n([\s\S]*?)\n\x60\x60\x60/g)].map((match) => {
-    try {
-      return JSON.parse(match[1]);
-    } catch {
-      return null;
-    }
-  });
-  const components = blocks.find((block) => Array.isArray(block) && block.length > 0 && Array.isArray(block[0].props)) || [];
-  for (const component of components) {
-    say({ tool: 'classify_component', description: 'The ' + component.name + ' component.', rationale: { description: 'Renders visible UI.', props: 'Every prop is classified.', slots: 'Every slot is classified.' } });
-    for (const prop of component.props) say(classifyProp(prop));
-    for (const slot of component.slots || []) say({ tool: 'classify_slot', slot: slot.name, required: false, allowed_components: [], description: 'What goes inside ' + component.name + '.', rationale: 'Kept so editors can compose it.' });
-  }
+  const read = prompt.match(/READ stands for: (.*)\n/);
+  if (!read || !args.includes('--allowedTools=Bash(' + read[1] + ':*)')) return;
+  const [runner, ...script] = read[1].split(' ');
+  const frames = execFileSync(runner, [...script, 'work'], { encoding: 'utf8' }).trim().split('\n').map((line) => JSON.parse(line));
+  const { id } = frames.find((frame) => frame.op === 'work').result.assignment;
+  const component = frames.find((frame) => frame.op === 'component').result;
+  say({ tool: 'classify_component', description: 'The ' + component.name + ' component.', rationale: { description: 'Renders visible UI.', props: 'Every prop is classified.', slots: 'Every slot is classified.' } });
+  for (const prop of component.props) say(classifyProp(prop));
+  for (const slot of component.slots || []) say({ tool: 'classify_slot', slot: slot.name, required: false, allowed_components: [], description: 'What goes inside ' + component.name + '.', rationale: 'Kept so editors can compose it.' });
+  if (component.name !== process.env.FAKE_AGENT_FAIL) return;
+  say({ tool: 'classify_slot', slot: 'ghost', required: false, allowed_components: [], description: 'Not in the source.', rationale: 'Invented.' });
+  const check = JSON.parse(execFileSync(runner, [...script, 'validate', id, ...lines], { encoding: 'utf8' }));
+  note('validate ' + (check.valid ? 'valid' : 'invalid'));
 }
 
 function classifyProp(prop) {

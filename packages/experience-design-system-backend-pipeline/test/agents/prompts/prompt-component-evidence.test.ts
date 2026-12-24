@@ -21,7 +21,6 @@ vi.mock('../../../src/agents/index.js', async (importOriginal) => {
 
 import { extractReactComponents } from '../../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { runSelectionService } from '../../../src/steps/selection/src/services/run-selection-service.js';
-import { runCdfGenerationService } from '../../../src/steps/generation/src/services/run-cdf-generation-service.js';
 import {
   getOrCreateSession,
   loadRawComponents,
@@ -71,14 +70,7 @@ describe('component evidence in prompts', () => {
     expect(prompts[0]).not.toContain('sourceCandidates');
   });
 
-  it('builds the same generation prompt with or without component evidence', async () => {
-    await runCdfGenerationService({ components: [withEvidence], agent: 'claude' });
-    await runCdfGenerationService({ components: [withoutEvidence], agent: 'claude' });
-    expect(prompts).toHaveLength(2);
-    expect(prompts[0]).toBe(prompts[1]);
-  });
-
-  it('builds the same generation prompt for reloaded components with or without extracted evidence', async () => {
+  it('reloads the same component with or without extracted evidence', async () => {
     const db = openPipelineDb(join(root, 'pipeline.db'));
     const reloaded: RawComponentDefinition[] = [];
     try {
@@ -92,8 +84,5 @@ describe('component evidence in prompts', () => {
     }
     expect(reloaded[0]).toEqual(reloaded[1]);
     expect(reloaded[0]).not.toHaveProperty('sourceCandidates');
-    for (const component of reloaded) await runCdfGenerationService({ components: [component], agent: 'claude' });
-    expect(prompts).toHaveLength(2);
-    expect(prompts[0]).toBe(prompts[1]);
   });
 });

@@ -12,6 +12,7 @@ import { deriveComponentId } from '../../src/persistence/src/session/helpers/com
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { signalId } from '../../src/persistence/src/session/repositories/shared/signal-id.js';
 import { readCommand } from '../../src/source-evidence/indexed-evidence/read-command.js';
+import type { ToolCall } from '../../src/agents/types/tool-calls.js';
 import { SessionEvidenceReader } from '../../src/source-evidence/indexed-evidence/session-reader.js';
 
 const packageRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -243,7 +244,7 @@ describe('reading a component by id', () => {
 
   it('names the valid operations for an unknown operation', () => {
     expect(read(['components', id('Card')]).json.error).toBe(
-      'Expected component, signals, tree, files, file, remote_names, remote_similar, remote, remote_diff, tokens, read, exact, list, source, candidates, component_stories, prop_evidence, read_location, find_symbol, imports, importers, component_usages or omissions',
+      'Expected component, validate, signals, tree, findings, files, file, remote_names, remote_similar, remote, remote_diff, tokens, read, exact, list, source, candidates, component_stories, prop_evidence, read_location, find_symbol, imports, importers, component_usages or omissions',
     );
   });
 });
@@ -478,6 +479,101 @@ describe('tree', () => {
   });
 });
 
+describe('findings', () => {
+  it('reports no findings for a component that was not generated, and none on its tree node', () => {
+    expect(read(['findings', id('Item')]).json).toEqual({ id: id('Item'), status: 'extracted', findings: false });
+    expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ findings: false });
+    expect(read(['findings', 'nope']).json.error).toContain('Unknown component id: nope');
+  });
+
+  it('returns the applied decisions of a generated component and marks its tree node', () => {
+    const db = session.openPipelineDb(dbPath);
+    try {
+      const item: ToolCall[] = [
+        { tool: 'classify_component', description: 'A list item', rationale: { props: 'Label is copy' } },
+        {
+          tool: 'classify_prop',
+          prop: 'label',
+          cdf_type: 'string',
+          cdf_category: 'content',
+          required: true,
+          values: ['a', 'b'],
+          reason: 'Rendered as text',
+        },
+      ];
+      session.applyToolCalls(db, sessionId, id('Item'), 'Item', item, []);
+      const card: ToolCall = { tool: 'classify_slot', slot: 'children', required: false, allowed_components: ['Item'] };
+      session.applyToolCalls(db, sessionId, id('Card'), 'Card', [{ ...card, rationale: 'Items' }], []);
+    } finally {
+      db.close();
+    }
+    expect(read(['findings', id('Item')]).json).toEqual({
+      id: id('Item'),
+      status: 'generated',
+      findings: true,
+      description: 'A list item',
+      rationale: { props: 'Label is copy' },
+      props: [
+        {
+          name: 'label',
+          cdfType: 'string',
+          cdfCategory: 'content',
+          required: true,
+          rationale: 'Rendered as text',
+          values: ['a', 'b'],
+        },
+      ],
+      slots: [],
+      links: [],
+    });
+    const card = read(['findings', id('Card')]).json;
+    expect(card.slots).toEqual([{ name: 'children', required: false, rationale: 'Items' }]);
+    expect(card.links).toEqual([{ kind: 'slot', slotName: 'children', childId: id('Item'), childName: 'Item' }]);
+    expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ name: 'Item', findings: true });
+  });
+
+  it('reports a component accepted for the current run as pending until it is generated in it', () => {
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '9999-01-01T00:00:00.000Z');
+    expect(read(['findings', id('Item')]).json).toEqual({ id: id('Item'), findings: false, pending: true });
+    expect(read(['tree', id('Card')]).json.nodes[id('Item')]).toMatchObject({ findings: false });
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '2000-01-01T00:00:00.000Z');
+    expect(read(['findings', id('Item')]).json).toMatchObject({ findings: true });
+  });
+
+  it('offers the wait line on a pending component only when the runner can resume the call', () => {
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '9999-01-01T00:00:00.000Z');
+    vi.stubEnv('EDS_GENERATION_WAIT', '1');
+    expect(read(['findings', id('Item')]).json).toEqual({
+      id: id('Item'),
+      findings: false,
+      pending: true,
+      next: `End your turn with {"wait":"${id('Item')}"} if you need its decisions.`,
+    });
+  });
+
+  it('answers a held component and one outside the run as settled, not pending', () => {
+    vi.stubEnv('EDS_GENERATION_STARTED_AT', '9999-01-01T00:00:00.000Z');
+    vi.stubEnv('EDS_GENERATION_WAIT', '1');
+    const db = session.openPipelineDb(dbPath);
+    try {
+      db.prepare(
+        "UPDATE raw_components SET status = 'held', cdf_schema = '{}' WHERE session_id = ? AND component_id = ?",
+      ).run(sessionId, id('Item'));
+      db.prepare("UPDATE raw_components SET status = 'extracted' WHERE session_id = ? AND component_id = ?").run(
+        sessionId,
+        id('Card'),
+      );
+      expect(read(['findings', id('Item')]).json).toEqual({ id: id('Item'), status: 'held', findings: false });
+      expect(read(['findings', id('Card')]).json).toEqual({ id: id('Card'), status: 'extracted', findings: false });
+    } finally {
+      db.prepare(
+        "UPDATE raw_components SET status = 'generated', cdf_schema = NULL WHERE session_id = ? AND component_id IN (?, ?)",
+      ).run(sessionId, id('Item'), id('Card'));
+      db.close();
+    }
+  });
+});
+
 describe('the read log', () => {
   it('writes one row per call with the call id and changes nothing else', () => {
     const before = contents('agent_reads');
@@ -537,7 +633,7 @@ describe('the read log', () => {
   });
 
   it('has no batch operation', () => {
-    expect(read(['batch']).json.error).toContain('Expected component, signals');
+    expect(read(['batch']).json.error).toContain('Expected component, validate, signals');
   });
 });
 

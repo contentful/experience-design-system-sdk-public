@@ -66,4 +66,48 @@ describe('generation UI adapter', () => {
 
     expect(seen.at(-1)?.components).toMatchObject({ done: 2, total: 2, reused: 1 });
   });
+
+  it('counts each suspension of a parent once, not its resume or a cycle answer', async () => {
+    const seen: GenerationProgress[] = [];
+    backend.runImportGeneration.mockImplementation(async (_request, onProgress) => {
+      const waiting = { kind: 'component:waiting', index: 1, total: 2, name: 'Card', childId: 'button' };
+      for (const state of ['suspended', 'resumed', 'cycle', 'suspended'])
+        onProgress({ kind: 'components', event: { ...waiting, state } });
+      return success;
+    });
+
+    await runGeneration(input, (progress) => seen.push(progress));
+
+    expect(seen.at(-1)?.components).toMatchObject({ done: 0, waits: 2, current: 'Card: waiting for a child' });
+  });
+
+  it('counts forwarded prop reruns and the warnings left after them', async () => {
+    const seen: GenerationProgress[] = [];
+    backend.runImportGeneration.mockImplementation(async (_request, onProgress) => {
+      const mismatch = { kind: 'component:forward-mismatch', name: 'Alert', message: 'Alert.iconName → Icon.name' };
+      for (const state of ['rerun', 'rerun', 'warning'])
+        onProgress({ kind: 'components', event: { ...mismatch, state } });
+      return success;
+    });
+
+    await runGeneration(input, (progress) => seen.push(progress));
+
+    expect(seen.at(-1)?.components).toMatchObject({ forwardReruns: 2, forwardWarnings: 1 });
+  });
+
+  it('stops counting a held parent as needing review once its rerun is accepted', async () => {
+    const seen: GenerationProgress[] = [];
+    backend.runImportGeneration.mockImplementation(async (_request, onProgress) => {
+      onProgress({
+        kind: 'components',
+        event: { kind: 'component:review-required', index: 0, total: 1, name: 'Alert', error: 'x' },
+      });
+      onProgress({ kind: 'components', event: { kind: 'component:review-cleared', name: 'Alert' } });
+      return success;
+    });
+
+    await runGeneration(input, (progress) => seen.push(progress));
+
+    expect(seen.at(-1)?.components).toMatchObject({ done: 1, needsReview: 0 });
+  });
 });

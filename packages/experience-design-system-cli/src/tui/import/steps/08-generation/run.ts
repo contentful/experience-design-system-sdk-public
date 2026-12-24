@@ -64,6 +64,32 @@ function applyProgressEvent(
       failed,
     };
   }
+  if (event.kind === 'component:waiting') {
+    if (event.state !== 'suspended') return previous;
+    return {
+      ...previous,
+      done: previous?.done ?? 0,
+      total: event.total || total,
+      current: `${event.name}: waiting for a child`,
+      failed,
+      waits: (previous?.waits ?? 0) + 1,
+    };
+  }
+  if (event.kind === 'component:review-cleared') {
+    if (!previous) return previous;
+    return { ...previous, needsReview: Math.max(0, (previous.needsReview ?? 0) - 1) };
+  }
+  if (event.kind === 'component:forward-mismatch') {
+    const counter = event.state === 'rerun' ? 'forwardReruns' : 'forwardWarnings';
+    return {
+      ...previous,
+      done: previous?.done ?? 0,
+      total: previous?.total ?? total,
+      current: previous?.current ?? event.name,
+      failed,
+      [counter]: (previous?.[counter] ?? 0) + 1,
+    };
+  }
   if (event.kind === 'component:started') {
     return { ...previous, done: previous?.done ?? 0, total: event.total || total, current: event.name, failed };
   }

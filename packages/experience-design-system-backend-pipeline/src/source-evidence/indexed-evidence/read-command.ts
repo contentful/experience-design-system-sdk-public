@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
+import { GRANTABLE_COMMAND_WORD } from '../../agents/helpers/read-command-grant.js';
 import { parseAgentCallId } from '../../agents/services/run-agent-call.js';
-import { shellArgument } from '../../helpers/shell-argument.js';
 import { recordAgentReads, type AgentRead } from '../../persistence/src/session/repositories/agent-reads.js';
 import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
 import { runEvidenceReader } from './read.js';
@@ -12,6 +13,7 @@ import {
   sessionOperationUsageLines,
 } from './session-operations.js';
 import { SessionEvidenceReader } from './session-reader.js';
+import type { SessionReadOperation } from './types.js';
 
 export interface ReadCommandOutput {
   stdout: string;
@@ -19,10 +21,48 @@ export interface ReadCommandOutput {
   exitCode: 0 | 1;
 }
 
+export function sessionReadCommand(
+  node = process.execPath,
+  script = fileURLToPath(new URL('../../../tools/read.mjs', import.meta.url)),
+): string {
+  for (const path of [node, script])
+    if (!GRANTABLE_COMMAND_WORD.test(path))
+      throw new Error(
+        `Cannot grant the read command to agents: ${path} must use only letters, digits and . _ / @ + - (no spaces, backslashes or colons)`,
+      );
+  return `${node} ${script}`;
+}
+
+export function sessionReadUsage(
+  command: string,
+  operations: ReadonlyArray<SessionReadOperation['op']>,
+  work: boolean,
+): string {
+  const docs = SESSION_READ_REGISTRY.docs();
+  return [
+    ...SESSION_READ_REGISTRY.names.flatMap((name, index) =>
+      operations.includes(name) ? [`${command} ${docs[index]}`] : [],
+    ),
+    ...sessionOperationUsageLines(command, work),
+  ].join('\n');
+}
+
 type ReadLog = Pick<AgentRead, 'op' | 'args' | 'bytes' | 'ms'>;
 
 const line = (value: unknown): string => JSON.stringify(value) + '\n';
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+function openSessionReader(dbPath: string, sessionId: string): SessionEvidenceReader {
+  const referenceIds = process.env.EDS_GENERATION_REFERENCE_IDS;
+  return SessionEvidenceReader.open(dbPath, sessionId, {
+    generatedSince: process.env.EDS_GENERATION_STARTED_AT || undefined,
+    referenceIds: referenceIds ? (JSON.parse(referenceIds) as string[]) : undefined,
+    waits: process.env.EDS_GENERATION_WAIT === '1',
+  });
+}
+
+const attemptedRequest = (op: string, args: readonly string[]): unknown =>
+  op === 'validate' ? { op, args: args.slice(0, 1), draft: args.slice(1).join('\n') } : { op, args };
 
 interface WorkPlan {
   assignment: unknown;
@@ -69,7 +109,7 @@ const tooMany = (): Error => new Error(`Expected at most ${MAX_READ_OPERATIONS} 
 
 function timed(op: string, args: readonly string[], run: () => { request: unknown; result: unknown }) {
   const started = performance.now();
-  let request: unknown = { op, args };
+  let request: unknown = attemptedRequest(op, args);
   let frame: Record<string, unknown>;
   try {
     const answer = run();
@@ -98,7 +138,7 @@ function runFramed(
 ): ReadCommandOutput & { logs: ReadLog[] } {
   const segments = operationSegments(args);
   if (segments.length > MAX_READ_OPERATIONS) throw tooMany();
-  const reader = SessionEvidenceReader.open(dbPath, sessionId);
+  const reader = openSessionReader(dbPath, sessionId);
   const frames: Array<ReturnType<typeof timed>> = [];
   try {
     const workValues = segments.find(([operation]) => operation === 'work')?.slice(1);
@@ -140,7 +180,7 @@ function runSessionReader(
     if (values.length) throw new Error('Unexpected trailing arguments; help takes no arguments');
     const call = runnerCall();
     const work = call !== undefined && workBundle(call.agent) !== undefined;
-    const command = [process.execPath, process.argv[1] ?? 'read.mjs'].map(shellArgument).join(' ');
+    const command = sessionReadCommand();
     return {
       request: { op: 'help' },
       result: {
@@ -148,7 +188,7 @@ function runSessionReader(
       },
     };
   }
-  const reader = SessionEvidenceReader.open(dbPath, sessionId);
+  const reader = openSessionReader(dbPath, sessionId);
   try {
     return runOperation(reader, args);
   } finally {
@@ -169,6 +209,12 @@ function answer(run: () => unknown): ReadCommandOutput {
   }
 }
 
+function draftSize(key: string, value: unknown): unknown {
+  return key === 'draft' && typeof value === 'string'
+    ? { lines: value ? value.split('\n').length : 0, bytes: Buffer.byteLength(value) }
+    : value;
+}
+
 function sessionRead(
   sessionId: string,
   dbPath: string,
@@ -182,7 +228,7 @@ function sessionRead(
     }
   }
   const started = performance.now();
-  let request: unknown = { op: args[0], args: args.slice(1) };
+  let request: unknown = attemptedRequest(String(args[0] ?? ''), args.slice(1));
   const output = answer(() => {
     const run = runSessionReader(sessionId, dbPath, args);
     request = run.request;
@@ -212,7 +258,12 @@ export function readCommand(
     const callId = process.env.EDS_AGENT_CALL_ID || null;
     recordAgentReads(
       dbPath,
-      logs.map((log) => ({ sessionId, callId, ...log })),
+      logs.map((log) => ({
+        sessionId,
+        callId,
+        ...log,
+        args: JSON.parse(JSON.stringify(log.args, draftSize)) as unknown,
+      })),
     );
   } catch (error) {
     const warning = line({ warning: `Read log not written: ${message(error)}` });

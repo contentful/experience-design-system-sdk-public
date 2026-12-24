@@ -18,6 +18,7 @@ type ReadParameter =
 export interface ReadOperationSpec<C, R extends { op: string }> {
   params: Partial<Record<Exclude<keyof R, 'op'>, ReadParameter>>;
   argv: ReadonlyArray<Exclude<keyof R, 'op'>>;
+  restLines?: true;
   check?: (request: R) => void;
   doc: string;
   run: (context: C, request: R) => unknown;
@@ -240,6 +241,8 @@ export function readOperationRegistry<C, O extends { op: ReadOperationName }>(
       if (next === undefined) throw new Error(`Missing value for ${value}`);
       request[key] = typed(params[key]!.type, next);
     }
+    if (spec?.restLines && positional.length > spec.argv.length)
+      positional.splice(spec.argv.length - 1, Infinity, positional.slice(spec.argv.length - 1).join('\n'));
     if (positional.length > (spec ? spec.argv.length : 3)) throw new Error(`Unexpected trailing arguments; ${several}`);
     spec?.argv.forEach((key, index) => {
       const value = positional[index];
@@ -260,8 +263,12 @@ export function readOperationRegistry<C, O extends { op: ReadOperationName }>(
             : `[--${flagName(key)} ${key.replace(/[A-Z]/g, '_$&').toUpperCase()}]`,
         );
       return (
-        [name, ...spec.argv.map((key) => String(key).replace(/[A-Z]/g, '_$&').toUpperCase()), ...options].join(' ') +
-        `: ${spec.doc}`
+        [
+          name,
+          ...spec.argv.map((key) => String(key).replace(/[A-Z]/g, '_$&').toUpperCase()),
+          ...(spec.restLines ? ['...'] : []),
+          ...options,
+        ].join(' ') + `: ${spec.doc}`
       );
     });
   }

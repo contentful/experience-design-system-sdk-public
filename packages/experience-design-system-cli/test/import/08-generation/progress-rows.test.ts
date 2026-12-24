@@ -24,3 +24,25 @@ it('says how many finished components were reused from an earlier run', () => {
   expect(some).toMatchObject({ text: 'Generated 6 components, 1 reused from earlier runs' });
   expect(none).toMatchObject({ text: 'Generated 6 components' });
 });
+
+it('says how many times a parent waited for a child', () => {
+  const [one] = progressRows(progress({ done: 6, total: 6, current: 'Text', failed: 0, waits: 1 }), 'claude');
+  const [two] = progressRows(
+    progress({ done: 6, total: 6, current: 'Text', failed: 0, waits: 2, reused: 1 }),
+    'claude',
+  );
+
+  expect(one).toMatchObject({ text: 'Generated 6 components, 1 wait for a child' });
+  expect(two).toMatchObject({ text: 'Generated 6 components, 1 reused from earlier runs, 2 waits for a child' });
+});
+
+it('says how many parents were rerun for a forwarded prop and how many still differ', () => {
+  const [row] = progressRows(
+    progress({ done: 6, total: 6, current: 'Text', failed: 0, forwardReruns: 2, forwardWarnings: 1 }),
+    'claude',
+  );
+
+  expect(row).toMatchObject({
+    text: 'Generated 6 components, 2 reruns for a forwarded prop, 1 forwarded prop differs from the child',
+  });
+});

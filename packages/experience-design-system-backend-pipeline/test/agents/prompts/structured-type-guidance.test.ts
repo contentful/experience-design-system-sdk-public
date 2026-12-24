@@ -89,7 +89,7 @@ describe('source shapes in the generation prompt', () => {
         omissionProof: { kind: 'runtime-callback' as const, calls: [] },
       };
       expect(toPromptComponent({ ...component!, props: [proven] }).props).toEqual([
-        { name: 'onClose', type: '() => void', required: false },
+        { name: 'onClose', type: '() => void', required: false, omissionProof: { kind: 'runtime-callback' } },
       ]);
       expect(toPromptComponent(loadRawComponents(db, sessionId)[0]!).props).toEqual([
         { name: 'link', type: 'LabeledLink', required: false, sourceShape: shape },

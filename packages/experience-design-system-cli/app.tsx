@@ -77,7 +77,6 @@ interface ExtractionRun {
   input: ExtractionInput;
   /** A custom prompt for `generate components`, saved in the config. Read now, used when generation starts. */
   generatePromptPath?: string;
-  contentfulDir: string;
 }
 
 // Set when the import only generates tokens. There is no extraction, scope gate or generation: once the tokens exist the
@@ -95,7 +94,6 @@ interface ScopeRun {
   credentialsSkipped: boolean;
   input: ExtractionInput;
   generatePromptPath?: string;
-  contentfulDir: string;
   extraction: ExtractionHandoff;
 }
 
@@ -176,7 +174,6 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
   ): Promise<{
     input: ExtractionInput;
     outDir: string;
-    contentfulDir: string;
     launch: ImportLaunch;
     generatePromptPath?: string;
   }> => {
@@ -192,7 +189,6 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
     return {
       ...(generatePromptPath ? { generatePromptPath } : {}),
       outDir,
-      contentfulDir,
       // the later steps get the same agent, so they use what the stage used
       launch: { ...launch, agent: agentModel ? `${agent}:${agentModel}` : agent },
       input: {
@@ -216,7 +212,6 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
       launch: run.launch,
       credentialsSkipped: credentials.skipped,
       input: run.input,
-      contentfulDir: run.contentfulDir,
     });
   };
 
@@ -269,7 +264,7 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
 
   useEffect(() => {
     if (!scopeRun || scopeFlow?.status !== 'confirmed' || generationInput) return;
-    const { extraction: produced, input, generatePromptPath, contentfulDir } = scopeRun;
+    const { extraction: produced, input, generatePromptPath } = scopeRun;
     setGenerationInput({
       sessionId: produced.sessionId,
       decisions: scopeFlow.decisions,
@@ -281,7 +276,6 @@ function App({ importOptions, inkClear }: AppProps): React.ReactElement {
       hasTokens: produced.tokensPath !== '',
       ...(generatePromptPath ? { generatePromptPath } : {}),
       ...(input.agentReplies ? { agentReplies: input.agentReplies } : {}),
-      spaceInventoryRoot: contentfulDir,
     });
   }, [scopeFlow, scopeRun, generationInput]);
 

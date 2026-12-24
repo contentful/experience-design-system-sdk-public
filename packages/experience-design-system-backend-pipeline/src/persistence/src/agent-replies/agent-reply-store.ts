@@ -75,12 +75,14 @@ function replyStore(db: DatabaseSync, projectPath: string): AgentReplyStore {
     reuse(scope) {
       if (!resolveAgentModel(scope.runtime, scope.model, resolveBedrock(scope.bedrock))) return undefined;
       return {
-        find(prompt) {
-          const row = find.get(projectPath, agentCallKey(scope, prompt)) as { reply_text: string } | undefined;
+        find(subjectId, prompt) {
+          const row = find.get(projectPath, agentCallKey(scope, subjectId, prompt)) as
+            | { reply_text: string }
+            | undefined;
           return row?.reply_text;
         },
         keep(reply) {
-          const key = agentCallKey(scope, reply.callPrompt);
+          const key = agentCallKey(scope, reply.subjectId, reply.callPrompt);
           if (!answeredFromPromptAlone(reply.result)) return void drop.run(projectPath, key);
           save.run(projectPath, key, scope.agent, reply.result.stdout, new Date().toISOString());
         },
