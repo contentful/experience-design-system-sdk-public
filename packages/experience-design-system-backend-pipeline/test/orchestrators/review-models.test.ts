@@ -50,7 +50,7 @@ function readModel(env: Record<string, string>, name: string, prop: string): { c
   }
 }
 
-const agent = { category: 'content' };
+const agent: { category: string; cta?: object } = { category: 'content' };
 
 function readOp(env: Record<string, string>, op: string, id: string): unknown {
   const saved = process.env.EDS_SESSION_ID;
@@ -78,7 +78,7 @@ function reply(name: string, env: Record<string, string>): string[] {
       description: `${name}.`,
       rationale: { description: 'A section.', props: 'Kept every prop.', slots: 'No slots.' },
     },
-    select('cta'),
+    agent.cta ? { tool: 'classify_prop', prop: 'cta', ...agent.cta } : select('cta'),
   ];
   if (name === 'Hero')
     calls.push({
@@ -126,6 +126,7 @@ const generate = (names: string[]) =>
 
 beforeEach(async () => {
   agent.category = 'content';
+  delete agent.cta;
   project = await createModelProject('review-models-');
   process.env.EDS_PIPELINE_DB_PATH = project.dbPath;
   withDb((db, files) => {
@@ -595,4 +596,24 @@ describe('a model selection the source no longer offers', () => {
       expect(rows().find((entry) => entry.key === 'Hero')!.generationError).toContain(staleError);
     },
   );
+
+  it.each([
+    ['generated', 'content'],
+    ['held', 'design'],
+  ])('holds a regenerated %s owner whose reply fails its checks and keeps the run going', async (_kind, category) => {
+    agent.category = category;
+    await generate(['Hero', 'Banner']);
+    withDb((db) =>
+      db
+        .prepare("UPDATE model_selections SET candidate_id = 'gone' WHERE session_id = ? AND component_id = ?")
+        .run(project.sessionId, project.id('Hero')),
+    );
+    agent.cta = { cdf_type: 'media', cdf_category: 'content', description: 'The cta.', reason: 'Plain.' };
+    const run = await generate(['Hero']);
+    expect(run.results[0]).toMatchObject({ failed: true, reviewRequired: true });
+    const hero = row('Hero');
+    expect(hero.generationError).toBeTruthy();
+    expect(hero.entry).not.toHaveProperty('$representationPlans');
+    expect(row('Banner').generationError).toBeUndefined();
+  });
 });
