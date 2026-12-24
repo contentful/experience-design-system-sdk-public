@@ -88,6 +88,7 @@ export function readInputOutput(
           'via',
           'conditions',
           'strength',
+          'transformed',
           'reasons',
         ]) &&
         text(witness.id) &&
@@ -109,6 +110,7 @@ export function readInputOutput(
             isSourceFactLocation(condition.location),
         ) &&
         ['exact', 'inferred', 'unknown'].includes(witness.strength as string) &&
+        typeof witness.transformed === 'boolean' &&
         strings(witness.reasons),
     )
   )
