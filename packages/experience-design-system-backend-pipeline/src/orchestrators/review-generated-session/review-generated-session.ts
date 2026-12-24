@@ -5,9 +5,7 @@ import {
 } from '../../persistence/src/session/repositories/db.js';
 import {
   loadHeldComponentIssues,
-  readHeldDraft,
   releaseHeldComponents,
-  withHeldModelPlans,
   type StoredGenerationIssue,
 } from '../../persistence/src/session/repositories/held-components.js';
 import { withTransaction } from '../../persistence/src/session/repositories/shared/with-transaction.js';
@@ -29,6 +27,8 @@ import {
 } from '../../persistence/src/session/repositories/component-signals.js';
 import { sessionSlotTargetNames } from '../../persistence/src/session/repositories/component-links.js';
 import {
+  attachGeneratedModels,
+  ModelAttachError,
   modelOwner,
   modelSlotNames,
   saveReviewedModel,
@@ -168,12 +168,12 @@ function revalidateReviewWarnings(
   components: GeneratedReviewEntry[],
 ): GeneratedReviewEntry[] {
   const raw = new Map(loadRawComponents(db, sessionId).map((item) => [item.component_id, item]));
-  const held = new Map(
+  const held = new Set(
     (
       db
-        .prepare("SELECT component_id, cdf_schema FROM raw_components WHERE session_id = ? AND status = 'held'")
-        .all(sessionId) as Array<{ component_id: string; cdf_schema: string | null }>
-    ).map((row) => [row.component_id, row.cdf_schema ? readHeldDraft(row.cdf_schema).$representationPlans : undefined]),
+        .prepare("SELECT component_id FROM raw_components WHERE session_id = ? AND status = 'held'")
+        .all(sessionId) as Array<{ component_id: string }>
+    ).map((row) => row.component_id),
   );
   const knownNames = sessionSlotTargetNames(db, sessionId);
   for (const component of components) if (component.entry.$model) knownNames.add(component.key);
@@ -189,7 +189,13 @@ function revalidateReviewWarnings(
     if (!source) return component;
     let generationError: string | undefined;
     try {
-      const checked = { ...component, entry: withHeldModelPlans(component.entry, held.get(component.componentId)) };
+      const checked = { ...component };
+      try {
+        attachGeneratedModels(db, sessionId, [checked], undefined, held);
+      } catch (error) {
+        if (error instanceof ModelAttachError) throw new GenerationPreflightError([error.message]);
+        throw error;
+      }
       validateGeneratedCDF(checked);
       const calls: ToolCall[] = Object.entries(component.entry.$properties)
         .filter(([, property]) => property.$category !== 'unattached')

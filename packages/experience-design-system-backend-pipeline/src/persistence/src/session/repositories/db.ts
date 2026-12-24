@@ -7,7 +7,7 @@ import {
   holdComponent,
   prepareReviewSignalWrite,
   readHeldDraft,
-  withHeldModelPlans,
+  heldDraftJson,
 } from './held-components.js';
 import { agentCallId } from '../../../../agents/services/run-agent-call.js';
 import type { StoredPropCandidates } from './representation-candidates.js';
@@ -1857,9 +1857,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
     `INSERT INTO raw_slots (session_id, component_id, name, is_default, required, description, position)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  const readStored = db.prepare(
-    'SELECT status, cdf_schema FROM raw_components WHERE session_id = ? AND component_id = ?',
-  );
+  const readStored = db.prepare('SELECT status FROM raw_components WHERE session_id = ? AND component_id = ?');
   const readModelSlots = db.prepare(
     `SELECT DISTINCT l.slot_name, p.description FROM component_links l
      JOIN raw_props p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.name = l.slot_name
@@ -1891,12 +1889,9 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
   if (ownsTransaction) db.exec('BEGIN');
   try {
     for (const { componentId, key, entry } of components) {
-      const stored = readStored.get(sessionId, componentId) as
-        | { status: string; cdf_schema: string | null }
-        | undefined;
+      const stored = readStored.get(sessionId, componentId) as { status: string } | undefined;
       if (stored?.status === 'held') {
-        const plans = stored.cdf_schema ? readHeldDraft(stored.cdf_schema).$representationPlans : undefined;
-        updateHeldDraft.run(JSON.stringify(withHeldModelPlans(entry, plans)), sessionId, componentId);
+        updateHeldDraft.run(heldDraftJson(entry), sessionId, componentId);
         continue;
       }
       if (stored) {
@@ -2165,9 +2160,14 @@ export function loadCDFComponents(
     rows === undefined ? undefined : rows.map((r) => r.path);
 
   const generated: SavedCDFComponent[] = [];
+  const held = new Set<string>();
   const loaded = components.map(({ component_id, key, description, status, cdf_schema }) => {
-    if (status === 'held' && cdf_schema !== null)
-      return { componentId: component_id, key, entry: readHeldDraft(cdf_schema) };
+    if (status === 'held' && cdf_schema !== null) {
+      const component = { componentId: component_id, key, entry: readHeldDraft(cdf_schema) };
+      held.add(component_id);
+      generated.push(component);
+      return component;
+    }
     const compProps = propsByComponent.get(component_id) ?? [];
 
     const $properties: CDFComponentEntry['$properties'] = {};
@@ -2228,7 +2228,7 @@ export function loadCDFComponents(
     generated.push(component);
     return component;
   });
-  attachGeneratedModels(db, sessionId, generated, files);
+  attachGeneratedModels(db, sessionId, generated, files, held);
   return loaded;
 }
 

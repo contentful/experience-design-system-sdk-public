@@ -249,6 +249,7 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
   sessionId: string,
   components: readonly T[],
   files?: SourceTypeGraphFiles,
+  held: ReadonlySet<string> = new Set(),
 ): void {
   if (!components.length) return;
   const owners = new Map(components.map((component) => [component.componentId, component]));
@@ -274,12 +275,15 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
   try {
     for (const row of rows) {
       const owner = owners.get(row.parent_id)!;
+      const draftSlot = held.has(row.parent_id) ? owner.entry.$slots?.[row.slot_name] : undefined;
+      if (held.has(row.parent_id) && !draftSlot) continue;
+      const description = draftSlot ? (draftSlot.$description ?? row.description) : row.description;
       try {
         const { plan } = deriveModelPlan(db, sessionId, graphFiles, row.parent_id, row.slot_name, {
           ...(row.cdf_category === null ? {} : { category: row.cdf_category }),
-          ...(row.description === null ? {} : { description: row.description }),
+          ...(description === null ? {} : { description }),
         });
-        owner.entry = attachComponentModelPlan(owner.entry, plan);
+        owner.entry = attachComponentModelPlan(draftSlot ? withoutSlot(owner.entry, row.slot_name) : owner.entry, plan);
       } catch (error) {
         throw new ModelAttachError(
           `Model for '${row.slot_name}' cannot be attached: ${error instanceof Error ? error.message : String(error)}`,
@@ -289,6 +293,11 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
   } finally {
     if (opened?.readiness === 'ready') opened.authority.close();
   }
+}
+
+function withoutSlot(entry: CDFComponentEntry, slot: string): CDFComponentEntry {
+  const { [slot]: _replaced, ...slots } = entry.$slots ?? {};
+  return { ...entry, $slots: slots };
 }
 
 export interface ModelOwner {
