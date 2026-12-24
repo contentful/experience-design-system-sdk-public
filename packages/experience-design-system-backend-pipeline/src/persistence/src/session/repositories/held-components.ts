@@ -53,6 +53,17 @@ export function readHeldDraft(serialized: string): CDFComponentEntry {
   return JSON.parse(serialized) as CDFComponentEntry;
 }
 
+export function withHeldModelPlans(
+  entry: CDFComponentEntry,
+  stored: CDFComponentEntry['$representationPlans'],
+): CDFComponentEntry {
+  if (entry.$representationPlans) return entry;
+  const plans = Object.entries(stored ?? {}).filter(
+    ([, plan]) => plan.attachment && entry.$slots?.[plan.attachment.slot],
+  );
+  return plans.length ? { ...entry, $representationPlans: Object.fromEntries(plans) } : entry;
+}
+
 export function holdComponent(
   db: DatabaseSync,
   sessionId: string,

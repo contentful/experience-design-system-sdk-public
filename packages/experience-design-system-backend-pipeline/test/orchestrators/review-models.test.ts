@@ -417,6 +417,21 @@ describe('an owner held on its first generation', () => {
     expect(row('Hero').generationError).toBeUndefined();
   });
 
+  it('keeps the model through owner edits saved on the held owner', () => {
+    save(row('Hero'), { ...row('Hero').entry, $description: 'An edited hero.' });
+    save(row('Hero'), { ...row('Hero').entry, $description: 'An edited hero again.' });
+    expect(rows().map((entry) => entry.key)).toEqual(['Banner', 'Hero', 'HeroCta', 'HeroCtaLink']);
+    expect(row('Hero').generationError).toBeUndefined();
+    finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: 'accepted' })),
+    );
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.Hero).toMatchObject({ $description: 'An edited hero again.' });
+    expect(doc.Hero!.$slots!.cta).toMatchObject({ $allowedComponents: ['HeroCta'] });
+    expect(doc.HeroCta).toBeDefined();
+  });
+
   it('exports the selected model once the hold is accepted', () => {
     finalizeReviewSession(
       project.sessionId,

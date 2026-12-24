@@ -2,7 +2,13 @@ import { profileImportSync } from '../../../../profiling/import-profile.js';
 import { assertCapturedSourceReadable } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
-import { clearHoldSignal, holdComponent, prepareReviewSignalWrite, readHeldDraft } from './held-components.js';
+import {
+  clearHoldSignal,
+  holdComponent,
+  prepareReviewSignalWrite,
+  readHeldDraft,
+  withHeldModelPlans,
+} from './held-components.js';
 import { agentCallId } from '../../../../agents/services/run-agent-call.js';
 import type { StoredPropCandidates } from './representation-candidates.js';
 import { modelLabel, type RepresentationPlan } from '@contentful/experience-design-system-types';
@@ -1851,7 +1857,9 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
     `INSERT INTO raw_slots (session_id, component_id, name, is_default, required, description, position)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  const readStored = db.prepare('SELECT status FROM raw_components WHERE session_id = ? AND component_id = ?');
+  const readStored = db.prepare(
+    'SELECT status, cdf_schema FROM raw_components WHERE session_id = ? AND component_id = ?',
+  );
   const readModelSlots = db.prepare(
     `SELECT DISTINCT l.slot_name, p.description FROM component_links l
      JOIN raw_props p ON p.session_id = l.session_id AND p.component_id = l.parent_id AND p.name = l.slot_name
@@ -1883,9 +1891,12 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
   if (ownsTransaction) db.exec('BEGIN');
   try {
     for (const { componentId, key, entry } of components) {
-      const stored = readStored.get(sessionId, componentId) as { status: string } | undefined;
+      const stored = readStored.get(sessionId, componentId) as
+        | { status: string; cdf_schema: string | null }
+        | undefined;
       if (stored?.status === 'held') {
-        updateHeldDraft.run(JSON.stringify(entry), sessionId, componentId);
+        const plans = stored.cdf_schema ? readHeldDraft(stored.cdf_schema).$representationPlans : undefined;
+        updateHeldDraft.run(JSON.stringify(withHeldModelPlans(entry, plans)), sessionId, componentId);
         continue;
       }
       if (stored) {

@@ -7,6 +7,7 @@ import {
   loadHeldComponentIssues,
   readHeldDraft,
   releaseHeldComponents,
+  withHeldModelPlans,
   type StoredGenerationIssue,
 } from '../../persistence/src/session/repositories/held-components.js';
 import { withTransaction } from '../../persistence/src/session/repositories/shared/with-transaction.js';
@@ -27,7 +28,11 @@ import {
   withUnresolvedSlotChildren,
 } from '../../persistence/src/session/repositories/component-signals.js';
 import { sessionSlotTargetNames } from '../../persistence/src/session/repositories/component-links.js';
-import { modelOwner, saveReviewedModel } from '../../persistence/src/session/repositories/model-selections.js';
+import {
+  modelOwner,
+  modelSlotNames,
+  saveReviewedModel,
+} from '../../persistence/src/session/repositories/model-selections.js';
 import {
   loadCDFComponents,
   loadRawComponents,
@@ -184,14 +189,8 @@ function revalidateReviewWarnings(
     if (!source) return component;
     let generationError: string | undefined;
     try {
-      const plans = Object.entries(held.get(component.componentId) ?? {}).filter(
-        ([, plan]) => plan.attachment && component.entry.$slots?.[plan.attachment.slot],
-      );
-      validateGeneratedCDF(
-        plans.length
-          ? { ...component, entry: { ...component.entry, $representationPlans: Object.fromEntries(plans) } }
-          : component,
-      );
+      const checked = { ...component, entry: withHeldModelPlans(component.entry, held.get(component.componentId)) };
+      validateGeneratedCDF(checked);
       const calls: ToolCall[] = Object.entries(component.entry.$properties)
         .filter(([, property]) => property.$category !== 'unattached')
         .map(([prop, property]) => ({
@@ -202,7 +201,7 @@ function revalidateReviewWarnings(
           values: property.$values?.filter((value): value is string => typeof value === 'string'),
           token_kind: property['$token.kind'],
         }));
-      const modelSlots = new Set(plans.map(([, plan]) => plan.attachment!.slot));
+      const modelSlots = modelSlotNames(checked.entry);
       for (const [slot, definition] of Object.entries(component.entry.$slots ?? {})) {
         if (modelSlots.has(slot)) continue;
         calls.push({ tool: 'classify_slot', slot, allowed_components: definition.$allowedComponents });
