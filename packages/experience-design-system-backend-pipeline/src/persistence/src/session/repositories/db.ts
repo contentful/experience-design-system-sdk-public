@@ -861,7 +861,7 @@ export function applyToolCalls(
         if (defaultIntent.action !== 'absent') {
           const storedDefault =
             defaultIntent.action === 'clear'
-              ? null
+              ? CLEARED_DEFAULT
               : typeof defaultIntent.value === 'string'
                 ? defaultIntent.value
                 : JSON.stringify(defaultIntent.value);
@@ -1814,6 +1814,9 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
   const updateDefault = db.prepare(
     `UPDATE raw_props SET default_value = ? WHERE session_id = ? AND component_id = ? AND name = ?`,
   );
+  const readDefault = db.prepare(
+    'SELECT default_value FROM raw_props WHERE session_id = ? AND component_id = ? AND name = ?',
+  );
   const writeSlotLink = prepareSlotLinkWrite(db);
   const writeReferenceSignal = prepareReferenceSignalWrite(db);
   const readSlotLinks = db.prepare(
@@ -1918,7 +1921,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
           if (!isTokenProp)
             updateDefault.run(
               prop.$default === undefined
-                ? null
+                ? clearedDefault(readDefault.get(sessionId, componentId, propName) as StoredDefault)
                 : typeof prop.$default === 'string'
                   ? prop.$default
                   : JSON.stringify(prop.$default),
@@ -2035,7 +2038,15 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
   }
 }
 
-const EMPTY_SOURCE_DEFAULTS: ReadonlySet<string> = new Set(['null', 'undefined']);
+const CLEARED_DEFAULT = 'null';
+export const EMPTY_SOURCE_DEFAULTS: ReadonlySet<string> = new Set([CLEARED_DEFAULT, 'undefined']);
+
+type StoredDefault = { default_value: string | null } | undefined;
+
+function clearedDefault(stored: StoredDefault): string | null {
+  const value = stored?.default_value ?? null;
+  return value === null || isEmptySourceDefault(value) ? value : CLEARED_DEFAULT;
+}
 
 export function isEmptySourceDefault(value: string): boolean {
   return EMPTY_SOURCE_DEFAULTS.has(value.trim());

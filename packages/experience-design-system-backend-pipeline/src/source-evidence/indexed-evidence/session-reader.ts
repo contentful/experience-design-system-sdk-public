@@ -7,6 +7,7 @@ import type {
   CapturedFileHandle,
   CapturedPage,
 } from '../../persistence/src/session/repositories/source-evidence-store/types.js';
+import { isEmptySourceDefault } from '../../persistence/src/session/repositories/db.js';
 import { exportKeySql } from '../../persistence/src/session/repositories/remote-bindings.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readOmissionProof } from '../../steps/extraction/src/types/omission-proof.js';
@@ -331,7 +332,11 @@ export class SessionEvidenceReader {
         default_reason,
         ...prop
       }) => ({
-        ...compact(prop),
+        ...compact(
+          typeof prop.default_value === 'string' && isEmptySourceDefault(prop.default_value)
+            ? { ...prop, default_value: null }
+            : prop,
+        ),
         ...(source_shape === null ? {} : { sourceShape: JSON.parse(source_shape) as unknown }),
         ...(omission_proof_json === null
           ? {}
