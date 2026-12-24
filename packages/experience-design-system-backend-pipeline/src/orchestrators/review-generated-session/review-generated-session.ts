@@ -27,6 +27,7 @@ import {
 } from '../../persistence/src/session/repositories/component-signals.js';
 import { sessionSlotTargetNames } from '../../persistence/src/session/repositories/component-links.js';
 import {
+  assertOwnerModelSlotsKept,
   attachGeneratedModels,
   ModelAttachError,
   modelOwner,
@@ -67,9 +68,13 @@ export function loadReviewSessionState({
   let tokens: ReviewToken[] = [];
   let slotCycles: StoredSlotCycle[] = [];
   let storedIssues: StoredGenerationIssue[] = [];
+  const modelIssues: Array<{ componentId: string; error: string }> = [];
   try {
     const unresolved = loadUnresolvedSlotChildren(db, extractSessionId);
-    cdfComponents = loadCDFComponents(db, extractSessionId, undefined, { includeHeld: true }).map(
+    cdfComponents = loadCDFComponents(db, extractSessionId, undefined, {
+      includeHeld: true,
+      onModelError: (componentId, error) => modelIssues.push({ componentId, error: error.message }),
+    }).map(
       (component) =>
         withUnresolvedSlotChildren(
           [component],
@@ -96,7 +101,7 @@ export function loadReviewSessionState({
   }
 
   const entries = withModelRows(cdfComponents);
-  for (const issue of storedIssues) {
+  for (const issue of [...storedIssues, ...modelIssues]) {
     const existing = entries.find((component) => component.componentId === issue.componentId);
     if (existing) existing.generationError = issue.error;
   }
@@ -299,6 +304,8 @@ export function saveGeneratedReviewComponent(
     if (binding) saveReviewedModel(db, sessionId, { originalKey: component.componentId, key, binding }, entry);
     else {
       assertNoPropertyOverModelSlot(db, sessionId, component.componentId, entry);
+      const [derived] = loadCDFComponents(db, sessionId, [component.componentId], { includeHeld: true });
+      if (derived) assertOwnerModelSlotsKept(derived.entry, entry);
       storeCDFComponents(db, sessionId, [{ componentId: component.componentId, key: component.key, entry }]);
     }
   } finally {

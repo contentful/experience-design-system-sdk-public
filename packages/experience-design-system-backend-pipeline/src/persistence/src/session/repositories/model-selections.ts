@@ -7,6 +7,7 @@ import {
   jsonValueIssue,
   modelPlanSelection,
   type CDFComponentEntry,
+  type CDFSlotDefinition,
   type ModelBinding,
   type PropertyModel,
   type RepresentationPlan,
@@ -114,7 +115,9 @@ export function deriveModelPlan(
   const candidateId = modelCandidateId(source);
   const selection = loadModelSelection(db, sessionId, componentId, name);
   if (selection && selection.candidateId !== candidateId)
-    throw new Error('Saved model selection names a candidate this input no longer offers; select again');
+    throw new Error(
+      'Saved model selection names a candidate this input no longer offers; regenerate or reject this component',
+    );
   return { candidateId, selected: !!selection, plan: derive(source, componentId, name, selection, decision) };
 }
 
@@ -250,6 +253,7 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
   components: readonly T[],
   files?: SourceTypeGraphFiles,
   held: ReadonlySet<string> = new Set(),
+  onError?: (componentId: string, error: ModelAttachError) => void,
 ): void {
   if (!components.length) return;
   const owners = new Map(components.map((component) => [component.componentId, component]));
@@ -285,9 +289,11 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
         });
         owner.entry = attachComponentModelPlan(draftSlot ? withoutSlot(owner.entry, row.slot_name) : owner.entry, plan);
       } catch (error) {
-        throw new ModelAttachError(
+        const failure = new ModelAttachError(
           `Model for '${row.slot_name}' cannot be attached: ${error instanceof Error ? error.message : String(error)}`,
         );
+        if (!onError) throw failure;
+        onError(row.parent_id, failure);
       }
     }
   } finally {
@@ -364,18 +370,28 @@ function reviewedModelEntry(
   }
   for (const [name, slot] of Object.entries(draft.$slots ?? {})) {
     const target = entry.$slots![name]!;
-    const current = shown.$slots![name]!;
-    const changed = [
-      ...(!!slot.$required !== !!current.$required ? ['$required'] : []),
-      ...(!jsonEqual(structural(slot.$allowedComponents), structural(current.$allowedComponents))
-        ? ['$allowedComponents']
-        : []),
-    ];
-    if (changed.length)
-      throw new Error(`Model slot '${name}' keeps its source ${changed.join(', ')}; only its description can change`);
+    assertModelSlotKept(name, shown.$slots![name]!, slot);
     reviewedDescription(target, target.$description, slot.$description, '');
   }
   return entry;
+}
+
+function assertModelSlotKept(name: string, source: CDFSlotDefinition, edited: CDFSlotDefinition): void {
+  const changed = [
+    ...(!!edited.$required !== !!source.$required ? ['$required'] : []),
+    ...(!jsonEqual(structural(edited.$allowedComponents), structural(source.$allowedComponents))
+      ? ['$allowedComponents']
+      : []),
+  ];
+  if (changed.length)
+    throw new Error(`Model slot '${name}' keeps its source ${changed.join(', ')}; only its description can change`);
+}
+
+export function assertOwnerModelSlotsKept(derived: CDFComponentEntry, draft: CDFComponentEntry): void {
+  for (const name of modelSlotNames(derived)) {
+    const edited = draft.$slots?.[name];
+    if (edited) assertModelSlotKept(name, derived.$slots![name]!, edited);
+  }
 }
 
 export function saveReviewedModel(

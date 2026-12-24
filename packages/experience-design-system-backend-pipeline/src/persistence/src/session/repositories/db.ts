@@ -16,7 +16,12 @@ import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from '
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
 import { AGENT_CALLS_TABLE_SQL } from './agent-calls.js';
 import { AGENT_READS_TABLE_SQL } from './agent-reads.js';
-import { attachGeneratedModels, loadModelInputs, MODEL_SELECTIONS_TABLE_SQL } from './model-selections.js';
+import {
+  attachGeneratedModels,
+  loadModelInputs,
+  MODEL_SELECTIONS_TABLE_SQL,
+  type ModelAttachError,
+} from './model-selections.js';
 import { applySqlitePragmas } from './shared/sqlite-pragmas.js';
 import { PROP_FORWARDS_TABLE_SQL, writePropForwards, type PropForward } from './prop-forwards.js';
 import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
@@ -2051,7 +2056,15 @@ export function loadCDFComponents(
   db: DatabaseSync,
   sessionId: string,
   componentIds?: readonly string[],
-  { includeHeld = false, files }: { includeHeld?: boolean; files?: SourceTypeGraphFiles } = {},
+  {
+    includeHeld = false,
+    files,
+    onModelError,
+  }: {
+    includeHeld?: boolean;
+    files?: SourceTypeGraphFiles;
+    onModelError?: (componentId: string, error: ModelAttachError) => void;
+  } = {},
 ): Array<SavedCDFComponent> {
   const only = componentIds ? `AND component_id IN (${componentIds.map(() => '?').join(',')})` : '';
   const ids = componentIds ?? [];
@@ -2228,7 +2241,7 @@ export function loadCDFComponents(
     generated.push(component);
     return component;
   });
-  attachGeneratedModels(db, sessionId, generated, files, held);
+  attachGeneratedModels(db, sessionId, generated, files, held, onModelError);
   return loaded;
 }
 

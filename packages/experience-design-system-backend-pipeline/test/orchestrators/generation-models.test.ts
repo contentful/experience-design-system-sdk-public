@@ -415,7 +415,7 @@ describe('generation model derivation', () => {
     expect(derived('Hero')).toEqual({
       plans: new Map(),
       warnings: [
-        "model for 'cta' not used: Saved model selection names a candidate this input no longer offers; select again",
+        "model for 'cta' not used: Saved model selection names a candidate this input no longer offers; regenerate or reject this component",
       ],
     });
   });

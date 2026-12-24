@@ -123,7 +123,11 @@ export function holdGenerationReply(
   files?: SourceTypeGraphFiles,
   models?: ComponentModels,
 ): void {
-  const base = loadCDFComponents(db, sessionId, [target.componentId], { includeHeld: true, files })[0]?.entry ?? {
+  const base = loadCDFComponents(db, sessionId, [target.componentId], {
+    includeHeld: true,
+    files,
+    onModelError: () => {},
+  })[0]?.entry ?? {
     $type: 'component' as const,
     $properties: {},
   };

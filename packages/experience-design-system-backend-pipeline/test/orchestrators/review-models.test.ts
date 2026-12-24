@@ -14,6 +14,7 @@ import {
   finalizeReviewSession,
   loadGeneratedReviewFamily,
   loadReviewSessionState,
+  refreshGeneratedReviewWarnings,
   saveGeneratedReviewComponent,
   saveGeneratedReviewDraft,
 } from '../../src/orchestrators/review-generated-session/review-generated-session.js';
@@ -49,7 +50,7 @@ function readModel(env: Record<string, string>, name: string, prop: string): { c
   }
 }
 
-const agent = { category: 'content' };
+const agent: { category: string; cta?: object } = { category: 'content' };
 
 function readOp(env: Record<string, string>, op: string, id: string): unknown {
   const saved = process.env.EDS_SESSION_ID;
@@ -77,7 +78,7 @@ function reply(name: string, env: Record<string, string>): string[] {
       description: `${name}.`,
       rationale: { description: 'A section.', props: 'Kept every prop.', slots: 'No slots.' },
     },
-    select('cta'),
+    agent.cta ? { tool: 'classify_prop', prop: 'cta', ...agent.cta } : select('cta'),
   ];
   if (name === 'Hero')
     calls.push({
@@ -125,6 +126,7 @@ const generate = (names: string[]) =>
 
 beforeEach(async () => {
   agent.category = 'content';
+  delete agent.cta;
   project = await createModelProject('review-models-');
   process.env.EDS_PIPELINE_DB_PATH = project.dbPath;
   withDb((db, files) => {
@@ -395,6 +397,19 @@ describe('review of generated models', () => {
     expect(row('HeroCta').entry.$properties.label).toMatchObject({ $default: '', $description: 'The button text.' });
   });
 
+  it('refuses a changed requiredness or allowed list on the owner model slot and keeps the stored slot', () => {
+    const hero = row('Hero');
+    const optional = structuredClone(hero.entry);
+    optional.$slots!.cta!.$required = !hero.entry.$slots!.cta!.$required;
+    expect(() => save(hero, optional)).toThrow(
+      "Model slot 'cta' keeps its source $required; only its description can change",
+    );
+    const other = structuredClone(hero.entry);
+    other.$slots!.cta!.$allowedComponents = ['Banner'];
+    expect(() => save(hero, other)).toThrow("Model slot 'cta' keeps its source $allowedComponents");
+    expect(row('Hero').entry).toEqual(hero.entry);
+  });
+
   it('refuses an owner draft that keeps a model slot and adds a property of the same name', () => {
     const hero = row('Hero');
     const both = structuredClone(hero.entry);
@@ -498,6 +513,20 @@ describe('an owner held on its first generation', () => {
     });
   });
 
+  it('refuses a changed requiredness or allowed list on the held owner model slot and keeps the draft', () => {
+    const owner = row('Hero');
+    const optional = structuredClone(owner.entry);
+    optional.$slots!.cta!.$required = !owner.entry.$slots!.cta!.$required;
+    expect(() => save(owner, optional)).toThrow(
+      "Model slot 'cta' keeps its source $required; only its description can change",
+    );
+    const other = structuredClone(owner.entry);
+    other.$slots!.cta!.$allowedComponents = ['Banner'];
+    expect(() => save(owner, other)).toThrow("Model slot 'cta' keeps its source $allowedComponents");
+    expect(row('Hero').entry).toEqual(owner.entry);
+    expect(row('Hero').generationError).toBeUndefined();
+  });
+
   it('exports the selected model once the hold is accepted', () => {
     finalizeReviewSession(
       project.sessionId,
@@ -527,5 +556,64 @@ describe('an owner held on its first generation', () => {
         project.id('Hero'),
       ),
     ).toEqual([{ slot_name: 'cta' }]);
+  });
+});
+
+describe('a model selection the source no longer offers', () => {
+  const staleError =
+    "Model for 'cta' cannot be attached: Saved model selection names a candidate this input no longer offers";
+
+  it.each([
+    ['generated', 'content'],
+    ['held', 'design'],
+  ])(
+    'loads review with the error on the %s owner only and keeps it for the finalize check',
+    async (_kind, category) => {
+      agent.category = category;
+      await generate(['Hero', 'Banner']);
+      withDb((db) =>
+        db
+          .prepare("UPDATE model_selections SET candidate_id = 'gone' WHERE session_id = ? AND component_id = ?")
+          .run(project.sessionId, project.id('Hero')),
+      );
+      const entries = rows();
+      expect(entries.map((entry) => entry.key)).toEqual(['Banner', 'BannerCta', 'BannerCtaLink', 'Hero']);
+      const hero = entries.find((entry) => entry.key === 'Hero')!;
+      expect(hero.generationError).toContain(staleError);
+      expect(hero.entry).not.toHaveProperty('$representationPlans');
+      expect(entries.filter((entry) => entry.key.startsWith('Banner')).map((entry) => entry.generationError)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      const accepted = refreshGeneratedReviewWarnings(
+        project.sessionId,
+        entries.map((entry) => ({ ...entry, status: 'accepted' as const })),
+      );
+      expect(accepted.find((entry) => entry.key === 'Hero')!.generationError).toContain(staleError);
+      expect(accepted.filter((entry) => entry.generationError).map((entry) => entry.key)).toEqual(['Hero']);
+      expect(() => save(hero, hero.entry)).toThrow(staleError);
+      expect(rows().find((entry) => entry.key === 'Hero')!.generationError).toContain(staleError);
+    },
+  );
+
+  it.each([
+    ['generated', 'content'],
+    ['held', 'design'],
+  ])('holds a regenerated %s owner whose reply fails its checks and keeps the run going', async (_kind, category) => {
+    agent.category = category;
+    await generate(['Hero', 'Banner']);
+    withDb((db) =>
+      db
+        .prepare("UPDATE model_selections SET candidate_id = 'gone' WHERE session_id = ? AND component_id = ?")
+        .run(project.sessionId, project.id('Hero')),
+    );
+    agent.cta = { cdf_type: 'media', cdf_category: 'content', description: 'The cta.', reason: 'Plain.' };
+    const run = await generate(['Hero']);
+    expect(run.results[0]).toMatchObject({ failed: true, reviewRequired: true });
+    const hero = row('Hero');
+    expect(hero.generationError).toBeTruthy();
+    expect(hero.entry).not.toHaveProperty('$representationPlans');
+    expect(row('Banner').generationError).toBeUndefined();
   });
 });
