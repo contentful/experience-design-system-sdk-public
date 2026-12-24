@@ -6,10 +6,12 @@ import {
   loadCDFComponents,
   loadRawComponents,
   openPipelineDb,
+  seedDefaultsFromChangedItems,
   storeCDFComponents,
   storeRawComponents,
 } from '../../src/persistence/src/session/repositories/db.js';
 import { sessionComponentReferences } from '../../src/persistence/src/session/repositories/component-links.js';
+import { replaceRemoteBindings } from '../../src/persistence/src/session/repositories/remote-bindings.js';
 import { releaseHeldComponents } from '../../src/persistence/src/session/repositories/held-components.js';
 import {
   applyGenerationReply,
@@ -147,7 +149,7 @@ describe('clearing extracted allowed values and defaults', () => {
     expect(tone).not.toHaveProperty('$default');
   });
 
-  it('stores SQL NULL when a richtext prop clears its default', () => {
+  it('stores the cleared marker when a richtext prop clears its default', () => {
     const { stored, tone } = generate({
       cdf_type: 'richtext',
       cdf_category: 'content',
@@ -155,9 +157,8 @@ describe('clearing extracted allowed values and defaults', () => {
       default_intent: { action: 'clear' },
     });
     expect(
-      stored(
-        "SELECT typeof(default_value) AS t FROM raw_props WHERE session_id = ? AND component_id = ? AND name = 'tone'",
-      ).t,
+      stored("SELECT default_value FROM raw_props WHERE session_id = ? AND component_id = ? AND name = 'tone'")
+        .default_value,
     ).toBe('null');
     expect(tone()).not.toHaveProperty('$default');
   });
@@ -173,6 +174,27 @@ describe('clearing extracted allowed values and defaults', () => {
 });
 
 describe('held components', () => {
+  it('store a cleared default as cleared when released', () => {
+    const { db, sessionId, componentId } = alert();
+    const stdout = JSON.stringify({
+      tool: 'classify_prop',
+      prop: 'tone',
+      cdf_type: 'string',
+      cdf_category: 'design',
+      default_intent: { action: 'clear' },
+    });
+    holdGenerationReply(db, sessionId, { componentId, name: 'Alert', props: [tonePropDefinition], slots: [] }, stdout, {
+      reason: 'Preflight failed.',
+      callId: 'components:alert:1',
+    });
+    storeCDFComponents(db, sessionId, releaseHeldComponents(db, sessionId, [componentId]));
+    expect(
+      db
+        .prepare("SELECT default_value FROM raw_props WHERE session_id = ? AND component_id = ? AND name = 'tone'")
+        .get(sessionId, componentId),
+    ).toEqual({ default_value: 'null' });
+  });
+
   it('keep extracted values and default left out of the call through the draft and a review save', () => {
     const { db, sessionId, componentId } = alert();
     const stdout = JSON.stringify({ tool: 'classify_prop', prop: 'tone', cdf_type: 'string', cdf_category: 'design' });
@@ -248,5 +270,57 @@ describe('held components', () => {
       storeCDFComponents(db, sessionId, releaseHeldComponents(db, sessionId, [componentId]));
       expect(loadCDFComponents(db, sessionId)[0]!.entry.$properties.tone!.$default).toBe(expected);
     }
+  });
+});
+
+describe('preview defaults from the space', () => {
+  function previewWithSpaceDefault(
+    tone: Record<string, unknown>,
+    review?: (db: DatabaseSync, sessionId: string, componentId: string) => void,
+  ) {
+    const generated = generate(tone);
+    const { db, sessionId, componentId } = generated;
+    review?.(db, sessionId, componentId);
+    db.prepare('INSERT OR IGNORE INTO components (session_id, component_id) VALUES (?, ?)').run(
+      sessionId,
+      'remote:alert',
+    );
+    replaceRemoteBindings(db, sessionId, [{ componentId, remoteComponentId: 'remote:alert', basis: 'name' }], []);
+    const current = {
+      id: 'alert',
+      name: 'Alert',
+      contentProperties: [],
+      designProperties: ['tone'],
+      slots: [],
+      fullProperties: { tone: { type: 'Symbol', category: 'design' as const, required: false, default: 'warning' } },
+    };
+    seedDefaultsFromChangedItems(db, sessionId, [{ current, proposed: {} }]);
+    return generated.tone();
+  }
+
+  it('keeps a cleared default empty', () => {
+    expect(previewWithSpaceDefault({ default_intent: { action: 'clear' } })).not.toHaveProperty('$default');
+  });
+
+  it('keeps a default removed in review empty', () => {
+    expect(
+      previewWithSpaceDefault({}, (db, sessionId) => {
+        const [component] = loadCDFComponents(db, sessionId);
+        const { $default: _removed, ...tone } = component!.entry.$properties.tone!;
+        storeCDFComponents(db, sessionId, [{ ...component!, entry: { ...component!.entry, $properties: { tone } } }]);
+      }),
+    ).not.toHaveProperty('$default');
+  });
+
+  it('fills a default the prop never had from the space', () => {
+    expect(
+      previewWithSpaceDefault({}, (db, sessionId, componentId) =>
+        db
+          .prepare(
+            "UPDATE raw_props SET default_value = NULL WHERE session_id = ? AND component_id = ? AND name = 'tone'",
+          )
+          .run(sessionId, componentId),
+      ),
+    ).toMatchObject({ $default: 'warning' });
   });
 });
