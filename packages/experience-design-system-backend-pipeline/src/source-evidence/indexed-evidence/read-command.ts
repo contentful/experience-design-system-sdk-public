@@ -86,7 +86,7 @@ const WORK_BUNDLES = {
     reads: `the model read of each input to name (up to ${MAX_READ_OPERATIONS})`,
     plan: (reader, id) => {
       const { key } = reader.assignment(id);
-      const inputs = reader.unnamedModelInputs(id);
+      const inputs = reader.derivableModelInputs(id);
       return {
         assignment: { id, key, inputs },
         reads: inputs.slice(0, MAX_READ_OPERATIONS).map((name) => ['model', id, name]),

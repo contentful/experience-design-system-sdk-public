@@ -189,9 +189,15 @@ function savedModelInputs(db: DatabaseSync, sessionId: string): Set<string> {
 }
 
 export function unnamedModelInputs(db: DatabaseSync, sessionId: string, componentId: string): string[] {
-  const saved = savedModelInputs(db, sessionId);
+  const saved = new Set(
+    (
+      db
+        .prepare('SELECT prop_name FROM model_selections WHERE session_id = ? AND component_id = ?')
+        .all(sessionId, componentId) as Array<{ prop_name: string }>
+    ).map((row) => row.prop_name),
+  );
   return loadModelInputs(db, sessionId, componentId)
-    .filter((input) => !input.stale && !saved.has(inputKey(input.componentId, input.name)))
+    .filter((input) => !input.stale && !saved.has(input.name))
     .map((input) => input.name);
 }
 

@@ -227,6 +227,35 @@ describe('model exploration after scope', () => {
     });
   });
 
+  it('leaves an input whose model fails to derive out of work, and still names the others', async () => {
+    const db = session.openPipelineDb(dbPath);
+    const where = 'session_id = ? AND component_id = ? AND name = ?';
+    const row = db
+      .prepare(`SELECT source_root_id FROM raw_props WHERE ${where}`)
+      .get(sessionId, id('Card'), 'promo') as {
+      source_root_id: string;
+    };
+    db.prepare(`UPDATE raw_props SET source_root_id = NULL WHERE ${where}`).run(sessionId, id('Card'), 'promo');
+    db.close();
+    try {
+      const agent = stubAgent();
+      const run = await explore(['Card'], agent.invoker);
+      try {
+        expect(agent.works.map((work) => work.assignment.inputs)).toEqual([['author']]);
+        expect(run.result).toMatchObject({ explored: 1, held: 1 });
+        expect(rows(run.db).map((stored) => stored.prop_name)).toEqual(['author']);
+      } finally {
+        run.close();
+      }
+    } finally {
+      const restore = session.openPipelineDb(dbPath);
+      restore
+        .prepare(`UPDATE raw_props SET source_root_id = ? WHERE ${where}`)
+        .run(row.source_root_id, sessionId, id('Card'), 'promo');
+      restore.close();
+    }
+  });
+
   describe('warm-up', () => {
     const timed = () => {
       const agent = stubAgent();
