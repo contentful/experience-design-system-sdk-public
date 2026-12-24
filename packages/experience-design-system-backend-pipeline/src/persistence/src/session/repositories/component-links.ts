@@ -7,7 +7,7 @@ export const COMPONENT_LINKS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS component_links (
   session_id  TEXT NOT NULL,
   parent_id   TEXT NOT NULL,
-  kind        TEXT NOT NULL CHECK (kind IN ('renders', 'slot', 'model', 'wraps', 'forwards')),
+  kind        TEXT NOT NULL CHECK (kind IN ('renders', 'slot', 'model', 'wraps')),
   slot_name   TEXT NOT NULL DEFAULT '',
   child_id    TEXT NOT NULL,
   decided_by  TEXT NOT NULL CHECK (decided_by IN ('host', 'generate', 'user')),
