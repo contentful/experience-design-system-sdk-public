@@ -5,6 +5,7 @@ import {
 } from '../../persistence/src/session/repositories/db.js';
 import {
   loadHeldComponentIssues,
+  readHeldDraft,
   releaseHeldComponents,
   type StoredGenerationIssue,
 } from '../../persistence/src/session/repositories/held-components.js';
@@ -162,14 +163,12 @@ function revalidateReviewWarnings(
   components: GeneratedReviewEntry[],
 ): GeneratedReviewEntry[] {
   const raw = new Map(loadRawComponents(db, sessionId).map((item) => [item.component_id, item]));
-  const held = new Set(
+  const held = new Map(
     (
       db
-        .prepare("SELECT component_id FROM raw_components WHERE session_id = ? AND status = 'held'")
-        .all(sessionId) as Array<{
-        component_id: string;
-      }>
-    ).map((row) => row.component_id),
+        .prepare("SELECT component_id, cdf_schema FROM raw_components WHERE session_id = ? AND status = 'held'")
+        .all(sessionId) as Array<{ component_id: string; cdf_schema: string | null }>
+    ).map((row) => [row.component_id, row.cdf_schema ? readHeldDraft(row.cdf_schema).$representationPlans : undefined]),
   );
   const knownNames = sessionSlotTargetNames(db, sessionId);
   for (const component of components) if (component.entry.$model) knownNames.add(component.key);
@@ -185,7 +184,14 @@ function revalidateReviewWarnings(
     if (!source) return component;
     let generationError: string | undefined;
     try {
-      validateGeneratedCDF(component);
+      const plans = Object.entries(held.get(component.componentId) ?? {}).filter(
+        ([, plan]) => plan.attachment && component.entry.$slots?.[plan.attachment.slot],
+      );
+      validateGeneratedCDF(
+        plans.length
+          ? { ...component, entry: { ...component.entry, $representationPlans: Object.fromEntries(plans) } }
+          : component,
+      );
       const calls: ToolCall[] = Object.entries(component.entry.$properties)
         .filter(([, property]) => property.$category !== 'unattached')
         .map(([prop, property]) => ({
@@ -196,7 +202,9 @@ function revalidateReviewWarnings(
           values: property.$values?.filter((value): value is string => typeof value === 'string'),
           token_kind: property['$token.kind'],
         }));
+      const modelSlots = new Set(plans.map(([, plan]) => plan.attachment!.slot));
       for (const [slot, definition] of Object.entries(component.entry.$slots ?? {})) {
+        if (modelSlots.has(slot)) continue;
         calls.push({ tool: 'classify_slot', slot, allowed_components: definition.$allowedComponents });
       }
       validateGenerationCalls(source, calls, knownNames, []);

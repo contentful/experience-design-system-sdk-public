@@ -337,6 +337,7 @@ describe('review of generated models', () => {
     const held = await generate(['Hero']);
     expect(held.results[0]).toMatchObject({ failed: true, reviewRequired: true });
     expect(rows().map((entry) => entry.key)).toEqual(expect.arrayContaining(['Hero', 'HeroCta', 'HeroCtaLink']));
+    expect(row('Hero').generationError).toBeUndefined();
     finalizeReviewSession(
       project.sessionId,
       rows().map((entry) => ({ ...entry, status: 'accepted' })),
@@ -413,6 +414,7 @@ describe('an owner held on its first generation', () => {
     expect(rows().map((entry) => entry.key)).toEqual(['Banner', 'Hero', 'HeroCta', 'HeroCtaLink']);
     expect(row('Hero').entry.$slots?.cta).toMatchObject({ $allowedComponents: ['HeroCta'] });
     expect(row('Hero').entry.$properties).not.toHaveProperty('cta');
+    expect(row('Hero').generationError).toBeUndefined();
   });
 
   it('exports the selected model once the hold is accepted', () => {
@@ -432,11 +434,17 @@ describe('an owner held on its first generation', () => {
     ).toEqual([{ slot_name: 'cta' }]);
   });
 
-  it('leaves no model rows when the hold is rejected', () => {
+  it('exports no model and keeps its link when the hold is rejected', () => {
     finalizeReviewSession(
       project.sessionId,
       rows().map((entry) => ({ ...entry, status: 'rejected' })),
     );
     expect(document() ?? {}).not.toHaveProperty('HeroCta');
+    expect(
+      query(
+        "SELECT slot_name FROM component_links WHERE session_id = ? AND kind = 'model' AND parent_id = ?",
+        project.id('Hero'),
+      ),
+    ).toEqual([{ slot_name: 'cta' }]);
   });
 });
