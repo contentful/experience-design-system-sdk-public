@@ -94,3 +94,12 @@ export function writePropForwards(db: DatabaseSync, sessionId: string, rows: rea
   );
   for (const row of rows) insert.run(sessionId, row.parentId, row.parentProp, row.childId, row.childProp, row.strength);
 }
+
+export function loadPropForwards(db: DatabaseSync, sessionId: string): PropForward[] {
+  return db
+    .prepare(
+      `SELECT parent_id AS parentId, parent_prop AS parentProp, child_id AS childId, child_prop AS childProp, strength
+       FROM prop_forwards WHERE session_id = ?`,
+    )
+    .all(sessionId) as unknown as PropForward[];
+}
