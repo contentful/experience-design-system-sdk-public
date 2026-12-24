@@ -200,6 +200,7 @@ export async function runGenerateComponentsSession(
       startedAt,
       components,
       results,
+      files,
       concurrency,
       rerun: (index, followUp) => generate(components[index]!, index, () => ({ state: 'settled' }), followUp),
       onProgress: request.onProgress,
