@@ -12,8 +12,6 @@ const CORE = [
 const SPACE = '## Existing entities in the target space';
 
 const keyed: Partial<PromptOptions> = {
-  componentKeysInline: JSON.stringify([{ id: 'c1', key: 'Card', file: 'src/Card.tsx' }]),
-  componentName: 'Card',
   readToolCommand: 'node /eds/read.mjs',
   readToolUsageInline: 'READ component COMPONENT_ID: read one component by id.',
 };
@@ -37,10 +35,12 @@ describe('generation skill sections', () => {
     expect(await build({ space: { components: 0, tokens: 0 } })).not.toContain(SPACE);
   });
 
-  it('names the component by its keys and the read tool, and inlines none of its data', async () => {
+  it('names no component, starts from the work read and inlines no component data', async () => {
     const prompt = await build({});
 
-    expect(prompt).toContain('"key":"Card"');
+    expect(prompt).not.toContain('"key":');
+    expect(prompt).toContain('Start with `READ work`');
+    expect(prompt).not.toContain('one operation per command');
     expect(prompt).toContain('node /eds/read.mjs');
     expect(prompt).not.toContain('Raw component data');
     expect(prompt).not.toContain('Component source references');

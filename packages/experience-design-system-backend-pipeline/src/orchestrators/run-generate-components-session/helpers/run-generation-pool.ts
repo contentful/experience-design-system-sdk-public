@@ -5,6 +5,11 @@ export interface LinkGroup {
   children: number[];
 }
 
+export interface GenerationPoolOptions {
+  concurrency: number;
+  warmUp: boolean;
+}
+
 export type WaitTurn = { state: 'settled' } | { state: 'cycle' } | { state: 'suspended'; resumed: Promise<void> };
 
 export function linkGroups(
@@ -35,7 +40,7 @@ export function linkGroups(
 export function runGenerationPool<T, R>(
   items: readonly T[],
   groups: readonly LinkGroup[],
-  concurrency: number,
+  { concurrency, warmUp }: GenerationPoolOptions,
   worker: (item: T, index: number, wait: (child: number) => WaitTurn) => Promise<R>,
 ): Promise<R[]> {
   const parents = groups.map((): number[] => []);
@@ -53,10 +58,11 @@ export function runGenerationPool<T, R>(
   const results: R[] = new Array(items.length);
   let active = 0;
   let finished = 0;
+  let warming = warmUp && items.length > 1;
   return new Promise((resolve, reject) => {
     const launch = () => {
       if (finished === items.length) return resolve(results);
-      while (active < concurrency && (resumable.length || ready.length)) {
+      while (active < (warming ? 1 : concurrency) && (resumable.length || ready.length)) {
         active++;
         const resume = resumable.shift();
         if (resume) resume();
@@ -68,6 +74,7 @@ export function runGenerationPool<T, R>(
       if (groupOf[child] === groupOf[member]) return { state: 'cycle' };
       for (let next: number | undefined = child; next !== undefined; next = waitingOn.get(next))
         if (next === member) return { state: 'cycle' };
+      warming = false;
       waitingOn.set(member, child);
       const resumed = new Promise<void>((done) =>
         waiters[child]!.push(() => {
@@ -83,6 +90,7 @@ export function runGenerationPool<T, R>(
       worker(items[member]!, member, (child) => waitFor(member, child)).then((result) => {
         results[member] = result;
         settled[member] = true;
+        warming = false;
         resumable.push(...waiters[member]!.splice(0));
         active--;
         finished++;
