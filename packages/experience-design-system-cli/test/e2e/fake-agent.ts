@@ -85,27 +85,19 @@ function mapTokens() {
 
 function generateComponents(prompt) {
   note('generate-components');
-  const blocks = [...prompt.matchAll(/\x60\x60\x60json\n([\s\S]*?)\n\x60\x60\x60/g)].map((match) => {
-    try {
-      return JSON.parse(match[1]);
-    } catch {
-      return null;
-    }
-  });
-  const keys = blocks.find((block) => Array.isArray(block) && block.length > 0 && block[0].id && block[0].key) || [];
   const read = prompt.match(/READ stands for: (.*)\n/);
   if (!read || !args.includes('--allowedTools=Bash(' + read[1] + ':*)')) return;
   const [runner, ...script] = read[1].split(' ');
-  for (const key of keys) {
-    const component = JSON.parse(execFileSync(runner, [...script, 'component', key.id], { encoding: 'utf8' }));
-    say({ tool: 'classify_component', description: 'The ' + component.name + ' component.', rationale: { description: 'Renders visible UI.', props: 'Every prop is classified.', slots: 'Every slot is classified.' } });
-    for (const prop of component.props) say(classifyProp(prop));
-    for (const slot of component.slots || []) say({ tool: 'classify_slot', slot: slot.name, required: false, allowed_components: [], description: 'What goes inside ' + component.name + '.', rationale: 'Kept so editors can compose it.' });
-    if (component.name !== process.env.FAKE_AGENT_FAIL) continue;
-    say({ tool: 'classify_slot', slot: 'ghost', required: false, allowed_components: [], description: 'Not in the source.', rationale: 'Invented.' });
-    const check = JSON.parse(execFileSync(runner, [...script, 'validate', key.id, ...lines], { encoding: 'utf8' }));
-    note('validate ' + (check.valid ? 'valid' : 'invalid'));
-  }
+  const frames = execFileSync(runner, [...script, 'work'], { encoding: 'utf8' }).trim().split('\n').map((line) => JSON.parse(line));
+  const { id } = frames.find((frame) => frame.op === 'work').result.assignment;
+  const component = frames.find((frame) => frame.op === 'component').result;
+  say({ tool: 'classify_component', description: 'The ' + component.name + ' component.', rationale: { description: 'Renders visible UI.', props: 'Every prop is classified.', slots: 'Every slot is classified.' } });
+  for (const prop of component.props) say(classifyProp(prop));
+  for (const slot of component.slots || []) say({ tool: 'classify_slot', slot: slot.name, required: false, allowed_components: [], description: 'What goes inside ' + component.name + '.', rationale: 'Kept so editors can compose it.' });
+  if (component.name !== process.env.FAKE_AGENT_FAIL) return;
+  say({ tool: 'classify_slot', slot: 'ghost', required: false, allowed_components: [], description: 'Not in the source.', rationale: 'Invented.' });
+  const check = JSON.parse(execFileSync(runner, [...script, 'validate', id, ...lines], { encoding: 'utf8' }));
+  note('validate ' + (check.valid ? 'valid' : 'invalid'));
 }
 
 function classifyProp(prop) {

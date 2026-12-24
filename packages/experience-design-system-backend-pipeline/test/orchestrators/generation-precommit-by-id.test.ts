@@ -10,8 +10,7 @@ import {
 } from '../../src/persistence/src/session/repositories/db.js';
 import { runOneGenerateComponent } from '../../src/orchestrators/run-generate-components-session/helpers/run-one-generate-component.js';
 import type { AgentInvoker } from '../../src/agents/types/invoker.js';
-
-vi.mock('../../src/agents/prompts/build-prompt.js', () => ({ buildPrompt: vi.fn(async () => 'Generate Button') }));
+import { generatePrompt } from '../helpers/generate-prompt.js';
 
 let db: DatabaseSync | undefined;
 afterEach(() => {
@@ -85,17 +84,11 @@ it('validates each of two same-name components against its own generated entry',
         invoker: { invoke, checkAuth: async () => 'ok' },
         agent: 'codex',
         model: undefined,
-        tokensInline: undefined,
-        tokenMapInline: undefined,
         verbose: false,
-        skillPathOverride: undefined,
-        skillContentOverride: undefined,
-        space: null,
+        prompt: generatePrompt('Generate Button'),
         readCommand: 'node /eds/read.mjs',
-        readUsage: 'READ component COMPONENT_ID: read one component by id.',
         dbPath: '/eds/pipeline.db',
         startedAt: '2026-01-01T00:00:00.000Z',
-        componentKey: { id: component.component_id, key: component.name, file: component.source },
         componentReferences: new Map([['Button', [primary.component_id, legacy.component_id]]]),
         replies: undefined,
         onProgress: undefined,

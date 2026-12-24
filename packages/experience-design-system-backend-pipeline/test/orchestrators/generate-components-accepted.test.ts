@@ -23,9 +23,10 @@ vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve
 const contexts = vi.hoisted(
   () =>
     [] as Array<{
-      readUsage: string;
-      componentKey: { id: string; key: string; file: string };
-      space: { components: number; tokens: number } | null;
+      prompt: {
+        text: string;
+        inputs: { readToolUsageInline: string; space: { components: number; tokens: number } | null };
+      };
     }>,
 );
 const generated = vi.hoisted(() => [] as string[]);
@@ -126,21 +127,21 @@ describe('which components generation runs for', () => {
     expect(response.results.map((result) => result.componentName)).toEqual(['Card']);
   });
 
-  it('gives each component its export key and the read tool, adding the space reads only for a connected space', async () => {
+  it('gives the read tool, adding the space reads only for a connected space', async () => {
     contexts.length = 0;
     await runGenerateComponentsSession({ sessionId, acceptedIds: [idOf('Card')], agent: 'codex', promptOverrides: [] });
     replaceRemoteEntities(db, sessionId, spaceWithComponents(['remote-card']));
     await runGenerateComponentsSession({ sessionId, acceptedIds: [idOf('Card')], agent: 'codex', promptOverrides: [] });
 
-    const [offline, connected] = contexts;
-    expect(offline!.componentKey).toEqual({ id: idOf('Card'), key: 'Card', file: 'Card' });
+    const [offline, connected] = contexts.map((context) => context.prompt.inputs);
     expect(offline!.space).toBeNull();
-    expect(offline!.readUsage).toContain('READ component COMPONENT_ID');
-    expect(offline!.readUsage).not.toContain('READ remote_similar');
-    expect(offline!.readUsage).not.toContain('batch');
+    expect(offline!.readToolUsageInline).toContain('READ work');
+    expect(offline!.readToolUsageInline).toContain('READ component COMPONENT_ID');
+    expect(offline!.readToolUsageInline).not.toContain('READ remote_similar');
+    expect(offline!.readToolUsageInline).not.toContain('batch');
     expect(connected!.space).toEqual({ components: 1, tokens: 0 });
-    expect(connected!.readUsage).toContain('READ remote_similar');
-    expect(connected!.readUsage).toContain('READ remote_diff');
+    expect(connected!.readToolUsageInline).toContain('READ remote_similar');
+    expect(connected!.readToolUsageInline).toContain('READ remote_diff');
   });
 
   it('leaves out the space reads for a connected space with no components or tokens', async () => {
@@ -148,9 +149,9 @@ describe('which components generation runs for', () => {
     replaceRemoteEntities(db, sessionId, spaceWithComponents([]));
     await runGenerateComponentsSession({ sessionId, acceptedIds: [idOf('Card')], agent: 'codex', promptOverrides: [] });
 
-    expect(contexts[0]!.space).toBeNull();
-    expect(contexts[0]!.readUsage).not.toContain('READ remote_similar');
-    expect(contexts[0]!.readUsage).not.toContain('READ tokens');
+    expect(contexts[0]!.prompt.inputs.space).toBeNull();
+    expect(contexts[0]!.prompt.inputs.readToolUsageInline).not.toContain('READ remote_similar');
+    expect(contexts[0]!.prompt.inputs.readToolUsageInline).not.toContain('READ tokens');
   });
 
   it('writes no space inventory for a connected space', async () => {

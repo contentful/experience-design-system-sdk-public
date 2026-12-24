@@ -6,7 +6,6 @@ import {
 
 const input = (overrides: Partial<MeasureGeneratePromptInput> = {}): MeasureGeneratePromptInput => ({
   prompt: 'p'.repeat(1100),
-  componentKeysInline: 'k'.repeat(100),
   readToolUsageInline: 'u'.repeat(300),
   props: [
     { name: 'title', type: 'string' },
@@ -27,7 +26,13 @@ describe('measureGeneratePrompt', () => {
     expect(Object.values(sizes.sections).reduce((sum, chars) => sum + chars, 0)).toBe(1100);
     expect(sizes.prompt_chars).toBe(1100);
     expect(sizes.largest_section).toBe('instructions_and_framing');
-    expect(sizes.sections).toMatchObject({ component_keys: 100, read_tool: 300, allowlist: 10 });
+    expect(sizes.sections).toEqual({
+      read_tool: 300,
+      allowlist: 10,
+      tokens: 0,
+      token_names: 0,
+      instructions_and_framing: 790,
+    });
   });
 
   it('finds the longest prop type of the component it measures', () => {
@@ -45,9 +50,7 @@ describe('measureGeneratePrompt', () => {
 
   it('keeps only numbers and names, never any of the text that went into the prompt', () => {
     const secret = 'SECRET-SOURCE-TEXT';
-    const sizes = measureGeneratePrompt(
-      input({ prompt: `${secret} ${'p'.repeat(50)}`, componentKeysInline: secret, readToolUsageInline: secret }),
-    );
+    const sizes = measureGeneratePrompt(input({ prompt: `${secret} ${'p'.repeat(50)}`, readToolUsageInline: secret }));
 
     expect(JSON.stringify(sizes)).not.toContain(secret);
   });

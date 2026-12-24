@@ -31,13 +31,16 @@ export interface AgentCallScope {
   runtime: AgentName;
   model: string | undefined;
   bedrock?: boolean;
+  sourceRevision?: string;
 }
 
-export function agentCallKey(scope: Omit<AgentCallScope, 'sessionId'>, prompt: string): string {
+export function agentCallKey(scope: Omit<AgentCallScope, 'sessionId'>, subjectId: string, prompt: string): string {
   const bedrock = resolveBedrock(scope.bedrock);
   const model = resolveAgentModel(scope.runtime, scope.model, bedrock) ?? null;
   return createHash('sha256')
-    .update(JSON.stringify([scope.agent, scope.runtime, model, bedrock, prompt]))
+    .update(
+      JSON.stringify([scope.agent, scope.runtime, model, bedrock, prompt, subjectId, scope.sourceRevision ?? null]),
+    )
     .digest('hex');
 }
 
@@ -54,7 +57,7 @@ export function agentCallRecorder(db: DatabaseSync, scope: AgentCallScope): (rep
       reply.subjectId,
       reply.attempt,
       reply.status,
-      agentCallKey(scope, reply.callPrompt),
+      agentCallKey(scope, reply.subjectId, reply.callPrompt),
       reply.durationMs,
       new Date().toISOString(),
       reply.result.stdout,

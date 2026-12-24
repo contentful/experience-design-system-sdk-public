@@ -18,8 +18,11 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
+vi.mock('../../src/orchestrators/run-generate-components-session/helpers/component-source-revision.js', () => ({
+  openSourceRevisions: () => ({ revision: () => 'unchanged source', close: () => {} }),
+}));
 vi.mock('../../src/agents/prompts/build-prompt.js', () => ({
-  buildPrompt: async (options: { componentName: string }) => `Generate ${options.componentName}`,
+  buildPrompt: async () => 'Generate a component',
 }));
 
 const conversation = { agent: 'claude' as const, id: '00000000-0000-4000-8000-000000000002' };
@@ -202,7 +205,7 @@ describe('forwarded prop mismatch check', () => {
     const alert = calls.filter((call) => call.purpose === 'generate Alert');
     expect(alert).toHaveLength(2);
     expect(alert[1]!.conversation).toBeUndefined();
-    expect(alert[1]!.prompt.startsWith('Generate Alert\n\n')).toBe(true);
+    expect(alert[1]!.prompt.startsWith('Generate a component\n\n')).toBe(true);
     expect(alert[1]!.prompt).toContain('- Alert.iconName → Icon.name');
   });
 

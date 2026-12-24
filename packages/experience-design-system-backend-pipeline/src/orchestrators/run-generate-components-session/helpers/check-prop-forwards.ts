@@ -103,7 +103,7 @@ export async function checkPropForwards(options: CheckPropForwardsOptions): Prom
   const ids = [...new Set(forwards.flatMap((forward) => [forward.parentId, forward.childId]))];
   const byParent = Map.groupBy(findMismatches(db, sessionId, forwards, ids), (mismatch) => mismatch.forward.parentId);
   const rerunIds = [...byParent.keys()];
-  await runGenerationPool(rerunIds, linkGroups(rerunIds, []), concurrency, async (parentId) => {
+  await runGenerationPool(rerunIds, linkGroups(rerunIds, []), { concurrency, warmUp: false }, async (parentId) => {
     const index = positions.get(parentId)!;
     const mismatches = byParent.get(parentId)!;
     const lines = mismatches.map((mismatch) => mismatch.line);

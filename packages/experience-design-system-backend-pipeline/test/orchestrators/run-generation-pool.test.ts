@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   linkGroups,
   runGenerationPool,
@@ -81,8 +81,9 @@ describe('running the generation pool', () => {
     links: Link[],
     concurrency: number,
     worker: (id: string, wait: Wait) => Promise<R>,
+    warmUp = false,
   ) =>
-    runGenerationPool(ids, linkGroups(ids, links), concurrency, (id, _index, wait) =>
+    runGenerationPool(ids, linkGroups(ids, links), { concurrency, warmUp }, (id, _index, wait) =>
       worker(id, (child) => wait(ids.indexOf(child))),
     );
   const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
@@ -180,6 +181,88 @@ describe('running the generation pool', () => {
       },
     );
     expect(turns).toEqual({ Menu: 'cycle', Page: 'suspended', Nav: 'cycle' });
+  });
+
+  it('with a warm-up, starts nothing else until the first component completes', async () => {
+    const events: string[] = [];
+    await start(
+      ['A', 'B', 'C'],
+      [],
+      10,
+      async (id) => {
+        events.push(`start ${id}`);
+        await tick();
+        events.push(`end ${id}`);
+      },
+      true,
+    );
+    expect(events.slice(0, 3)).toEqual(['start A', 'end A', 'start B']);
+    expect(events.indexOf('start C')).toBeLessThan(events.indexOf('end B'));
+  });
+
+  it('releases the pool when the warm-up suspends on a wait', async () => {
+    const events: string[] = [];
+    await start(
+      ['A', 'B'],
+      [],
+      10,
+      async (id, wait) => {
+        events.push(`start ${id}`);
+        if (id === 'A') {
+          const turn = wait('B');
+          if (turn.state === 'suspended') await turn.resumed;
+        } else await tick();
+        events.push(`end ${id}`);
+      },
+      true,
+    );
+    expect(events).toEqual(['start A', 'start B', 'end B', 'end A']);
+  });
+
+  it('drains the pool after a warm-up that fails', async () => {
+    const started: string[] = [];
+    const results = await start(
+      ['A', 'B', 'C'],
+      [],
+      10,
+      async (id) => {
+        started.push(id);
+        await tick();
+        return id === 'A' ? 'failed' : 'ok';
+      },
+      true,
+    );
+    expect(started).toEqual(['A', 'B', 'C']);
+    expect(results).toEqual(['failed', 'ok', 'ok']);
+  });
+
+  it('drains the pool after a warm-up that times out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const started: string[] = [];
+      const pending = start(
+        ['A', 'B', 'C'],
+        [],
+        10,
+        async (id) => {
+          started.push(id);
+          if (id === 'A') await new Promise((resolve) => setTimeout(resolve, 300_000));
+          return id === 'A' ? 'timed-out' : 'ok';
+        },
+        true,
+      );
+      await vi.advanceTimersByTimeAsync(299_999);
+      expect(started).toEqual(['A']);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toEqual(['timed-out', 'ok', 'ok']);
+      expect(started).toEqual(['A', 'B', 'C']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('runs a single component without holding anything', async () => {
+    expect(await start(['A'], [], 10, async (id) => id, true)).toEqual(['A']);
   });
 
   it('keeps to the concurrency and starts the child with the longest chain above it first', async () => {
