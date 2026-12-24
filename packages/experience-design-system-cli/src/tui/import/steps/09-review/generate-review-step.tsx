@@ -923,11 +923,16 @@ function GenerateReviewStepView({
         },
       },
     };
+    try {
+      saveGeneratedReviewComponent(extractSessionId, target, nextEntry);
+    } catch (error: unknown) {
+      reviewEditor.setSaveError(String(error));
+      return;
+    }
     const next = components.map((component) =>
       component.componentId === target.componentId ? { ...component, entry: nextEntry } : component,
     );
     setComponents(next);
-    saveGeneratedReviewComponent(extractSessionId, target, nextEntry);
     recomputeCycles(next);
     livePreviewHook.trigger();
     pushHistorySnapshot(next, 'break-cycle-edge');

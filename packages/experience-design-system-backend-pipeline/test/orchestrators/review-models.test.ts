@@ -395,6 +395,19 @@ describe('review of generated models', () => {
     expect(row('HeroCta').entry.$properties.label).toMatchObject({ $default: '', $description: 'The button text.' });
   });
 
+  it('refuses a changed requiredness or allowed list on the owner model slot and keeps the stored slot', () => {
+    const hero = row('Hero');
+    const optional = structuredClone(hero.entry);
+    optional.$slots!.cta!.$required = !hero.entry.$slots!.cta!.$required;
+    expect(() => save(hero, optional)).toThrow(
+      "Model slot 'cta' keeps its source $required; only its description can change",
+    );
+    const other = structuredClone(hero.entry);
+    other.$slots!.cta!.$allowedComponents = ['Banner'];
+    expect(() => save(hero, other)).toThrow("Model slot 'cta' keeps its source $allowedComponents");
+    expect(row('Hero').entry).toEqual(hero.entry);
+  });
+
   it('refuses an owner draft that keeps a model slot and adds a property of the same name', () => {
     const hero = row('Hero');
     const both = structuredClone(hero.entry);
@@ -489,6 +502,20 @@ describe('an owner held on its first generation', () => {
     expect((document() as Record<string, CDFComponentEntry>).Hero!.$slots!.cta).toMatchObject({
       $description: 'An edited action.',
     });
+  });
+
+  it('refuses a changed requiredness or allowed list on the held owner model slot and keeps the draft', () => {
+    const owner = row('Hero');
+    const optional = structuredClone(owner.entry);
+    optional.$slots!.cta!.$required = !owner.entry.$slots!.cta!.$required;
+    expect(() => save(owner, optional)).toThrow(
+      "Model slot 'cta' keeps its source $required; only its description can change",
+    );
+    const other = structuredClone(owner.entry);
+    other.$slots!.cta!.$allowedComponents = ['Banner'];
+    expect(() => save(owner, other)).toThrow("Model slot 'cta' keeps its source $allowedComponents");
+    expect(row('Hero').entry).toEqual(owner.entry);
+    expect(row('Hero').generationError).toBeUndefined();
   });
 
   it('exports the selected model once the hold is accepted', () => {

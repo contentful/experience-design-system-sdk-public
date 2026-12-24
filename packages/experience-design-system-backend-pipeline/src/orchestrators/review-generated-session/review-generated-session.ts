@@ -27,6 +27,7 @@ import {
 } from '../../persistence/src/session/repositories/component-signals.js';
 import { sessionSlotTargetNames } from '../../persistence/src/session/repositories/component-links.js';
 import {
+  assertOwnerModelSlotsKept,
   attachGeneratedModels,
   ModelAttachError,
   modelOwner,
@@ -299,6 +300,8 @@ export function saveGeneratedReviewComponent(
     if (binding) saveReviewedModel(db, sessionId, { originalKey: component.componentId, key, binding }, entry);
     else {
       assertNoPropertyOverModelSlot(db, sessionId, component.componentId, entry);
+      const [derived] = loadCDFComponents(db, sessionId, [component.componentId], { includeHeld: true });
+      if (derived) assertOwnerModelSlotsKept(derived.entry, entry);
       storeCDFComponents(db, sessionId, [{ componentId: component.componentId, key: component.key, entry }]);
     }
   } finally {
