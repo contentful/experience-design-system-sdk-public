@@ -292,6 +292,7 @@ export async function runOneGenerateComponent(
     outcome.status === 'rejected' ? outcome.last.result.stdout : undefined,
     { reason, callId: agentCallId(scope.agent, component.component_id, outcome.last.attempt) },
     files,
+    models,
   );
   onProgress?.({ kind: 'component:review-required', index, total, name: component.name, error: reason });
   return {

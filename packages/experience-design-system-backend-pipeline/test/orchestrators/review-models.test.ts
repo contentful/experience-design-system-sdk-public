@@ -142,7 +142,6 @@ beforeEach(async () => {
       rejected: [project.id('Card'), project.id('Media')],
     });
   });
-  expect((await generate(['Hero', 'Banner'])).allOk).toBe(true);
 }, 60000);
 
 afterEach(() => project.remove());
@@ -153,6 +152,10 @@ afterAll(() => {
 });
 
 describe('review of generated models', () => {
+  beforeEach(async () => {
+    expect((await generate(['Hero', 'Banner'])).allOk).toBe(true);
+  }, 60000);
+
   it('lists each model after its owner, with its fields and the owner slot that holds it', () => {
     const entries = rows();
     expect(entries.map((entry) => entry.key)).toEqual([
@@ -334,6 +337,7 @@ describe('review of generated models', () => {
     const held = await generate(['Hero']);
     expect(held.results[0]).toMatchObject({ failed: true, reviewRequired: true });
     expect(rows().map((entry) => entry.key)).toEqual(expect.arrayContaining(['Hero', 'HeroCta', 'HeroCtaLink']));
+    expect(row('Hero').generationError).toBeUndefined();
     finalizeReviewSession(
       project.sessionId,
       rows().map((entry) => ({ ...entry, status: 'accepted' })),
@@ -396,5 +400,132 @@ describe('review of generated models', () => {
     const both = structuredClone(hero.entry);
     both.$properties.cta = { $type: 'string', $category: 'content' };
     expect(() => save(hero, both)).toThrow("'cta' is both a model slot and a property");
+  });
+});
+
+describe('an owner held on its first generation', () => {
+  beforeEach(async () => {
+    agent.category = 'design';
+    const held = await generate(['Hero']);
+    expect(held.results[0]).toMatchObject({ failed: true, reviewRequired: true });
+  }, 60000);
+
+  it('lists the selected model under the held owner', () => {
+    expect(rows().map((entry) => entry.key)).toEqual(['Banner', 'Hero', 'HeroCta', 'HeroCtaLink']);
+    expect(row('Hero').entry.$slots?.cta).toMatchObject({ $allowedComponents: ['HeroCta'] });
+    expect(row('Hero').entry.$properties).not.toHaveProperty('cta');
+    expect(row('Hero').generationError).toBeUndefined();
+  });
+
+  it('keeps the model through owner edits saved on the held owner', () => {
+    save(row('Hero'), { ...row('Hero').entry, $description: 'An edited hero.' });
+    save(row('Hero'), { ...row('Hero').entry, $description: 'An edited hero again.' });
+    expect(rows().map((entry) => entry.key)).toEqual(['Banner', 'Hero', 'HeroCta', 'HeroCtaLink']);
+    expect(row('Hero').generationError).toBeUndefined();
+    finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: 'accepted' })),
+    );
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.Hero).toMatchObject({ $description: 'An edited hero again.' });
+    expect(doc.Hero!.$slots!.cta).toMatchObject({ $allowedComponents: ['HeroCta'] });
+    expect(doc.HeroCta).toBeDefined();
+  });
+
+  const unbound = (value: unknown): unknown =>
+    JSON.parse(JSON.stringify(value), (key, inner: unknown) =>
+      key === '$model' || key === '$modelBinding' ? undefined : inner,
+    );
+  const reviewedDocument = () =>
+    unbound(Object.fromEntries(rows().map(({ key, entry }) => [key, entry]))) as Record<string, CDFComponentEntry>;
+  const acceptAll = () =>
+    finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: 'accepted' })),
+    );
+
+  it('shows a model renamed in review the way finalize exports it', () => {
+    save(row('HeroCta'), row('HeroCta').entry, 'HeroButton');
+    const reviewed = reviewedDocument();
+    expect(reviewed.Hero!.$slots!.cta).toMatchObject({ $allowedComponents: ['HeroButton'] });
+    expect(row('Hero').generationError).toBeUndefined();
+    acceptAll();
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(
+      Object.keys(doc)
+        .filter((key) => key.startsWith('Hero'))
+        .sort(),
+    ).toEqual(
+      Object.keys(reviewed)
+        .filter((key) => key.startsWith('Hero'))
+        .sort(),
+    );
+    expect(unbound(doc.Hero!.$slots)).toEqual(reviewed.Hero!.$slots);
+    expect(unbound(doc.HeroButton)).toEqual(reviewed.HeroButton);
+  });
+
+  it('shows a model field edited in review the way finalize exports it', () => {
+    const model = row('HeroCta');
+    const [field, definition] = Object.entries(model.entry.$properties)[0]!;
+    save(model, {
+      ...model.entry,
+      $properties: { ...model.entry.$properties, [field]: { ...definition, $description: 'An edited field.' } },
+    });
+    const reviewed = reviewedDocument();
+    expect(reviewed.HeroCta!.$properties[field]).toMatchObject({ $description: 'An edited field.' });
+    acceptAll();
+    expect(unbound((document() as Record<string, CDFComponentEntry>).HeroCta)).toEqual(reviewed.HeroCta);
+  });
+
+  it('returns the held owner family with a model edit, as review reloads it', () => {
+    save(row('HeroCta'), row('HeroCta').entry, 'HeroButton');
+    const family = loadGeneratedReviewFamily(project.sessionId, project.id('Hero'));
+    expect(family.map((entry) => entry.key)).toEqual(['Hero', 'HeroButton', 'HeroCtaLink']);
+    expect(family).toEqual(rows().filter((entry) => entry.key.startsWith('Hero')));
+  });
+
+  it('keeps a model slot description edited on the held owner', () => {
+    const owner = row('Hero');
+    save(owner, {
+      ...owner.entry,
+      $slots: { ...owner.entry.$slots, cta: { ...owner.entry.$slots!.cta!, $description: 'An edited action.' } },
+    });
+    expect(row('Hero').entry.$slots!.cta).toMatchObject({ $description: 'An edited action.' });
+    expect(row('Hero').generationError).toBeUndefined();
+    acceptAll();
+    expect((document() as Record<string, CDFComponentEntry>).Hero!.$slots!.cta).toMatchObject({
+      $description: 'An edited action.',
+    });
+  });
+
+  it('exports the selected model once the hold is accepted', () => {
+    finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: 'accepted' })),
+    );
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.Hero!.$slots!.cta).toMatchObject({ $allowedComponents: ['HeroCta'] });
+    expect(doc.Hero!.$properties).not.toHaveProperty('cta');
+    expect(doc.HeroCta).toBeDefined();
+    expect(
+      query(
+        "SELECT slot_name FROM component_links WHERE session_id = ? AND kind = 'model' AND parent_id = ?",
+        project.id('Hero'),
+      ),
+    ).toEqual([{ slot_name: 'cta' }]);
+  });
+
+  it('exports no model and keeps its link when the hold is rejected', () => {
+    finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: 'rejected' })),
+    );
+    expect(document() ?? {}).not.toHaveProperty('HeroCta');
+    expect(
+      query(
+        "SELECT slot_name FROM component_links WHERE session_id = ? AND kind = 'model' AND parent_id = ?",
+        project.id('Hero'),
+      ),
+    ).toEqual([{ slot_name: 'cta' }]);
   });
 });

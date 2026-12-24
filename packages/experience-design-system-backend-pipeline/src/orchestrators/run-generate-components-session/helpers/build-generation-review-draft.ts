@@ -47,6 +47,7 @@ export function buildGenerationReviewDraft(
   for (const call of readToolCallObjects(stdout).objects) {
     if (call.tool === 'classify_component' && Object.hasOwn(call, 'description')) entry.$description = call.description;
     if (call.tool === 'classify_prop' && typeof call.prop === 'string' && call.prop) {
+      if (call.representation_selection && base.$representationPlans?.[call.prop]) continue;
       const property: Record<string, unknown> = {};
       for (const [source, target] of Object.entries(DECISION_FIELDS)) {
         if (Object.hasOwn(call, source)) property[target] = call[source];

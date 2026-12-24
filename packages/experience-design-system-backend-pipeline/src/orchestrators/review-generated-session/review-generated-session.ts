@@ -26,7 +26,13 @@ import {
   withUnresolvedSlotChildren,
 } from '../../persistence/src/session/repositories/component-signals.js';
 import { sessionSlotTargetNames } from '../../persistence/src/session/repositories/component-links.js';
-import { modelOwner, saveReviewedModel } from '../../persistence/src/session/repositories/model-selections.js';
+import {
+  attachGeneratedModels,
+  ModelAttachError,
+  modelOwner,
+  modelSlotNames,
+  saveReviewedModel,
+} from '../../persistence/src/session/repositories/model-selections.js';
 import {
   loadCDFComponents,
   loadRawComponents,
@@ -137,7 +143,7 @@ function withModelRows(components: SavedCDFComponent[]): GeneratedReviewEntry[] 
 export function loadGeneratedReviewFamily(sessionId: string, ownerId: string): GeneratedReviewEntry[] {
   const db = openPipelineDb();
   try {
-    return withModelRows(loadCDFComponents(db, sessionId, [ownerId]));
+    return withModelRows(loadCDFComponents(db, sessionId, [ownerId], { includeHeld: true }));
   } finally {
     db.close();
   }
@@ -166,9 +172,7 @@ function revalidateReviewWarnings(
     (
       db
         .prepare("SELECT component_id FROM raw_components WHERE session_id = ? AND status = 'held'")
-        .all(sessionId) as Array<{
-        component_id: string;
-      }>
+        .all(sessionId) as Array<{ component_id: string }>
     ).map((row) => row.component_id),
   );
   const knownNames = sessionSlotTargetNames(db, sessionId);
@@ -185,7 +189,14 @@ function revalidateReviewWarnings(
     if (!source) return component;
     let generationError: string | undefined;
     try {
-      validateGeneratedCDF(component);
+      const checked = { ...component };
+      try {
+        attachGeneratedModels(db, sessionId, [checked], undefined, held);
+      } catch (error) {
+        if (error instanceof ModelAttachError) throw new GenerationPreflightError([error.message]);
+        throw error;
+      }
+      validateGeneratedCDF(checked);
       const calls: ToolCall[] = Object.entries(component.entry.$properties)
         .filter(([, property]) => property.$category !== 'unattached')
         .map(([prop, property]) => ({
@@ -196,7 +207,9 @@ function revalidateReviewWarnings(
           values: property.$values?.filter((value): value is string => typeof value === 'string'),
           token_kind: property['$token.kind'],
         }));
+      const modelSlots = modelSlotNames(checked.entry);
       for (const [slot, definition] of Object.entries(component.entry.$slots ?? {})) {
+        if (modelSlots.has(slot)) continue;
         calls.push({ tool: 'classify_slot', slot, allowed_components: definition.$allowedComponents });
       }
       validateGenerationCalls(source, calls, knownNames, []);

@@ -2,7 +2,13 @@ import { profileImportSync } from '../../../../profiling/import-profile.js';
 import { assertCapturedSourceReadable } from './managed-raw-source-read.js';
 import { RawComponentReadAdmission, type RawComponentReadOptions } from './raw-component-read-admission.js';
 export type { RawComponentReadOptions } from './raw-component-read-admission.js';
-import { clearHoldSignal, holdComponent, prepareReviewSignalWrite, readHeldDraft } from './held-components.js';
+import {
+  clearHoldSignal,
+  holdComponent,
+  prepareReviewSignalWrite,
+  readHeldDraft,
+  heldDraftJson,
+} from './held-components.js';
 import { agentCallId } from '../../../../agents/services/run-agent-call.js';
 import type { StoredPropCandidates } from './representation-candidates.js';
 import { modelLabel, type RepresentationPlan } from '@contentful/experience-design-system-types';
@@ -1885,7 +1891,7 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
     for (const { componentId, key, entry } of components) {
       const stored = readStored.get(sessionId, componentId) as { status: string } | undefined;
       if (stored?.status === 'held') {
-        updateHeldDraft.run(JSON.stringify(entry), sessionId, componentId);
+        updateHeldDraft.run(heldDraftJson(entry), sessionId, componentId);
         continue;
       }
       if (stored) {
@@ -2154,9 +2160,14 @@ export function loadCDFComponents(
     rows === undefined ? undefined : rows.map((r) => r.path);
 
   const generated: SavedCDFComponent[] = [];
+  const held = new Set<string>();
   const loaded = components.map(({ component_id, key, description, status, cdf_schema }) => {
-    if (status === 'held' && cdf_schema !== null)
-      return { componentId: component_id, key, entry: readHeldDraft(cdf_schema) };
+    if (status === 'held' && cdf_schema !== null) {
+      const component = { componentId: component_id, key, entry: readHeldDraft(cdf_schema) };
+      held.add(component_id);
+      generated.push(component);
+      return component;
+    }
     const compProps = propsByComponent.get(component_id) ?? [];
 
     const $properties: CDFComponentEntry['$properties'] = {};
@@ -2217,7 +2228,7 @@ export function loadCDFComponents(
     generated.push(component);
     return component;
   });
-  attachGeneratedModels(db, sessionId, generated, files);
+  attachGeneratedModels(db, sessionId, generated, files, held);
   return loaded;
 }
 

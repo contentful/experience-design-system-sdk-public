@@ -50,7 +50,13 @@ export function clearHoldSignal(db: DatabaseSync, sessionId: string, componentId
 }
 
 export function readHeldDraft(serialized: string): CDFComponentEntry {
-  return JSON.parse(serialized) as CDFComponentEntry;
+  const { $representationPlans: _stale, ...draft } = JSON.parse(serialized) as CDFComponentEntry;
+  return draft;
+}
+
+export function heldDraftJson(entry: CDFComponentEntry): string {
+  const { $representationPlans: _derived, ...draft } = entry;
+  return JSON.stringify(draft);
 }
 
 export function holdComponent(
@@ -60,7 +66,7 @@ export function holdComponent(
   hold: { draft: CDFComponentEntry; reason: string; callId: string | null },
 ): void {
   db.prepare("UPDATE raw_components SET status = 'held', cdf_schema = ? WHERE session_id = ? AND component_id = ?").run(
-    JSON.stringify(hold.draft),
+    heldDraftJson(hold.draft),
     sessionId,
     componentId,
   );
