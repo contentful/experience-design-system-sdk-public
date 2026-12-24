@@ -205,7 +205,7 @@ describe('reading a component by id', () => {
           id('Card'),
         ],
         [
-          'UPDATE raw_props SET cdf_type = \'string\', cdf_category = \'design\', rationale = \'x\', source_defaults_json = \'{"state":"unknown","reason":"r"}\', omission_proof_json = ? WHERE session_id = ? AND component_id = ?',
+          "UPDATE raw_props SET cdf_type = 'string', cdf_category = 'design', rationale = 'x', default_value = 'null', source_defaults_json = '{\"state\":\"unknown\",\"reason\":\"r\"}', omission_proof_json = ? WHERE session_id = ? AND component_id = ?",
           JSON.stringify({ kind: 'runtime-callback', calls: [{ fileId: 'f', start: 1, end: 2 }] }),
           sessionId,
           id('Card'),
@@ -219,7 +219,7 @@ describe('reading a component by id', () => {
       ],
       [
         "UPDATE raw_components SET reject_reason = NULL, extraction_confidence = NULL, status = 'extracted' WHERE session_id = ?",
-        'UPDATE raw_props SET cdf_type = NULL, cdf_category = NULL, rationale = NULL, source_defaults_json = NULL, omission_proof_json = NULL WHERE session_id = ?',
+        'UPDATE raw_props SET cdf_type = NULL, cdf_category = NULL, rationale = NULL, default_value = NULL, source_defaults_json = NULL, omission_proof_json = NULL WHERE session_id = ?',
         "DELETE FROM component_links WHERE session_id = ? AND decided_by = 'generate'",
       ],
       () => read(['component', id('Card')]).json,
@@ -231,6 +231,7 @@ describe('reading a component by id', () => {
       omissionProof: 'runtime-callback',
       sourceDefaults: { state: 'unknown', reason: 'r' },
     });
+    expect(json.props[0]).not.toHaveProperty('defaultValue');
     expect(Object.keys(json.props[0])).not.toEqual(expect.arrayContaining(['cdfType']));
     expect(Object.keys(json.props[0])).not.toEqual(expect.arrayContaining(['cdfCategory']));
     expect(json.links.map((link: { childId: string }) => link.childId)).toEqual([id('Item')]);

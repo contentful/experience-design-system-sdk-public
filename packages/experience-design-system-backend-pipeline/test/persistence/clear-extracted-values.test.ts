@@ -133,6 +133,15 @@ describe('clearing extracted allowed values and defaults', () => {
     }
   });
 
+  it('drops an empty-string default removed in a review save', () => {
+    const { db, sessionId, tone } = generate({ values: null, default: '' });
+    expect(tone()).toMatchObject({ $default: '' });
+    const [component] = loadCDFComponents(db, sessionId);
+    const { $default: _removed, ...kept } = component!.entry.$properties.tone!;
+    storeCDFComponents(db, sessionId, [{ ...component!, entry: { ...component!.entry, $properties: { tone: kept } } }]);
+    expect(tone()).not.toHaveProperty('$default');
+  });
+
   it('keeps the extracted values when the call sends an empty list', () => {
     expect(generate({ values: [] }).tone()).toMatchObject({ $values: ['info', 'warning'] });
   });

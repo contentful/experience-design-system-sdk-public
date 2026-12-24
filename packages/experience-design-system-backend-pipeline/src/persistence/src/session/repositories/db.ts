@@ -2039,13 +2039,13 @@ export function storeCDFComponents(db: DatabaseSync, sessionId: string, componen
 }
 
 const CLEARED_DEFAULT = 'null';
-const EMPTY_SOURCE_DEFAULTS: ReadonlySet<string> = new Set([CLEARED_DEFAULT, 'undefined']);
+export const EMPTY_SOURCE_DEFAULTS: ReadonlySet<string> = new Set([CLEARED_DEFAULT, 'undefined']);
 
 type StoredDefault = { default_value: string | null } | undefined;
 
 function clearedDefault(stored: StoredDefault): string | null {
   const value = stored?.default_value ?? null;
-  return value === null || value === '' || isEmptySourceDefault(value) ? value : CLEARED_DEFAULT;
+  return value === null || isEmptySourceDefault(value) ? value : CLEARED_DEFAULT;
 }
 
 export function isEmptySourceDefault(value: string): boolean {
