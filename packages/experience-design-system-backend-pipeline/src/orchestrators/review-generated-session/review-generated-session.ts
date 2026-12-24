@@ -208,12 +208,32 @@ function revalidateReviewWarnings(
   });
 }
 
-function rejectedModelProps(rows: readonly GeneratedReviewEntry[]) {
+function unattachRejectedModels(
+  db: DatabaseSync,
+  sessionId: string,
+  rows: readonly GeneratedReviewEntry[],
+  skippedOwners: ReadonlySet<string>,
+): void {
   const props = new Map<string, ReturnType<typeof modelOwner>>();
   for (const row of rows)
     if (row.status === 'rejected' && row.entry.$model)
       props.set(row.entry.$model.propertyId, modelOwner(row.entry.$model));
-  return props.values();
+  for (const { componentId, prop } of props.values())
+    if (!skippedOwners.has(componentId)) unattachModelProp(db, sessionId, componentId, prop);
+}
+
+export function loadReviewedCDFComponents(
+  db: DatabaseSync,
+  sessionId: string,
+  reviewed: readonly GeneratedReviewEntry[],
+): SavedCDFComponent[] {
+  db.exec('BEGIN');
+  try {
+    unattachRejectedModels(db, sessionId, reviewed, new Set());
+    return loadCDFComponents(db, sessionId);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+  }
 }
 
 export function finalizeReviewSession(
@@ -238,9 +258,7 @@ export function finalizeReviewSession(
     withTransaction(db, () => {
       rejectGeneratedComponents(db, extractSessionId, toReject);
       storeCDFComponents(db, extractSessionId, releaseHeldComponents(db, extractSessionId, acceptedIds));
-      const rejectedOwners = new Set(toReject);
-      for (const { componentId, prop } of rejectedModelProps(reviewed))
-        if (!rejectedOwners.has(componentId)) unattachModelProp(db, extractSessionId, componentId, prop);
+      unattachRejectedModels(db, extractSessionId, reviewed, new Set(toReject));
     });
   } finally {
     db.close();

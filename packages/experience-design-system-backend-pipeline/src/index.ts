@@ -452,6 +452,7 @@ export type {
 export {
   loadReviewSessionState,
   finalizeReviewSession,
+  loadReviewedCDFComponents,
   saveGeneratedReviewComponent,
   saveGeneratedReviewDraft,
   loadGeneratedReviewFamily,

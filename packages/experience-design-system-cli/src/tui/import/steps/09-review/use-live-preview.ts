@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ServerPreviewResponse } from '@contentful/experience-design-system-types';
-import { ApiError } from '@contentful/experience-design-system-backend-pipeline';
+import { ApiError, type GeneratedReviewEntry } from '@contentful/experience-design-system-backend-pipeline';
 import { runLivePreview } from './run-live-preview.js';
 
 export type UseLivePreviewOptions = {
@@ -16,7 +16,7 @@ export type UseLivePreviewOptions = {
   /** Preview an empty-but-present CDF document (delete-all diff) when nothing
    *  is accepted, so the final-review UI can show what a push would delete. */
   deleteAllComponents?: boolean;
-  /** Forwarded verbatim to `runLivePreview`/`previewImport`. */
+  reviewed?: readonly GeneratedReviewEntry[];
 };
 
 type LivePreviewStatus = 'idle' | 'running';
@@ -113,6 +113,7 @@ export function useLivePreview(opts: UseLivePreviewOptions): UseLivePreviewRetur
         host: current.host,
         generation,
         deleteAllComponents: current.deleteAllComponents === true,
+        reviewed: current.reviewed,
       });
       // Discard stale responses (generation tag).
       if (result.generation !== latestRef.current) return;

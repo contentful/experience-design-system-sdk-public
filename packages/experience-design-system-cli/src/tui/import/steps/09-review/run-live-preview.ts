@@ -5,7 +5,9 @@ import { readTokensFromPath, toCDFTokens } from '@contentful/experience-design-s
 import {
   backfillUnclassifiedProps,
   loadCDFComponents,
+  loadReviewedCDFComponents,
   openPipelineDb,
+  type GeneratedReviewEntry,
 } from '@contentful/experience-design-system-backend-pipeline';
 import { cliUserAgent } from '../../../user-agent.js';
 
@@ -41,6 +43,7 @@ export type RunLivePreviewOptions = {
    *  full delete. Lets the Finalize dialog show exactly what the accepted push
    *  would delete, independent of the session's on-disk generated rows. */
   acceptedIds?: ReadonlySet<string>;
+  reviewed?: readonly GeneratedReviewEntry[];
 };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -73,7 +76,9 @@ export async function runLivePreview(opts: RunLivePreviewOptions): Promise<LiveP
     const db = openPipelineDb();
     try {
       backfillUnclassifiedProps(db, sessionId);
-      components = loadCDFComponents(db, sessionId);
+      components = opts.reviewed
+        ? loadReviewedCDFComponents(db, sessionId, opts.reviewed)
+        : loadCDFComponents(db, sessionId);
     } finally {
       db.close();
     }
