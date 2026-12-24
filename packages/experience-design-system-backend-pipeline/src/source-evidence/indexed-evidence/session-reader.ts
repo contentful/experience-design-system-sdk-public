@@ -7,6 +7,7 @@ import type {
   CapturedFileHandle,
   CapturedPage,
 } from '../../persistence/src/session/repositories/source-evidence-store/types.js';
+import { unnamedModelInputs } from '../../persistence/src/session/repositories/model-selections.js';
 import { exportKeySql } from '../../persistence/src/session/repositories/remote-bindings.js';
 import { canonicalSourceFactPath } from '../../steps/extraction/src/candidates/bind-source-candidates.js';
 import { readOmissionProof } from '../../steps/extraction/src/types/omission-proof.js';
@@ -186,6 +187,7 @@ export class SessionEvidenceReader {
   private storeUnavailable?: string;
   private records?: IndexedEvidenceReader;
   private spaceReader?: RemoteReader;
+  private readonly models = new Map<string, unknown>();
   private constructor(
     private readonly db: DatabaseSync,
     private readonly dbPath: string,
@@ -377,6 +379,17 @@ export class SessionEvidenceReader {
     return { id, key: row.key, file: row.file, omissions: row.omissions === 1 };
   }
 
+  derivableModelInputs(id: string): string[] {
+    return unnamedModelInputs(this.db, this.sessionId, id).filter((name) => {
+      try {
+        this.model(id, name);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  }
+
   signals(id: string, category: string | undefined, offset: number, limit: number): unknown {
     this.assertComponent(id);
     const parameters = {
@@ -530,7 +543,10 @@ export class SessionEvidenceReader {
   }
 
   model(id: string, name: string): unknown {
-    return readPropModel(this.db, this.sessionId, this.componentStore(id), id, name);
+    const key = `${id}\u0000${name}`;
+    if (!this.models.has(key))
+      this.models.set(key, readPropModel(this.db, this.sessionId, this.componentStore(id), id, name));
+    return this.models.get(key);
   }
 
   componentUsages(

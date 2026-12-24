@@ -794,15 +794,19 @@ describe('work', () => {
       expect.stringContaining(' work: your assignment'),
       expect.stringContaining('in one command (work counts its reads), with +'),
     ]);
-    for (const callId of [`select:${id('Card')}:1`, 'model-component:abc:1', undefined])
+    expect(lines('model-component:abc:1')).toEqual([
+      expect.stringContaining(' work: your assignment and the model read of each input to name (up to 7).'),
+      expect.stringContaining('in one command (work counts its reads), with +'),
+    ]);
+    for (const callId of [`select:${id('Card')}:1`, undefined])
       expect(lines(callId)).toEqual([expect.stringContaining('in one command, with +')]);
   });
 
   it('needs a runner call id and an agent with a bundle, and takes no arguments', () => {
     expect(frames(read(['work']).stdout)).toEqual([{ op: 'work', args: [], error: 'work needs a runner call' }]);
     expect(read(['work']).exitCode).toBe(1);
-    expect(frames(read(['work'], 'model-component:abc:1').stdout)[0]!.error).toBe(
-      'No work bundle for agent model-component; bundles exist for components',
+    expect(frames(read(['work'], 'select:abc:1').stdout)[0]!.error).toBe(
+      'No work bundle for agent select; bundles exist for components, model-component',
     );
     expect(frames(read(['work', id('Item')], `components:${id('Card')}:1`).stdout)).toEqual([
       { op: 'work', args: [id('Item')], error: 'Unexpected trailing arguments; work takes no arguments' },

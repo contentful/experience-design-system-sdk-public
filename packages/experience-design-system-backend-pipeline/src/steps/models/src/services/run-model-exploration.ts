@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { modelPlanSelection, type CDFComponentEntry } from '@contentful/experience-design-system-types';
 import { buildPrompt } from '../../../../agents/prompts/build-prompt.js';
+import { CACHE_SHARING_AGENTS } from '../../../../agents/constants/cache-sharing-agents.js';
 import { ISOLATED_AGENT_ENV } from '../../../../agents/constants/isolated-agent-env.js';
 import { invokeAgentWithOutput } from '../../../../agents/services/invoke-agent-with-output.js';
 import { runAgentCall } from '../../../../agents/services/run-agent-call.js';
@@ -154,10 +155,20 @@ export async function runModelExploration(request: ModelExplorationRequest): Pro
   const taken = loadTakenComponentNames(db, sessionId);
   let done = 0;
 
+  const prompt = await buildPrompt({
+    skill: 'model-component',
+    mode: 'autonomous',
+    outDir: process.cwd(),
+    readToolCommand: request.readCommand,
+    readToolUsageInline: sessionReadUsage('READ', MODEL_READS, 'model-component'),
+  });
   const groups = calls.map((_, index) => ({ members: [index], children: [] }));
-  const concurrency = Math.max(1, Math.min(MODEL_CONCURRENCY, calls.length));
-  await runGenerationPool(calls, groups, { concurrency, warmUp: false }, async ({ component, expected }) => {
-    await exploreComponent(request, scope, component, expected, taken, result);
+  const pool = {
+    concurrency: Math.max(1, Math.min(MODEL_CONCURRENCY, calls.length)),
+    warmUp: CACHE_SHARING_AGENTS.has(request.agent),
+  };
+  await runGenerationPool(calls, groups, pool, async ({ component, expected }) => {
+    await exploreComponent(request, scope, prompt, component, expected, taken, result);
     request.onProgress?.({
       kind: 'component',
       done: ++done,
@@ -173,27 +184,13 @@ export async function runModelExploration(request: ModelExplorationRequest): Pro
 async function exploreComponent(
   request: ModelExplorationRequest,
   scope: AgentCallScope,
+  prompt: string,
   component: ComponentWork,
   expected: ExpectedInput[],
   taken: Set<string>,
   result: ModelExplorationResult,
 ): Promise<void> {
   const { db, sessionId, files } = request;
-  const prompt = await buildPrompt({
-    skill: 'model-component',
-    mode: 'autonomous',
-    outDir: process.cwd(),
-    stageAssignmentInline: JSON.stringify({
-      componentId: component.componentId,
-      component: component.key,
-      inputs: expected.map((input) => ({
-        name: input.name,
-        modelKeys: input.plan.models.map((model) => model.originalKey),
-      })),
-    }),
-    readToolCommand: request.readCommand,
-    readToolUsageInline: sessionReadUsage('READ', MODEL_READS, false),
-  });
   result.promptChars.push(prompt.length);
   const outcome = await runAgentCall({
     subjectId: component.componentId,
