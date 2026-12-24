@@ -1,7 +1,7 @@
 import type { SourceFactLocation, CompilerCoverage } from '../candidates/types.js';
 import type { SourceObservationContext } from './component-source-observations.js';
 
-export const SOURCE_INPUT_OUTPUT_VERSION = 2;
+export const SOURCE_INPUT_OUTPUT_VERSION = 3;
 
 export interface SourceDeclaredInput {
   name: string;
@@ -30,6 +30,7 @@ export interface SourceInputOutputWitness {
   via: SourceFactLocation[];
   conditions: SourceObservationContext['conditions'];
   strength: 'exact' | 'inferred' | 'unknown';
+  transformed: boolean;
   reasons: string[];
 }
 export interface SourceInputOutputEvidence {
