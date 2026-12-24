@@ -3,12 +3,13 @@ import type { CDFComponentEntry } from '@contentful/experience-design-system-typ
 import type { GenerationIssue } from '@contentful/experience-design-system-types/handoff';
 import { signalId } from './shared/signal-id.js';
 import { exportKeySql } from './remote-bindings.js';
+import { withTransaction } from './shared/with-transaction.js';
 
 const HOLD_SIGNAL = "category = 'hold'";
 
 function prepareSignalWrite(
   db: DatabaseSync,
-  category: 'review' | 'hold',
+  category: 'review' | 'hold' | 'forward',
 ): (sessionId: string, componentId: string, reason: string, pointer: string | null) => void {
   const insert = db.prepare(
     `INSERT OR IGNORE INTO component_signals (session_id, component_id, signal_id, category, reason, certainty, pointer)
@@ -23,6 +24,22 @@ export function prepareReviewSignalWrite(
 ): (sessionId: string, componentId: string, reason: string) => void {
   const write = prepareSignalWrite(db, 'review');
   return (sessionId, componentId, reason) => write(sessionId, componentId, reason, null);
+}
+
+export function replaceForwardWarnings(
+  db: DatabaseSync,
+  sessionId: string,
+  componentIds: readonly string[],
+  warnings: ReadonlyArray<{ componentId: string; reason: string }>,
+): void {
+  const write = prepareSignalWrite(db, 'forward');
+  withTransaction(db, () => {
+    db.prepare(
+      `DELETE FROM component_signals WHERE session_id = ? AND category = 'forward'
+       AND component_id IN (SELECT value FROM json_each(?))`,
+    ).run(sessionId, JSON.stringify(componentIds));
+    for (const warning of warnings) write(sessionId, warning.componentId, warning.reason, null);
+  });
 }
 
 export function clearHoldSignal(db: DatabaseSync, sessionId: string, componentId: string): void {

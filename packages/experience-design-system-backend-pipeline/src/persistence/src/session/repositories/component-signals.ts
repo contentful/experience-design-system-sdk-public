@@ -29,6 +29,7 @@ export const COMPONENT_SIGNAL_CATEGORIES = [
   'binding',
   'review',
   'hold',
+  'forward',
 ] as const;
 export type ComponentSignalCategory = (typeof COMPONENT_SIGNAL_CATEGORIES)[number];
 export type ComponentSignalCertainty = 'ambiguous' | 'unknown';

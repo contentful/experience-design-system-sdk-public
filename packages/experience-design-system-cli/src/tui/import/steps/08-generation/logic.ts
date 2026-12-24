@@ -30,8 +30,23 @@ export function describeGeneration(input: { acceptedCount: number; agent: string
  */
 function componentsRow(components: GenerationProgress['components'], name: string): RunningLine {
   if (!components) return { text: `Starting up ${name}...`, complete: false };
-  const { done, total, current, failed, needsReview = 0, reused = 0, waits = 0 } = components;
-  const waited = waits > 0 ? `, ${waits} ${waits === 1 ? 'wait' : 'waits'} for a child` : '';
+  const {
+    done,
+    total,
+    current,
+    failed,
+    needsReview = 0,
+    reused = 0,
+    waits = 0,
+    forwardReruns = 0,
+    forwardWarnings = 0,
+  } = components;
+  const waited =
+    (waits > 0 ? `, ${waits} ${waits === 1 ? 'wait' : 'waits'} for a child` : '') +
+    (forwardReruns > 0 ? `, ${forwardReruns} ${forwardReruns === 1 ? 'rerun' : 'reruns'} for a forwarded prop` : '') +
+    (forwardWarnings > 0
+      ? `, ${forwardWarnings} forwarded ${forwardWarnings === 1 ? 'prop differs' : 'props differ'} from the child`
+      : '');
 
   if (total > 0 && done >= total) {
     if (failed === 0 && needsReview > 0)
