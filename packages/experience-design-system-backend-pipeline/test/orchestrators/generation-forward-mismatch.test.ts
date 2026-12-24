@@ -18,9 +18,6 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
 vi.mock('../../src/orchestrators/run-generate-components-session/helpers/resolve-generate-prompt.js', () => ({
   resolveGeneratePrompt: async () => ({}),
 }));
-vi.mock('../../src/orchestrators/run-generate-components-session/helpers/component-source-revision.js', () => ({
-  openSourceRevisions: () => ({ revision: () => 'unchanged source', close: () => {} }),
-}));
 vi.mock('../../src/agents/prompts/build-prompt.js', () => ({
   buildPrompt: async () => 'Generate a component',
 }));

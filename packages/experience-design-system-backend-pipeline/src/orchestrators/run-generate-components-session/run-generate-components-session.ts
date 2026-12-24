@@ -14,7 +14,6 @@ import { loadRemoteEntities } from '../../persistence/src/session/repositories/r
 import { buildEmptySessionResponse } from './helpers/build-empty-session-response.js';
 import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
 import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed-components.js';
-import { openSourceRevisions, type SourceRevisions } from './helpers/component-source-revision.js';
 import { resolveGeneratePrompt } from './helpers/resolve-generate-prompt.js';
 import { runOneGenerateComponent, type GenerationFollowUp } from './helpers/run-one-generate-component.js';
 import { linkGroups, runGenerationPool, type WaitTurn } from './helpers/run-generation-pool.js';
@@ -70,7 +69,6 @@ export async function runGenerateComponentsSession(
 
   const db = openPipelineDb();
   let replies: AgentReplyStore | undefined;
-  let revisions: SourceRevisions | undefined;
   try {
     replies = request.agentReplies && openAgentReplyStore(request.agentReplies);
     const acceptedIds = new Set(request.acceptedIds);
@@ -131,7 +129,6 @@ export async function runGenerateComponentsSession(
     const ids = components.map((component) => component.component_id);
     const positions = new Map(ids.map((id, index) => [id, index]));
     const groups = linkGroups(ids, componentLinkPairs(db, request.sessionId));
-    if (replies) revisions = openSourceRevisions(db, request.sessionId);
     const generate = (
       component: (typeof components)[number],
       index: number,
@@ -152,7 +149,6 @@ export async function runGenerateComponentsSession(
           startedAt,
           componentReferences: references,
           replies,
-          sourceRevision: revisions?.revision(component.component_id),
           onProgress: followUp ? rerunProgress : request.onProgress,
           waitFor,
           ...(followUp ? { followUp } : {}),
@@ -202,7 +198,6 @@ export async function runGenerateComponentsSession(
       emptySession: false,
     };
   } finally {
-    revisions?.close();
     replies?.close();
     db.close();
   }

@@ -131,14 +131,13 @@ describe('agent reply store', () => {
     expect((await ask(store, [reply('set done')], { runtime: 'codex', model: 'gpt' })).invokes).toBe(1);
   });
 
-  it('keys a shared prompt by subject and source revision', async () => {
+  it('keys a shared prompt by subject', async () => {
     const store = open();
-    const card = { subjectId: 'card', sourceRevision: 'r1' };
+    const card = { subjectId: 'card' };
     await ask(store, [reply('set done')], card);
 
     expect((await ask(store, [], card)).invokes).toBe(0);
     expect((await ask(store, [reply('set done')], { ...card, subjectId: 'button' })).invokes).toBe(1);
-    expect((await ask(store, [reply('set done')], { ...card, sourceRevision: 'r2' })).invokes).toBe(1);
   });
 
   it('never keeps a reply whose run read anything outside the prompt, or whose run is not traced', async () => {

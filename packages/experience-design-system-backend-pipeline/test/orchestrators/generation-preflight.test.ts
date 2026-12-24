@@ -81,7 +81,6 @@ function setup(
         startedAt: '2026-01-01T00:00:00.000Z',
         componentReferences: new Map([['Card', [component.component_id]]]),
         replies,
-        sourceRevision: 'unchanged source',
         onProgress: (event) => events.push(event),
         waitFor: () => ({ state: 'settled' }),
       },

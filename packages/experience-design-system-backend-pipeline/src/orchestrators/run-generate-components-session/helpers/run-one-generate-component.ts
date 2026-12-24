@@ -55,7 +55,6 @@ export interface RunOneGenerateComponentOptions {
   startedAt: string;
   componentReferences: ComponentReferences;
   replies: AgentReplyStore | undefined;
-  sourceRevision?: string;
   onProgress: ((event: GenerateComponentsProgress) => void) | undefined;
   waitFor: (childId: string) => WaitTurn;
   followUp?: GenerationFollowUp;
@@ -80,7 +79,6 @@ export async function runOneGenerateComponent(
     startedAt,
     componentReferences,
     replies,
-    sourceRevision,
     onProgress,
     waitFor,
     followUp,
@@ -121,7 +119,7 @@ export async function runOneGenerateComponent(
     props: component.props,
     slots: effectiveSlots,
   };
-  const scope: AgentCallScope = { sessionId, agent: 'components', runtime: agent, model, sourceRevision };
+  const scope: AgentCallScope = { sessionId, agent: 'components', runtime: agent, model };
   const call = async (options: Omit<InvokeAgentOptions, 'onOutput'>) =>
     (await invokeAgentWithOutput(invoker, options, verbose)).result;
   const waits = RESUMABLE_AGENTS.has(agent);
@@ -161,7 +159,7 @@ export async function runOneGenerateComponent(
     maxAttempts,
     retryBackoffMs: RETRY_BACKOFF_MS,
     record: followUp ? (reply) => void followUpCalls.push(reply) : recordCall,
-    reuse: followUp || sourceRevision === undefined ? undefined : replies?.reuse(scope),
+    reuse: followUp ? undefined : replies?.reuse(scope),
     callEnv: { sessionId, agent: 'components', dbPath },
     invoke: async (attemptPrompt, attempt, callEnv) => {
       onProgress?.({ kind: 'component:started', index, total, name: component.name, attempt, maxAttempts });
