@@ -6,6 +6,7 @@ import { readGenerationReviewDraft } from './generation-review-drafts.js';
 import type { StoredPropCandidates } from './representation-candidates.js';
 import { COMPONENTS_TABLE_SQL, deleteComponents, prepareComponentInsert } from './components.js';
 import { REMOTE_ENTITIES_TABLES_SQL } from './remote-entities.js';
+import { PROP_FORWARDS_TABLE_SQL, writePropForwards, type PropForward } from './prop-forwards.js';
 import { REMOTE_BINDINGS_TABLE_SQL, boundComponentId, exportKeySql } from './remote-bindings.js';
 import { withTransaction } from './shared/with-transaction.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -187,7 +188,7 @@ CREATE TABLE IF NOT EXISTS raw_prop_allowed_values (
   PRIMARY KEY (session_id, component_id, prop_name, position),
   FOREIGN KEY (session_id, component_id, prop_name) REFERENCES raw_props(session_id, component_id, name) ON DELETE CASCADE
 );
-
+${PROP_FORWARDS_TABLE_SQL}
 CREATE TABLE IF NOT EXISTS raw_slots (
   session_id   TEXT NOT NULL,
   component_id TEXT NOT NULL,
@@ -929,6 +930,7 @@ export function storeRawComponents(
     withinTransaction?: boolean;
     sourceTypeGraphs?: PreparedSourceTypeGraphs;
     representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
+    propForwards?: readonly PropForward[];
   },
 ): void {
   const now = new Date().toISOString();
@@ -1079,6 +1081,10 @@ export function storeRawComponents(
         insertSlot.run(sessionId, componentId, slot.name, slot.isDefault ? 1 : 0, slot.description ?? null, i);
       }
     }
+
+    profileImportSync('raw-components.store.prop-forwards', () =>
+      writePropForwards(db, sessionId, options?.propForwards ?? []),
+    );
 
     const references = componentReferences(components.map((comp, index) => [comp.name, componentIds[index]!]));
     for (const [index, comp] of components.entries())
@@ -2389,6 +2395,7 @@ export interface ExtractionCompletionWrite {
   outputs: Record<string, string>;
   sourceTypeGraphs?: PreparedSourceTypeGraphs;
   representationCandidates?: ReadonlyMap<string, ReadonlyMap<string, StoredPropCandidates>>;
+  propForwards?: readonly PropForward[];
   capturedSource?: SealedCapturedSource;
   capturedSignals?: readonly CapturedSignalStatus[];
 }
@@ -2407,6 +2414,7 @@ export function writePreparedExtractionCompletion(
       withinTransaction: true,
       sourceTypeGraphs: input.sourceTypeGraphs,
       representationCandidates: input.representationCandidates,
+      propForwards: input.propForwards,
     }),
   );
   const source = input.capturedSource;
