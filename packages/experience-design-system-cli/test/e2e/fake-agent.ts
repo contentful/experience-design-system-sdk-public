@@ -18,6 +18,7 @@ export interface FakeAgent {
 // Plain CommonJS, because it is written to a file with no extension and run by node.
 const SCRIPT = String.raw`
 const { appendFileSync, writeFileSync } = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const args = process.argv.slice(2);
 const note = (skill) => process.env.FAKE_AGENT_CALLS && appendFileSync(process.env.FAKE_AGENT_CALLS, skill + '\n');
@@ -74,7 +75,12 @@ function selectComponents(prompt) {
   note('select');
   const json = prompt.match(/\x60\x60\x60json\n([\s\S]*?)\n\x60\x60\x60/);
   const components = json ? JSON.parse(json[1]) : [];
-  for (const component of components) say({ tool: 'select_component', name: component.name, reason: 'renders visible UI', confidence: 5 });
+  const read = prompt.match(/READ stands for: (.*)\n/);
+  if (read && args.includes('--allowedTools=Bash(' + read[1] + ':*)')) {
+    const [runner, ...script] = read[1].split(' ');
+    for (const component of components) execFileSync(runner, [...script, 'component', component.id], { stdio: 'ignore' });
+  }
+  for (const component of components) say({ tool: 'select_component', id: component.id, name: component.key, reason: 'renders visible UI', confidence: 5 });
 }
 
 // Token mapping only narrows which tokens a prop accepts when the source says so outright, and these sources do not.

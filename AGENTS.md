@@ -122,7 +122,7 @@ Agent invocation and prompt building are in `BP/agents/`, called by the orchestr
 - `parsers/` has one tool-call parser per kind (generation, selection, token, map-token).
 - `BP/orchestrators/run-generate-components-session/run-generate-components-session.ts` handles validation, session resolution, caching, concurrency, retries and writing results to the DB; `BP/steps/generation/src/` holds the generation step itself.
 
-Raw components come from the session DB and are embedded as an inline JSON block in the prompt; the agent never reads a file path (`rawComponentsInline` in `BP/agents/types/prompts.ts`).
+The generation prompt embeds raw components from the session DB as an inline JSON block (`rawComponentsInline` in `BP/agents/types/prompts.ts`). The selection prompt lists only component keys (id, export key, definition file) and the agent reads evidence itself with the session read command, the only command it is granted (`componentKeysInline`, `readToolCommand` and `readToolUsageInline`).
 
 Output protocol: the agent prints one JSON tool-call object per line on stdout, with no sentinel markers. Component and token generation are parsed by `parsers/parse-tool-calls.ts`; the selection agent emits `select_component` or `reject_component` lines, parsed by `parsers/parse-select-tool-calls.ts`.
 

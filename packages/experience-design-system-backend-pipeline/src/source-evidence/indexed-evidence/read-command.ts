@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
+import { GRANTABLE_COMMAND_WORD } from '../../agents/helpers/read-command-grant.js';
 import { parseAgentCallId } from '../../agents/services/run-agent-call.js';
-import { shellArgument } from '../../helpers/shell-argument.js';
 import { recordAgentReads, type AgentRead } from '../../persistence/src/session/repositories/agent-reads.js';
 import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
 import { runEvidenceReader } from './read.js';
@@ -12,11 +13,38 @@ import {
   sessionOperationUsageLines,
 } from './session-operations.js';
 import { SessionEvidenceReader } from './session-reader.js';
+import type { SessionReadOperation } from './types.js';
 
 export interface ReadCommandOutput {
   stdout: string;
   stderr: string;
   exitCode: 0 | 1;
+}
+
+export function sessionReadCommand(
+  node = process.execPath,
+  script = fileURLToPath(new URL('../../../tools/read.mjs', import.meta.url)),
+): string {
+  for (const path of [node, script])
+    if (!GRANTABLE_COMMAND_WORD.test(path))
+      throw new Error(
+        `Cannot grant the read command to agents: ${path} must use only letters, digits and . _ / @ + - (no spaces, backslashes or colons)`,
+      );
+  return `${node} ${script}`;
+}
+
+export function sessionReadUsage(
+  command: string,
+  operations: ReadonlyArray<SessionReadOperation['op']>,
+  work: boolean,
+): string {
+  const docs = SESSION_READ_REGISTRY.docs();
+  return [
+    ...SESSION_READ_REGISTRY.names.flatMap((name, index) =>
+      operations.includes(name) ? [`${command} ${docs[index]}`] : [],
+    ),
+    ...sessionOperationUsageLines(command, work),
+  ].join('\n');
 }
 
 type ReadLog = Pick<AgentRead, 'op' | 'args' | 'bytes' | 'ms'>;
@@ -140,7 +168,7 @@ function runSessionReader(
     if (values.length) throw new Error('Unexpected trailing arguments; help takes no arguments');
     const call = runnerCall();
     const work = call !== undefined && workBundle(call.agent) !== undefined;
-    const command = [process.execPath, process.argv[1] ?? 'read.mjs'].map(shellArgument).join(' ');
+    const command = sessionReadCommand();
     return {
       request: { op: 'help' },
       result: {

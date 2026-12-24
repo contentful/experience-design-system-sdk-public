@@ -95,13 +95,6 @@ export type {
   Closure,
   ClosureNode,
 } from './steps/composition/src/types/graph.js';
-export { selectComponents } from './steps/selection/src/controller/select-components-endpoint.js';
-export type {
-  SelectComponentsEndpointRequest,
-  SelectComponentsEndpointResponse,
-  ComponentSelection,
-  SelectionServiceResult,
-} from './steps/selection/src/types/contract.js';
 export { loadAndValidateForReview } from './steps/selection/src/controller/review/load-and-validate-for-review.js';
 export { mergePreviewValidationErrorsIntoReviewSession } from './steps/selection/src/controller/review/merge-preview-validation-errors-into-review-session.js';
 export { mergePreviewValidationErrorsIntoReviewSession as patchReviewStateWithValidationErrors } from './steps/selection/src/controller/review/merge-preview-validation-errors-into-review-session.js';
@@ -297,12 +290,24 @@ export {
   storeRawComponents,
   loadRawComponents,
   loadComponentSourceRef,
+  loadComponentKeys,
   loadComponentSourceRefs,
   renameEmptySlots,
 } from './persistence/src/index.js';
-export type { RawComponentWithId } from './persistence/src/index.js';
+export type { ComponentKey, RawComponentWithId } from './persistence/src/index.js';
 export { SourceStoreUnavailableError } from './persistence/src/session/repositories/managed-raw-source-read.js';
-export { readCommand, type ReadCommandOutput } from './source-evidence/indexed-evidence/read-command.js';
+export {
+  readCommand,
+  sessionReadCommand,
+  sessionReadUsage,
+  type ReadCommandOutput,
+} from './source-evidence/indexed-evidence/read-command.js';
+export {
+  openComponentTreeReader,
+  type ComponentTreeReader,
+} from './source-evidence/indexed-evidence/session-reader.js';
+export { isRemoteComponentId, remoteSysId } from './persistence/src/session/repositories/components.js';
+export type { ComponentTree, LineageEdge } from './source-evidence/indexed-evidence/lineage.js';
 export {
   replaceRemoteEntities,
   sessionSlotTargetNames,

@@ -19,7 +19,11 @@ export function parseSelectToolCalls(stdout: string): ParsedSelectToolCalls {
       continue;
     }
 
-    const call = { tool: rec.tool as SelectToolCall['tool'], name: rec.name } as SelectToolCall;
+    const call = {
+      tool: rec.tool as SelectToolCall['tool'],
+      ...(typeof rec.id === 'string' && rec.id ? { id: rec.id } : {}),
+      name: rec.name,
+    } as SelectToolCall;
     if (typeof rec.reason === 'string') (call as SelectComponentCall).reason = rec.reason;
     if (typeof rec.confidence === 'number' && rec.confidence >= 1 && rec.confidence <= 5) {
       if (call.tool === 'select_component') (call as SelectComponentCall).confidence = rec.confidence;

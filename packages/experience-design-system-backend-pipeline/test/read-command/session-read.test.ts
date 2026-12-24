@@ -12,7 +12,10 @@ import { deriveComponentId } from '../../src/persistence/src/session/helpers/com
 import { extractReactComponents } from '../../src/steps/extraction/src/framework-adapters/react/extractor.js';
 import { signalId } from '../../src/persistence/src/session/repositories/shared/signal-id.js';
 import { readCommand } from '../../src/source-evidence/indexed-evidence/read-command.js';
-import { SessionEvidenceReader } from '../../src/source-evidence/indexed-evidence/session-reader.js';
+import {
+  openComponentTreeReader,
+  SessionEvidenceReader,
+} from '../../src/source-evidence/indexed-evidence/session-reader.js';
 
 const packageRoot = fileURLToPath(new URL('../../', import.meta.url));
 let root: string;
@@ -374,6 +377,26 @@ describe('tree', () => {
     expect(Object.keys(json.nodes).sort()).toEqual([id('Card'), id('Item'), id('Page')].sort());
     expect(json.nodes[id('Card')]).toMatchObject({ name: 'Card', openSignals: expect.any(Number) });
     expect(json.nodes[id('Card')].openSignals).toBeGreaterThan(0);
+  });
+
+  it('gives the same tree in process, without logging the read', () => {
+    const count = () => {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        return Number((db.prepare('SELECT count(*) AS n FROM agent_reads').get() as { n: number }).n);
+      } finally {
+        db.close();
+      }
+    };
+    const before = count();
+    const reader = openComponentTreeReader(dbPath, sessionId);
+    try {
+      expect(reader.tree(id('Card'))).toEqual({ root: id('Card'), ...read(['tree', id('Card'), '--both']).json });
+    } finally {
+      reader.close();
+    }
+    expect(count()).toBe(before + 1);
+    expect(() => openComponentTreeReader(dbPath, 'nope')).toThrow('Unknown session: nope');
   });
 
   it('goes down by default and stops at the requested depth', () => {

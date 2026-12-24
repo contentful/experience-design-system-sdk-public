@@ -12,7 +12,12 @@ import { useSidebarSearchState } from './sidebar/hooks/sidebar-search-state.js';
 import { useImmediateInput } from './sidebar/hooks/useImmediateInput.js';
 import { useOverlayPanel } from './sidebar/hooks/useOverlayPanel.js';
 import { useTerminalSize } from './sidebar/hooks/use-terminal-size.js';
-import { computeSidebarBudget, FALLBACK_ROWS } from './sidebar/lineage-layout.js';
+import {
+  computeLineagePaneLines,
+  computeSidebarBudget,
+  FALLBACK_ROWS,
+  lineagePaneHeight,
+} from './sidebar/lineage-layout.js';
 import { collectExpandedGroupRoots, computeSidebarViewToggle } from './sidebar/sidebar-navigation.js';
 import { handleSidebarSearchInput } from './sidebar/sidebar-input.js';
 import {
@@ -23,12 +28,14 @@ import {
 } from './sidebar/step-filters.js';
 import { partitionDecisions, rejectNeedsConfirmation, reduceDecisions, type DecisionState } from './state.js';
 import type { ScopeComponent, ScopeDecisions } from './types.js';
+import { useComponentLineage } from './use-component-lineage.js';
 
 // The state and the key handling of the gate. Everything legacy kept in one 1,064-line component, except what is drawn:
 // the reducer (state.ts) decides what a decision changes, the keymap (keymap.ts) what a key means, and this hook puts
 // the two together with the cursor, the panels and the search.
 
 interface UseScopeGateOptions {
+  sessionId: string;
   components: ScopeComponent[];
   tokenCount: number;
   tokensWidth: number;
@@ -39,6 +46,9 @@ interface UseScopeGateOptions {
 
 type FocusedColumn = 'main' | 'tokens';
 
+const fitScroll = (scroll: number, cursor: number, count: number): number =>
+  Math.max(Math.min(scroll, cursor), cursor - count + 1, 0);
+
 export interface PendingRejectCascade {
   target: string;
   label: string;
@@ -47,6 +57,7 @@ export interface PendingRejectCascade {
 }
 
 export function useScopeGate({
+  sessionId,
   components,
   tokenCount,
   tokensWidth,
@@ -65,6 +76,7 @@ export function useScopeGate({
   const [focusedColumn, setFocusedColumn] = useState<FocusedColumn>('main');
   const [tokensCursor, setTokensCursor] = useState(0);
   const [showDependencies, setShowDependencies] = useState(false);
+  const [lineageOpen, setLineageOpen] = useState(false);
   const [cyclesPanelOpen, setCyclesPanelOpen] = useState(false);
   const [cyclesCursor, setCyclesCursor] = useState(0);
   const aiRationalePanel = useOverlayPanel({ toggleKey: 'x' });
@@ -205,8 +217,10 @@ export function useScopeGate({
     [columnOneView, searchQuery, filterVisibleKeys],
   );
 
+  const rows = terminalRows || FALLBACK_ROWS;
+  const lineageLines = computeLineagePaneLines(rows);
   const { sidebarVisibleCount: visibleCount, panelMaxRows } = computeSidebarBudget({
-    rows: terminalRows || FALLBACK_ROWS,
+    rows: rows - (lineageOpen ? lineagePaneHeight(lineageLines) : 0),
     panelOpen: false,
     entryCount: 0,
   });
@@ -216,11 +230,11 @@ export function useScopeGate({
     setNav((prev) => {
       const maxIdx = Math.max(0, visibleRows.length - 1);
       const nextCursor = Math.min(prev.cursor, maxIdx);
-      const nextScroll = Math.min(prev.scrollOffset, maxIdx);
+      const nextScroll = fitScroll(Math.min(prev.scrollOffset, maxIdx), nextCursor, visibleCount);
       if (nextCursor === prev.cursor && nextScroll === prev.scrollOffset) return prev;
       return { cursor: nextCursor, scrollOffset: nextScroll };
     });
-  }, [visibleRows]);
+  }, [visibleRows, visibleCount]);
 
   const searchMatches = useMemo(() => {
     if (!searchQuery) return [];
@@ -257,6 +271,8 @@ export function useScopeGate({
         return undefined;
     }
   };
+  const lineageKey = focusedRowKey();
+  const lineage = useComponentLineage(sessionId, lineageKey, lineageOpen && lineageLines > 0);
 
   const jumpCursorTo = (id: string): void => {
     let idx = -1;
@@ -318,6 +334,7 @@ export function useScopeGate({
     jumpFilterActive: jumpFilterTarget !== null,
     searchActive: searchQuery.length > 0,
     focusedListEmpty: focusedColumn === 'tokens' ? tokenCount === 0 : total === 0,
+    lineageOpen,
   };
 
   const submitSearch = (): void => {
@@ -481,6 +498,9 @@ export function useScopeGate({
           return next;
         });
         return;
+      case 'toggle-lineage':
+        setLineageOpen((current) => !current);
+        return;
       case 'toggle-jump-filter': {
         const target = focusedRowKey();
         if (target) setJumpFilterTarget((prev) => (prev === target ? null : target));
@@ -541,7 +561,7 @@ export function useScopeGate({
     visibleRows,
     emptyMessage,
     safeCursor,
-    scrollOffset: nav.scrollOffset,
+    scrollOffset: fitScroll(nav.scrollOffset, safeCursor, visibleCount),
     selectionStateByKey,
     aiFlaggedByKey,
     dimPredicate,
@@ -558,6 +578,11 @@ export function useScopeGate({
     aiRows,
     aiExcludedCount: aiExcluded.length,
     pendingRejectCascade,
+    lineageOpen,
+    lineageLines,
+    lineage,
+    lineageTitle: lineageKey === undefined ? '' : labelOf(lineageKey),
+    scopeLabel: (id: string) => labelById.get(id),
     // token column
     safeTokensCursor,
     counters,
