@@ -68,9 +68,13 @@ export function loadReviewSessionState({
   let tokens: ReviewToken[] = [];
   let slotCycles: StoredSlotCycle[] = [];
   let storedIssues: StoredGenerationIssue[] = [];
+  const modelIssues: Array<{ componentId: string; error: string }> = [];
   try {
     const unresolved = loadUnresolvedSlotChildren(db, extractSessionId);
-    cdfComponents = loadCDFComponents(db, extractSessionId, undefined, { includeHeld: true }).map(
+    cdfComponents = loadCDFComponents(db, extractSessionId, undefined, {
+      includeHeld: true,
+      onModelError: (componentId, error) => modelIssues.push({ componentId, error: error.message }),
+    }).map(
       (component) =>
         withUnresolvedSlotChildren(
           [component],
@@ -97,7 +101,7 @@ export function loadReviewSessionState({
   }
 
   const entries = withModelRows(cdfComponents);
-  for (const issue of storedIssues) {
+  for (const issue of [...storedIssues, ...modelIssues]) {
     const existing = entries.find((component) => component.componentId === issue.componentId);
     if (existing) existing.generationError = issue.error;
   }

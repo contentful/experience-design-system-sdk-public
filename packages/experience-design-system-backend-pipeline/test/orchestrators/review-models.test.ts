@@ -14,6 +14,7 @@ import {
   finalizeReviewSession,
   loadGeneratedReviewFamily,
   loadReviewSessionState,
+  refreshGeneratedReviewWarnings,
   saveGeneratedReviewComponent,
   saveGeneratedReviewDraft,
 } from '../../src/orchestrators/review-generated-session/review-generated-session.js';
@@ -548,4 +549,43 @@ describe('an owner held on its first generation', () => {
       ),
     ).toEqual([{ slot_name: 'cta' }]);
   });
+});
+
+describe('a model selection the source no longer offers', () => {
+  const staleError =
+    "Model for 'cta' cannot be attached: Saved model selection names a candidate this input no longer offers";
+
+  it.each([
+    ['generated', 'content'],
+    ['held', 'design'],
+  ])(
+    'loads review with the error on the %s owner only and keeps it for the finalize check',
+    async (_kind, category) => {
+      agent.category = category;
+      await generate(['Hero', 'Banner']);
+      withDb((db) =>
+        db
+          .prepare("UPDATE model_selections SET candidate_id = 'gone' WHERE session_id = ? AND component_id = ?")
+          .run(project.sessionId, project.id('Hero')),
+      );
+      const entries = rows();
+      expect(entries.map((entry) => entry.key)).toEqual(['Banner', 'BannerCta', 'BannerCtaLink', 'Hero']);
+      const hero = entries.find((entry) => entry.key === 'Hero')!;
+      expect(hero.generationError).toContain(staleError);
+      expect(hero.entry).not.toHaveProperty('$representationPlans');
+      expect(entries.filter((entry) => entry.key.startsWith('Banner')).map((entry) => entry.generationError)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      const accepted = refreshGeneratedReviewWarnings(
+        project.sessionId,
+        entries.map((entry) => ({ ...entry, status: 'accepted' as const })),
+      );
+      expect(accepted.find((entry) => entry.key === 'Hero')!.generationError).toContain(staleError);
+      expect(accepted.filter((entry) => entry.generationError).map((entry) => entry.key)).toEqual(['Hero']);
+      expect(() => save(hero, hero.entry)).toThrow(staleError);
+      expect(rows().find((entry) => entry.key === 'Hero')!.generationError).toContain(staleError);
+    },
+  );
 });

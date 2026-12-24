@@ -251,6 +251,7 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
   components: readonly T[],
   files?: SourceTypeGraphFiles,
   held: ReadonlySet<string> = new Set(),
+  onError?: (componentId: string, error: ModelAttachError) => void,
 ): void {
   if (!components.length) return;
   const owners = new Map(components.map((component) => [component.componentId, component]));
@@ -286,9 +287,11 @@ export function attachGeneratedModels<T extends { componentId: string; entry: CD
         });
         owner.entry = attachComponentModelPlan(draftSlot ? withoutSlot(owner.entry, row.slot_name) : owner.entry, plan);
       } catch (error) {
-        throw new ModelAttachError(
+        const failure = new ModelAttachError(
           `Model for '${row.slot_name}' cannot be attached: ${error instanceof Error ? error.message : String(error)}`,
         );
+        if (!onError) throw failure;
+        onError(row.parent_id, failure);
       }
     }
   } finally {
