@@ -115,7 +115,9 @@ export function deriveModelPlan(
   const candidateId = modelCandidateId(source);
   const selection = loadModelSelection(db, sessionId, componentId, name);
   if (selection && selection.candidateId !== candidateId)
-    throw new Error('Saved model selection names a candidate this input no longer offers; select again');
+    throw new Error(
+      'Saved model selection names a candidate this input no longer offers; regenerate or reject this component',
+    );
   return { candidateId, selected: !!selection, plan: derive(source, componentId, name, selection, decision) };
 }
 
