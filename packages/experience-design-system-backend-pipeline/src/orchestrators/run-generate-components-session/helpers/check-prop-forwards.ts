@@ -1,5 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { CDFComponentEntry, CDFFieldDefinition } from '@contentful/experience-design-system-types';
+import type {
+  CDFComponentEntry,
+  CDFFieldDefinition,
+  RepresentationPlan,
+} from '@contentful/experience-design-system-types';
 import { loadCDFComponents, type RawComponentWithId } from '../../../persistence/src/session/repositories/db.js';
 import type { SourceTypeGraphFiles } from '../../../persistence/src/session/repositories/source-type-graphs.js';
 import { loadPropForwards, type PropForward } from '../../../persistence/src/session/repositories/prop-forwards.js';
@@ -65,13 +69,20 @@ export function decisionsAgree(parent: CDFFieldDefinition, child: CDFFieldDefini
   return !!parent.$values?.length && parent.$values.every((value) => allowed.has(String(value)));
 }
 
+function modelType(plan: RepresentationPlan, keys: readonly string[]): string | undefined {
+  const nodes = new Map(plan.logicalGraph.nodes.map((node) => [node.id, node]));
+  const types = plan.models
+    .filter((model) => keys.includes(model.key))
+    .map((model) => nodes.get(model.nodeId)?.compilerIdentity?.typeId);
+  return types.length && types.every(Boolean) ? JSON.stringify(types.sort()) : undefined;
+}
+
 function decisionOf(entry: CDFComponentEntry, prop: string): Decision | undefined {
-  const attachment = entry.$representationPlans?.[prop]?.attachment;
-  if (attachment)
-    return {
-      model: attachment.definition.$modelBinding?.sourceNodeId,
-      keys: attachment.definition.$allowedComponents ?? [],
-    };
+  const plan = entry.$representationPlans?.[prop];
+  if (plan?.attachment) {
+    const keys = plan.attachment.definition.$allowedComponents ?? [];
+    return { model: modelType(plan, keys), keys };
+  }
   const property = entry.$properties[prop];
   return property && property.$category !== 'unattached' ? { property } : undefined;
 }

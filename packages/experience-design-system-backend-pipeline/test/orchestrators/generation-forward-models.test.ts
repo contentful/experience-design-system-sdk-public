@@ -14,6 +14,7 @@ import { createModelProject, type ModelProject } from '../steps/models/model-pro
 
 const agent = vi.hoisted(() => ({
   purposes: [] as string[],
+  prompts: [] as string[],
   reply: (() => []) as (component: string) => object[],
 }));
 
@@ -21,6 +22,7 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
   createLocalCliAgentInvoker: () => ({
     invoke: async (options: InvokeAgentOptions) => {
       agent.purposes.push(options.purpose!);
+      agent.prompts.push(options.prompt);
       const component = /^\w+ (\w+)/.exec(options.purpose!)![1]!;
       return {
         exitCode: 0,
@@ -30,6 +32,7 @@ vi.mock('../../src/agents/invoker/create-local-cli-agent-invoker.js', () => ({
           .join('\n'),
         stderr: '',
         timedOut: false,
+        conversation: { agent: 'claude' as const, id: '00000000-0000-4000-8000-000000000003' },
       };
     },
     checkAuth: async () => 'ok' as const,
@@ -45,6 +48,8 @@ const NAMES: Record<string, readonly string[]> = {
   'Hero.cta': ['HeroCta', 'HeroCtaLink'],
   'Banner.cta': ['BannerCta', 'BannerCtaLink'],
   'Card.promo': ['CardPromo', 'CardPromoLink'],
+  'Teaser.cta': ['TeaserCta', 'TeaserCtaLink'],
+  'Notice.cta': ['NoticeCta', 'NoticeCtaLink'],
 };
 
 function withDb<T>(work: (db: DatabaseSync, files: ReturnType<typeof boundGraphFiles>) => T): T {
@@ -96,12 +101,21 @@ const classify = (component: string, ...props: string[]) => [
     const candidateId = candidates.get(`${component}.${prop}`);
     const decision = candidateId
       ? { representation_selection: { strategy: 'component-model', candidateId } }
-      : { cdf_type: 'string' };
+      : { cdf_type: 'string', ...(VALUES[`${component}.${prop}`] ? { values: VALUES[`${component}.${prop}`] } : {}) };
     return { tool: 'classify_prop', prop, cdf_category: 'content', ...decision, reason: 'Decided.' };
   }),
 ];
 
-const PROPS: Record<string, string[]> = { Hero: ['title', 'cta'], Banner: ['cta'], Card: ['promo', 'author'] };
+const VALUES: Record<string, string[]> = { 'Label.text': ['Buy', 'Read'] };
+
+const PROPS: Record<string, string[]> = {
+  Hero: ['title', 'cta'],
+  Banner: ['cta'],
+  Card: ['promo', 'author'],
+  Teaser: ['cta'],
+  Notice: ['cta'],
+  Label: ['text'],
+};
 
 async function generate(names: string[]) {
   withDb((db) =>
@@ -136,11 +150,16 @@ afterAll(() => {
 
 describe('forwarded props attached to models', () => {
   beforeEach(async () => {
-    project = await createModelProject('forward-models-');
+    project = await createModelProject('forward-models-', {
+      Teaser: ['  cta?: Cta;'],
+      Notice: ['  cta: Cta | null;'],
+      Label: ['  text: string;'],
+    });
     process.env.EDS_PIPELINE_DB_PATH = project.dbPath;
     candidates = new Map();
     events = [];
     agent.purposes.length = 0;
+    agent.prompts.length = 0;
   }, 60000);
   afterEach(() => project.remove());
 
@@ -181,6 +200,30 @@ describe('forwarded props attached to models', () => {
     expect(agent.purposes.some((purpose) => purpose.includes('HeroCta'))).toBe(false);
     expect(warnings()).toEqual([
       { component_id: project.id('Banner'), reason: 'Banner.cta → Hero.cta: string vs model HeroCta' },
+    ]);
+  });
+
+  it('agrees when an optional or nullable parent prop forwards to a required child prop of the same type', async () => {
+    nameModels('Teaser.cta', 'Notice.cta', 'Banner.cta');
+    forward('Teaser.cta', 'Banner.cta');
+    forward('Notice.cta', 'Banner.cta');
+    await generate(['Teaser', 'Notice', 'Banner']);
+    expect(agent.purposes.sort()).toEqual(['generate Banner', 'generate Notice', 'generate Teaser']);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('reruns a parent only for its native mismatch and keeps both warnings', async () => {
+    nameModels('Hero.cta', 'Card.promo');
+    forward('Hero.cta', 'Card.promo');
+    forward('Hero.title', 'Label.text');
+    await generate(['Hero', 'Card', 'Label']);
+    expect(rechecks()).toEqual(['recheck Hero']);
+    const recheck = agent.prompts[agent.purposes.indexOf('recheck Hero')]!;
+    expect(recheck).toContain('- Hero.title → Label.text: string vs string [Buy, Read]');
+    expect(recheck).not.toContain('Hero.cta');
+    expect(warnings()).toEqual([
+      { component_id: project.id('Hero'), reason: 'Hero.cta → Card.promo: model HeroCta vs model CardPromo' },
+      { component_id: project.id('Hero'), reason: 'Hero.title → Label.text: string vs string [Buy, Read]' },
     ]);
   });
 });
