@@ -156,7 +156,7 @@ export async function runModelExploration(request: ModelExplorationRequest): Pro
 
   const groups = calls.map((_, index) => ({ members: [index], children: [] }));
   const concurrency = Math.max(1, Math.min(MODEL_CONCURRENCY, calls.length));
-  await runGenerationPool(calls, groups, concurrency, async ({ component, expected }) => {
+  await runGenerationPool(calls, groups, { concurrency, warmUp: false }, async ({ component, expected }) => {
     await exploreComponent(request, scope, component, expected, taken, result);
     request.onProgress?.({
       kind: 'component',

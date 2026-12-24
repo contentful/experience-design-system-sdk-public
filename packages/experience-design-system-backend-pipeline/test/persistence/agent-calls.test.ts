@@ -121,14 +121,24 @@ describe('agent calls', () => {
 
   it('derives a stable cache key that changes with the prompt, model, runtime or agent', () => {
     const scope = { agent: 'components' as const, runtime: 'claude' as const, model: 'm1' };
-    const key = agentCallKey(scope, 'prompt');
+    const key = agentCallKey(scope, 's', 'prompt');
 
-    expect(agentCallKey({ ...scope }, 'prompt')).toBe(key);
-    expect(agentCallKey(scope, 'prompt 2')).not.toBe(key);
-    expect(agentCallKey({ ...scope, model: 'm2' }, 'prompt')).not.toBe(key);
-    expect(agentCallKey({ ...scope, model: undefined }, 'prompt')).not.toBe(key);
-    expect(agentCallKey({ ...scope, runtime: 'codex' }, 'prompt')).not.toBe(key);
-    expect(agentCallKey({ ...scope, agent: 'select' }, 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope }, 's', 'prompt')).toBe(key);
+    expect(agentCallKey(scope, 's', 'prompt 2')).not.toBe(key);
+    expect(agentCallKey({ ...scope, model: 'm2' }, 's', 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, model: undefined }, 's', 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, runtime: 'codex' }, 's', 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, agent: 'select' }, 's', 'prompt')).not.toBe(key);
+  });
+
+  it('gives each subject and source revision of one shared prompt its own key', () => {
+    const scope = { agent: 'components' as const, runtime: 'claude' as const, model: 'm1', sourceRevision: 'r1' };
+    const key = agentCallKey(scope, 'card', 'shared prompt');
+
+    expect(agentCallKey({ ...scope }, 'card', 'shared prompt')).toBe(key);
+    expect(agentCallKey(scope, 'button', 'shared prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, sourceRevision: 'r2' }, 'card', 'shared prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, sourceRevision: undefined }, 'card', 'shared prompt')).not.toBe(key);
   });
   it('keeps the earlier rows when the first insert of a rerun fails', async () => {
     const { db, sessionId } = open();
@@ -145,25 +155,25 @@ describe('agent calls', () => {
     vi.stubEnv('EDS_AGENT_MODEL_CODEX', '');
     vi.stubEnv('EDS_AGENT_MODEL_CLAUDE', '');
     const scope = { agent: 'components' as const, runtime: 'codex' as const, model: undefined };
-    const key = agentCallKey(scope, 'prompt');
+    const key = agentCallKey(scope, 's', 'prompt');
 
-    expect(agentCallKey({ ...scope }, 'prompt')).toBe(key);
-    expect(agentCallKey({ ...scope, runtime: 'claude', model: DEFAULT_MODELS.claude }, 'prompt')).toBe(
-      agentCallKey({ ...scope, runtime: 'claude' }, 'prompt'),
+    expect(agentCallKey({ ...scope }, 's', 'prompt')).toBe(key);
+    expect(agentCallKey({ ...scope, runtime: 'claude', model: DEFAULT_MODELS.claude }, 's', 'prompt')).toBe(
+      agentCallKey({ ...scope, runtime: 'claude' }, 's', 'prompt'),
     );
-    expect(agentCallKey({ ...scope, bedrock: true }, 'prompt')).not.toBe(key);
-    expect(agentCallKey({ ...scope, bedrock: false }, 'prompt')).toBe(key);
+    expect(agentCallKey({ ...scope, bedrock: true }, 's', 'prompt')).not.toBe(key);
+    expect(agentCallKey({ ...scope, bedrock: false }, 's', 'prompt')).toBe(key);
 
     vi.stubEnv('EDS_BEDROCK', '1');
-    expect(agentCallKey(scope, 'prompt')).toBe(agentCallKey({ ...scope, bedrock: true }, 'prompt'));
+    expect(agentCallKey(scope, 's', 'prompt')).toBe(agentCallKey({ ...scope, bedrock: true }, 's', 'prompt'));
 
     vi.stubEnv('EDS_BEDROCK', '');
     vi.stubEnv('EDS_AGENT_MODEL_CODEX', 'override-1');
-    const overridden = agentCallKey(scope, 'prompt');
+    const overridden = agentCallKey(scope, 's', 'prompt');
     expect(overridden).not.toBe(key);
-    expect(agentCallKey(scope, 'prompt')).toBe(overridden);
+    expect(agentCallKey(scope, 's', 'prompt')).toBe(overridden);
     vi.stubEnv('EDS_AGENT_MODEL_CODEX', 'override-2');
-    expect(agentCallKey(scope, 'prompt')).not.toBe(overridden);
+    expect(agentCallKey(scope, 's', 'prompt')).not.toBe(overridden);
   });
 
   it('adds the reused column to a database made before it existed', () => {

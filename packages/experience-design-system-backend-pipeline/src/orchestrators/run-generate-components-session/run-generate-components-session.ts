@@ -1,7 +1,7 @@
 import { alignComponentIds, bindRemoteComponents } from '../../persistence/src/session/services/component-identity.js';
 import { createLocalCliAgentInvoker } from '../../agents/invoker/create-local-cli-agent-invoker.js';
 import type { AgentName } from '../../agents/types/agent-name.js';
-import { loadComponentKeys, loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
+import { loadRawComponents, openPipelineDb } from '../../persistence/src/session/repositories/db.js';
 import { getPipelineDbPath } from '../../persistence/src/session/helpers/pipeline-db-path.js';
 import { sessionReadCommand, sessionReadUsage } from '../../source-evidence/indexed-evidence/read-command.js';
 import type { SessionReadOperation } from '../../source-evidence/indexed-evidence/types.js';
@@ -21,10 +21,13 @@ import { boundGraphFiles } from '../../persistence/src/session/repositories/sour
 import { buildEmptySessionResponse } from './helpers/build-empty-session-response.js';
 import { collectDuplicateNames } from './helpers/collect-duplicate-names.js';
 import { filterDroppedAllowedComponents } from './helpers/filter-dropped-allowed-components.js';
+import { openSourceRevisions, type SourceRevisions } from './helpers/component-source-revision.js';
 import { resolveGeneratePrompt } from './helpers/resolve-generate-prompt.js';
 import { runOneGenerateComponent } from './helpers/run-one-generate-component.js';
 import { linkGroups, runGenerationPool } from './helpers/run-generation-pool.js';
 import { bindAnalyticsSessionId } from '../../analytics/index.js';
+import { buildPrompt } from '../../agents/prompts/build-prompt.js';
+import type { GeneratePrompt } from './helpers/measure-generate-prompt.js';
 import type { RunGenerateComponentsSessionRequest, RunGenerateComponentsSessionResponse } from './types.js';
 
 export type {
@@ -55,13 +58,15 @@ const GENERATION_READS: ReadonlyArray<SessionReadOperation['op']> = [
 ];
 const SPACE_READS: ReadonlyArray<SessionReadOperation['op']> = ['remote_similar', 'remote', 'remote_diff', 'tokens'];
 
+const CACHE_SHARING_AGENTS: ReadonlySet<AgentName> = new Set(['claude']);
+
 const DEFAULT_COMPONENT_CONCURRENCY = Number(process.env['EDS_GENERATE_CONCURRENCY'] ?? 10);
 
 export async function runGenerateComponentsSession(
   request: RunGenerateComponentsSessionRequest,
 ): Promise<RunGenerateComponentsSessionResponse> {
-  const prompt = await resolveGeneratePrompt(request.promptOverrides);
-  const effectiveSkillPath = prompt.path ?? request.skillPath;
+  const skill = await resolveGeneratePrompt(request.promptOverrides);
+  const effectiveSkillPath = skill.path ?? request.skillPath;
   const agent = request.agent as AgentName;
 
   await bindAnalyticsSessionId(request.sessionId);
@@ -69,6 +74,7 @@ export async function runGenerateComponentsSession(
   const db = openPipelineDb();
   let replies: AgentReplyStore | undefined;
   let captured: ReturnType<typeof openCapturedSource> | undefined;
+  let revisions: SourceRevisions | undefined;
   try {
     replies = request.agentReplies && openAgentReplyStore(request.agentReplies);
     const acceptedIds = new Set(request.acceptedIds);
@@ -92,12 +98,37 @@ export async function runGenerateComponentsSession(
     components = filtered;
 
     const duplicateNames = collectDuplicateNames(components);
-    const keys = new Map(loadComponentKeys(db, request.sessionId).map((key) => [key.id, key]));
     const space = existingEntities
       ? { components: existingEntities.components.length, tokens: existingEntities.tokens.length }
       : null;
     const readCommand = sessionReadCommand();
-    const readUsage = sessionReadUsage('READ', space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS, true);
+    const inputs = {
+      readToolUsageInline: sessionReadUsage(
+        'READ',
+        space ? [...GENERATION_READS, ...SPACE_READS] : GENERATION_READS,
+        true,
+      ),
+      componentAllowlistInline: JSON.stringify([...references.keys()].sort()),
+      tokensInline: request.tokensInline,
+      tokenMapInline: request.tokenMapInline,
+      space,
+    };
+    const prompt: GeneratePrompt = {
+      text: await buildPrompt({
+        skill: 'components',
+        mode: 'autonomous',
+        outDir: process.cwd(),
+        skillPathOverride: effectiveSkillPath,
+        skillContentOverride: skill.text,
+        readToolCommand: readCommand,
+        readToolUsageInline: inputs.readToolUsageInline,
+        componentAllowlistInline: inputs.componentAllowlistInline,
+        tokensInline: inputs.tokensInline,
+        tokenMapInline: inputs.tokenMapInline,
+        ...(space ? { space } : {}),
+      }),
+      inputs,
+    };
     const invoker = createLocalCliAgentInvoker({});
     const concurrency = Math.max(1, Math.min(DEFAULT_COMPONENT_CONCURRENCY, components.length));
     const startedAt = new Date().toISOString();
@@ -116,7 +147,9 @@ export async function runGenerateComponentsSession(
     const ids = components.map((component) => component.component_id);
     const positions = new Map(ids.map((id, index) => [id, index]));
     const groups = linkGroups(ids, componentLinkPairs(db, request.sessionId));
-    const results = await runGenerationPool(components, groups, concurrency, (component, index, wait) =>
+    if (replies) revisions = openSourceRevisions(db, request.sessionId);
+    const pool = { concurrency, warmUp: CACHE_SHARING_AGENTS.has(agent) };
+    const results = await runGenerationPool(components, groups, pool, (component, index, wait) =>
       runOneGenerateComponent(
         {
           db,
@@ -124,21 +157,16 @@ export async function runGenerateComponentsSession(
           invoker,
           agent,
           model: request.agentModel,
-          tokensInline: request.tokensInline,
-          tokenMapInline: request.tokenMapInline,
           verbose: request.verbose ?? false,
-          skillPathOverride: effectiveSkillPath,
-          skillContentOverride: prompt.text,
-          space,
+          prompt,
           readCommand,
-          readUsage,
           dbPath: getPipelineDbPath(),
           startedAt,
-          componentKey: keys.get(component.component_id)!,
           componentReferences: references,
           models: models.get(component.component_id),
           files,
           replies,
+          sourceRevision: revisions?.revision(component.component_id),
           onProgress: request.onProgress,
           waitFor: (childId) => {
             const child = positions.get(childId);
@@ -172,6 +200,7 @@ export async function runGenerateComponentsSession(
     };
   } finally {
     if (captured?.readiness === 'ready') captured.authority.close();
+    revisions?.close();
     replies?.close();
     db.close();
   }
