@@ -73,7 +73,7 @@ export async function runLivePreview(opts: RunLivePreviewOptions): Promise<LiveP
     const db = openPipelineDb();
     try {
       backfillUnclassifiedProps(db, sessionId);
-      components = loadCDFComponents(db, sessionId);
+      components = loadCDFComponents(db, sessionId, undefined, { onModelError: () => {} });
     } finally {
       db.close();
     }
