@@ -13,6 +13,7 @@ import { runGenerateComponentsSession } from '../../src/orchestrators/run-genera
 import {
   finalizeReviewSession,
   loadGeneratedReviewFamily,
+  loadReviewedCDFComponents,
   loadReviewSessionState,
   saveGeneratedReviewComponent,
   saveGeneratedReviewDraft,
@@ -367,6 +368,30 @@ describe('review of generated models', () => {
     expect(rows().map((entry) => entry.key)).toEqual(['Banner', 'BannerCta', 'BannerCtaLink', 'Hero']);
     expect((await generate(['Hero'])).allOk).toBe(true);
     expect(document()).toHaveProperty('HeroCta');
+  });
+
+  it('previews a rejected model the way finalize writes it', () => {
+    const reviewed = rows().map((entry) => ({
+      ...entry,
+      status: entry.key === 'HeroCtaLink' ? ('rejected' as const) : ('accepted' as const),
+    }));
+    const preview = withDb((db) => buildCDF(loadReviewedCDFComponents(db, project.sessionId, reviewed), []));
+    finalizeReviewSession(project.sessionId, reviewed);
+    expect(preview).toEqual(document());
+  });
+
+  it('keeps the stored model rows after a preview of a rejected model', () => {
+    const before = document();
+    const reviewed = rows().map((entry) => ({
+      ...entry,
+      status: entry.key === 'HeroCta' ? ('rejected' as const) : ('accepted' as const),
+    }));
+    const preview = withDb((db) => buildCDF(loadReviewedCDFComponents(db, project.sessionId, reviewed), []))!;
+    expect(preview).not.toHaveProperty('HeroCta');
+    expect((preview as Record<string, CDFComponentEntry>).Hero!.$properties.cta).toMatchObject({
+      $category: 'unattached',
+    });
+    expect(document()).toEqual(before);
   });
 
   it('refuses a changed requiredness or allowed list on a model slot', () => {

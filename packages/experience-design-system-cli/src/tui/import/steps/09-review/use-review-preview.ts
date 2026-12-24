@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentTypeSummary, ServerPreviewResponse } from '@contentful/experience-design-system-types';
+import type { GeneratedReviewEntry } from '@contentful/experience-design-system-backend-pipeline';
 import { applyPreviewAnnotations } from './preview-annotations.js';
 import type { PreviewAnnotation } from './types.js';
 import { useLivePreview, type UseLivePreviewReturn } from './use-live-preview.js';
@@ -7,7 +8,7 @@ import { useLivePreview, type UseLivePreviewReturn } from './use-live-preview.js
 const SPINNER_FRAMES = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
 
 export type UseReviewPreviewOptions = {
-  components: ReadonlyArray<{ key: string }>;
+  components: readonly GeneratedReviewEntry[];
   loading: boolean;
   livePreview: boolean;
   sessionId: string;
@@ -68,6 +69,7 @@ export function useReviewPreview({
     host,
     onResult: handleResult,
     deleteAllComponents,
+    reviewed: components,
   });
 
   const [spinnerTick, setSpinnerTick] = useState(0);
@@ -84,6 +86,17 @@ export function useReviewPreview({
     if (components.length === 0) return;
     livePreviewHook.trigger();
   }, [loading]);
+
+  const rejectedModels = components
+    .filter((component) => component.entry.$model && component.status === 'rejected')
+    .map((component) => component.componentId)
+    .join(' ');
+  const previewedModels = useRef(rejectedModels);
+  useEffect(() => {
+    if (previewedModels.current === rejectedModels) return;
+    previewedModels.current = rejectedModels;
+    if (!loading && livePreview) livePreviewHook.trigger();
+  }, [rejectedModels]);
 
   return { previewAnnotations, removedComponents, livePreviewHook, livePreviewSpinner };
 }
