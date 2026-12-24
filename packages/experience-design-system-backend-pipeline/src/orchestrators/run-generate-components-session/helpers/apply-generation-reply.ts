@@ -1,8 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { attachComponentModelPlan, type RepresentationPlan } from '@contentful/experience-design-system-types';
 import { parseToolCalls } from '../../../agents/parsers/parse-tool-calls.js';
 import type { AgentReplyCheck } from '../../../agents/services/run-agent-call.js';
 import type { ToolCall } from '../../../agents/types/tool-calls.js';
 import {
+  replaceModelLinks,
   sessionComponentReferences,
   type ComponentReferences,
 } from '../../../persistence/src/session/repositories/component-links.js';
@@ -119,13 +121,30 @@ export function holdGenerationReply(
   stdout: string | undefined,
   hold: { reason: string; callId: string },
   files?: SourceTypeGraphFiles,
+  models?: ComponentModels,
 ): void {
   const base = loadCDFComponents(db, sessionId, [target.componentId], { includeHeld: true, files })[0]?.entry ?? {
     $type: 'component' as const,
     $properties: {},
   };
-  const draft = stdout === undefined ? base : buildGenerationReviewDraft(stdout, base, target.props);
-  withTransaction(db, () => holdComponent(db, sessionId, target.componentId, { draft, ...hold }));
+  let draft = stdout === undefined ? base : buildGenerationReviewDraft(stdout, base, target.props);
+  const added = (stdout === undefined ? [] : selectedModelPlans(stdout, models)).filter(
+    (plan) =>
+      !!plan.attachment && !draft.$representationPlans?.[plan.identity.key] && !draft.$slots?.[plan.attachment.slot],
+  );
+  for (const plan of added) draft = attachComponentModelPlan(draft, plan);
+  withTransaction(db, () => {
+    holdComponent(db, sessionId, target.componentId, { draft, ...hold });
+    if (added.length) replaceModelLinks(db, sessionId, target.componentId, Object.values(draft.$representationPlans!));
+  });
+}
+
+function selectedModelPlans(stdout: string, models: ComponentModels | undefined): RepresentationPlan[] {
+  return parseGenerationReply(stdout).calls.flatMap((call) => {
+    if (call.tool !== 'classify_prop' || !call.representation_selection) return [];
+    const derived = models?.plans.get(call.prop);
+    return derived?.candidateId === call.representation_selection.candidateId ? [derived.plan] : [];
+  });
 }
 
 export type GenerationDraftCheck = { valid: true; warnings: string[] } | { valid: false; errors: string };

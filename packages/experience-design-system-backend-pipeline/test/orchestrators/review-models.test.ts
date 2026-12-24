@@ -142,7 +142,6 @@ beforeEach(async () => {
       rejected: [project.id('Card'), project.id('Media')],
     });
   });
-  expect((await generate(['Hero', 'Banner'])).allOk).toBe(true);
 }, 60000);
 
 afterEach(() => project.remove());
@@ -153,6 +152,10 @@ afterAll(() => {
 });
 
 describe('review of generated models', () => {
+  beforeEach(async () => {
+    expect((await generate(['Hero', 'Banner'])).allOk).toBe(true);
+  }, 60000);
+
   it('lists each model after its owner, with its fields and the owner slot that holds it', () => {
     const entries = rows();
     expect(entries.map((entry) => entry.key)).toEqual([
@@ -396,5 +399,44 @@ describe('review of generated models', () => {
     const both = structuredClone(hero.entry);
     both.$properties.cta = { $type: 'string', $category: 'content' };
     expect(() => save(hero, both)).toThrow("'cta' is both a model slot and a property");
+  });
+});
+
+describe('an owner held on its first generation', () => {
+  beforeEach(async () => {
+    agent.category = 'design';
+    const held = await generate(['Hero']);
+    expect(held.results[0]).toMatchObject({ failed: true, reviewRequired: true });
+  }, 60000);
+
+  it('lists the selected model under the held owner', () => {
+    expect(rows().map((entry) => entry.key)).toEqual(['Banner', 'Hero', 'HeroCta', 'HeroCtaLink']);
+    expect(row('Hero').entry.$slots?.cta).toMatchObject({ $allowedComponents: ['HeroCta'] });
+    expect(row('Hero').entry.$properties).not.toHaveProperty('cta');
+  });
+
+  it('exports the selected model once the hold is accepted', () => {
+    finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: 'accepted' })),
+    );
+    const doc = document() as Record<string, CDFComponentEntry>;
+    expect(doc.Hero!.$slots!.cta).toMatchObject({ $allowedComponents: ['HeroCta'] });
+    expect(doc.Hero!.$properties).not.toHaveProperty('cta');
+    expect(doc.HeroCta).toBeDefined();
+    expect(
+      query(
+        "SELECT slot_name FROM component_links WHERE session_id = ? AND kind = 'model' AND parent_id = ?",
+        project.id('Hero'),
+      ),
+    ).toEqual([{ slot_name: 'cta' }]);
+  });
+
+  it('leaves no model rows when the hold is rejected', () => {
+    finalizeReviewSession(
+      project.sessionId,
+      rows().map((entry) => ({ ...entry, status: 'rejected' })),
+    );
+    expect(document() ?? {}).not.toHaveProperty('HeroCta');
   });
 });
